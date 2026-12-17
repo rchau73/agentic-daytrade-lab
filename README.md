@@ -49,6 +49,12 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-orchestrate examples/merge_conflict.json --answer "keep 2.0"
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
 
+# Free developer agents (E7, #31): the top 2 Ready stories, planned by the orchestrator and
+# coded by Aider on Groq → Gemini → Ollama; needs Aider (https://aider.chat/docs/install.html)
+.venv/bin/adl-develop --dry-run            # what would start
+.venv/bin/adl-develop --parallel 2         # build the top 2 Ready cards, once
+.venv/bin/adl-develop --watch 30           # keep 2 slots busy, checking every 30 minutes
+
 # Data platform (E1): 30-second candles from Deribit trades, public data, no key
 .venv/bin/adl-candles backfill --start 2026-12-16 --end 2026-12-17   # Parquet under data/
 .venv/bin/adl-candles check --hours 6      # our 5 m (from 30 s) vs Deribit's own candles
