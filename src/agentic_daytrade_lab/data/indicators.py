@@ -145,7 +145,7 @@ def swings(
         if not _contiguous(window):
             continue
         pivot = candles[i]
-        others = [c for c in window if c is not pivot]
+        others = [*window[:left], *window[left + 1 :]]
         known_at = candles[i + right].end
         if all(pivot.high > c.high for c in others):
             out.append(Swing(SwingKind.HIGH, pivot.start, pivot.high, known_at))
