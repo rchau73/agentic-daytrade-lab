@@ -1,245 +1,290 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 2 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
-- **Who:** one trader, the product owner, trading their own capital (starting balance 1,000 USD). No other users, no clients.
-- **Problem:** the owner wants to day trade crypto 24/7 on rules instead of feelings:
-  - trade the range between the options market's **put and call walls**, in the direction of the flow;
-  - step aside around macro releases;
-  - finish every day flat.
-- **Solution:** a bot that makes three decisions: **ENTER**, **EXIT** and **DO NOTHING**.
-  - Strategy decisions use 5-minute candles; entries are timed on 30-second candles, always with a flow confirmation.
-  - Positions are closed in five steps, the last one riding a trend beyond the last wall.
-  - Hard risk rules can never be broken. Signal rules are measured against history before they trade.
-- **Why now:** optionsBot already computes dealer gamma (GEX), walls and the gamma flip from Deribit open interest. It also has a margin policy, a perpetual-futures engine, a market recorder, a decision journal and a kill switch.
-- **Decision this version asks for:** approve the strategy as written in §9 E4, the hard rules in §9 E3, and epics E1–E4 as the MVP. Answer the open questions in §11.
+- **Who:** one trader, the product owner, trading their own capital (starting balance 1,000 USD). The repository is also the owner's public portfolio as an **AI / agentic SDLC engineer**.
+- **Problem:**
+  - The owner wants to day trade crypto 24/7 on rules instead of feelings.
+  - The plan is to build positions inside the **put and call wall ranges** of the day's options and ride the flow from wall to wall.
+  - The bot must step aside around macro releases (or, later, trade them) and finish every day flat.
+  - Every "figure it out" and "monitor this" in the owner's description becomes a data-, ML- or RAG-driven study instead of a guess.
+- **Solution:** a trading system in three tiers.
+  1. A **constitution** of risk rules that never break.
+  2. A **playbook**, the owner's strategy: wall ranges, 5-step entries on 30 seconds, 5-step exits on 5 minutes, break-even stops.
+  3. **Parameters** that models calibrate from history and keep improving through an agentic loop. That loop proposes changes, proves them on data and asks the owner.
+- **Why now:** optionsBot already computes gamma walls, the flip and its range, a margin policy, a journal and a kill switch. A LangGraph orchestrator prototype exists.
+- **Decision this version asks for:** approve the three tiers (§2), the constitution (E3), the playbook (E4) and the MVP epics E1–E4 and E7, and answer the questions left in §11.
 
-## 2. Vision and strategy
+## 2. Vision and the three tiers of rules
 
-**Vision.** A day-trading system that trades only when the evidence says so, and that explains every decision, including every "do nothing", with the numbers behind it.
+**Vision.** A day-trading system whose every decision is explained and whose every parameter is backed by data, which improves itself within rules it cannot break, and which is built and operated by AI agents with a person approving what matters.
+
+| Tier | What it holds | Who can change it | How |
+|---|---|---|---|
+| **1. Constitution** (E3) | Budget, loss limits, flat at day end, no trading through releases, stops on the exchange, kill switch | The owner only | A pull request with evidence. Tightening ships at once; loosening waits a full paper week. |
+| **2. Playbook** (E4) | The strategy's structure: where it trades, how it enters, the exit levels and steps, the stop logic | The owner, on a proposal | The agents may propose a playbook change, with backtest and paper evidence. The owner approves. |
+| **3. Parameters** (E5) | Wall-range width, the volatility forecast, trend and swing definitions, when two levels are "close", stop placement, tranche sizes, the runner's trailing rule, cross-asset liquidity signals | The improvement loop (E6), within bounds set in tier 1 | Proposed by models, tested walk-forward, run as a *challenger* in paper beside the live *champion*, promoted with the owner's approval |
 
 **Principles**
-1. **Do nothing is the default.** An entry needs every condition to pass, including the flow confirmation.
-2. **No guessing, no hoping.** Every rule that decides a trade is a hypothesis until history shows positive expectancy **after fees and slippage**, out of sample (§9 E2).
-3. **Hard rules never break; they improve only through a gate.** A hard rule can be tightened at any time. It can be loosened only with evidence and the owner's written approval.
-4. **Flat at the end of the day:** 00:00 UTC (decision 2026-12-17).
-5. **Judged by the week, not by the win rate.** The strategy expects more stops than wins and needs the winners to pay for them. It is measured on payoff and expectancy (§7). A losing day is acceptable.
+1. **Do nothing is the default.** Every entry needs the 5-minute decision, the 30-second trigger and **a market-flow confirmation**. Without flow there is no entry.
+2. **No guessing, no hoping.** A parameter is a measured value with its evidence, not a guess. Where the owner said "monitor" or "figure it out", there is a pipeline, a model and a metric.
+3. **Decisions on candle closes.** The 5-minute close decides; the 30-second close times the entry. Nothing acts on a candle still forming.
+4. **More stops than wins is expected.** The bot is judged by the week: payoff, expectancy and the budget limits, never the win rate.
+5. **Flat at 00:00 UTC.**
 
-**What we will not do**
-- Hold positions overnight, or invest for the long term.
-- Trade for other people, sell signals or publish performance as anything but labelled personal research (§11).
-- Let a model, a hunch or the bot itself change a hard rule on the live system.
-- Average down, or raise size after losses.
+**What we will not do:** hold positions overnight · trade for others or sell signals (§11) · let any model change tier 1 · add size beyond the playbook's 5 tranches.
 
 ## 3. Customer
 
 | | |
 |---|---|
-| Persona | Experienced crypto options trader (optionsBot) who reads gamma walls and flow, and wants that reading automated intraday |
-| Job to be done | "When price is inside today's walls, help me join the side the flow is on, with a small stop, and keep me out when the odds aren't there." |
-| Today | Discretionary reading of walls, candles and flow; optionsBot for theta income |
-| Pain | Discretionary trading is hard to repeat and to measure. **The base rate is brutal:** in Brazil's mini-index futures, 97 % of individuals who day traded for more than 300 days lost money (Chague, De-Losso & Giovannetti, 2019). In Taiwan, fewer than 1 % of day traders were predictably profitable net of fees (Barber, Lee, Liu & Odean, 2014). |
-
-The product's first duty is to find out cheaply whether the edge exists.
+| Persona 1: the trader | Experienced crypto options trader (optionsBot) who reads gamma walls and flow and wants that reading automated intraday |
+| Job | "When price reaches a wall range in the right regime, build my position inside the range with flow on my side, protect it fast, and let the big moves run." |
+| Persona 2: the recruiter / hiring manager | Looks for proof of agentic AI, ML in production, data pipelines and RAG, and finds it in the README, the ADRs and the commit history |
+| Base rate | In Brazil's mini-index futures, 97 % of individuals who day traded for more than 300 days lost money (Chague, De-Losso & Giovannetti, 2019). In Taiwan, fewer than 1 % of day traders were predictably profitable (Barber, Lee, Liu & Odean, 2014). The system's first duty is to find out, cheaply, whether this edge is real. |
 
 ## 4. Alternatives
 
 | Alternative | Why not enough |
 |---|---|
-| TradingView strategies and alerts | Candles only; no options walls or flow; execution is outside |
-| Freqtrade, NautilusTrader, vectorbt | Engines, not strategies. They are candidates to build on (§11 Q5). |
-| Signal groups, copy trading | Hope, not evidence |
+| TradingView strategies and alerts | Candles only; no options walls or flow; no learning loop |
+| Freqtrade, NautilusTrader, vectorbt | Engines. NautilusTrader is the candidate to build on (decision pending the spike, §11). |
+| Signal groups | Hope, not evidence |
 
 ## 5. Value proposition
 
-For a trader who already reads gamma walls, the bot trades the wall-to-wall range only when the flow confirms. It uses small stops, scales out in five steps, and leaves a runner for the days the market breaks out. It never breaks its risk rules, and every trade, and every trade not taken, is explained.
+For a trader who reads gamma walls, the system builds positions inside the wall ranges only when the flow agrees. It averages into a better price, protects the position at break-even fast, and lets the runner go when the market surprises. Its parameters keep learning from every trade, and its risk rules never move without the owner.
 
 ## 6. Validation ladder
 
 | Step | What runs | Gate to the next step |
 |---|---|---|
-| 0. Research | Backtest on ≥ 1 year of 30-second data built from trades, plus the 0DTE walls rebuilt from recorded open interest. Fees and slippage included, walk-forward, last 3 months held out. | The full strategy (§9 E4) has positive expectancy out of sample, net of costs |
-| 1. Paper (Deribit testnet, mainnet data) | Live decisions, simulated money | 8 weeks: net positive overall, ≥ 5 of 8 weeks positive, zero hard-rule breaches |
-| 2. Live, 1,000 USD | Real capital | 8 weeks within the paper band; slippage within the backtest assumption |
-| 3. Scale | Balance or size raised | The owner's call, one step a month at most |
+| 0. Research | Backtest of the playbook on recorded data (30-second candles from trades, walls rebuilt per minute from recorded open interest), fees and slippage included, walk-forward, last 3 months held out | Positive expectancy out of sample, net of costs |
+| 1. Paper (Deribit testnet, mainnet data) | The champion and any challengers, side by side | 8 weeks: net positive, ≥ 5 of 8 weeks positive, zero constitution breaches |
+| 2. Live, 1,000 USD | The champion | 8 weeks within the paper band |
+| 3. Scale | The owner's call | One step a month at most |
 
-**Kill criterion:** if research shows no edge, or paper fails its gate twice, the product stops. The measured result is published as the portfolio piece.
-
-**Data caveat:** 0DTE walls change through the day with open interest. Historical walls exist only where open interest was recorded (optionsBot has recorded BTC/ETH books since 2026; §9 E1). The usable backtest window is therefore whatever the recorder holds. Before relying on it, measure how far back the recorder goes; that is a story in E1.
+**Kill criterion:** no edge in research, or paper failing its gate twice. The measured result is still the portfolio piece.
 
 ## 7. Metrics
 
-All figures are net of fees and slippage, in R (multiples of the risk at entry), coin and USD.
+All figures are net of fees and slippage, in multiples of the **day budget B** (E3), R, coin and USD.
 
-| Metric | Definition | Target (to set after step 0) |
+| Metric | Definition | Target |
 |---|---|---|
-| **North star: weekly net expectancy** | Σ net P&L ÷ Σ initial risk, per ISO week | > 0 every rolling 4 weeks |
-| Payoff ratio | Mean winning trade ÷ mean losing trade (whole position, all five exits) | Above break-even for the measured win rate: payoff > (1 − p) ÷ p |
-| Expectancy per trade | p × mean win − (1 − p) × mean loss, in R, with its 95 % confidence interval | Lower bound > 0 after ≥ 100 trades |
-| Profit factor | Gross wins ÷ gross losses | ≥ 1.3 |
-| Profitable weeks | Share of weeks with net P&L > 0 | ≥ 60 % |
-| Max drawdown | Peak-to-trough equity | ≤ 3 × the daily loss limit |
-| Fee share | Fees ÷ gross P&L | Reported per setup; a setup whose fees exceed a third of its gross edge is reviewed |
-| Runner contribution | P&L of the 5th exit ÷ total P&L | Reported: it shows whether the "surprise" exit pays for the stops |
-| **Guardrail:** hard-rule breaches | Any trade or position against E3 | **0** |
+| **North star: weekly net P&L in B** | Σ net P&L ÷ B, per ISO week | ≥ +3 B (owner's goal, to be checked against research) |
+| Daily net P&L in B | Per UTC day | Target +2 B; limit −1 B (E3) |
+| Payoff ratio | Mean winning trade ÷ mean losing trade (a trade = all its tranches) | > (1 − p) ÷ p for the measured win rate p |
+| Expectancy per trade | In R, with its 95 % confidence interval | Lower bound > 0 after ≥ 100 trades |
+| Average entry improvement | Average fill price vs the first tranche's price, in ticks and % of the range | Shows whether 5-step entries earn their extra stops |
+| Runner contribution | P&L of exit step 5 ÷ total P&L | Reported |
+| Parameter improvement | Challenger vs champion expectancy on the same days | A promotion needs a significant improvement |
+| Fee share | Fees ÷ gross P&L | Reported per setup |
+| **Guardrail:** constitution breaches | Count | **0** |
 | **Guardrail:** positions across 00:00 UTC | Count | **0** |
 
-The win rate is reported for context, never as a goal (decision 2026-12-17).
+Win rate is reported for context only.
 
 ## 8. Roadmap
 
-| Now (MVP: research → paper) | Next (live, 1,000 USD) | Later |
+| Now (MVP: research → paper) | Next | Later |
 |---|---|---|
-| E1 data · E2 research harness · E3 hard rules · E4 the strategy on testnet | E5 monitor · go-live checklist | E6 ML study of the exits and the runner (PyTorch) · more assets |
-
-The agentic orchestrator (LangGraph, prototyped in `agentic-options-lab`) builds the stories; whether it moves to this repository is open question Q10.
+| E1 data platform · E2 research harness · E3 constitution · E4 playbook on testnet · E7 agentic SDLC | E5 adaptive models · E6 improvement loop · E9 monitor · go-live | E8 macro event playbook (payroll scalp) · more assets |
 
 ## 9. Epics
 
-### E1 · Market memory at 30 seconds, walls included
+### E1 · Data platform: market, options, flow, cross-asset, macro
 <!-- epic: {"id": "E1", "status": "approved", "rank": 1, "rule_areas": ["marketdata", "gex"], "ui": false} -->
-**Outcome:** every input the strategy needs, live and historical, for every tradable Deribit asset (Q1), reproducible for backtests, by 2027-01-31.
-**Scope:**
-- **Candles:**
-  - 30-second candles are built from the trades feed, since Deribit's chart API has no 30-second resolution.
-  - 5-minute candles come from Deribit's chart data.
-- **Indicators on 5 minutes:** EMA 9, SMA 20, RSI 14 (period to confirm, Q9), session VWAP anchored at 00:00 UTC, and swing highs and lows.
-- **0DTE walls:**
-  - From the options expiring today, compute the gamma per strike from mainnet open interest (optionsBot's `gex.Build`).
-  - The **put wall** is the put strike with the most gamma below spot; the **call wall** is the call strike with the most gamma above it. Further walls are the next levels.
-  - Also record the gamma flip and the regime (positive or negative).
-  - Recomputed every minute, because the walls move during the day.
-- **Wall zone:** the band around each wall where entries are considered. Its width is a setting, with a default of 0.1 (its unit is open question Q2).
-- **Flow:**
-  - aggressor-side volume and its running sum (CVD, cumulative volume delta);
-  - large prints;
-  - open interest change;
-  - funding and basis;
-  - order-book imbalance.
-  These make up the confirmation in E4.
-- **Volume:** a per-candle volume baseline (median of the last N candles) for "volume confirms" and "small candle" (E4).
-- **Macro calendar:** high-impact US events (FOMC, Fed chair, CPI, PCE, GDP, NFP, PMI), with time, impact, forecast and actual (source: Q4).
-- **Asset list:** the Deribit assets that have options expiring today, checked daily. An asset without a 0DTE chain has no walls, so it is not tradable by this strategy.
-- **Recording and coverage:** everything the live bot sees is recorded. One story measures how much wall history the optionsBot recorder already holds.
+**Outcome:** every input the playbook and the models need, live and historical, reproducible, by 2027-01-31.
+**Pipeline:**
+- Orchestrated jobs (Prefect, open source) write Parquet files, queried with DuckDB.
+- Live data is recorded as it arrives, so backtests replay exactly what the bot saw.
+- Every dataset has a quality check: gaps, staleness, outliers.
 
-**Stories (seed):** 30-second candles from trades · 0DTE walls per minute, ported from optionsBot · indicator set on 5 minutes · flow features · macro calendar ingest · recorder coverage report.
+**Datasets:**
 
-### E2 · Research harness: prove it before it trades
+| Dataset | Grain | Source (free) |
+|---|---|---|
+| 30-second and 5-minute candles, any Deribit asset with a 0DTE chain | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
+| 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
+| 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the optionsBot GEX method |
+| Flow: aggressor volume and CVD, large prints and block trades, OI change, funding and basis, order-book imbalance | 30 s | Deribit |
+| Cross-asset (liquidity and the day's trend): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
+| Macro calendar: time, impact, forecast, actual | Event | Official calendars (BLS, BEA, Fed) + FRED for times; Forex Factory export for forecast and impact |
+| Sessions: Asia (Tokyo, HK/SG), Europe (London/Frankfurt), US/LATAM business hours, CME open and close, Deribit 08:00 UTC expiry | Clock | Computed, daylight saving handled |
+| The bot's journal: every decision, order, fill and "do nothing" with its snapshot | Event | The bot |
+
+**Stories (seed):** 30-second candles from trades · walls per minute (optionsBot port) · flow features · cross-asset daily set from FRED · macro calendar · recorder coverage report (how much wall history exists).
+
+### E2 · Research and evaluation harness
 <!-- epic: {"id": "E2", "status": "approved", "rank": 2, "rule_areas": [], "ui": false} -->
-**Outcome:** a backtest that runs the *same* decision functions as the live bot on recorded data, and a verdict on the strategy and each of its parts, by 2027-02-28.
-**Method:**
-- **Costs:** Deribit fees (maker and taker) and a slippage model.
-- **Walk-forward:** rules are fitted on one window and tested on the next; the last 3 months are held out.
-- **Multiple testing:** every variant tried is logged, and the significance bar is adjusted for it.
-- **Sample size:** at least 100 trades for a verdict.
+**Outcome:** one engine that runs the *same* decision functions on history, in paper and live. Every parameter or playbook change is judged by it, by 2027-02-28.
+**Scope:**
+- The backtest runs on recorded data with fees and slippage.
+- Validation is walk-forward with a held-out period.
+- A log of every variant tried guards against overfitting, and the significance bar is adjusted for the number of variants.
+- **Champion/challenger** runs on the same days.
+- Experiment tracking in MLflow.
+- A results report per run, which the RAG corpus indexes (E6).
 
-**Questions the research answers:**
+**Engine:** NautilusTrader (Deribit adapter, custom 30-second bars, backtest = live) after a one-week spike recorded in an ADR. vectorbt handles quick sweeps.
 
-| # | Question | Why it matters |
-|---|---|---|
-| H1 | In positive gamma, does price travel from wall to wall more often than chance, and how far inside the zone do reversals start? | The core assumption of the strategy |
-| H2 | In negative gamma, how often does price break through the put wall to the next level, compared with the call wall? | Sizes the "conservative on buys" rule |
-| H3 | Which flow confirmation (CVD turn, OI change, book imbalance, or a combination) improves entries at a wall, net of costs? | Defines "flow confirms" in E4 |
-| H4 | Does the five-step exit beat simpler exits? Compare it with one target plus a runner, and with a runner only. | Scaling out early cuts the winners that must pay the stops (§11 risk) |
-| H5 | Which trailing rule for the runner holds trends best: the open of the last impulsive candle, a swing, or an ATR multiple? | The 5th exit; later the ML study (E6) |
-| H6 | Volatility around macro releases and session opens (Asia, Europe, US pre-open) | Blackout windows and stop sizes |
-| H7 | Do small 30-second stops survive fees? What is the fee share at each stop size? | With a taker fee on both sides, a tight stop can lose much of its edge to fees (§11 risk) |
-
-### E3 · The constitution: hard rules that never break
+### E3 · The constitution
 <!-- epic: {"id": "E3", "status": "approved", "rank": 3, "rule_areas": ["margin", "sizing", "orders", "killswitch"], "ui": false} -->
-**Outcome:** a trade that violates a hard rule cannot be sent. Tests prove it, and a weekly journal audit shows 0 breaches.
+**Outcome:** no order that breaks these rules can be sent. Tests prove it, and a weekly journal audit shows 0 breaches.
 
-| # | Rule | Value |
+| # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
-| R1 | **Margin policy from optionsBot:** total margin within the limit of the DVOL band; 20 % of the margin balance normally, up to 50 % when DVOL is high. Bands are confirmed on daily closes. A breach reduces positions at once. | 20 % / 50 % (decision 2026-12-17; IM or MM: Q3) |
-| R2 | Risk per trade (entry to stop, fees included) | Q3: proposed ≤ 1 % of the balance |
-| R3 | Daily loss limit: reached → flat, no entries until 00:00 UTC | Q3: proposed 3 % |
-| R4 | Weekly loss limit: reached → no entries until Monday 00:00 UTC | Q3: proposed 6 % |
-| R5 | Every position has a stop **on the exchange** from the moment it opens | always |
-| R6 | Flat before 00:00 UTC; no entries after 23:30 UTC | decision 2026-12-17 |
-| R7 | **Close every position before a high-impact release**; no entries from T−15 min to T+5 min | decision 2026-12-17 |
-| R8 | Max trades per day; max one position per asset | Q3: proposed 8 |
-| R9 | No averaging down, no size increase after a loss | always |
-| R10 | No entry on stale data (walls, candles or flow older than their limit) or a degraded connection | always |
-| R11 | Kill switch: cancel, flatten, stay idle (optionsBot) | always |
+| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | Example: balance 1,000 USD → B = 200 USD at 20 % (the owner's example used 100 USD: Q1) |
+| C2 | **A trade** = up to **5 equal entries of B ÷ 5** margin each. No size beyond 5 tranches. | decided |
+| C3 | **Daily loss limit −1 B:** reached → flat, no entries until 00:00 UTC | decided |
+| C4 | **Daily target +2 B:** reached → stop opening trades for the day (Q2) | proposed |
+| C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
+| C6 | **No limit on the number of trades:** the budget is the limit | decided |
+| C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
+| C8 | Flat before 00:00 UTC; no entries after 23:30 UTC | decided |
+| C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked |
+| C10 | No entry on stale data (walls, candles, flow) or a degraded connection | always |
+| C11 | Kill switch: cancel, flatten, stay idle | always |
 
-**How a hard rule changes:** a pull request carrying the evidence (backtest and paper), the old and new value, and the owner's approval. Tightening can ship at once. Loosening needs the evidence and waits a full paper week. The bot never changes a value.
+**The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
 
-### E4 · The strategy: walls, flow, five exits
+### E4 · The playbook: wall ranges, 5 entries, 5 exits
 <!-- epic: {"id": "E4", "status": "approved", "rank": 4, "rule_areas": ["entry", "exits", "orders", "reconcile", "gateway"], "ui": false} -->
-**Outcome:** the bot runs this strategy on Deribit testnet every 30 seconds, 24/7, and journals every decision with its reason, by 2027-03-31.
+**Outcome:** the bot runs this playbook on Deribit testnet, 24/7, journaling every decision with its reason, by 2027-03-31.
 
-**Where it trades**
-- Only between today's put wall and call wall (E1). Outside that range it does nothing.
+**1. Wall ranges (where it trades)**
+- Each wall is a **range, not a line**, like the flip's range in optionsBot but much narrower.
+  - Example: put wall 40,000 → put range 39,500–40,500.
+  - The width comes from the day's **expected volatility** (E5). It is wider during US/LATAM business hours, narrower in Asia and Europe, and **rebuilt at each session change**.
+- The bot trades only in a wall range or between the ranges.
 
-**Direction (decided on 5 minutes)**
-- **Positive gamma:** price tends to travel from wall to wall.
-  - Near the put wall, with the market turning up → look for a **buy**.
-  - Near the call wall, with the market turning down → look for a **sell**.
-- **Negative gamma:** price tends to break through the put wall to the next level.
-  - Be **more conservative on buys** at the put wall (Q5 sets how much: stricter confirmation, smaller size, or no buys).
-  - Sells keep the normal rules.
+**2. Decision (5-minute candle close)**
+- **Positive gamma**, a 5-minute close inside the put range → **look to buy**.
+- **Positive gamma**, a close inside the call range → **look to sell**.
+- **Negative gamma:** price tends to break through the put wall to the next level, so the bot is conservative on buys: none at the put range until research (E2) shows when they work (Q3). Sells keep the normal rules.
 
-**Entry (timed on 30 seconds)**
-- Every one of these must hold:
-  1. the 5-minute direction above;
-  2. price inside the wall zone;
-  3. a 30-second entry signal (Q6);
-  4. **a market-flow confirmation** in the trade's direction (E1 flow, as defined by research H3). A buy signal at the put wall without buying flow is **not** an entry.
-- **Stop:** small, placed on the 30-second structure (Q7), and sent to the exchange with the entry.
-- **Size:** the risk per trade (R2) ÷ the stop distance, capped by the margin policy (R1).
+**3. Entries (30-second candles, only after a decision)**
+- After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
+- If price keeps falling after a fill, repeat after each 30-second close below the previous candle. Each fill is one tranche of B ÷ 5, at most 5 tranches. The goal is a better **average** entry price.
+- **Every tranche needs a market-flow confirmation** in the trade's direction (E1 flow; its exact definition is calibrated in E5). Without flow there is no tranche.
+- Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
 
-**Exit levels (on 5 minutes)**
+**4. Stops**
+- **Initial:** at the low of the lowest candle of the range (a buy), mirrored for sells (Q4).
+- After **exit 1**: 2 stops move to break-even.
+- After **exit 2**: all stops move to break-even; the trade can no longer lose.
+- **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
+- **Flow against:** if the flow turns strongly against the trade after a stop level has been hit, close the remaining tranches.
 
-My reading of the owner's rules is that these are the targets the price meets as it moves in the trade's favour. Q9 confirms or corrects it.
+**5. Exit levels (5-minute closes, in the trade's favour)**
 
-| Level | Long trade (exit = sell) | Short trade (exit = buy) |
+| Level | Long (exit = sell) | Short (exit = buy) |
 |---|---|---|
 | X1 | EMA 9, when RSI ≤ 35 | EMA 9, when RSI ≥ 65 |
-| X2 | SMA 20, when 40 ≤ RSI ≤ 60 | SMA 20, when 40 ≤ RSI ≤ 60 |
+| X2 | SMA 20, when 40 ≤ RSI ≤ 60 | the same |
 | X3 | VWAP | VWAP |
-| X4 | The previous swing high | The previous swing low |
-| X5 | The next wall (call wall). **Exception:** inside the range, a sell signal on 30 seconds triggers this exit early. | The next wall (put wall), mirrored |
+| X4 | Previous swing high | Previous swing low |
+| X5 | The next wall range (call range). **The one 30-second exception:** inside that range, a 30-second sell signal triggers the exit. | The next wall range (put range), mirrored |
 
-**Five exit steps**
+- **Close levels merge:** when EMA 9, SMA 20 and VWAP are "close" to each other, they count as one target, and the next exit moves to the following level.
+- What "close" means is calibrated in E5. It starts as 0.25 × the 5-minute ATR.
+
+**6. Exit steps**
 
 | Step | When | Size |
 |---|---|---|
-| 1 | The first exit level reached, whichever it is: cuts the risk | Q8 (small) |
-| 2 | X2 or X3 | Q8 |
-| 3 | X4 | Q8 |
-| 4 | X5 | Q8 |
-| 5 | **The surprise:** the market is strong in our favour and has passed the last wall target. Keep it, target the next wall, and trail the stop at the **open of the last impulsive candle** (its volume must confirm). The stop never trails to a small candle. | The rest |
+| 1 | The first level reached: cuts the risk | 15 % |
+| 2 | X2 or X3 | 20 % |
+| 3 | X4 | 20 % |
+| 4 | X5 | 20 % |
+| 5 | **The surprise:** the market is strong in our favour and passed the last wall target. Target the next wall, trail the stop at the **open of the last impulsive candle** (its volume confirms), never at a small candle. | 25 % |
 
-**Exit always:** stop hit · 00:00 UTC · a high-impact release approaching (R7) · the kill switch.
-**Journal:** every decision, every "do nothing" (summarised per 5-minute candle) and every order, with its market snapshot (the optionsBot journal rule).
-**One code path:** the same pure decision functions run in the backtest and live, with `now` passed in.
+These sizes are the starting values (decided 2026-12-17). They are monitored and optimised in E5/E6.
 
-### E5 · See every decision (monitor)
-<!-- epic: {"id": "E5", "status": "parked", "rank": 5, "rule_areas": [], "ui": true} -->
+**Always exit:** stop hit · 00:00 UTC · a high-impact release approaching (C9) · daily loss limit · kill switch.
+
+### E5 · Adaptive models: every "figure it out" becomes a model
+<!-- epic: {"id": "E5", "status": "approved", "rank": 5, "rule_areas": ["entry", "exits", "sizing"], "ui": false} -->
+**Outcome:** each tier-3 parameter has a model or a study behind it, with a baseline, out-of-sample evidence and a monthly re-fit. Each model must beat a simple baseline, otherwise the baseline is kept.
+
+| Study | Question | Approach (baseline → model) | Feeds |
+|---|---|---|---|
+| M1 Volatility forecast | How far will price move in this session? | DVOL-implied range and the hourly realised-vol profile (HAR-RV) → a PyTorch sequence model with session, weekday, events and cross-asset inputs | Wall-range width, stop distance, "close" threshold |
+| M2 Wall-range width | Which width around each wall catches the reversals and still stops out the breaks? | A grid of widths in σ of M1, per session → choose by expectancy | E4 §1 |
+| M3 Flow confirmation | Which flow signal turns a wall touch into a good entry? | Rules (CVD turn, OI change, imbalance) → gradient boosting → PyTorch on 30-second sequences | E4 §3 |
+| M4 Trend and liquidity regime | Is money flowing into crypto today, or out? | Cross-asset factors (DXY, VIX, Nasdaq, yields, ETF flows, stablecoins) → a day-trend classifier | Buy vs sell preference, negative-gamma buys |
+| M5 Swing definition | Which swing definition makes the best X4 target and trail? | Fractals (n = 2, 3, 5), ZigZag by ATR, a swing at 5-minute pivots → compare | X4, the runner |
+| M6 Stops | Where should the initial stop sit, and when should it move? | The playbook rule vs ATR- and structure-based variants | E4 §4 |
+| M7 Entry and exit sizing | Are 5 equal tranches and 15/20/20/20/25 exits the best split? | Simulated variants → contextual bandit later | E4 §3, §6 |
+| M8 Runner trail | Which trail holds trends best: the impulsive-candle open, a swing, or an ATR multiple? | Compare by regime and volatility | Exit step 5 |
+| M9 Session behaviour | What changes at the Asia, Europe and US opens (the US pre-open ramp included)? | Event study by session and weekday | M1, blackouts |
+
+Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), and Evidently (open source) for data and prediction drift.
+
+### E6 · The improvement loop: agents that propose, data that decides
+<!-- epic: {"id": "E6", "status": "approved", "rank": 6, "rule_areas": [], "ui": false} -->
+**Outcome:** every week the system proposes evidence-backed changes to tier 3 (and occasionally tier 2), runs them as challengers, and asks the owner to promote the winners. Zero manual analysis is needed to find them.
+
+**The loop (LangGraph):**
+1. **Analyst agent:** reads the week's journal, metrics and drift reports, and asks the RAG corpus why trades failed. It proposes a hypothesis.
+2. **Research agent:** turns the hypothesis into a harness run (E2) and reports the evidence.
+3. **Risk agent:** checks the proposal against the constitution. It rejects anything touching tier 1.
+4. **Challenger:** a passing proposal runs in paper beside the champion for a set period.
+5. **The owner** approves the promotion on a pull request. The orchestrator (E7) merges and deploys.
+
+**RAG corpus:**
+- the journal (decisions and their snapshots), research reports, ADRs and the PRD;
+- the text of macro releases and FOMC statements.
+
+**Retrieval stack:**
+- local embeddings (sentence-transformers) in Qdrant or pgvector;
+- retrieval evaluated with Ragas;
+- answers always cite journal lines.
+
+**Outcome for the owner:** a weekly report with "what worked, what didn't, what we propose, and the evidence".
+
+### E7 · Agentic SDLC: the agents build the system
+<!-- epic: {"id": "E7", "status": "approved", "rank": 7, "rule_areas": [], "ui": false} -->
+**Outcome:** the stories of every epic are triaged, planned, implemented, reviewed and fixed by agents, with the owner approving policy, by 2027-02-28.
+**Scope:**
+- The LangGraph orchestrator moves in from `agentic-options-lab`: triage, policy gate, plan, review, escalation, durable state.
+- **Coding agent:** ADR 0005.
+- **Merge-conflict and CI-doctor agents.**
+- **Tools over MCP:** GitHub and our own tools.
+- **Free LLMs routed by tier:** Ollama, Groq and Gemini (ADR 0004).
+- **Tracing:** Langfuse.
+- **Agent evals:** in CI.
+
+**Policy gate:** any change to tier 1 or tier 2 always goes to the owner (ADR 0006).
+
+### E8 · Macro event playbook (payroll scalp)
+<!-- epic: {"id": "E8", "status": "parked", "rank": 8, "rule_areas": ["entry", "exits"], "ui": false} -->
+**Outcome:** a separate, explicitly enabled playbook for 1–5 minute trades on high-impact releases (NFP, CPI, FOMC). It goes live only if research shows an edge net of the release's spreads and slippage.
+**Scope:**
+- **Event study per release type:** the move in the first 1–5 minutes, the surprise against the forecast, and the shift in gamma and in the walls around the release.
+- **Rules:** direction from the surprise and the gamma shift; tight time stops.
+- **Budget:** its own slice of B.
+
+Until it is enabled, C9 keeps the bot out.
+
+### E9 · Monitor
+<!-- epic: {"id": "E9", "status": "parked", "rank": 9, "rule_areas": [], "ui": true} -->
 **Outcome:** within 10 seconds of opening the page, the owner sees:
-- today's walls, the range and the gamma regime;
-- the open position and its five exit levels;
-- each decision with its reason;
-- P&L in R, coin and USD, with losses as visible as gains;
-- the weekly §7 metrics.
+- today's wall ranges, the regime and the session;
+- the open trade with its tranches, average price, stops and exit levels;
+- every decision with its reason;
+- budget use against C3–C5;
+- champion vs challengers.
 
 FastAPI back end. **Prototype:** needed.
 
-### E6 · ML study of exits and the runner (PyTorch)
-<!-- epic: {"id": "E6", "status": "parked", "rank": 6, "rule_areas": ["exits"], "ui": false} -->
-**Outcome:** a model that studies, and keeps re-studying monthly, which exit sizes and which runner trailing rule fit each market state (regime, volatility, distance to the next wall). The owner asked for this study.
-**Guardrails:**
-- The model proposes and the research harness (E2) verifies.
-- A proposal reaches live trading only as a reviewed rule change.
-- It never overrides E3.
-
 ## 10. Design
 
-- **Every number has its reason:** each action and each "do nothing" names the rule and the values that decided it.
-- **Honesty:** losses are shown first-class. Backtest, paper and live figures are labelled and never mixed.
-- **UTC everywhere,** with local time beside it.
+- **Every number has its reason**, including every "do nothing".
+- **Honesty:** losses are as visible as gains. Backtest, paper and live are labelled and never mixed.
+- **UTC everywhere**, with local time beside it.
 
 ## 11. Risks, compliance and open questions
 
@@ -247,55 +292,36 @@ FastAPI back end. **Prototype:** needed.
 
 | Risk | Mitigation |
 |---|---|
-| No edge survives costs (§3) | The research gate (§6); stopping is an acceptable, documented result |
-| **Fees against small stops:** with a taker fee on entry and on the stop, a tight 30-second stop can lose a large share of each trade's risk to fees | Research H7. Prefer limit (maker) entries. Every backtest shows fees per trade. |
-| **Scaling out vs paying for stops:** a low win rate needs large winners, but steps 1–4 take profit early, so the runner carries the whole edge | Research H4 compares the ladder with simpler exits before it trades |
-| **More margin when DVOL is high** suits selling options (optionsBot) but is the opposite of usual practice for directional trades: high volatility means larger moves against a small stop | The R2 risk-per-trade cap applies whatever the margin band. Research H6 tests whether the 50 % band helps or hurts. |
-| Walls move intraday, and a backtest on today's final walls would look ahead | Walls are rebuilt per minute from recorded open interest, never from end-of-day data |
-| Thin 0DTE chains on smaller assets give unstable walls | E1 asset check: a minimum open interest on the day's chain before an asset is tradable |
-| Testnet books are thin | Mainnet data for signals; testnet only for orders (the optionsBot pattern) |
+| **The loss limits are large for 1,000 USD.** With B = 20 % of the balance, the daily limit is −20 % and the weekly limit −60 % of the account. At 50 % (high DVOL), one bad day is half the account. | The owner's decision, recorded. The bot reports the limits in % of the balance next to B. A tighter weekly limit is recommended (Q1). |
+| The **+2 B daily / +3 B weekly targets** are 40 % and 60 % of the account at B = 20 %. That is far above what research usually finds. | They are goals, not expectations. Research (§6) sets realistic targets before live trading. No figure is promised anywhere. |
+| No edge survives costs (§3) | The research gate; stopping is an acceptable, documented result |
+| **Fees against small 30-second stops**, up to 5 tranches each paying fees | Research reports the fee share. Prefer maker orders where the playbook allows. |
+| Buy-stops above the market fill on spikes, at worse prices | Slippage measured per tranche; stop-limit orders with a cap |
+| Overfitting through many models and parameters | Walk-forward, held-out data, a variant log, baselines that must be beaten, champion/challenger |
+| Walls move intraday; a backtest could look ahead | Walls rebuilt per minute from recorded open interest |
+| Free intraday cross-asset data is scarce (VIX, DXY, Nasdaq at minute grain) | Daily data from FRED first; an intraday source is verified in E1. M4 works with what is legally free. |
 
-**Compliance:** trading one's own capital is a personal matter. **Needs legal review** before running the bot for others, sharing signals or publishing performance, and for the tax reporting of crypto-derivative results in Brazil.
+**Compliance:** trading one's own capital is a personal matter. **Needs legal review** before running the bot for others, sharing signals or publishing performance, and for the tax reporting of crypto-derivative results in Brazil. Data sources are used only within their terms. Investing.com is not scraped.
 
-**Open questions for the owner**
+**Open questions**
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | ✅ Any Deribit asset; the day ends at 00:00 UTC | Decided. An asset needs options expiring that day (walls). |
-| Q2 | "A range of 0.1 gamma up and down" around each wall: 0.1 of what? | The zone = the strikes around the wall whose gamma is ≥ 10 % of the wall's gamma? Or a price band? An example would settle it. |
-| Q3 | R1 is "20 % of MM": the margin *usage* limit (IM, as optionsBot's bands) or the maintenance-margin cut? And the values for R2–R4, R8 | IM limit 20 %/50 % as optionsBot; MM cut at optionsBot's `max_mm_pct`; risk per trade 1 %, daily loss 3 %, weekly 6 %, 8 trades |
-| Q4 | ✅ Close before releases (decided). Which calendar source? | See §11 note A |
-| Q5 | Negative gamma, "conservative on buys": stricter confirmation, half size, or no buys at all? | Start with "no buys at the put wall in negative gamma" until research H2 says otherwise |
-| Q6 | The 30-second entry signal: a candle pattern, a break of the last 30-second high/low, a reclaim of VWAP? | A break of the previous 30-second candle's high (buy) or low (sell), with the flow confirmation |
-| Q7 | Where does the initial stop go, and does it move to break-even after step 1? | Beyond the wall zone or the 30-second swing, whichever is further. Break-even after step 2, not step 1, so a small pullback doesn't stop out a good trade. |
-| Q8 | The size of each of the five steps | 15 % · 20 % · 20 % · 20 % · 25 % runner, to be studied in E6 |
-| Q9 | The exit levels X1–X5: are they targets in our favour, as §9 E4 reads them? Which RSI period? | Confirm with one long example |
-| Q10 | Move the LangGraph orchestrator into this repository? | Yes: "agentic" in the name is true only if the agents build this repo |
+| Q1 | The example said "20 % MM = 100 USD", but 20 % of 1,000 is 200. Is B 20 % of the margin balance, or a fixed amount? Do the limits stay at −1 B/day and −3 B/week? | B = the band's % of the balance. Keep −1 B daily, and consider −2 B weekly. |
+| Q2 | Reaching the daily target +2 B: stop trading for the day, or keep trading with the gains protected? | Stop opening new trades; let the open trade run to its exits |
+| Q3 | Negative gamma: no buys at the put range at all until research says otherwise? | Yes |
+| Q4 | "The stop is the lower candle of the range": the low of the lowest 30-second candle so far, or the bottom of the wall range? | The lower of the two, so a fill near the range bottom still has room |
+| Q5 | E8, the payroll scalp: keep it parked until the event study is done? | Yes. It needs its own research and budget slice. |
 
-**Note A — macro calendar sources (Q4)**
-
-| Source | Cost | Has the forecast? | Fit for a bot |
-|---|---|---|---|
-| Investing.com | Free website | Yes | **No.** No documented free API; scraping its private endpoint is likely against its terms (to check) and breaks often. Fine for reading by hand. |
-| Official calendars: BLS (CPI, NFP), BEA (GDP, PCE), the Fed (FOMC, speeches) | Free | No | **Yes**, for exact times. They are the primary source, and stable. |
-| FRED / ALFRED (St. Louis Fed API) | Free key | No | **Yes**, for history and scheduled release dates |
-| Forex Factory weekly calendar export (JSON) | Free | Yes, with impact levels | Good for forecasts; unofficial, so it is checked against the official times |
-| TradingView economic calendar | Free to view | Yes | Connected to this workspace for research; no official API for the bot |
-| Trading Economics, Finnhub, FMP | Free tiers are limited; mostly paid | Yes | Later, if forecasts matter more than expected |
-
-Recommendation: official calendars plus FRED for the time of every release (they decide R7), and Forex Factory for forecast and impact. R7 needs only the time; the forecast matters only for research.
-
-**Note B — engines (Q5)**
-
-| Option | What it is | Fit |
-|---|---|---|
-| **NautilusTrader** | Open-source, event-driven trading engine: Rust core, Python strategies; the same code backtests and trades live; tick and order-book data, custom bars such as 30 s. **Has a Deribit adapter** (options, futures, perpetuals, testnet). | Strong fit: 30-second bars, Deribit, backtest = live. Steeper learning curve, smaller community. A recognised name in quant hiring. |
-| **Freqtrade** | Popular open-source Python crypto bot: candle-based strategies, backtesting, hyperopt, FreqAI (ML, PyTorch), Telegram and web UI | Weak fit: candle-close logic, futures on a few exchanges, and **Deribit support not confirmed**. It has no options data, so the walls would come from outside. |
-| **vectorbt** | Fast vectorised backtesting in pandas/NumPy | Research only (E2 sweeps); no live trading |
-| Our own engine | The optionsBot patterns in Python | Full control; the most work and the most risk of backtest bugs |
-
-Recommendation: **NautilusTrader** for the backtest and live engine, with the walls and flow computed in our own Python modules and fed to it as custom data. vectorbt for quick research sweeps. Decide in an ADR after a one-week spike: 30-second bars, a Deribit testnet order and a custom wall data type.
-
+**Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
+- wall ranges sized by volatility per session;
+- the day budget, with 5 × B ÷ 5 entries counting as one trade;
+- no limit on the trade count;
+- the entry mechanics and break-even stops;
+- the exit sizes 15/20/20/20/25;
+- close levels merging;
+- decisions only on 5-minute closes;
+- the orchestrator moving into this repo.
 
 ## 12. Decision log
 

@@ -1,0 +1,7 @@
+{
+  "kind": "issue_opened",
+  "repo": "rchau73/agentic-daytrade-lab",
+  "number": 1,
+  "title": "Stop-loss fires on a stale mark",
+  "body": "The stop-loss closed the put although the last quote was 10 minutes old. Only act on a live mark."
+}

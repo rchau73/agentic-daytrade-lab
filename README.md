@@ -1,10 +1,61 @@
 # agentic-daytrade-lab
 
-A rules-and-evidence crypto day-trading bot for Deribit: trades the range between the 0DTE options **put and call walls**, decides on 5-minute candles, enters on 30-second candles with an order-flow confirmation, exits in five steps, and is flat every day.
-Every rule is tested against history, net of fees, before it trades; hard risk rules can never be broken.
+An **agentic AI SDLC** — LangGraph agents that triage, plan, review and escalate — building a **rules-and-evidence crypto day-trading system** for Deribit, whose parameters are learned from data (**PyTorch**, **MLflow**) and improved by an agent loop grounded in **RAG** over its own trade journal.
 
-Status: **product requirements** — [docs/product/PRD.md](docs/product/PRD.md). No code yet.
+> Status: **orchestrator milestone 1 + product requirements.** The trading system is specified in [docs/product/PRD.md](docs/product/PRD.md); the agents build it story by story.
 
-Planned stack: Python · NautilusTrader · FastAPI · PyTorch · LangGraph (the agents that build it) · vectorbt.
+## The trading system (PRD v3)
 
-License: MIT
+- Trades the **0DTE options put/call wall ranges**: wall to wall in positive gamma, conservative on buys in negative gamma.
+- Decides on **5-minute** candle closes, enters on **30-second** candles in up to five tranches, every tranche confirmed by **order flow**; exits in five steps, the last a trailing runner.
+- Three tiers of rules: a **constitution** that never breaks (day budget, loss limits, flat at 00:00 UTC, out of macro releases), the owner's **playbook**, and **parameters** that models calibrate and an agent loop improves — champion vs challenger, the owner approving.
+
+## The agentic SDLC
+
+```mermaid
+flowchart LR
+    E[GitHub event] --> R{kind}
+    R -- issue opened --> T[Triage<br/>light tier]
+    R -- CI failed / merge conflict --> G
+    T --> G[Policy gate<br/>rules, no model]
+    G -- trading parameter / policy --> H[Escalate to a person<br/>interrupt]
+    G --> P[Plan<br/>heavy tier]
+    P -- valid & confident --> V[Review<br/>rules, then light tier]
+    P -- bad answer --> P
+    V -- approved --> D[Done]
+    V -- rejected, with reasons --> P
+    V -- defers to people --> H
+    P -- out of attempts --> H
+    H -- answer --> D
+```
+
+- **Free LLMs routed by tier** ([ADR 0004](docs/adr/0004-llm-providers-ollama-groq-gemini.md)): local Ollama for frequent light work, Groq and Gemini free tiers for heavy work, with fallbacks.
+- **Two kinds of retry** and **human-in-the-loop** pauses with durable SQLite checkpoints ([ADR 0003](docs/adr/0003-langgraph-for-orchestration.md)).
+- **Rules before model judgement** ([ADR 0006](docs/adr/0006-rules-before-model-judgement.md)): a change to a trading parameter goes to a person, whatever a model's confidence.
+
+## Run it
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+brew install ollama && ollama serve &
+ollama pull qwen2.5-coder:7b
+cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
+
+.venv/bin/aol-orchestrate examples/issue_opened.json
+.venv/bin/aol-orchestrate examples/merge_conflict.json        # pauses: a trading parameter
+.venv/bin/aol-orchestrate examples/merge_conflict.json --answer "keep 2.0"
+.venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
+```
+
+## Documentation
+
+- [Product requirements](docs/product/PRD.md) and [decisions](docs/product/decisions/)
+- [Architecture decision records](docs/adr/README.md)
+
+## Tech stack
+
+Python 3.12 · LangGraph · LangChain · Ollama · Groq · Gemini · Pydantic · pytest · ruff · mypy · GitHub Actions — planned: NautilusTrader · PyTorch · MLflow · Evidently · Prefect · DuckDB · Qdrant · Ragas · Langfuse · MCP · FastAPI
+
+## License
+
+MIT

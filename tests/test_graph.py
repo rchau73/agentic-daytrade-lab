@@ -1,0 +1,112 @@
+from langgraph.types import Command
+
+from tests.conftest import (
+    APPROVE,
+    CONFLICT,
+    GOOD_PLAN,
+    LOW_PLAN,
+    TRIAGE_ASK,
+    TRIAGE_BUG,
+    event,
+    fake,
+    flaky,
+    thread,
+)
+
+NO_TEST_PLAN = '{"steps": ["guard on MarkLive"], "confidence": 0.9}'
+DEFERRING_PLAN = '{"steps": ["discuss with the team", "add a test"], "confidence": 0.8}'
+
+
+def test_issue_is_triaged_planned_and_reviewed(make_graph):
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(GOOD_PLAN))
+    result = graph.invoke({"event": event()}, thread("a"))
+    assert result["outcome"] == "planned"
+    assert result["triage"].priority == "P1"
+    assert result["plan"].steps == ["guard on MarkLive", "add a test"]
+    assert result["review"].approved
+    assert result["attempts"] == 1
+
+
+def test_ci_failure_and_conflict_skip_triage(make_graph):
+    for kind in ("ci_failed", "merge_conflict"):
+        graph = make_graph(fake(APPROVE), fake(GOOD_PLAN))
+        result = graph.invoke({"event": event(kind)}, thread(kind))
+        assert result["outcome"] == "planned"
+        assert "triage" not in result
+
+
+def test_bad_answers_are_retried_with_feedback(make_graph):
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake("no json here", LOW_PLAN, GOOD_PLAN))
+    result = graph.invoke({"event": event()}, thread("b"))
+    assert result["outcome"] == "planned"
+    assert result["attempts"] == 3
+    assert any("not a valid Plan" in line for line in result["log"])
+    assert any("confidence 0.20" in line for line in result["log"])
+
+
+def test_out_of_attempts_pauses_for_a_person_then_resumes(make_graph):
+    graph = make_graph(fake(TRIAGE_BUG), fake(LOW_PLAN), max_attempts=2)
+    paused = graph.invoke({"event": event()}, thread("c"))
+    assert "outcome" not in paused
+    assert "confidence" in paused["__interrupt__"][0].value["reason"]
+
+    resumed = graph.invoke(Command(resume="split the issue in two"), thread("c"))
+    assert resumed["outcome"] == "resolved_by_human"
+    assert resumed["human_answer"] == "split the issue in two"
+    assert resumed["attempts"] == 2
+
+
+def test_policy_issue_goes_straight_to_a_person(make_graph):
+    graph = make_graph(fake(TRIAGE_ASK), fake("not called"))
+    paused = graph.invoke({"event": event()}, thread("d"))
+    assert paused["__interrupt__"][0].value["reason"] == "policy decision: widen stop"
+    assert "plan" not in paused
+
+
+def test_conflict_on_a_trading_parameter_goes_to_a_person_without_a_model(make_graph):
+    graph = make_graph(fake("not called"), fake("not called"))
+    paused = graph.invoke({"event": event("merge_conflict", CONFLICT)}, thread("g"))
+    reason = paused["__interrupt__"][0].value["reason"]
+    assert reason == "trading parameters differ: STOP_MULTIPLE: 2.0 vs 2.5"
+    assert "attempts" not in paused
+
+
+def test_unreadable_triage_goes_to_a_person(make_graph):
+    graph = make_graph(fake("I think it's a bug"), fake("not called"))
+    paused = graph.invoke({"event": event()}, thread("h"))
+    assert paused["__interrupt__"][0].value["reason"].startswith("triage failed")
+
+
+def test_a_plan_without_a_test_is_sent_back(make_graph):
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(NO_TEST_PLAN, GOOD_PLAN))
+    result = graph.invoke({"event": event()}, thread("i"))
+    assert result["outcome"] == "planned"
+    assert result["attempts"] == 2
+    assert "review (rules): no step adds or runs a test" in result["log"]
+
+
+def test_a_plan_that_defers_to_people_escalates_whatever_its_confidence(make_graph):
+    graph = make_graph(fake(TRIAGE_BUG), fake(DEFERRING_PLAN))
+    paused = graph.invoke({"event": event()}, thread("j"))
+    reason = paused["__interrupt__"][0].value["reason"]
+    assert reason == "the plan defers to people: discuss with the team"
+
+
+def test_reviewer_rejection_is_fed_back_and_needs_human_escalates(make_graph):
+    reject = '{"approved": false, "needs_human": false, "problems": ["guard the wrong mark"]}'
+    graph = make_graph(fake(TRIAGE_BUG, reject, APPROVE), fake(GOOD_PLAN))
+    result = graph.invoke({"event": event()}, thread("k"))
+    assert result["outcome"] == "planned"
+    assert result["attempts"] == 2
+    assert "review (model): guard the wrong mark" in result["log"]
+
+    ask = '{"approved": false, "needs_human": true, "problems": ["picks a new stop"]}'
+    graph = make_graph(fake(TRIAGE_BUG, ask), fake(GOOD_PLAN))
+    paused = graph.invoke({"event": event()}, thread("l"))
+    assert paused["__interrupt__"][0].value["reason"] == "reviewer: picks a new stop"
+
+
+def test_transient_provider_errors_are_retried_by_the_retry_policy(make_graph):
+    graph = make_graph(flaky(2, TRIAGE_BUG, APPROVE), fake(GOOD_PLAN))
+    result = graph.invoke({"event": event()}, thread("e"))
+    assert result["outcome"] == "planned"

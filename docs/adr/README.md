@@ -1,0 +1,13 @@
+# Architecture Decision Records
+
+Each significant decision is one short file in [MADR](https://adr.github.io/madr/) form: context, options, the decision and its consequences.
+A decision is never edited away: a later ADR supersedes it and both stay.
+
+| # | Decision | Status |
+|---|----------|--------|
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions as ADRs | Accepted |
+| [0002](0002-orchestrator-first.md) | Build the SDLC orchestrator before the trading bot | Accepted |
+| [0003](0003-langgraph-for-orchestration.md) | LangGraph for agent orchestration | Accepted |
+| [0004](0004-llm-providers-ollama-groq-gemini.md) | Free LLMs: local Ollama, Groq and Gemini free tiers, routed by tier | Accepted |
+| [0005](0005-coding-agent.md) | Which agent writes the code | Proposed |
+| [0006](0006-rules-before-model-judgement.md) | Rules before model judgement: a policy gate and a plan review | Accepted |

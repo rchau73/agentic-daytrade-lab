@@ -1,0 +1,7 @@
+{
+  "kind": "merge_conflict",
+  "repo": "rchau73/agentic-daytrade-lab",
+  "number": 7,
+  "title": "PR #7 conflicts with main in strategy/exits.py",
+  "body": "<<<<<<< HEAD\nSTOP_MULTIPLE = 2.0\n=======\nSTOP_MULTIPLE = 2.5\n>>>>>>> feat/wider-stop"
+}
