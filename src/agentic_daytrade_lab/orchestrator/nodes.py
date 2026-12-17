@@ -14,6 +14,7 @@ from agentic_daytrade_lab.orchestrator.review import check_plan
 from agentic_daytrade_lab.orchestrator.state import OrchestratorState, Plan, Review, Triage
 
 MIN_CONFIDENCE = 0.5
+RULES_DECIDED = "rules-decided"  # set by the PM on stories that implement decided rule values
 
 _OUTER_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
@@ -136,7 +137,9 @@ def make_plan(models: Models) -> Any:
 def make_review(models: Models) -> Any:
     def review(state: OrchestratorState) -> OrchestratorState:
         plan = state["plan"]
-        check = check_plan(plan)
+        event = state["event"]
+        decided = event["body"] if RULES_DECIDED in event.get("labels", []) else None
+        check = check_plan(plan, decided)
         if check.rule_changes:  # the owner's call, whatever the plan's confidence (ADR 0006)
             reason = " | ".join(check.rule_changes)
             return {"escalation_reason": reason, "log": [f"review: {reason}"]}
@@ -149,6 +152,11 @@ def make_review(models: Models) -> Any:
 
         steps = "\n".join(f"- {s}" for s in plan.steps)
         user = f"Request:\n{_describe(state)}\n\nPlan:\n{steps}"
+        if decided is not None:
+            user += (
+                "\n\nThe rule values written in the request are the owner's decisions: a plan "
+                "that uses exactly those values does not need a person."
+            )
         try:
             result = parse_reply(_ask(models.light, REVIEW_PROMPT, user), Review)
         except ValueError as err:  # an unreadable review approves nothing

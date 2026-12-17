@@ -68,15 +68,42 @@ class PlanCheck(BaseModel):
     problems: list[str]  # fixable by the planner: retry with these as feedback
 
 
-def rule_changes(steps: list[str]) -> list[str]:
+# A number, not digits inside a name (M2, C10, 0DTE, ADR 0005's id stays a number).
+_NUMBER = re.compile(r"(?<![A-Za-z_\d.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![A-Za-z_\d])")
+
+
+def numbers(text: str) -> set[float]:
+    """Every number in a text, with its percentage forms (1.25 % is also 0.0125, and back)."""
+    found = set()
+    for match in _NUMBER.findall(text):
+        value = float(match.replace(",", ""))
+        found |= {value, value / 100, value * 100}
+    return found
+
+
+def _decided(step: str, decided: str) -> bool:
+    """True when every number in the step is one the owner's decided text already holds."""
+    allowed = numbers(decided)
+    return all(
+        any(abs(v - a) <= 1e-9 * max(1.0, abs(a)) for a in allowed)
+        for v in (float(m.replace(",", "")) for m in _NUMBER.findall(step))
+    )
+
+
+def rule_changes(steps: list[str], decided: str | None = None) -> list[str]:
     """Steps that change a tier 1 or tier 2 rule: `tier 2 rule change (stop-loss): <step>`.
 
     A test step is not a change: testing a rule's behaviour is always allowed.
+    `decided` is the text of a story whose rule values the owner already decided (label
+    `rules-decided`): a step that uses only those numbers implements the decision, so it
+    passes; a step with any other number is still the owner's call.
     """
     found = []
     for step in steps:
         step = step.translate(_HYPHENS)
         if _TEST.search(step) or not _CHANGES.search(step):
+            continue
+        if decided is not None and _decided(step, decided):
             continue
         for tier, name, pattern in _RULE_AREAS:
             if pattern.search(step):
@@ -85,11 +112,13 @@ def rule_changes(steps: list[str]) -> list[str]:
     return found
 
 
-def check_plan(plan: Plan) -> PlanCheck:
+def check_plan(plan: Plan, decided: str | None = None) -> PlanCheck:
     defers = [s for s in plan.steps if _DEFERS.search(s.translate(_HYPHENS))]
     problems = [
         f"out of scope (a person ships): {s!r}" for s in plan.steps if _OUT_OF_SCOPE.search(s)
     ]
     if not any(_TEST.search(s) for s in plan.steps):
         problems.append("no step adds or runs a test")
-    return PlanCheck(rule_changes=rule_changes(plan.steps), defers=defers, problems=problems)
+    return PlanCheck(
+        rule_changes=rule_changes(plan.steps, decided), defers=defers, problems=problems
+    )

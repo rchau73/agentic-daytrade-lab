@@ -170,6 +170,7 @@ class Developer:
             "number": card.number,
             "title": card.title,
             "body": body,
+            "labels": list(card.labels),
         }
         stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
         config: RunnableConfig = {"configurable": {"thread_id": f"dev-{card.number}-{stamp}"}}
