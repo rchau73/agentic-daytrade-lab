@@ -1,5 +1,5 @@
 %% System design: the whole system, built and planned.
-%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/); PRD §9 epics E1-E9.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/); PRD §9 epics E1-E9.
 %% Reviewed: 2026-12-17
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
@@ -21,12 +21,15 @@ flowchart LR
     subgraph trading[Trading system - E1 to E4]
         direction TB
         deribit[(Deribit<br/>trades, order book, options OI, DVOL)]:::ext
-        data[Data platform - E1<br/>30 s / 5 m / 15 m / 1 h candles, walls per minute,<br/>flow every second, macro calendar]:::planned
+        candles[Candles - E1<br/>30 s and 5 m from trades, off-book excluded<br/>Parquet + DuckDB, adl-candles]:::built
+        data[Data platform - E1<br/>indicators, 15 m / 1 h, walls per minute,<br/>flow every second, macro calendar]:::planned
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
         const[Constitution - E3<br/>check_order, close_all_due]:::built
         exec[Execution<br/>orders with exchange stops]:::planned
         journal[(Journal<br/>every decision and its snapshot)]:::planned
-        deribit -- streams --> data
+        deribit -- trades: WebSocket + history --> candles
+        deribit -- book, options OI --> data
+        candles --> data
         data -- features --> play
         play -- order --> const
         const -- allowed --> exec
@@ -45,7 +48,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>FastAPI]:::planned
+    monitor[Monitor - E9<br/>React + Tailwind, FastAPI WebSocket<br/>live chart, T&T, DOM]:::planned
 
     journal --> rag
     data --> harness
@@ -54,6 +57,7 @@ flowchart LR
     owner -- answers, approvals --> gh
     orch -. escalation .-> owner
     journal --> monitor
+    data -- live stream --> monitor
     monitor --> owner
 
     classDef built fill:#d8f0dc,stroke:#2e7d32,color:#111
