@@ -1,0 +1,32 @@
+%% State diagram: one orchestrator run, from a GitHub event to a plan or a person.
+%% Code: src/agentic_daytrade_lab/orchestrator/graph.py, nodes.py (generated graph: orchestrator-graph.mmd)
+%% Reviewed: 2026-12-17
+stateDiagram-v2
+    [*] --> Triage: issue opened
+    [*] --> Gate: CI failed / merge conflict
+
+    Triage --> Gate: kind, priority, needs a person? (an unparsable answer is marked for escalation)
+
+    Gate --> Escalated: policy decision, trading parameters in the change (rules, no model) or triage failed
+    Gate --> Planning: clear
+
+    Planning --> Reviewing: valid JSON, confidence ≥ 0.5
+    Planning --> Planning: bad answer, attempts left (feedback)
+    Planning --> Escalated: out of attempts
+
+    Reviewing --> Planned: approved (rules, then light model)
+    Reviewing --> Planning: rejected with reasons, attempts left
+    Reviewing --> Escalated: defers to people / out of attempts
+
+    state Escalated {
+        [*] --> WaitingForOwner: interrupt(), checkpoint saved
+        WaitingForOwner --> Answered: resume with --answer
+    }
+    Escalated --> [*]
+    Planned --> [*]
+
+    note right of Planning
+        Transient errors (connection, timeout) are retried
+        inside a node by RetryPolicy, with backoff.
+        Bad answers loop through the graph.
+    end note

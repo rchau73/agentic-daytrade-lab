@@ -1,0 +1,50 @@
+%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Planned, not built yet.
+%% Code: none yet (E4); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
+%% Reviewed: 2026-12-17
+stateDiagram-v2
+    [*] --> Flat
+    Flat --> Watching: 5-minute close inside a wall range, buy at the put range or sell at the call range (no buys in negative gamma)
+    Watching --> Flat: no 30-second trigger or no flow
+    Watching --> Building: 30-second trigger + flow confirmation, slice 1 filled with its stop
+
+    state Building {
+        [*] --> Slices
+        Slices --> Slices: next 30-second trigger + flow, one more slice of B/5 (up to 5)
+    }
+    Building --> Managing: market moves our way (the build stops, no chasing) or 5 slices in
+
+    state Managing {
+        state "Waiting for exit 1" as W1
+        state "Waiting for exit 2" as W2
+        state "Waiting for exit 3" as W3
+        state "Waiting for exit 4" as W4
+        state "Runner" as Runner
+        [*] --> W1
+        W1 --> W2: exit 1, 15 % at the first level, 2 stops to break-even
+        W2 --> W3: exit 2, 20 % at X2 or X3, all stops to break-even
+        W3 --> W4: exit 3, 20 % at X4 (swing)
+        W4 --> Runner: exit 4, 20 % at X5 (the next wall range)
+        Runner --> [*]: exit 5, 25 % trailed at the last impulsive candle's open
+        W2 --> W2: re-entry, one slice on a pullback to EMA 9, SMA 20 or VWAP + flow
+        W3 --> W3: re-entry
+        W4 --> W4: re-entry
+    }
+
+    Building --> Stopped: stop hit
+    Managing --> Stopped: stop hit / flow strongly against
+    Building --> Closed: close-all (C3, C9, C11)
+    Managing --> Closed: close-all (C3, C9, C11)
+    Managing --> Flat: runner done
+    Stopped --> Flat
+    Closed --> Flat
+
+    note left of Managing
+        Exits are shares of the position held,
+        however many slices built it.
+        No re-entries after the +2 B target (C4).
+    end note
+
+    note right of Flat
+        00:00 UTC resets the books (B, day P&L, limits),
+        not the trade: an open trade carries over (C8).
+    end note

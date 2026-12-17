@@ -1,0 +1,62 @@
+%% System design: the whole system, built and planned.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/); PRD §9 epics E1-E9.
+%% Reviewed: 2026-12-17
+flowchart LR
+    owner([Owner<br/>approves policy, merges]):::person
+
+    subgraph sdlc[Agentic SDLC - E7]
+        direction TB
+        gh[(GitHub<br/>issues, PRs, CI)]:::ext
+        orch[Orchestrator<br/>LangGraph: triage, gate, plan, review]:::built
+        ckpt[(SQLite checkpoints<br/>.aol/)]:::built
+        llm[LLM tiers<br/>light: Ollama → Groq<br/>heavy: Groq → Gemini → Ollama]:::built
+        coder[Coding agent<br/>ADR 0005]:::planned
+        gh -- event --> orch
+        orch <-- state --> ckpt
+        orch -- prompt --> llm
+        orch -- approved plan --> coder
+        coder -- pull request --> gh
+    end
+
+    subgraph trading[Trading system - E1 to E4]
+        direction TB
+        deribit[(Deribit<br/>trades, order book, options OI, DVOL)]:::ext
+        data[Data platform - E1<br/>30 s / 5 m / 15 m / 1 h candles, walls per minute,<br/>flow every second, macro calendar]:::planned
+        play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
+        const[Constitution - E3<br/>check_order, close_all_due]:::built
+        exec[Execution<br/>orders with exchange stops]:::planned
+        journal[(Journal<br/>every decision and its snapshot)]:::planned
+        deribit -- streams --> data
+        data -- features --> play
+        play -- order --> const
+        const -- allowed --> exec
+        const -. refused, with rule .-> journal
+        exec -- order --> deribit
+        play -- decision --> journal
+    end
+
+    subgraph improve[Research and improvement - E2, E5, E6]
+        direction TB
+        harness[Research harness - E2<br/>backtests, walk-forward]:::planned
+        models[Models - E5<br/>M1-M11, MLflow]:::planned
+        loop[Improvement loop - E6<br/>analyst, research, risk agents]:::planned
+        rag[(RAG corpus<br/>journal, research, ADRs, PRD)]:::planned
+        harness --> models --> loop
+        rag --> loop
+    end
+
+    monitor[Monitor - E9<br/>FastAPI]:::planned
+
+    journal --> rag
+    data --> harness
+    loop -- proposal PR --> gh
+    gh -- merged --> owner
+    owner -- answers, approvals --> gh
+    orch -. escalation .-> owner
+    journal --> monitor
+    monitor --> owner
+
+    classDef built fill:#d8f0dc,stroke:#2e7d32,color:#111
+    classDef planned fill:#fff,stroke:#888,stroke-dasharray:4 3,color:#111
+    classDef ext fill:#e8eefc,stroke:#3557b7,color:#111
+    classDef person fill:#fde9c8,stroke:#b26a00,color:#111
