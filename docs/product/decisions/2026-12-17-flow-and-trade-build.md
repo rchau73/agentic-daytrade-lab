@@ -17,4 +17,6 @@ Options: (A) refuse the remaining slices after +2 B; **(B) let the trade finish 
 The owner: the trade is a composition of 5 slices; a re-entry is a second moment after the trade was built. So after the target, the slices of the trade being built may still go in; new trades and re-entries may not.
 
 ## 3. A trade that stays smaller (E4 §3)
-If the market moves in our favour before all 5 slices fill, the trade goes on with the open slices and follows the exit rules, with no surprise runner. How the exit steps share a smaller trade is open (PRD Q10).
+If the market moves in our favour before all 5 slices fill, the trade goes on with the open slices and follows the exit rules.
+
+First the owner said such a trade has no surprise runner; corrected the same day (PRD Q10): on crypto the position is a USD amount, not a count of contracts, so **every trade exits in the 5 steps, runner included**, each step a share (15/20/20/20/25 %) of the position held, whatever number of slices built it.

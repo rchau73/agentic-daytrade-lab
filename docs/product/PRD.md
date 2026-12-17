@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.6 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.7 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -171,7 +171,7 @@ Win rate is reported for context only.
 - After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
 - If price keeps falling after a fill, repeat after each 30-second close below the previous candle. Each fill is one tranche of B ÷ 5, at most 5 tranches. The goal is a better **average** entry price.
 - **Every tranche needs a market-flow confirmation** in the trade's direction. Flow is Times & Trades and the DOM read together: the aggression growing on our side, the book stopping the move against us, liquidity created on our side or pulled from the other (E1 flow; the exact definition is calibrated in E5 M3). Without flow there is no tranche.
-- **A trade can stay smaller than 5 slices:** if the market moves our way before all 5 fill, the bot does not chase. The open slices follow the exit rules, and there is **no runner** (step 5) for that trade (decided 2026-12-17).
+- **A trade can stay smaller than 5 slices:** if the market moves our way before all 5 fill, the bot does not chase. The position is a USD amount, not a count of contracts, so it still exits in the **5 steps, runner included**, each step a share of the position held (decided 2026-12-17).
 - Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
 
 **4. Stops**
@@ -204,7 +204,7 @@ Win rate is reported for context only.
 | 4 | X5 | 20 % |
 | 5 | **The surprise:** the market is strong in our favour and passed the last wall target. Target the next wall, trail the stop at the **open of the last impulsive candle** (its volume confirms), never at a small candle. | 25 % |
 
-These sizes are the starting values (decided 2026-12-17). They are monitored and optimised in E5/E6.
+Each step is a share of the position held, whatever number of slices built it: a trade of 3 slices still has all 5 steps and its runner (decided 2026-12-17). These sizes are the starting values (decided 2026-12-17). They are monitored and optimised in E5/E6.
 
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
@@ -335,7 +335,7 @@ FastAPI back end. **Prototype:** needed.
 | Q7 | ✅ No re-entries after the daily target (+2 B) | Decided |
 | Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
 | Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |
-| Q10 | A trade left with fewer than 5 slices has no runner: how do the exit steps share it? | **Recommended:** the runner's 25 % goes to step 4 at the next wall range, the trade's real target (15/20/20/45). Alternative: steps 1–4 rescaled in proportion (20/27/27/27). |
+| Q10 | ✅ A trade of fewer than 5 slices still exits in the 5 steps (15/20/20/20/25 % of the position), runner included | Decided |
 
 **Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
 - wall ranges sized by volatility per session;
