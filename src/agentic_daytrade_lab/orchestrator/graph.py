@@ -17,6 +17,7 @@ Policy decisions never reach a model's judgement alone: the rule-based gate and 
 
 from typing import Any, Literal
 
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -81,3 +82,12 @@ def build_graph(
     )
     graph.add_edge("escalate", END)
     return graph.compile(checkpointer=checkpointer)
+
+
+def draw_mermaid() -> str:
+    """The graph's shape as Mermaid, for docs/diagrams/orchestrator-graph.mmd.
+
+    Generated from the code, so the diagram cannot drift (a test compares them).
+    """
+    idle = FakeListChatModel(responses=[""])
+    return build_graph(Models(light=idle, heavy=idle)).get_graph().draw_mermaid()

@@ -1,0 +1,32 @@
+%% State diagram: an order through the constitution (tier 1, PRD E3).
+%% Code: src/agentic_daytrade_lab/trading/constitution.py (check_order, close_all_due)
+%% Reviewed: 2026-12-17
+stateDiagram-v2
+    [*] --> Intent
+    Intent --> Allowed: exit (always allowed)
+    Intent --> KillSwitch: entry or re-entry
+
+    KillSwitch --> Refused: C11 kill switch on
+    KillSwitch --> Budget: off
+    Budget --> Refused: C1 no balance or band outside 0-50 %
+    Budget --> Slices: B = band × balance at 00:00 UTC
+    Slices --> Refused: C2 more than 5 slices or margin > B/5 per slice
+    Slices --> DayWeek
+    DayWeek --> Refused: C3 day ≤ -1 B · C5 week ≤ -3 B
+    DayWeek --> Refused: C4 day ≥ +2 B (unless finishing the trade being built)
+    DayWeek --> Stop
+    Stop --> Refused: C7 no exchange stop
+    Stop --> Releases
+    Releases --> Refused: C9 T-15 to T+5 of a high-impact release
+    Releases --> Fresh
+    Fresh --> Refused: C10 connection down or data stale (candles 45 s, walls 2 min, flow 1 s)
+    Fresh --> Allowed
+
+    Allowed --> [*]: sent to the exchange
+    Refused --> [*]: journaled with the rule and its numbers
+
+    state CloseAll {
+        [*] --> Check: every cycle, close_all_due
+        Check --> Flatten: C11 kill switch · C3 daily loss · C9 T-15 before a release
+        Check --> Hold: none (00:00 UTC is not a reason, C8)
+    }
