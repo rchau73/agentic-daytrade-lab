@@ -9,7 +9,7 @@ Provider = Literal["ollama", "groq", "gemini"]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="AOL_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="ATL_", env_file=".env", extra="ignore")
 
     ollama_model: str = "qwen2.5-coder:7b"
     ollama_base_url: str = "http://localhost:11434"
@@ -18,10 +18,10 @@ class Settings(BaseSettings):
 
     # The providers' own variable names, so the keys work with their other tools too.
     groq_api_key: SecretStr | None = Field(
-        default=None, validation_alias=AliasChoices("GROQ_API_KEY", "AOL_GROQ_API_KEY")
+        default=None, validation_alias=AliasChoices("GROQ_API_KEY", "ATL_GROQ_API_KEY")
     )
     google_api_key: SecretStr | None = Field(
-        default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "AOL_GOOGLE_API_KEY")
+        default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "ATL_GOOGLE_API_KEY")
     )
 
     # ADR 0004: cheap, frequent work runs locally; code-shaped work goes to the larger free models.

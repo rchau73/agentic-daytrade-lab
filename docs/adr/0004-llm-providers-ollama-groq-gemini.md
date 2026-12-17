@@ -32,7 +32,7 @@ Route by tier, each tier an ordered list of providers, the first configured one 
 - heavy: `groq → gemini → ollama`
 
 A cloud provider without a key is left out, so the project runs with Ollama alone and no account at all.
-The orders are settings (`AOL_LIGHT_PROVIDERS`, `AOL_HEAVY_PROVIDERS`), not code.
+The orders are settings (`ATL_LIGHT_PROVIDERS`, `ATL_HEAVY_PROVIDERS`), not code.
 Model replies are parsed defensively (JSON inside prose or fences is accepted; anything else is a failed attempt with feedback; ADR 0003), because small local models are the least reliable at strict formats.
 
 ## Consequences
