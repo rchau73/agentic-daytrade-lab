@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.8 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.9 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -7,7 +7,7 @@ Version 3.8 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 - **Problem:**
   - The owner wants to day trade crypto 24/7 on rules instead of feelings.
   - The plan is to build positions inside the **put and call wall ranges** of the day's options and ride the flow from wall to wall.
-  - The bot must step aside around macro releases (or, later, trade them) and finish every day flat.
+  - The bot must step aside around macro releases (or, later, trade them). The market is 24/7: 00:00 UTC closes the books, not the positions (C8).
   - Every "figure it out" and "monitor this" in the owner's description becomes a data-, ML- or RAG-driven study instead of a guess.
 - **Solution:** a trading system in three tiers.
   1. A **constitution** of risk rules that never break.
