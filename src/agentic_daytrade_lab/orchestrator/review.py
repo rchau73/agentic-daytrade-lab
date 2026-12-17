@@ -20,10 +20,63 @@ _DEFERS = re.compile(
 _OUT_OF_SCOPE = re.compile(r"\b(deploy|release|production)\b", re.IGNORECASE)
 _TEST = re.compile(r"\btests?\b|\btesting\b|\bpytest\b", re.IGNORECASE)
 
+# Trading rules a plan may not change on its own (PRD §2): tier 1 is the constitution (E3),
+# tier 2 the playbook (E4). Both belong to the owner. The words are specific on purpose:
+# "stop-loss", not "stop"; "exit rule", not "exit", so ordinary code steps don't match.
+_RULE_AREAS: list[tuple[int, str, re.Pattern[str]]] = [
+    (tier, name, re.compile(pattern, re.IGNORECASE))
+    for tier, name, pattern in [
+        (1, "day budget", r"\bday(ly)? budget\b"),
+        (1, "loss or profit limit", r"\b(daily|weekly) (loss|target|limit)s?\b|\bloss limits?\b"),
+        (1, "data age limit", r"\bdata age\b|\bfreshness limits?\b"),
+        (1, "macro release window", r"\bmacro (release|event)s?\b"),
+        (1, "kill switch", r"\bkill[- ]?switch\b"),
+        (1, "constitution", r"\bconstitution\b"),
+        (
+            2,
+            "stop-loss",
+            r"\bstop[- ]?loss(es)?\b|\bstop (level|price|order)s?\b|\btrailing stops?\b",
+        ),
+        (
+            2,
+            "exits",
+            r"\bexit (rules?|steps?|levels?|targets?|sizes?)\b|\btake[- ]?profit\b|\brunner\b",
+        ),
+        (2, "entries", r"\bentry (rules?|signals?|prices?|conditions?)\b|\bre-?entr(y|ies)\b"),
+        (2, "position building", r"\btranches?\b|\bslices?\b|\bbreak-?even\b"),
+        (2, "wall ranges", r"\bwall ranges?\b|\bgamma regime\b"),
+        (2, "flow confirmation", r"\bflow confirmation\b"),
+    ]
+]
+# A step changes a rule when it alters its behaviour or puts a number on it.
+_CHANGES = re.compile(
+    r"\b(modify|change|alter|replace|tighten|widen|raise|lower|increase|decrease|disable|"
+    r"remove|skip|allow|forbid|prevent|threshold|instead of|"
+    r"only (act|execute|fire|trigger|exit|enter|at|when|if|on))\b|\d",
+    re.IGNORECASE,
+)
+
 
 class PlanCheck(BaseModel):
+    rule_changes: list[str]  # tier 1/2 rule changes: route to escalate, the owner decides
     defers: list[str]  # steps that ask a person: route to escalate
     problems: list[str]  # fixable by the planner: retry with these as feedback
+
+
+def rule_changes(steps: list[str]) -> list[str]:
+    """Steps that change a tier 1 or tier 2 rule: `tier 2 rule change (stop-loss): <step>`.
+
+    A test step is not a change: testing a rule's behaviour is always allowed.
+    """
+    found = []
+    for step in steps:
+        if _TEST.search(step) or not _CHANGES.search(step):
+            continue
+        for tier, name, pattern in _RULE_AREAS:
+            if pattern.search(step):
+                found.append(f"tier {tier} rule change ({name}): {step}")
+                break
+    return found
 
 
 def check_plan(plan: Plan) -> PlanCheck:
@@ -33,4 +86,4 @@ def check_plan(plan: Plan) -> PlanCheck:
     ]
     if not any(_TEST.search(s) for s in plan.steps):
         problems.append("no step adds or runs a test")
-    return PlanCheck(defers=defers, problems=problems)
+    return PlanCheck(rule_changes=rule_changes(plan.steps), defers=defers, problems=problems)

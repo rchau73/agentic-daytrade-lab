@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from agentic_daytrade_lab.orchestrator.policy import conflict_hunks, policy_hits
 from agentic_daytrade_lab.orchestrator.review import check_plan
@@ -66,3 +67,70 @@ def test_check_plan_finds_deferrals_scope_and_missing_tests():
         "out of scope (a person ships): 'Deploy the changes to production'",
         "no step adds or runs a test",
     ]
+
+
+# --- #36: a plan may not change a tier 1 or tier 2 rule on its own ---------------------------
+
+OWNER_RUN = [  # the plan the owner's run approved on 2026-12-17
+    "Modify the stop-loss logic to only act on live marks. This involves checking the timestamp "
+    "of the last quote and only executing the stop-loss if the quote is within a certain time "
+    "frame (e.g., less than 10 minutes old).",
+    "Add a new function `is_mark_live(mark)` that checks if the mark is within the acceptable "
+    "time frame.",
+    "Update the stop-loss function to use `is_mark_live(mark)` before executing the stop-loss.",
+    "Write unit tests to ensure that the stop-loss only acts on live marks.",
+]
+
+
+def test_the_owners_run_is_a_tier_2_rule_change():
+    check = check_plan(plan(*OWNER_RUN))
+    assert check.rule_changes == [f"tier 2 rule change (stop-loss): {OWNER_RUN[0]}"]
+
+
+@pytest.mark.parametrize(
+    ("step", "tier", "area"),
+    [
+        ("Raise the daily loss limit to 1.5 B", 1, "loss or profit limit"),
+        ("Change the data age for flow to 2 s", 1, "data age limit"),
+        ("Skip the macro release window on Fridays", 1, "macro release window"),
+        ("Widen the trailing stop on the runner", 2, "stop-loss"),
+        ("Change exit step sizes to 20/20/20/20/20", 2, "exits"),
+        ("Allow re-entries only at VWAP", 2, "entries"),
+        ("Increase the tranches from 5 to 6", 2, "position building"),
+        ("Widen the wall range to 2 %", 2, "wall ranges"),
+    ],
+)
+def test_rule_changes_are_found_with_their_tier(step, tier, area):
+    assert check_plan(plan(step, "add a test")).rule_changes == [
+        f"tier {tier} rule change ({area}): {step}"
+    ]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "Fix the crash in the candle backfill when a day has no trades",  # no rule area
+        "Log the stop-loss decision with its snapshot",  # a rule area, no change
+        "Add a test that the stop-loss closes at 2 B",  # a test step: testing is allowed
+        "Change the exit code of the CLI to 2",  # "exit code" is not an exit rule
+        "Stop the recorder after 3 reconnect failures",  # "stop" alone is not a stop-loss
+        "Remove the duplicate log entries",  # "entries" alone is not an entry rule
+    ],
+)
+def test_ordinary_code_steps_are_not_rule_changes(step):
+    assert check_plan(plan(step, "add a test")).rule_changes == []
+
+
+def test_steps_sent_as_objects_are_read_as_text():
+    parsed = Plan.model_validate(
+        {
+            "steps": [{"description": "Guard the backfill"}, {"step": "Add a test"}, "Run pytest"],
+            "confidence": 0.8,
+        }
+    )
+    assert parsed.steps == ["Guard the backfill", "Add a test", "Run pytest"]
+
+
+def test_a_step_object_without_text_is_still_invalid():
+    with pytest.raises(ValidationError):
+        Plan.model_validate({"steps": [{"n": 1}], "confidence": 0.8})

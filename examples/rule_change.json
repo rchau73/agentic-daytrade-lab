@@ -1,0 +1,7 @@
+{
+  "kind": "issue_opened",
+  "repo": "rchau73/agentic-daytrade-lab",
+  "number": 102,
+  "title": "Stop-loss fires on stale data",
+  "body": "A stop-loss closed a slice although the last 30-second candle was 3 minutes old. Only act on fresh data."
+}

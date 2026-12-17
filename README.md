@@ -43,7 +43,8 @@ brew install ollama && ollama serve &
 ollama pull qwen2.5-coder:7b
 cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 
-.venv/bin/adl-orchestrate examples/issue_opened.json
+.venv/bin/adl-orchestrate examples/issue_opened.json         # a bug: triaged, planned, reviewed
+.venv/bin/adl-orchestrate examples/rule_change.json          # pauses if the plan changes a stop-loss rule
 .venv/bin/adl-orchestrate examples/merge_conflict.json        # pauses: a trading parameter
 .venv/bin/adl-orchestrate examples/merge_conflict.json --answer "keep 2.0"
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src

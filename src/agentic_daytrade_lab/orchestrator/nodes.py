@@ -43,7 +43,7 @@ def _describe(state: OrchestratorState) -> str:
 
 
 TRIAGE_PROMPT = (
-    "You triage GitHub issues for a crypto options-trading bot. Reply with JSON only: "
+    "You triage GitHub issues for a crypto day-trading bot. Reply with JSON only: "
     '{"work": "bug|feature|chore|question", "priority": "P0|P1|P2|P3", '
     '"summary": "one sentence", "needs_human": true|false}. '
     "needs_human is true when the issue changes a trading rule, a risk limit or a policy."
@@ -58,11 +58,13 @@ PLAN_FORMAT = (
     'Reply with JSON only: {"steps": ["..."], "confidence": 0.0-1.0}. '
     "Steps are concrete code changes and must include adding or running a test. "
     "Do not deploy or release: a person does that. "
+    "Never choose or change a trading rule or its value (a stop-loss, an exit, an entry, a "
+    "limit, a threshold): the owner decides those, so say what needs deciding instead. "
     "Lower the confidence when the right fix needs a decision you cannot make."
 )
 
 REVIEW_PROMPT = (
-    "You review a plan written by another engineer for a crypto options-trading bot. "
+    "You review a plan written by another engineer for a crypto day-trading bot. "
     "Approve it only if every step is a concrete code or test change that addresses the request. "
     'Reply with JSON only: {"approved": true|false, "needs_human": true|false, '
     '"problems": ["..."]}. needs_human is true when the plan picks a trading-rule value, '
@@ -127,6 +129,9 @@ def make_review(models: Models) -> Any:
     def review(state: OrchestratorState) -> OrchestratorState:
         plan = state["plan"]
         check = check_plan(plan)
+        if check.rule_changes:  # the owner's call, whatever the plan's confidence (ADR 0006)
+            reason = " | ".join(check.rule_changes)
+            return {"escalation_reason": reason, "log": [f"review: {reason}"]}
         if check.defers:
             reason = "the plan defers to people: " + "; ".join(check.defers)
             return {"escalation_reason": reason, "log": [f"review: {reason}"]}

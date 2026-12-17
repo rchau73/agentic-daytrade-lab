@@ -5,9 +5,11 @@ the others are fallbacks (`Runnable.with_fallbacks`) when it errors, e.g. on a r
 A cloud provider without an API key is left out; Ollama needs no key.
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
@@ -15,6 +17,18 @@ from langchain_core.runnables import Runnable
 from agentic_daytrade_lab.config import Provider, Settings
 
 ChatRunnable = Runnable[Any, BaseMessage]
+
+log = logging.getLogger(__name__)
+
+
+class LogFailure(BaseCallbackHandler):
+    """Say when a provider fails, so a fallback never hides it (a retired model went unseen)."""
+
+    def __init__(self, provider: Provider) -> None:
+        self.provider = provider
+
+    def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
+        log.warning("%s failed, trying the next provider: %s", self.provider, error)
 
 
 @dataclass(frozen=True)
@@ -49,8 +63,9 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     assert settings.google_api_key is not None
+    # No temperature: Gemini 2.5 and later use fixed sampling and warn when one is passed.
     return ChatGoogleGenerativeAI(
-        model=settings.gemini_model, google_api_key=settings.google_api_key, temperature=0
+        model=settings.gemini_model, google_api_key=settings.google_api_key
     )
 
 
@@ -58,9 +73,10 @@ def build_tier(providers: list[Provider], settings: Settings) -> ChatRunnable:
     usable = [p for p in providers if is_configured(p, settings)]
     if not usable:
         raise ValueError(f"no configured provider among {providers}: set an API key or add ollama")
-    primary, *fallbacks = (build_chat_model(p, settings) for p in usable)
-    if not fallbacks:
-        return primary
+    if len(usable) == 1:
+        return build_chat_model(usable[0], settings)
+    models = [build_chat_model(p, settings).with_config(callbacks=[LogFailure(p)]) for p in usable]
+    primary, *fallbacks = models
     return primary.with_fallbacks(fallbacks)
 
 
