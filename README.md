@@ -1,5 +1,7 @@
 # agentic-daytrade-lab
 
+[![ci](https://github.com/rchau73/agentic-daytrade-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/rchau73/agentic-daytrade-lab/actions/workflows/ci.yml)
+
 An **agentic AI SDLC** — LangGraph agents that triage, plan, review and escalate — building a **rules-and-evidence crypto day-trading system** for Deribit, whose parameters are learned from data (**PyTorch**, **MLflow**) and improved by an agent loop grounded in **RAG** over its own trade journal.
 
 > Status: **orchestrator milestone 1 + product requirements.** The trading system is specified in [docs/product/PRD.md](docs/product/PRD.md); the agents build it story by story.
