@@ -60,10 +60,12 @@ def build_graph(
         return "review" if state.get("plan_ok") else retry_or_escalate(state)
 
     def after_review(state: OrchestratorState) -> Literal["done", "plan", "escalate"]:
-        if state.get("outcome") == "planned":
-            return "done"
+        # Escalation first: a person's decision is never skipped (a rerun on an old thread
+        # once carried "planned" over and bypassed one).
         if state.get("escalation_reason"):
             return "escalate"
+        if state.get("outcome") == "planned":
+            return "done"
         return retry_or_escalate(state)
 
     graph = StateGraph(OrchestratorState)

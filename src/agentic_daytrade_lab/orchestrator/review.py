@@ -12,10 +12,15 @@ from pydantic import BaseModel
 from agentic_daytrade_lab.orchestrator.state import Plan
 
 # The plan hands the decision back to people: escalate instead of executing it.
+# "Decide whether" counts only as an order at the start of a step: inside a step it usually
+# describes the code ("where the mark is used to decide whether to close a position").
 _DEFERS = re.compile(
-    r"\b(discuss|consult|ask (the )?(team|user|owner)|decide whether|stakeholder|get approval)",
+    r"\b(discuss|consult|ask (the )?(team|user|owner)|stakeholder|get approval)|^\W*decide whether",
     re.IGNORECASE,
 )
+# Models write hyphens as U+2010 to U+2015 or U+2212 (a non-breaking "stop-loss" is U+2011):
+# read them all as "-".
+_HYPHENS = str.maketrans({c: "-" for c in "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"})
 # Steps the orchestrator never does on its own: shipping is a person's call.
 _OUT_OF_SCOPE = re.compile(r"\b(deploy|release|production)\b", re.IGNORECASE)
 _TEST = re.compile(r"\btests?\b|\btesting\b|\bpytest\b", re.IGNORECASE)
@@ -28,7 +33,7 @@ _RULE_AREAS: list[tuple[int, str, re.Pattern[str]]] = [
     for tier, name, pattern in [
         (1, "day budget", r"\bday(ly)? budget\b"),
         (1, "loss or profit limit", r"\b(daily|weekly) (loss|target|limit)s?\b|\bloss limits?\b"),
-        (1, "data age limit", r"\bdata age\b|\bfreshness limits?\b"),
+        (1, "data age limit", r"\bdata age\b|\bfresh(ness)?\b|\bstale(ness)?\b|max\w*age"),
         (1, "macro release window", r"\bmacro (release|event)s?\b"),
         (1, "kill switch", r"\bkill[- ]?switch\b"),
         (1, "constitution", r"\bconstitution\b"),
@@ -70,6 +75,7 @@ def rule_changes(steps: list[str]) -> list[str]:
     """
     found = []
     for step in steps:
+        step = step.translate(_HYPHENS)
         if _TEST.search(step) or not _CHANGES.search(step):
             continue
         for tier, name, pattern in _RULE_AREAS:
@@ -80,7 +86,7 @@ def rule_changes(steps: list[str]) -> list[str]:
 
 
 def check_plan(plan: Plan) -> PlanCheck:
-    defers = [s for s in plan.steps if _DEFERS.search(s)]
+    defers = [s for s in plan.steps if _DEFERS.search(s.translate(_HYPHENS))]
     problems = [
         f"out of scope (a person ships): {s!r}" for s in plan.steps if _OUT_OF_SCOPE.search(s)
     ]

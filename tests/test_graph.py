@@ -126,3 +126,26 @@ def test_a_plan_that_changes_a_trading_rule_goes_to_the_owner(make_graph):
         "Modify the stop-loss to act only on marks under 10 minutes old"
     )
     assert "plan #1: 2 steps, confidence 0.90" in paused["log"]  # parsed on the first try
+
+
+def test_an_escalation_wins_over_a_leftover_planned_outcome(make_graph):
+    # The owner's rerun: the old thread's "planned" made the router skip an escalation.
+    rule_plan = (
+        '{"steps": ["Skip the stop-loss when data is stale", "add a test"], "confidence": 0.9}'
+    )
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE, TRIAGE_BUG), fake(GOOD_PLAN, rule_plan))
+    first = graph.invoke({"event": event()}, thread("rerun"))
+    assert first["outcome"] == "planned"
+    again = graph.invoke({"event": event()}, thread("rerun"))  # same thread, by mistake
+    assert "__interrupt__" in again
+
+
+def test_a_new_run_of_an_event_gets_a_new_thread(make_graph):
+    from agentic_daytrade_lab.orchestrator.cli import next_thread
+
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE, TRIAGE_BUG), fake(GOOD_PLAN, DEFERRING_PLAN))
+    assert next_thread(graph, "issue_opened-1") == "issue_opened-1"
+    graph.invoke({"event": event()}, thread("issue_opened-1"))  # finished: planned
+    assert next_thread(graph, "issue_opened-1") == "issue_opened-1-2"
+    graph.invoke({"event": event()}, thread("issue_opened-1-2"))  # paused for a person
+    assert next_thread(graph, "issue_opened-1") is None
