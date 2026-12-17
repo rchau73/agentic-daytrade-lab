@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.2 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.3 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -79,6 +79,7 @@ All figures are net of fees and slippage, in multiples of the **day budget B** (
 | Expectancy per trade | In R, with its 95 % confidence interval | Lower bound > 0 after ≥ 100 trades |
 | Average entry improvement | Average fill price vs the first tranche's price, in ticks and % of the range | Shows whether 5-step entries earn their extra stops |
 | Runner contribution | P&L of exit step 5 ÷ total P&L | Reported |
+| Re-entry contribution | P&L of re-entered slices ÷ total P&L, and the share of re-entries stopped out | Reported; shows whether re-entries raise the trade's return |
 | Parameter improvement | Challenger vs champion expectancy on the same days | A promotion needs a significant improvement |
 | Fee share | Fees ÷ gross P&L | Reported per setup |
 | **Guardrail:** constitution breaches | Count | **0** |
@@ -137,7 +138,7 @@ Win rate is reported for context only.
 | # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
 | C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
-| C2 | **A trade** = up to **5 equal entries of B ÷ 5** margin each. No size beyond 5 tranches. | decided |
+| C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
 | C3 | **Daily loss limit −1 B:** reached → flat, no entries until 00:00 UTC | decided |
 | C4 | **Daily target +2 B:** reached → open no new trades that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
@@ -204,6 +205,21 @@ Win rate is reported for context only.
 
 These sizes are the starting values (decided 2026-12-17). They are monitored and optimised in E5/E6.
 
+**7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
+- Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
+- When price **pulls back** after an intermediate exit, the bot **re-enters one slice** (B ÷ 5) at any of these levels:
+  - EMA 9, with the same RSI rule as X1 (long: RSI ≤ 35; short: RSI ≥ 65);
+  - SMA 20, with the same RSI rule as X2 (40 ≤ RSI ≤ 60);
+  - VWAP, when price comes back to it.
+- Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
+- **Same entry discipline as any entry:**
+  - the pullback is decided on a 5-minute close;
+  - it is timed on 30 seconds (a buy-stop at the high of the next candle, mirrored for sells);
+  - **it needs a market-flow confirmation;**
+  - never more than 5 slices open (C2).
+- **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (Q6).
+- **After the daily target (C4):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (Q7).
+
 **Always exit:** stop hit · 00:00 UTC · a high-impact release approaching (C9) · daily loss limit · kill switch.
 
 ### E5 · Adaptive models: every "figure it out" becomes a model
@@ -218,7 +234,7 @@ These sizes are the starting values (decided 2026-12-17). They are monitored and
 | M4 Trend and liquidity regime | Is money flowing into crypto today, or out? | Cross-asset factors (DXY, VIX, Nasdaq, yields, ETF flows, stablecoins) → a day-trend classifier | Buy vs sell preference, negative-gamma buys |
 | M5 Swing definition | Which swing definition makes the best X4 target and trail? | Fractals (n = 2, 3, 5), ZigZag by ATR, a swing at 5-minute pivots → compare | X4, the runner |
 | M6 Stops | Where should the initial stop sit, and when should it move? | The playbook rule vs ATR- and structure-based variants | E4 §4 |
-| M7 Entry and exit sizing | Are 5 equal tranches and 15/20/20/20/25 exits the best split? | Simulated variants → contextual bandit later | E4 §3, §6 |
+| M7 Entry, exit and re-entry sizing | Are 5 equal slices, 15/20/20/20/25 exits and one-slice re-entries at EMA 9, SMA 20 and VWAP the best split? Which pullback levels pay? | Simulated variants → contextual bandit later | E4 §3, §6 |
 | M8 Runner trail | Which trail holds trends best: the impulsive-candle open, a swing, or an ATR multiple? | Compare by regime and volatility | Exit step 5 |
 | M9 Session behaviour | What changes at the Asia, Europe and US opens (the US pre-open ramp included)? | Event study by session and weekday | M1, blackouts |
 | M10 Confluence | When the playbook rules, the macro picture, money flow (M4) and price flow (M3) agree, how much does the probability of a good trade rise? Is the rise enough to trade against today's restrictions, such as buys in negative gamma? | A count of agreeing signals → a calibrated probability model (logistic, then gradient boosting or PyTorch), checked for calibration out of sample | A daily and per-setup bias. Later, a proposal to relax the negative-gamma rule (the owner approves). |
@@ -314,6 +330,8 @@ FastAPI back end. **Prototype:** needed.
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
+| Q6 | Where does a re-entered slice's stop go before exit 2 has moved the stops to break-even? | Under the pullback's 30-second low (mirrored for sells), so the slice risks only that pullback |
+| Q7 | Are re-entries allowed after the daily target (+2 B) is met? | No: a re-entry adds new risk to a day whose goal is already met |
 
 **Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
 - wall ranges sized by volatility per session;
