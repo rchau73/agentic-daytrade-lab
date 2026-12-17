@@ -43,9 +43,9 @@ brew install ollama && ollama serve &
 ollama pull qwen2.5-coder:7b
 cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 
-.venv/bin/aol-orchestrate examples/issue_opened.json
-.venv/bin/aol-orchestrate examples/merge_conflict.json        # pauses: a trading parameter
-.venv/bin/aol-orchestrate examples/merge_conflict.json --answer "keep 2.0"
+.venv/bin/adl-orchestrate examples/issue_opened.json
+.venv/bin/adl-orchestrate examples/merge_conflict.json        # pauses: a trading parameter
+.venv/bin/adl-orchestrate examples/merge_conflict.json --answer "keep 2.0"
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
 
 # Data platform (E1): 30-second candles from Deribit trades, public data, no key

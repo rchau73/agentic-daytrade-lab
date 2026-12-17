@@ -8,7 +8,7 @@ flowchart LR
         direction TB
         gh[(GitHub<br/>issues, PRs, CI)]:::ext
         orch[Orchestrator<br/>LangGraph: triage, gate, plan, review]:::built
-        ckpt[(SQLite checkpoints<br/>.aol/)]:::built
+        ckpt[(SQLite checkpoints<br/>.adl/)]:::built
         llm[LLM tiers<br/>light: Ollama → Groq<br/>heavy: Groq → Gemini → Ollama]:::built
         coder[Coding agent<br/>ADR 0005]:::planned
         gh -- event --> orch
