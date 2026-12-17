@@ -206,3 +206,9 @@ def test_numbers_are_read_with_thousands_and_percent_forms():
     from agentic_daytrade_lab.orchestrator.review import numbers
 
     assert {40000.0, 1.25, 0.0125, 125.0} <= numbers("40,000 and 1.25 %")
+
+
+def test_formula_constants_are_not_rule_values():
+    # The free agents' second run: "low = wall * (1 - WALL_HALF_WIDTH_PCT)" was escalated.
+    step = "Compute wall ranges: low = wall * (1 - WALL_HALF_WIDTH_PCT), default 0.0125"
+    assert check_plan(plan(step, "add a test"), decided=STORY_11).rule_changes == []

@@ -63,15 +63,21 @@ class Setup:
     env: dict[str, str] = field(default_factory=dict)  # API keys for Aider, never logged
 
 
+# Coding sends the repo map and whole files: Gemini's free tier takes that in one request,
+# Groq's free tier caps a minute at 8,000 tokens (a first run asked for ~9,000 and wrote nothing),
+# and the local model is the last resort. So Aider's order differs from the planning tier's.
+CODING_ORDER = ("gemini", "groq", "ollama")
+
+
 def aider_models(settings: Settings) -> tuple[str, ...]:
-    """The free models Aider tries, in the heavy tier's order (ADR 0004)."""
+    """The free models Aider tries, in CODING_ORDER, skipping providers without a key."""
     names = {
         "groq": f"groq/{settings.groq_model}",
         "gemini": f"gemini/{settings.gemini_model}",
         "ollama": f"ollama_chat/{settings.ollama_model}",
     }
     usable = []
-    for provider in settings.heavy_providers:
+    for provider in CODING_ORDER:
         if provider == "groq" and settings.groq_api_key is None:
             continue
         if provider == "gemini" and settings.google_api_key is None:
@@ -136,12 +142,7 @@ class Developer:
                     f"({', '.join(self.setup.models)}). Needs a person or the "
                     "premium step.",
                 )
-            changed = self.sh(["git", "diff", "--name-only", "HEAD"], cwd=tree).split()
-            changed += self.sh(
-                ["git", "ls-files", "--others", "--exclude-standard"], cwd=tree
-            ).split()
-            if not changed:
-                return self.block(n, f"{model} passed the checks without changing any file.")
+            changed = self.changed_files(tree)
             self.commit_and_push(tree, branch, card, model)
             pr = self.open_pr(tree, branch, card, steps, model, changed)
             touched = [f for f in changed if f.startswith(PROTECTED)]
@@ -186,6 +187,8 @@ class Developer:
             log.info("#%d: %s is coding", card.number, model)
             try:
                 self.sh(self.aider(model, message), cwd=tree, env=self.setup.env)
+                if not self.changed_files(tree):  # a rate limit or a refusal writes nothing
+                    raise RuntimeError("no file changed")
                 self.sh(["bash", "-c", CHECKS], cwd=tree)
                 return model
             except RuntimeError as err:
@@ -193,6 +196,12 @@ class Developer:
                 self.sh(["git", "reset", "-q", "--hard"], cwd=tree)
                 self.sh(["git", "clean", "-qfd"], cwd=tree)
         return None
+
+    def changed_files(self, tree: Path) -> list[str]:
+        """Files the change touches: tracked edits plus new files, never Aider's own."""
+        changed = self.sh(["git", "diff", "--name-only", "HEAD"], cwd=tree).split()
+        changed += self.sh(["git", "ls-files", "--others", "--exclude-standard"], cwd=tree).split()
+        return [f for f in changed if not f.startswith(".aider")]
 
     def aider(self, model: str, message: str) -> list[str]:
         return [
@@ -208,6 +217,9 @@ class Developer:
             "--auto-test",
             "--test-cmd",
             CHECKS,
+            # Groq's free tier: 8,000 tokens a minute, so a smaller repo map than the default 4k.
+            "--map-tokens",
+            "1024" if model.startswith("groq/") else "4096",
             "--message",
             message,
         ]
