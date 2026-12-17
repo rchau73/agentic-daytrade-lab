@@ -10,7 +10,7 @@ An **agentic AI SDLC** — LangGraph agents that triage, plan, review and escala
 
 - Trades the **0DTE options put/call wall ranges**: wall to wall in positive gamma, conservative on buys in negative gamma.
 - Decides on **5-minute** candle closes, enters on **30-second** candles in up to five tranches, every tranche confirmed by **order flow**; exits in five steps, the last a trailing runner.
-- Three tiers of rules: a **constitution** that never breaks (day budget, loss limits, flat at 00:00 UTC, out of macro releases), the owner's **playbook**, and **parameters** that models calibrate and an agent loop improves — champion vs challenger, the owner approving.
+- Three tiers of rules: a **constitution** that never breaks (day budget, loss limits, out of macro releases, a daily close for the books but not the positions), the owner's **playbook**, and **parameters** that models calibrate and an agent loop improves — champion vs challenger, the owner approving.
 
 ## The agentic SDLC
 
