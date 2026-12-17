@@ -83,8 +83,8 @@ def test_models_follow_the_heavy_tier_and_skip_providers_without_a_key(monkeypat
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     s = settings(groq_api_key="g", google_api_key="k")
     assert aider_models(s) == (
-        "groq/openai/gpt-oss-120b",
         "gemini/gemini-2.5-flash",
+        "groq/openai/gpt-oss-120b",
         "ollama_chat/qwen2.5-coder:7b",
     )
     assert aider_models(settings()) == ("ollama_chat/qwen2.5-coder:7b",)
@@ -234,3 +234,20 @@ def test_tick_fills_only_the_free_slots(held, started):
 
     tick(FakeBoard(), FakeDeveloper(), parallel=2)  # type: ignore[arg-type]
     assert sorted(built) == started
+
+
+def test_aider_files_alone_are_no_change_and_the_next_model_tries():
+    # The first real run: Groq rate-limited, Aider wrote only its history, and a PR opened.
+    shell = FakeShell(changed=".aider.chat.history.md\n.aider.input.history\n")
+    result = developer(shell).build(card(14))
+    assert result.status == "Blocked"
+    assert [c[2] for c in shell.ran("/aider", "--model")] == list(MODELS)
+    assert not shell.ran("gh", "pr", "create")
+
+
+def test_groq_gets_a_smaller_repo_map():
+    d = developer(FakeShell())
+    groq = d.aider("groq/openai/gpt-oss-120b", "m")
+    assert groq[groq.index("--map-tokens") + 1] == "1024"
+    gemini = d.aider("gemini/gemini-2.5-flash", "m")
+    assert gemini[gemini.index("--map-tokens") + 1] == "4096"

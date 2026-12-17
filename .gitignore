@@ -11,3 +11,6 @@ __pycache__/
 
 # Market data (Parquet), never committed
 /data/
+
+# Aider's own history and cache (the free dev agents)
+.aider*

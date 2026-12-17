@@ -81,9 +81,13 @@ def numbers(text: str) -> set[float]:
     return found
 
 
+# Arithmetic, not rule values: `wall * (1 - pct)`, `pct / 100`, `x > 0`.
+_ARITHMETIC = {0.0, 1.0, 100.0}
+
+
 def _decided(step: str, decided: str) -> bool:
     """True when every number in the step is one the owner's decided text already holds."""
-    allowed = numbers(decided)
+    allowed = numbers(decided) | _ARITHMETIC
     return all(
         any(abs(v - a) <= 1e-9 * max(1.0, abs(a)) for a in allowed)
         for v in (float(m.replace(",", "")) for m in _NUMBER.findall(step))
