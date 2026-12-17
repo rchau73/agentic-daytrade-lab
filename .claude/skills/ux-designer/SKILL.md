@@ -31,7 +31,7 @@ When there is no PM or PRD, the user owns the *why* and the decisions; you own *
 
 - **Read first:** `docs/product/PRD.md` §9 E9 (the monitor's outcome: the owner sees the market, the open trade, the decisions, the budget and the experiments within 10 seconds) and §10 (every number has its reason; losses as visible as gains; backtest, paper and live never mixed; UTC with local time beside it).
 - **No frontend yet.** The back end is FastAPI. Propose the frontend stack and a minimal design system (tokens, core components) in the first design, and record the choice as an ADR in `docs/adr/` with the developer skill.
-- **Approval gate:** post the prototype link on the epic issue (#9) with what was decided, the open questions and the metric it should move. UI stories are built only after the owner approves the prototype on that issue. E9 is parked until the owner moves it to approved in the PRD.
+- **Publish, don't wait:** post the prototype link on the epic issue (#9) with what was decided, the open questions and the metric it should move; the agents build from it without waiting for an approval (`docs/process.md`). Only a design that changes a rule (what the bot may do) goes to the owner. E9 is parked until the PRD moves it to approved.
 - **Trading screens:**
   - Prices and walls on one chart: the put and call wall ranges as bands, the regime and the session, the 5-minute candles with EMA 9, SMA 20, VWAP and the 15-minute and 1-hour levels when asked.
   - The open trade: each slice (price, size in USD), the average, each stop and whether it is at break-even, the exit levels X1–X5 and the steps taken, the runner and its trail.
