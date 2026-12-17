@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.7 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.8 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -109,6 +109,7 @@ Win rate is reported for context only.
 |---|---|---|
 | 30-second and 5-minute candles, any Deribit asset with a 0DTE chain | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
 | 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
+| Higher timeframes: 15-minute and 1-hour candles with volume, SMA 20, swing highs and lows (the M5 definition) | 15 min, 1 h | Computed from the same trades |
 | 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the optionsBot GEX method |
 | **Flow (the confirmation):** Times & Trades (who is aggressing, buyers or sellers, and whether the aggression is growing) read together with the DOM (where the book stops the move, where liquidity is created, when a player pulls orders and gives way to the other side); also CVD, large prints, OI change, funding and basis | Tick, features every second | Deribit trades and order-book streams (WebSocket) |
 | Cross-asset (liquidity and the day's trend): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
@@ -166,6 +167,10 @@ Win rate is reported for context only.
 - **Positive gamma**, a close inside the call range → **look to sell**.
 - **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
 - **Later, confluence:** once the correlation and flow studies mature (E5 M10), a buy in negative gamma may be allowed when the playbook rules, the macro picture, money flow and price flow all converge and the measured probability supports it. That is a playbook change the owner approves, based on M10's evidence.
+- **Higher timeframes weigh the decision (E5 M11, a hypothesis to prove):** the 15-minute and 1-hour swing highs and lows and SMA 20 act as strong resistance and support for the 5-minute trade.
+  - **Stronger:** a sell at the call range near a 15-minute or 1-hour swing high or SMA 20 (mirrored: a buy at the put range near a swing low or SMA 20).
+  - **Weaker:** price has been inside the call range for a while, and on 15 minutes it pulls back to the SMA 20 or the swing high on **very low volume**: that is a test, and price tends to return to the main trend. The 5-minute sell is less likely to work even though it is at a call wall, so it needs more volume and flow to confirm (mirrored for buys).
+  - Until M11 has evidence, the bot only records these levels and the volume with every decision; it changes nothing (decided 2026-12-17).
 
 **3. Entries (30-second candles, only after a decision)**
 - After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
@@ -238,6 +243,7 @@ Each step is a share of the position held, whatever number of slices built it: a
 | M7 Entry, exit and re-entry sizing | Are 5 equal slices, 15/20/20/20/25 exits and one-slice re-entries at EMA 9, SMA 20 and VWAP the best split? Which pullback levels pay? | Simulated variants → contextual bandit later | E4 §3, §6 |
 | M8 Runner trail | Which trail holds trends best: the impulsive-candle open, a swing, or an ATR multiple? | Compare by regime and volatility | Exit step 5 |
 | M9 Session behaviour | What changes at the Asia, Europe and US opens (the US pre-open ramp included)? | Event study by session and weekday | M1, blackouts |
+| M11 Higher-timeframe levels | Do the 15-minute and 1-hour swing highs and lows and SMA 20 make a 5-minute wall signal more or less likely to work? Does a low-volume pullback to them mean a test and a return to the main trend? | Event study on history and backtests: outcome of 5-minute signals by distance to each level (in ATR), timeframe and the pullback's volume vs its average → a feature set for M10 | Adds to or takes from the 5-minute decision's probability; how much volume and flow a weakened signal needs |
 | M10 Confluence | When the playbook rules, the macro picture, money flow (M4) and price flow (M3) agree, how much does the probability of a good trade rise? Is the rise enough to trade against today's restrictions, such as buys in negative gamma? | A count of agreeing signals → a calibrated probability model (logistic, then gradient boosting or PyTorch), checked for calibration out of sample | A daily and per-setup bias. Later, a proposal to relax the negative-gamma rule (the owner approves). |
 
 Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), and Evidently (open source) for data and prediction drift.
