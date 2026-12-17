@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.1 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -136,10 +136,10 @@ Win rate is reported for context only.
 
 | # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
-| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | Example: balance 1,000 USD → B = 200 USD at 20 % (the owner's example used 100 USD: Q1) |
+| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
 | C2 | **A trade** = up to **5 equal entries of B ÷ 5** margin each. No size beyond 5 tranches. | decided |
 | C3 | **Daily loss limit −1 B:** reached → flat, no entries until 00:00 UTC | decided |
-| C4 | **Daily target +2 B:** reached → stop opening trades for the day (Q2) | proposed |
+| C4 | **Daily target +2 B:** reached → open no new trades that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
@@ -163,7 +163,8 @@ Win rate is reported for context only.
 **2. Decision (5-minute candle close)**
 - **Positive gamma**, a 5-minute close inside the put range → **look to buy**.
 - **Positive gamma**, a close inside the call range → **look to sell**.
-- **Negative gamma:** price tends to break through the put wall to the next level, so the bot is conservative on buys: none at the put range until research (E2) shows when they work (Q3). Sells keep the normal rules.
+- **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
+- **Later, confluence:** once the correlation and flow studies mature (E5 M10), a buy in negative gamma may be allowed when the playbook rules, the macro picture, money flow and price flow all converge and the measured probability supports it. That is a playbook change the owner approves, based on M10's evidence.
 
 **3. Entries (30-second candles, only after a decision)**
 - After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
@@ -220,6 +221,7 @@ These sizes are the starting values (decided 2026-12-17). They are monitored and
 | M7 Entry and exit sizing | Are 5 equal tranches and 15/20/20/20/25 exits the best split? | Simulated variants → contextual bandit later | E4 §3, §6 |
 | M8 Runner trail | Which trail holds trends best: the impulsive-candle open, a swing, or an ATR multiple? | Compare by regime and volatility | Exit step 5 |
 | M9 Session behaviour | What changes at the Asia, Europe and US opens (the US pre-open ramp included)? | Event study by session and weekday | M1, blackouts |
+| M10 Confluence | When the playbook rules, the macro picture, money flow (M4) and price flow (M3) agree, how much does the probability of a good trade rise? Is the rise enough to trade against today's restrictions, such as buys in negative gamma? | A count of agreeing signals → a calibrated probability model (logistic, then gradient boosting or PyTorch), checked for calibration out of sample | A daily and per-setup bias. Later, a proposal to relax the negative-gamma rule (the owner approves). |
 
 Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), and Evidently (open source) for data and prediction drift.
 
@@ -292,7 +294,7 @@ FastAPI back end. **Prototype:** needed.
 
 | Risk | Mitigation |
 |---|---|
-| **The loss limits are large for 1,000 USD.** With B = 20 % of the balance, the daily limit is −20 % and the weekly limit −60 % of the account. At 50 % (high DVOL), one bad day is half the account. | The owner's decision, recorded. The bot reports the limits in % of the balance next to B. A tighter weekly limit is recommended (Q1). |
+| **The loss limits are large for 1,000 USD.** With B = 20 % of the balance, the daily limit is −20 % and the weekly limit −60 % of the account. At 50 % (high DVOL), one bad day is half the account. | The owner's decision: start with these values and calibrate after the first tests. The bot reports the limits in % of the balance next to B. After the first paper weeks, the improvement loop (E6) proposes values from the measured drawdowns. |
 | The **+2 B daily / +3 B weekly targets** are 40 % and 60 % of the account at B = 20 %. That is far above what research usually finds. | They are goals, not expectations. Research (§6) sets realistic targets before live trading. No figure is promised anywhere. |
 | No edge survives costs (§3) | The research gate; stopping is an acceptable, documented result |
 | **Fees against small 30-second stops**, up to 5 tranches each paying fees | Research reports the fee share. Prefer maker orders where the playbook allows. |
@@ -307,9 +309,9 @@ FastAPI back end. **Prototype:** needed.
 
 | # | Question | Recommendation |
 |---|---|---|
-| Q1 | The example said "20 % MM = 100 USD", but 20 % of 1,000 is 200. Is B 20 % of the margin balance, or a fixed amount? Do the limits stay at −1 B/day and −3 B/week? | B = the band's % of the balance. Keep −1 B daily, and consider −2 B weekly. |
-| Q2 | Reaching the daily target +2 B: stop trading for the day, or keep trading with the gains protected? | Stop opening new trades; let the open trade run to its exits |
-| Q3 | Negative gamma: no buys at the put range at all until research says otherwise? | Yes |
+| Q1 | ✅ B as a % of the balance; −1 B daily, −3 B weekly; calibrate after the first tests | Decided |
+| Q2 | ✅ At +2 B no new trades; the open trade's steps 1–4 as usual, the runner to its end | Decided |
+| Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | "The stop is the lower candle of the range": the low of the lowest 30-second candle so far, or the bottom of the wall range? | The lower of the two, so a fill near the range bottom still has room |
 | Q5 | E8, the payroll scalp: keep it parked until the event study is done? | Yes. It needs its own research and budget slice. |
 
