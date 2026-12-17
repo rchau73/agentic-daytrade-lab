@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.5 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.6 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -110,7 +110,7 @@ Win rate is reported for context only.
 | 30-second and 5-minute candles, any Deribit asset with a 0DTE chain | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
 | 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
 | 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the optionsBot GEX method |
-| Flow: aggressor volume and CVD, large prints and block trades, OI change, funding and basis, order-book imbalance | 30 s | Deribit |
+| **Flow (the confirmation):** Times & Trades (who is aggressing, buyers or sellers, and whether the aggression is growing) read together with the DOM (where the book stops the move, where liquidity is created, when a player pulls orders and gives way to the other side); also CVD, large prints, OI change, funding and basis | Tick, features every second | Deribit trades and order-book streams (WebSocket) |
 | Cross-asset (liquidity and the day's trend): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
 | Macro calendar: time, impact, forecast, actual | Event | Official calendars (BLS, BEA, Fed) + FRED for times; Forex Factory export for forecast and impact |
 | Sessions: Asia (Tokyo, HK/SG), Europe (London/Frankfurt), US/LATAM business hours, CME open and close, Deribit 08:00 UTC expiry | Clock | Computed, daylight saving handled |
@@ -140,13 +140,13 @@ Win rate is reported for context only.
 | C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
 | C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
 | C3 | **Daily loss limit −1 B:** reached → flat, no entries until the next 00:00 UTC | decided |
-| C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
+| C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
 | C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). | decided 2026-12-17 (replaces "flat before 00:00") |
 | C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
-| C10 | No entry on stale data (walls, candles, flow) or a degraded connection | always |
+| C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
@@ -170,7 +170,8 @@ Win rate is reported for context only.
 **3. Entries (30-second candles, only after a decision)**
 - After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
 - If price keeps falling after a fill, repeat after each 30-second close below the previous candle. Each fill is one tranche of B ÷ 5, at most 5 tranches. The goal is a better **average** entry price.
-- **Every tranche needs a market-flow confirmation** in the trade's direction (E1 flow; its exact definition is calibrated in E5). Without flow there is no tranche.
+- **Every tranche needs a market-flow confirmation** in the trade's direction. Flow is Times & Trades and the DOM read together: the aggression growing on our side, the book stopping the move against us, liquidity created on our side or pulled from the other (E1 flow; the exact definition is calibrated in E5 M3). Without flow there is no tranche.
+- **A trade can stay smaller than 5 slices:** if the market moves our way before all 5 fill, the bot does not chase. The open slices follow the exit rules, and there is **no runner** (step 5) for that trade (decided 2026-12-17).
 - Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
 
 **4. Stops**
@@ -230,7 +231,7 @@ These sizes are the starting values (decided 2026-12-17). They are monitored and
 |---|---|---|---|
 | M1 Volatility forecast | How far will price move in this session? | DVOL-implied range and the hourly realised-vol profile (HAR-RV) → a PyTorch sequence model with session, weekday, events and cross-asset inputs | Wall-range width, stop distance, "close" threshold |
 | M2 Wall-range width | Which width around each wall catches the reversals and still stops out the breaks? | A grid of widths in σ of M1, per session → choose by expectancy | E4 §1 |
-| M3 Flow confirmation | Which flow signal turns a wall touch into a good entry? | Rules (CVD turn, OI change, imbalance) → gradient boosting → PyTorch on 30-second sequences | E4 §3 |
+| M3 Flow confirmation | Which flow signal turns a wall touch into a good entry? | Rules (aggression growing, absorption at the level, liquidity pulled or created in the DOM, CVD turn) → gradient boosting → PyTorch on second-by-second sequences of trades and book | E4 §3 |
 | M4 Trend and liquidity regime | Is money flowing into crypto today, or out? | Cross-asset factors (DXY, VIX, Nasdaq, yields, ETF flows, stablecoins) → a day-trend classifier | Buy vs sell preference, negative-gamma buys |
 | M5 Swing definition | Which swing definition makes the best X4 target and trail? | Fractals (n = 2, 3, 5), ZigZag by ATR, a swing at 5-minute pivots → compare | X4, the runner |
 | M6 Stops | Where should the initial stop sit, and when should it move? | The playbook rule vs ATR- and structure-based variants | E4 §4 |
@@ -332,6 +333,9 @@ FastAPI back end. **Prototype:** needed.
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
 | Q6 | ✅ A re-entered slice's stop before exit 2: under the pullback's 30-second low (mirrored for sells) | Decided |
 | Q7 | ✅ No re-entries after the daily target (+2 B) | Decided |
+| Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
+| Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |
+| Q10 | A trade left with fewer than 5 slices has no runner: how do the exit steps share it? | **Recommended:** the runner's 25 % goes to step 4 at the next wall range, the trade's real target (15/20/20/45). Alternative: steps 1–4 rescaled in proportion (20/27/27/27). |
 
 **Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
 - wall ranges sized by volatility per session;

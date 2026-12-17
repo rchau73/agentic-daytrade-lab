@@ -23,7 +23,7 @@ NOON = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 FRESH = {
     "candles_30s": timedelta(seconds=5),
     "walls": timedelta(seconds=30),
-    "flow": timedelta(seconds=5),
+    "flow": timedelta(milliseconds=300),
 }
 
 # Balance 1,000 USD at 20 % → B = 200 USD, a slice = 40 USD of margin.
@@ -96,10 +96,20 @@ def test_c3_daily_loss_limit(day_pnl, expected):
 
 def test_c4_target_met_no_new_trade_or_reentry_but_exits_continue():
     target_met = replace(STATE, day_pnl=400.0, open_slices=2)
-    assert check(target_met, ENTRY) == "C4"
+    assert check(target_met, ENTRY) == "C4"  # a trade already past its build
     assert check(target_met, REENTRY) == "C4"
-    assert check(target_met, EXIT) == "allowed"  # steps 1-4 and the runner finish normally
+    assert check(target_met, EXIT) == "allowed"  # the exit steps and the runner finish
     assert check(replace(STATE, day_pnl=399.0)) == "allowed"
+
+
+def test_c4_target_met_while_building_the_trade_finishes_it():
+    # 3 of 5 slices in, the open profit takes the day to +405: slices 4 and 5 may still go
+    # in, because the 5 slices are one trade. A new trade or a re-entry may not.
+    building = replace(STATE, day_pnl=405.0, open_slices=3, building_trade=True)
+    assert check(building, ENTRY) == "allowed"
+    assert check(building, REENTRY) == "C4"
+    assert check(replace(building, open_slices=0), ENTRY) == "C4"  # a new trade
+    assert check(replace(building, open_slices=5), ENTRY) == "C2"  # 5 is still the cap
 
 
 @pytest.mark.parametrize(("week_pnl", "expected"), [(-599.0, "allowed"), (-600.0, "C5")])
@@ -158,6 +168,8 @@ def test_c9_ignores_low_impact_events():
     [
         ({"connection_ok": False}, "C10"),
         ({"data_age": FRESH | {"walls": timedelta(minutes=3)}}, "C10"),
+        ({"data_age": FRESH | {"flow": timedelta(seconds=1)}}, "allowed"),
+        ({"data_age": FRESH | {"flow": timedelta(milliseconds=1100)}}, "C10"),
         ({"data_age": {k: v for k, v in FRESH.items() if k != "flow"}}, "C10"),  # missing feed
         ({}, "allowed"),
     ],

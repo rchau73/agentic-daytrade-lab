@@ -40,7 +40,10 @@ class ConstitutionConfig(BaseModel, frozen=True):
     max_data_age: dict[str, timedelta] = {  # C10
         "candles_30s": timedelta(seconds=45),
         "walls": timedelta(minutes=2),
-        "flow": timedelta(seconds=45),
+        # Flow = Times & Trades aggression + the DOM, read second by second: its age is the
+        # time since the flow features were last computed from the live streams, not since
+        # the last trade (a quiet book is still a fresh reading).
+        "flow": timedelta(seconds=1),
     }
     slice_tolerance: float = Field(default=0.01, ge=0)  # rounding to contract sizes
 
@@ -62,6 +65,7 @@ class AccountState:
     week_pnl: float  # the same since Monday 00:00 UTC
     open_slices: int  # slices open in the current trade
     data_age: dict[str, timedelta]  # age of each live feed
+    building_trade: bool = False  # the open trade is still being built: no exit step taken yet
     connection_ok: bool = True
     kill_switch: bool = False
     events: tuple[MacroEvent, ...] = field(default_factory=tuple)
@@ -138,11 +142,14 @@ def check_order(
         return Refused(
             "C3", f"daily loss {state.day_pnl:.2f} reached -{config.daily_loss_b:g} B ({b:.2f})"
         )
-    if state.day_pnl >= config.daily_target_b * b:
+    finishing_build = (
+        order.intent is Intent.ENTRY and state.building_trade and state.open_slices > 0
+    )
+    if state.day_pnl >= config.daily_target_b * b and not finishing_build:
         return Refused(
             "C4",
             f"daily target {state.day_pnl:.2f} reached +{config.daily_target_b:g} B: "
-            "no new trades or re-entries; open slices and the runner continue",
+            "no new trades or re-entries; the trade being built and its exits continue",
         )
     if state.week_pnl <= -config.weekly_loss_b * b:
         return Refused(
