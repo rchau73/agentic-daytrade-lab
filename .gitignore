@@ -7,7 +7,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
-.atl/
+.adl/
 
 # Market data (Parquet), never committed
 /data/

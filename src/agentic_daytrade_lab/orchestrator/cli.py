@@ -1,4 +1,4 @@
-"""Run the orchestrator on one event file: `atl-orchestrate examples/issue_opened.json`.
+"""Run the orchestrator on one event file: `adl-orchestrate examples/issue_opened.json`.
 
 State is checkpointed in SQLite, so a run paused for a person survives a restart:
 run again with the same --thread and the answer.
@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("event", type=Path, help="JSON file with the GitHub event")
     parser.add_argument("--thread", help="run id; defaults to <kind>-<number>")
     parser.add_argument("--answer", help="resume a paused run with this decision")
-    parser.add_argument("--db", type=Path, default=Path(".atl/checkpoints.sqlite"))
+    parser.add_argument("--db", type=Path, default=Path(".adl/checkpoints.sqlite"))
     args = parser.parse_args(argv)
 
     settings = Settings()
