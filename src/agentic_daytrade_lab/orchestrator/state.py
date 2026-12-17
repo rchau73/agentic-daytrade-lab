@@ -1,7 +1,7 @@
 """The orchestrator's state and the structured replies it expects from models."""
 
 import operator
-from typing import Annotated, Literal, TypedDict
+from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -17,6 +17,7 @@ class Event(TypedDict):
     number: int
     title: str
     body: str
+    labels: NotRequired[list[str]]  # `rules-decided`: the body holds the owner's rule values
 
 
 class Triage(BaseModel):

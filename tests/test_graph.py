@@ -149,3 +149,18 @@ def test_a_new_run_of_an_event_gets_a_new_thread(make_graph):
     assert next_thread(graph, "issue_opened-1") == "issue_opened-1-2"
     graph.invoke({"event": event()}, thread("issue_opened-1-2"))  # paused for a person
     assert next_thread(graph, "issue_opened-1") is None
+
+
+def test_a_rules_decided_story_implements_the_decided_value(make_graph):
+    plan_11 = (
+        '{"steps": ["Add a setting WALL_HALF_WIDTH_PCT, default 0.0125, for the wall ranges",'
+        ' "add a test"], "confidence": 0.9}'
+    )
+    decided = event(body="half-width = 1.25 % (the owner's starting rule)")
+    decided["labels"] = ["story", "rules-decided"]
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(plan_11))
+    assert graph.invoke({"event": decided}, thread("dec"))["outcome"] == "planned"
+
+    undecided = event(body="half-width = 1.25 % (the owner's starting rule)")
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(plan_11))
+    assert "__interrupt__" in graph.invoke({"event": undecided}, thread("undec"))

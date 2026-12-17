@@ -172,3 +172,37 @@ def test_decide_whether_still_defers_as_an_order():
     assert check_plan(plan("Decide whether to keep 2.0", "add a test")).defers == [
         "Decide whether to keep 2.0"
     ]
+
+
+# --- stories that implement the owner's decided values (label rules-decided) --------------
+
+STORY_11 = (
+    "Wall range = wall ± a half-width. Starting rule, until study M1/M2 calibrates it: "
+    "half-width = the owner's example ratio (±1.25 %, i.e. 40,000 → 39,500 to 40,500), "
+    "as a setting."
+)
+FREE_RUN_11 = (  # what gpt-oss-120b planned for #11 on 2026-12-17
+    "Add a configuration entry `WALL_HALF_WIDTH_PCT` (default 0.0125) in the existing config "
+    "system. Document that this is the half-width percentage used to compute wall ranges."
+)
+
+
+def test_a_decided_value_passes_on_a_rules_decided_story():
+    assert check_plan(plan(FREE_RUN_11, "add a test"), decided=STORY_11).rule_changes == []
+
+
+def test_without_the_label_the_same_step_goes_to_the_owner():
+    assert check_plan(plan(FREE_RUN_11, "add a test")).rule_changes != []
+
+
+def test_a_number_the_owner_did_not_decide_still_goes_to_the_owner():
+    step = "Change the wall range half-width to 2 % by default"
+    assert check_plan(plan(step, "add a test"), decided=STORY_11).rule_changes == [
+        f"tier 2 rule change (wall ranges): {step}"
+    ]
+
+
+def test_numbers_are_read_with_thousands_and_percent_forms():
+    from agentic_daytrade_lab.orchestrator.review import numbers
+
+    assert {40000.0, 1.25, 0.0125, 125.0} <= numbers("40,000 and 1.25 %")
