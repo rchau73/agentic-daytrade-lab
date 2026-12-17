@@ -4,14 +4,16 @@ Every order the bot wants to send goes through `check_order` first. The function
 pure: the caller passes the account state and `now`, so a backtest replays them exactly.
 
 - Entries and re-entries add risk: every rule applies to them.
-- Exits reduce risk: they are always allowed (a stop, a target, the end of the day, the kill
-  switch all close positions), so a rule can never trap the bot in a trade.
+- Exits reduce risk: they are always allowed (a stop, a target, a release, the kill switch
+  all close positions), so a rule can never trap the bot in a trade.
+- C8: the market never closes. 00:00 UTC closes the books (day P&L, limits, B), not the
+  positions: an open trade carries over with its stops.
 
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Literal
 
@@ -33,8 +35,6 @@ class ConstitutionConfig(BaseModel, frozen=True):
     daily_loss_b: float = Field(default=1.0, gt=0)  # C3: -1 B
     daily_target_b: float = Field(default=2.0, gt=0)  # C4: +2 B
     weekly_loss_b: float = Field(default=3.0, gt=0)  # C5: -3 B
-    last_entry: time = time(23, 30)  # C8: no entries from 23:30 UTC
-    flatten_at: time = time(23, 55)  # C8: flat before 00:00 UTC
     blackout_before: timedelta = timedelta(minutes=15)  # C9
     blackout_after: timedelta = timedelta(minutes=5)  # C9
     max_data_age: dict[str, timedelta] = {  # C10
@@ -56,10 +56,10 @@ class MacroEvent:
 class AccountState:
     """What the rules read. Money in USD; P&L net of fees."""
 
-    day_start_balance: float  # margin balance at 00:00 UTC: B is fixed for the day
+    day_start_balance: float  # margin balance at 00:00 UTC, open P&L included: B for the day
     band_pct: float  # the confirmed DVOL band's margin limit, e.g. 0.20 or 0.50
-    day_pnl: float
-    week_pnl: float
+    day_pnl: float  # marked to market since 00:00 UTC, positions carried over included (C8)
+    week_pnl: float  # the same since Monday 00:00 UTC
     open_slices: int  # slices open in the current trade
     data_age: dict[str, timedelta]  # age of each live feed
     connection_ok: bool = True
@@ -95,10 +95,9 @@ def day_budget(state: AccountState, config: ConstitutionConfig) -> float:
     return state.day_start_balance * state.band_pct
 
 
-def _utc_time(now: datetime) -> time:
+def _require_aware(now: datetime) -> None:
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware (UTC)")
-    return now.astimezone(UTC).time()
 
 
 def _in_blackout(event: MacroEvent, now: datetime, config: ConstitutionConfig) -> bool:
@@ -109,6 +108,7 @@ def check_order(
     state: AccountState, order: Order, now: datetime, config: ConstitutionConfig
 ) -> Decision:
     """Allowed, or Refused by the first rule the order breaks."""
+    _require_aware(now)
     if order.intent is Intent.EXIT:
         return Allowed()
     if state.kill_switch:
@@ -153,10 +153,6 @@ def check_order(
     if not order.has_stop:
         return Refused("C7", "no exchange-side stop with the order")
 
-    # C8: nothing new near the day boundary.
-    if _utc_time(now) >= config.last_entry:
-        return Refused("C8", f"no entries after {config.last_entry:%H:%M} UTC")
-
     # C9: out of the market around high-impact releases.
     for event in state.events:
         if event.high_impact and _in_blackout(event, now, config):
@@ -175,15 +171,17 @@ def check_order(
 
 
 def close_all_due(state: AccountState, now: datetime, config: ConstitutionConfig) -> str | None:
-    """Why every position must be closed now, or None. Called each cycle by the playbook."""
+    """Why every position must be closed now, or None. Called each cycle by the playbook.
+
+    00:00 UTC is not a reason (C8): the day ends for the books, not for the positions.
+    """
+    _require_aware(now)
     if state.kill_switch:
         return "C11: kill switch"
     if state.day_start_balance > 0 and state.day_pnl <= -config.daily_loss_b * day_budget(
         state, config
     ):
         return "C3: daily loss limit"
-    if _utc_time(now) >= config.flatten_at:
-        return f"C8: flat before 00:00 UTC (from {config.flatten_at:%H:%M})"
     for event in state.events:
         if event.high_impact and event.at - config.blackout_before <= now < event.at:
             return f"C9: close before {event.name} at {event.at:%H:%M} UTC"

@@ -117,12 +117,20 @@ def test_c7_every_slice_has_an_exchange_stop():
     assert check(order=Order(Intent.ENTRY, margin=40.0, has_stop=True)) == "allowed"
 
 
-@pytest.mark.parametrize(
-    ("hhmm", "expected"),
-    [((23, 29), "allowed"), ((23, 30), "C8"), ((23, 59), "C8"), ((0, 0), "allowed")],
-)
-def test_c8_no_entries_near_the_day_boundary(hhmm, expected):
-    assert check(now=NOON.replace(hour=hhmm[0], minute=hhmm[1])) == expected
+@pytest.mark.parametrize("hhmm", [(23, 30), (23, 59), (0, 0), (0, 1)])
+def test_c8_the_day_boundary_is_for_the_books_not_for_trading(hhmm):
+    # A 24/7 market: entries continue through 00:00 UTC and nothing is closed for it.
+    now = NOON.replace(hour=hhmm[0], minute=hhmm[1])
+    assert check(now=now) == "allowed"
+    assert close_all_due(replace(STATE, open_slices=3), now, CFG) is None
+
+
+def test_c8_a_carried_trade_counts_in_the_new_day():
+    # After 00:00 the day P&L restarts from the marked balance: yesterday's loss of the
+    # carried trade no longer blocks, a loss of 1 B since midnight does.
+    carried = replace(STATE, open_slices=3, day_pnl=0.0, week_pnl=-150.0)
+    assert check(carried) == "allowed"
+    assert check(replace(carried, day_pnl=-200.0)) == "C3"
 
 
 @pytest.mark.parametrize(
@@ -194,7 +202,7 @@ def test_now_must_be_timezone_aware():
         (STATE, NOON, None),
         (replace(STATE, kill_switch=True), NOON, "C11"),
         (replace(STATE, day_pnl=-200.0), NOON, "C3"),
-        (STATE, NOON.replace(hour=23, minute=55), "C8"),
+        (STATE, NOON.replace(hour=23, minute=59), None),  # C8: no close at day end
         (replace(STATE, events=(NFP,)), NOON.replace(hour=13, minute=15), "C9"),
         (replace(STATE, events=(NFP,)), NOON.replace(hour=13, minute=31), None),  # already flat
     ],

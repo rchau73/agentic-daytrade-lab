@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.4 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.5 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -22,7 +22,7 @@ Version 3.4 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 | Tier | What it holds | Who can change it | How |
 |---|---|---|---|
-| **1. Constitution** (E3) | Budget, loss limits, flat at day end, no trading through releases, stops on the exchange, kill switch | The owner only | A pull request with evidence. Tightening ships at once; loosening waits a full paper week. |
+| **1. Constitution** (E3) | Budget, loss limits, the day boundary for the books, no trading through releases, stops on the exchange, kill switch | The owner only | A pull request with evidence. Tightening ships at once; loosening waits a full paper week. |
 | **2. Playbook** (E4) | The strategy's structure: where it trades, how it enters, the exit levels and steps, the stop logic | The owner, on a proposal | The agents may propose a playbook change, with backtest and paper evidence. The owner approves. |
 | **3. Parameters** (E5) | Wall-range width, the volatility forecast, trend and swing definitions, when two levels are "close", stop placement, tranche sizes, the runner's trailing rule, cross-asset liquidity signals | The improvement loop (E6), within bounds set in tier 1 | Proposed by models, tested walk-forward, run as a *challenger* in paper beside the live *champion*, promoted with the owner's approval |
 
@@ -31,9 +31,9 @@ Version 3.4 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 2. **No guessing, no hoping.** A parameter is a measured value with its evidence, not a guess. Where the owner said "monitor" or "figure it out", there is a pipeline, a model and a metric.
 3. **Decisions on candle closes.** The 5-minute close decides; the 30-second close times the entry. Nothing acts on a candle still forming.
 4. **More stops than wins is expected.** The bot is judged by the week: payoff, expectancy and the budget limits, never the win rate.
-5. **Flat at 00:00 UTC.**
+5. **The market never closes; the books do.** 00:00 UTC closes the day for metrics and limits, not the positions.
 
-**What we will not do:** hold positions overnight · trade for others or sell signals (§11) · let any model change tier 1 · add size beyond the playbook's 5 tranches.
+**What we will not do:** close a good trade only because the date changed · trade for others or sell signals (§11) · let any model change tier 1 · add size beyond the playbook's 5 tranches.
 
 ## 3. Customer
 
@@ -83,7 +83,7 @@ All figures are net of fees and slippage, in multiples of the **day budget B** (
 | Parameter improvement | Challenger vs champion expectancy on the same days | A promotion needs a significant improvement |
 | Fee share | Fees ÷ gross P&L | Reported per setup |
 | **Guardrail:** constitution breaches | Count | **0** |
-| **Guardrail:** positions across 00:00 UTC | Count | **0** |
+| Day close | A snapshot at 00:00 UTC: balance with open P&L, B, the day's and the week's P&L | Every day, none missing |
 
 Win rate is reported for context only.
 
@@ -139,12 +139,12 @@ Win rate is reported for context only.
 |---|---|---|
 | C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
 | C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
-| C3 | **Daily loss limit −1 B:** reached → flat, no entries until 00:00 UTC | decided |
+| C3 | **Daily loss limit −1 B:** reached → flat, no entries until the next 00:00 UTC | decided |
 | C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
-| C8 | Flat before 00:00 UTC; no entries after 23:30 UTC | decided |
+| C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). | decided 2026-12-17 (replaces "flat before 00:00") |
 | C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
 | C10 | No entry on stale data (walls, candles, flow) or a degraded connection | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
@@ -220,7 +220,7 @@ These sizes are the starting values (decided 2026-12-17). They are monitored and
 - **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
 - **After the daily target (C4):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
-**Always exit:** stop hit · 00:00 UTC · a high-impact release approaching (C9) · daily loss limit · kill switch.
+**Always exit:** stop hit · a high-impact release approaching (C9) · daily loss limit · kill switch.
 
 ### E5 · Adaptive models: every "figure it out" becomes a model
 <!-- epic: {"id": "E5", "status": "approved", "rank": 5, "rule_areas": ["entry", "exits", "sizing"], "ui": false} -->
