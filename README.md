@@ -49,6 +49,16 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
 ```
 
+## Agent skills
+
+The repository ships its own [Claude Code skills](.claude/skills/), so any agent session opened here works with the same roles and rules:
+
+| Skill | Role |
+|---|---|
+| [product-manager](.claude/skills/product-manager/SKILL.md) | Owns the PRD, records the owner's decisions, writes buildable stories under their epics |
+| [daytrade-specialist](.claude/skills/daytrade-specialist/SKILL.md) | The trading brain: turns the owner's method into hypotheses, research requests and verdicts, and keeps the three tiers of rules straight |
+| [ux-designer](.claude/skills/ux-designer/SKILL.md) | Designs the monitor: prototypes for the owner's approval, then handoff specs |
+
 ## Documentation
 
 - [Product requirements](docs/product/PRD.md) and [decisions](docs/product/decisions/)
