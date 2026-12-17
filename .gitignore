@@ -8,3 +8,6 @@ __pycache__/
 .env.*
 !.env.example
 .aol/
+
+# Market data (Parquet), never committed
+/data/
