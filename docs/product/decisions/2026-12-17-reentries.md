@@ -6,4 +6,4 @@ Decided by: the product owner, in session (2026-12-17). Epic: E4.
 
 **Applied with the existing basic rules:** decided on a 5-minute close, timed on 30 seconds, flow confirmation required, never more than 5 slices open (C2).
 
-**Proposed, awaiting the owner:** Q6 the re-entered slice's stop before exit 2 (under the pullback's 30-second low); Q7 no re-entries after the daily target.
+**Also decided (Q6, Q7):** before exit 2, a re-entered slice's stop sits under the pullback's 30-second low (mirrored for sells); after it, at break-even like the others. No re-entries after the daily target (C4).

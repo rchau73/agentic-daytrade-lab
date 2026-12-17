@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.3 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.4 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -140,7 +140,7 @@ Win rate is reported for context only.
 | C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
 | C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
 | C3 | **Daily loss limit −1 B:** reached → flat, no entries until 00:00 UTC | decided |
-| C4 | **Daily target +2 B:** reached → open no new trades that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
+| C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
@@ -217,8 +217,8 @@ These sizes are the starting values (decided 2026-12-17). They are monitored and
   - it is timed on 30 seconds (a buy-stop at the high of the next candle, mirrored for sells);
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
-- **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (Q6).
-- **After the daily target (C4):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (Q7).
+- **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
+- **After the daily target (C4):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
 **Always exit:** stop hit · 00:00 UTC · a high-impact release approaching (C9) · daily loss limit · kill switch.
 
@@ -330,8 +330,8 @@ FastAPI back end. **Prototype:** needed.
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
-| Q6 | Where does a re-entered slice's stop go before exit 2 has moved the stops to break-even? | Under the pullback's 30-second low (mirrored for sells), so the slice risks only that pullback |
-| Q7 | Are re-entries allowed after the daily target (+2 B) is met? | No: a re-entry adds new risk to a day whose goal is already met |
+| Q6 | ✅ A re-entered slice's stop before exit 2: under the pullback's 30-second low (mirrored for sells) | Decided |
+| Q7 | ✅ No re-entries after the daily target (+2 B) | Decided |
 
 **Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
 - wall ranges sized by volatility per session;
