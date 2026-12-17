@@ -61,6 +61,7 @@ The repository ships its own [Claude Code skills](.claude/skills/), so any agent
 
 ## Documentation
 
+- [How the agents work](docs/process.md): who does what, what waits for the owner, the board.
 - [Product requirements](docs/product/PRD.md) and [decisions](docs/product/decisions/)
 - [Architecture decision records](docs/adr/README.md)
 - [Diagrams](docs/diagrams/README.md): the system design and a state diagram per main workflow, as Mermaid with high-resolution PNG and SVG, checked in CI against their sources and the code
