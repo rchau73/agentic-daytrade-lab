@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.1 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.2 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -144,7 +144,7 @@ Win rate is reported for context only.
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
 | C8 | Flat before 00:00 UTC; no entries after 23:30 UTC | decided |
-| C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked |
+| C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
 | C10 | No entry on stale data (walls, candles, flow) or a degraded connection | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 
@@ -173,7 +173,7 @@ Win rate is reported for context only.
 - Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
 
 **4. Stops**
-- **Initial:** at the low of the lowest candle of the range (a buy), mirrored for sells (Q4).
+- **Initial:** at the **lower** of the lowest 30-second candle so far and the bottom of the wall range (a buy), so a fill near the range bottom still has room. Sells mirror it with the higher of the two (decided).
 - After **exit 1**: 2 stops move to break-even.
 - After **exit 2**: all stops move to break-even; the trade can no longer lose.
 - **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
@@ -312,8 +312,8 @@ FastAPI back end. **Prototype:** needed.
 | Q1 | ✅ B as a % of the balance; −1 B daily, −3 B weekly; calibrate after the first tests | Decided |
 | Q2 | ✅ At +2 B no new trades; the open trade's steps 1–4 as usual, the runner to its end | Decided |
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
-| Q4 | "The stop is the lower candle of the range": the low of the lowest 30-second candle so far, or the bottom of the wall range? | The lower of the two, so a fill near the range bottom still has room |
-| Q5 | E8, the payroll scalp: keep it parked until the event study is done? | Yes. It needs its own research and budget slice. |
+| Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
+| Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
 
 **Decided on 2026-12-17:** the details are in `docs/product/decisions/`:
 - wall ranges sized by volatility per session;
