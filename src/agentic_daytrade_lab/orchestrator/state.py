@@ -3,7 +3,7 @@
 import operator
 from typing import Annotated, Literal, TypedDict
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 EventKind = Literal["issue_opened", "ci_failed", "merge_conflict"]
 Outcome = Literal["planned", "escalated", "resolved_by_human"]
@@ -31,6 +31,22 @@ class Triage(BaseModel):
 class Plan(BaseModel):
     steps: list[str] = Field(min_length=1)
     confidence: float = Field(ge=0, le=1)
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def _steps_as_text(cls, value: object) -> object:
+        """Accept `{"description": "..."}` steps: models send them, and a retry costs a call."""
+        if not isinstance(value, list):
+            return value
+        return [_step_text(step) for step in value]
+
+
+def _step_text(step: object) -> object:
+    if isinstance(step, dict):
+        for key in ("description", "step", "text", "action", "title"):
+            if isinstance(step.get(key), str):
+                return step[key]
+    return step
 
 
 class Review(BaseModel):

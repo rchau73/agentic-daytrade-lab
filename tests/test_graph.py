@@ -110,3 +110,19 @@ def test_transient_provider_errors_are_retried_by_the_retry_policy(make_graph):
     graph = make_graph(flaky(2, TRIAGE_BUG, APPROVE), fake(GOOD_PLAN))
     result = graph.invoke({"event": event()}, thread("e"))
     assert result["outcome"] == "planned"
+
+
+def test_a_plan_that_changes_a_trading_rule_goes_to_the_owner(make_graph):
+    # The owner's run of 2026-12-17: the plan invented "10 minutes" for the stop-loss.
+    rule_plan = (
+        '{"steps": [{"description": "Modify the stop-loss to act only on marks under 10 minutes'
+        ' old"}, "add a test"], "confidence": 0.9}'
+    )
+    graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(rule_plan))
+    paused = graph.invoke({"event": event()}, thread("rule"))
+    reason = paused["__interrupt__"][0].value["reason"]
+    assert reason == (
+        "tier 2 rule change (stop-loss): "
+        "Modify the stop-loss to act only on marks under 10 minutes old"
+    )
+    assert "plan #1: 2 steps, confidence 0.90" in paused["log"]  # parsed on the first try
