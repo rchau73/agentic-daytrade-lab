@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.9 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.10 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -91,7 +91,7 @@ Win rate is reported for context only.
 
 | Now (MVP: research → paper) | Next | Later |
 |---|---|---|
-| E1 data platform · E2 research harness · E3 constitution · E4 playbook on testnet · E7 agentic SDLC | E5 adaptive models · E6 improvement loop · E9 monitor · go-live | E8 macro event playbook (payroll scalp) · more assets |
+| E1 data platform · E2 research harness · E3 constitution · E4 playbook on testnet · E7 agentic SDLC · E9 monitor v1 (live chart) | E5 adaptive models · E6 improvement loop · E9 monitor: trades, decisions, experiments · go-live | E8 macro event playbook (payroll scalp) · more assets |
 
 ## 9. Epics
 
@@ -295,15 +295,25 @@ Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), a
 Until it is enabled, C9 keeps the bot out.
 
 ### E9 · Monitor
-<!-- epic: {"id": "E9", "status": "parked", "rank": 9, "rule_areas": [], "ui": true} -->
-**Outcome:** within 10 seconds of opening the page, the owner sees:
-- today's wall ranges, the regime and the session;
-- the open trade with its tranches, average price, stops and exit levels;
-- every decision with its reason;
-- budget use against C3–C5;
-- champion vs challengers.
+<!-- epic: {"id": "E9", "status": "approved", "rank": 9, "rule_areas": [], "ui": true} -->
+**Outcome:** within 10 seconds of opening the page, on a phone or a desktop, the owner sees the account, the market as the playbook reads it and the flow, all live.
+Later versions add the open trade (tranches, average, stops, exit levels), every decision with its reason and champion vs challengers.
 
-FastAPI back end. **Prototype:** needed.
+**Stack (decided 2026-12-17):** React + Tailwind, mobile-first and responsive; charts with TradingView Lightweight Charts (open source).
+**Live, not polled:** the FastAPI back end subscribes to Deribit's WebSocket streams (trades, order book) once, computes candles, indicators and walls, and pushes them to the browser over its own WebSocket.
+The browser computes nothing the bot uses, so the screen shows exactly what the bot sees.
+
+**v1 layout, simple first (the owner's spec, 2026-12-17):**
+
+| Area | Content |
+|---|---|
+| Top bar | Account balance, day P&L, week P&L (USD, in B and against the C3–C5 limits), B itself, data freshness; more strategy metrics as they exist |
+| Main chart | 5-minute candles · EMA 9 **green** · SMA 20 **yellow** · VWAP **white** · put and call wall ranges as a **gray band** with **dotted lines** at the range's top and bottom and a **yellow dotted line** at the real wall · swing highs and lows in **purple** |
+| Panes under the main chart | Volume · RSI 14 · Delta volume (aggression balance: buy minus sell aggressor volume) |
+| Right side (below the chart on a phone) | Times & Trades and the DOM, live |
+| Bottom, small | The same candles and indicators on 15 minutes and 1 hour |
+
+**Prototype:** published by the UX agent on the epic issue; the build follows it without waiting for an approval (`docs/process.md`).
 
 ## 10. Design
 
