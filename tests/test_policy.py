@@ -134,3 +134,41 @@ def test_steps_sent_as_objects_are_read_as_text():
 def test_a_step_object_without_text_is_still_invalid():
     with pytest.raises(ValidationError):
         Plan.model_validate({"steps": [{"n": 1}], "confidence": 0.8})
+
+
+# --- the owner's second run (2026-12-17): what slipped through ------------------------------
+
+NB = chr(0x2011)  # the non-breaking hyphen the model wrote in "stop-loss"
+
+SECOND_RUN = [
+    f"Search the repository for the stop{NB}loss execution logic.",
+    "In that function, locate where the current market mark/quote is retrieved and used to "
+    "decide whether to close a position.",
+    "Add a freshness check: compare the timestamp of the incoming mark with the current system "
+    "time. Define a constant `MAX_MARK_AGE_MS` (e.g., 5 * 60 * 1000 for 5 minutes).",
+    "If `now - mark.timestamp > MAX_MARK_AGE_MS`, treat the mark as stale: log a warning and "
+    f"skip the stop{NB}loss evaluation for this tick.",
+    "Add a unit test with a mark 10 minutes old.",
+]
+
+
+def test_the_second_run_is_a_data_age_rule_change_and_defers_nothing():
+    check = check_plan(plan(*SECOND_RUN))
+    assert check.defers == []  # "decide whether" describes the code here
+    assert [c.split(":")[0] for c in check.rule_changes] == [
+        "tier 1 rule change (data age limit)",
+        "tier 1 rule change (data age limit)",
+    ]
+
+
+def test_unicode_hyphens_are_read_as_hyphens():
+    step = f"Change the stop{NB}loss to 1.5 B"
+    assert check_plan(plan(step, "add a test")).rule_changes == [
+        f"tier 2 rule change (stop-loss): {step.replace(NB, '-')}"
+    ]
+
+
+def test_decide_whether_still_defers_as_an_order():
+    assert check_plan(plan("Decide whether to keep 2.0", "add a test")).defers == [
+        "Decide whether to keep 2.0"
+    ]

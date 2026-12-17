@@ -44,10 +44,23 @@ def test_a_tier_with_no_usable_provider_fails_loudly(monkeypatch):
         '{"steps": ["a"], "confidence": 0.9}',
         'Sure! Here it is:\n```json\n{"steps": ["a"], "confidence": 0.9}\n```',
         'Plan: {"steps": ["a"], "confidence": 0.9} hope it helps',
+        '```\n{"steps": ["a"], "confidence": 0.9}\n```',
     ],
 )
 def test_parse_reply_accepts_what_small_models_write(text):
     assert parse_reply(AIMessage(content=text), Plan).steps == ["a"]
+
+
+def test_parse_reply_keeps_a_code_block_inside_a_step():
+    # gpt-oss-120b on Groq (2026-12-17): a step held ```python, and the inner fence was taken
+    # for the answer, failing 3 of 4 valid plans.
+    text = (
+        '{"steps": ["Add a guard:", "```python", "if not trades:", "    continue", "```",'
+        ' "add a test"], "confidence": 0.9}'
+    )
+    assert parse_reply(AIMessage(content=text), Plan).steps[1] == "```python"
+    fenced = f"```json\n{text}\n```"
+    assert parse_reply(AIMessage(content=fenced), Plan).steps[-1] == "add a test"
 
 
 @pytest.mark.parametrize("text", ["", "no json", '{"steps": [], "confidence": 0.9}'])

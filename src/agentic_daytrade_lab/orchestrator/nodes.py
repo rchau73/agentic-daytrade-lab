@@ -15,22 +15,30 @@ from agentic_daytrade_lab.orchestrator.state import OrchestratorState, Plan, Rev
 
 MIN_CONFIDENCE = 0.5
 
-_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+_OUTER_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
 
 def parse_reply[T: BaseModel](message: BaseMessage, model: type[T]) -> T:
-    """Read a JSON object from a model's reply, with or without a code fence.
+    """Read a JSON object from a model's reply: bare, wrapped in one code fence, or in prose.
 
-    Small local models often wrap JSON in prose or fences; this accepts both
-    and raises ValueError on anything else, which the graph counts as a failed attempt.
+    The reply is tried as it is first: a plan's own steps may hold a fenced code block
+    (```python … ```), and taking that inner fence for the answer lost valid plans.
+    Raises ValueError when no reading gives a valid object, which the graph counts as a
+    failed attempt.
     """
     text = message.content if isinstance(message.content, str) else str(message.content)
-    fenced = _FENCE.search(text)
-    candidate = fenced.group(1) if fenced else text[text.find("{") : text.rfind("}") + 1]
-    try:
-        return model.model_validate(json.loads(candidate))
-    except (json.JSONDecodeError, ValidationError) as err:
-        raise ValueError(f"reply is not a valid {model.__name__}: {err}") from err
+    text = text.strip()
+    candidates = [text]
+    if outer := _OUTER_FENCE.match(text):
+        candidates.append(outer.group(1))
+    candidates.append(text[text.find("{") : text.rfind("}") + 1])
+    error: Exception | None = None
+    for candidate in candidates:
+        try:
+            return model.model_validate(json.loads(candidate))
+        except (json.JSONDecodeError, ValidationError) as err:
+            error = error or err
+    raise ValueError(f"reply is not a valid {model.__name__}: {error}")
 
 
 def _ask(model: ChatRunnable, system: str, user: str) -> BaseMessage:
