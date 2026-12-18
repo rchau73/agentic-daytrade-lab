@@ -1,5 +1,6 @@
 """Story #25: EMA 9, SMA 20, session VWAP, RSI 14 and swings on 5 m, 15 m and 1 h.
 Story #85: the VWAP sigma bands.
+Story #108: ATR 14, the exits' measure of "close" levels and of an impulsive candle.
 
 Offline: a recorded day of BTC-PERPETUAL 5-minute candles (Deribit's chart, 2026-12-15 22:00 to
 2026-12-16 23:55 UTC) checked against pandas, and small hand-computed cases.
@@ -18,6 +19,7 @@ from agentic_daytrade_lab.data.candles import Candle, aggregate
 from agentic_daytrade_lab.data.indicators import (
     Swing,
     SwingKind,
+    atr,
     by_timeframe,
     ema,
     known_swings,
@@ -139,6 +141,33 @@ def test_ema_9_matches_pandas() -> None:
 def test_rsi_14_matches_pandas_with_wilder_smoothing() -> None:
     closes = [c.close for c in recorded_day()]
     assert_matches(rsi(closes, 14), reference_rsi(pd.Series(closes), 14))
+
+
+def reference_atr(candles: list[Candle], period: int) -> pd.Series:
+    """TA-Lib's ATR: true ranges from the 2nd candle, seeded with their mean, Wilder-smoothed."""
+    frame = pd.DataFrame({"h": [c.high for c in candles], "l": [c.low for c in candles]})
+    prev = pd.Series([c.close for c in candles]).shift()
+    tr = pd.concat([frame.h - frame.l, (frame.h - prev).abs(), (frame.l - prev).abs()], axis=1)
+    out = seeded_ewm(tr.max(axis=1).iloc[1:], period - 1, 1 / period)
+    return pd.concat([pd.Series([math.nan]), out]).reset_index(drop=True)
+
+
+def test_atr_14_matches_pandas_with_wilder_smoothing() -> None:
+    candles = recorded_day()
+    assert_matches(atr(candles, 14), reference_atr(candles, 14))
+
+
+def test_atr_by_hand() -> None:
+    # True ranges after the first candle: 4 (a gap from 100 up to a 104 high), then 2 → mean 3.
+    # Next: range 6 → Wilder (3 * 1 + 6) / 2 = 4.5.
+    candles = [
+        candle(TEN, 101, 99, 100),
+        candle(TEN + M5, 104, 102, 103),
+        candle(TEN + 2 * M5, 104, 102, 103),
+        candle(TEN + 3 * M5, 106, 100, 101),
+    ]
+    assert atr(candles, 2) == [None, None, 3, 4.5]
+    assert atr(candles[:2], 2) == [None, None]
 
 
 def test_vwap_matches_pandas_per_utc_day() -> None:
