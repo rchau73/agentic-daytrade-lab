@@ -1,0 +1,392 @@
+"""The deployment (#35): health checks, the image's contents, compose and scripts/deploy.sh.
+
+What needs a running Docker daemon is skipped without one: `docker compose config` and, when
+ADL_TEST_IMAGE names a built image, what is inside the image. The rest runs everywhere.
+"""
+
+import asyncio
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentic_daytrade_lab.data import health
+from agentic_daytrade_lab.data.candles import Candle, Side, Trade, build_candles
+from agentic_daytrade_lab.data.cli import main, record, walls_main
+from agentic_daytrade_lab.data.store import CandleStore, FlowStore, WallStore
+from agentic_daytrade_lab.data.walls import snapshot
+
+ROOT = Path(__file__).parent.parent
+DEPLOY = ROOT / "scripts" / "deploy.sh"
+FIXTURE = Path(__file__).parent / "fixtures" / "gex" / "deribit_book_summary_btc_0dte.json"
+NOW = datetime(2026, 12, 18, 12, 0, 40, tzinfo=UTC)
+THIRTY_S = timedelta(seconds=30)
+SECRET_NAMES = ("GROQ_API_KEY", "GOOGLE_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
+
+
+def candle(start: datetime) -> Candle:
+    return Candle(start, THIRTY_S, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1, 0.0)
+
+
+# --- the health checks: read what the recorders already write -------------------------------
+
+
+def test_a_fresh_candle_is_healthy_and_a_stale_one_is_not(tmp_path: Path) -> None:
+    CandleStore(tmp_path).write("BTC-PERPETUAL", [candle(NOW.replace(second=0) - THIRTY_S)])
+    assert health.candles_last_end(tmp_path, "BTC-PERPETUAL", NOW) == NOW.replace(second=0)
+    assert health.check("candles", tmp_path, "BTC-PERPETUAL", NOW) == 0
+    assert health.check("candles", tmp_path, "BTC-PERPETUAL", NOW + timedelta(minutes=2)) == 1
+
+
+def test_no_candle_is_unhealthy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert health.check("candles", tmp_path, "BTC-PERPETUAL", NOW) == 1
+    assert "never recorded" in capsys.readouterr().out
+
+
+def test_just_after_midnight_yesterdays_last_candle_counts(tmp_path: Path) -> None:
+    midnight = datetime(2026, 12, 18, tzinfo=UTC)
+    CandleStore(tmp_path).write("BTC-PERPETUAL", [candle(midnight - THIRTY_S)])
+    assert health.check("candles", tmp_path, "BTC-PERPETUAL", midnight + timedelta(seconds=20)) == 0
+
+
+def test_the_candles_age_command(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    now = datetime.now(UTC)
+    CandleStore(tmp_path).write("ETH-PERPETUAL", [candle(now - timedelta(seconds=45))])
+    argv = ["--root", str(tmp_path), "age", "--instrument", "ETH-PERPETUAL"]
+    assert main(argv) == 0
+    assert "ETH-PERPETUAL 30s candles" in capsys.readouterr().out
+    assert main([*argv, "--max-age", "1"]) == 1
+    assert health.main(["candles", "ETH-PERPETUAL", "--root", str(tmp_path)]) == 0
+
+
+def fake_get(url: str) -> Any:
+    return json.loads(FIXTURE.read_text())
+
+
+def test_a_fresh_wall_row_is_healthy_and_a_stale_one_is_not(tmp_path: Path) -> None:
+    WallStore(tmp_path).append(snapshot("BTC", NOW.replace(second=0), fake_get))
+    assert health.check("walls", tmp_path, "BTC", NOW) == 0
+    assert health.check("walls", tmp_path, "BTC", NOW + timedelta(minutes=3)) == 1
+    assert health.check("walls", tmp_path, "ETH", NOW) == 1  # only the bot's asset counts
+
+
+def test_the_walls_age_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADL_ASSET", "BTC")
+    WallStore(tmp_path).append(
+        snapshot("BTC", datetime.now(UTC).replace(second=0, microsecond=0), fake_get)
+    )
+    assert walls_main(["age", "--root", str(tmp_path)]) == 0
+    assert walls_main(["age", "--root", str(tmp_path / "empty")]) == 1
+
+
+def test_the_flow_check_reads_what_the_flow_store_writes(tmp_path: Path) -> None:
+    store = FlowStore(tmp_path)
+    store.write_latest("BTC-PERPETUAL", NOW)
+    assert health.flow_last_end(tmp_path, "BTC-PERPETUAL") == NOW
+    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1)) == 0
+    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1.2)) == 1
+
+
+def test_the_health_module_stays_light() -> None:
+    """Docker runs it every 30 s: it must not pull in DuckDB, httpx or pydantic."""
+    code = (
+        "import sys, agentic_daytrade_lab.data.health; "
+        "print(sorted({'duckdb', 'httpx', 'pydantic', 'langgraph'} & set(sys.modules)))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+# --- the image: nothing but the package, no secrets, not root ---------------------------------
+
+
+def test_the_build_context_excludes_secrets_and_local_state() -> None:
+    """Given the .dockerignore, then no .env, venv, data, git or agent state reaches the image."""
+    lines = (ROOT / ".dockerignore").read_text().splitlines()
+    patterns = {line.strip() for line in lines if line.strip() and not line.startswith("#")}
+    assert "*" in patterns  # everything out first, then only the package let back in
+    allowed = {p for p in patterns if p.startswith("!")}
+    assert allowed == {"!pyproject.toml", "!README.md", "!LICENSE", "!src/"}
+    for name in (".env", ".env.*", ".venv", "data/", ".git", ".claude/", ".adl/"):
+        assert name in patterns
+
+
+def test_the_dockerfile_installs_the_package_as_a_non_root_user() -> None:
+    text = (ROOT / "Dockerfile").read_text()
+    assert text.count("FROM python:3.13-slim") == 2
+    assert "COPY . " not in text and ".env" not in text.replace("# ", "")
+    users = [line.split()[1] for line in text.splitlines() if line.startswith("USER ")]
+    assert users == ["adl"]
+    assert "ARG " not in text and "ENV " in text
+    assert not any(name in text for name in SECRET_NAMES)
+
+
+@pytest.mark.skipif(not os.environ.get("ADL_TEST_IMAGE"), reason="set ADL_TEST_IMAGE=<built image>")
+def test_the_built_image_has_no_env_file_and_runs_as_non_root() -> None:
+    image = os.environ["ADL_TEST_IMAGE"]
+    script = (
+        "id -u; find / -xdev \\( -name '.env' -o -name '.env.*' \\) -print 2>/dev/null; "
+        "test ! -e /app/.git && adl-candles --help >/dev/null && echo ok"
+    )
+    out = subprocess.run(
+        ["docker", "run", "--rm", "--entrypoint", "sh", image, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    assert out[0] != "0"
+    assert out[1:] == ["ok"], f"unexpected files in the image: {out[1:-1]}"
+    env = subprocess.run(
+        ["docker", "image", "inspect", "-f", "{{json .Config.Env}}", image],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert not any(name in env for name in SECRET_NAMES)
+
+
+# --- compose: one service per process, restarted, healthy, no keys ----------------------------
+
+
+def compose() -> dict[str, Any]:
+    yaml = pytest.importorskip("yaml")
+    loaded: dict[str, Any] = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    return loaded
+
+
+def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
+    services = compose()["services"]
+    assert set(services) == {"recorder", "walls", "flow", "retention"}
+    commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
+    assert commands == {
+        "recorder": ["adl-candles", "record"],
+        "walls": ["adl-walls", "record"],
+        "flow": ["adl-flow", "record"],
+    }
+    assert "adl-candles retain" in services["retention"]["command"][-1]
+    for service in services.values():
+        assert service["restart"] == "unless-stopped"
+        assert any(v.endswith(":/app/data") for v in service["volumes"])
+
+
+def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
+    services = compose()["services"]
+    tests = {name: services[name]["healthcheck"]["test"] for name in ("recorder", "walls", "flow")}
+    module = ["CMD", "python", "-m", "agentic_daytrade_lab.data.health"]
+    assert tests == {
+        "recorder": [*module, "candles", "${ADL_ASSET:-BTC}-PERPETUAL"],
+        "walls": [*module, "walls", "${ADL_ASSET:-BTC}"],
+        "flow": [*module, "flow", "${ADL_ASSET:-BTC}-PERPETUAL"],
+    }
+
+
+def test_the_recorders_get_no_api_keys() -> None:
+    """The recorders read public data: .env is not passed whole, only ADL_ settings are."""
+    text = (ROOT / "compose.yaml").read_text()
+    assert not any(name in text for name in SECRET_NAMES)
+    for service in compose()["services"].values():
+        assert "env_file" not in service
+        assert all(item.startswith("ADL_") for item in service["environment"])
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")
+def test_docker_compose_accepts_the_file() -> None:
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(ROOT / "compose.yaml"), "config", "-q"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "ADL_ASSET": "BTC"},
+    )
+    if "Cannot connect" in result.stderr or "is not a docker command" in result.stderr:
+        pytest.skip("docker compose is not available here")
+    assert result.returncode == 0, result.stderr
+
+
+# --- scripts/deploy.sh, against a fake docker that records its calls --------------------------
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "ADL_IMAGE_TAG=${ADL_IMAGE_TAG:-} ADL_ASSET=${ADL_ASSET:-} docker $*" >> "$DOCKER_CALLS"
+case "$*" in
+  *" ps -q "*) echo "c0ffee" ;;
+  inspect*) echo "${FAKE_STATE:-running healthy}" ;;
+esac
+exit 0
+"""
+
+
+def run_deploy(
+    tmp_path: Path, *args: str, state: str = "running healthy", **env: str
+) -> tuple[int, str, list[str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
+    calls = tmp_path / "calls.log"
+    calls.write_text("")
+    base = {k: v for k, v in os.environ.items() if not k.startswith("ADL_")}
+    result = subprocess.run(
+        ["bash", str(DEPLOY), *args],
+        capture_output=True,
+        text=True,
+        env={
+            **base,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "DOCKER_CALLS": str(calls),
+            "FAKE_STATE": state,
+            "ADL_DEPLOY_WAIT": "0",
+            **env,
+        },
+        timeout=60,
+    )
+    return result.returncode, result.stdout + result.stderr, calls.read_text().splitlines()
+
+
+def test_the_script_is_valid_bash_and_executable() -> None:
+    assert subprocess.run(["bash", "-n", str(DEPLOY)]).returncode == 0
+    assert os.access(DEPLOY, os.X_OK)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [(), ("restart",), ("logs", "nope"), ("up", "--tag"), ("up", "--force"), ("down", "now")],
+)
+def test_bad_arguments_print_usage_and_exit_2(tmp_path: Path, args: tuple[str, ...]) -> None:
+    code, _, calls = run_deploy(tmp_path, *args, ADL_ASSET="BTC")
+    assert code == 2
+    assert calls == [] or all(" up " not in c and " down" not in c for c in calls)
+
+
+def test_help_exits_0(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "--help", ADL_ASSET="BTC")
+    assert code == 0 and "deploy.sh up" in out
+
+
+def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc up -d --build" in calls[0]
+    assert "healthy: recorder walls" in out
+
+
+def test_up_with_a_tag_pulls_that_image_and_does_not_build(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "up", "--tag", "abc1234", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert calls[0].endswith("docker compose -p adl-btc pull")
+    assert calls[1].startswith("ADL_IMAGE_TAG=abc1234 ")
+    assert "up -d --no-build" in calls[1]
+
+
+def test_up_fails_when_a_recorder_is_unhealthy(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "up", state="running unhealthy", ADL_ASSET="BTC")
+    assert code == 1 and "unhealthy" in out
+
+
+def test_up_fails_when_the_recorders_are_not_healthy_in_time(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "up", state="running starting", ADL_ASSET="BTC")
+    assert code == 1 and "not healthy after 0s" in out
+
+
+def test_down_keeps_the_data_volume(tmp_path: Path) -> None:
+    code, _, calls = run_deploy(tmp_path, "down", ADL_ASSET="ETH")
+    assert code == 0
+    assert calls == ["ADL_IMAGE_TAG= ADL_ASSET=ETH docker compose -p adl-eth down"]
+
+
+def test_logs_of_one_service(tmp_path: Path) -> None:
+    code, _, calls = run_deploy(tmp_path, "logs", "flow", "--follow", ADL_ASSET="BTC")
+    assert code == 0
+    assert calls == [
+        "ADL_IMAGE_TAG= ADL_ASSET=BTC docker compose -p adl-btc logs --tail 200 --follow flow"
+    ]
+
+
+def test_status_shows_every_service(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "status", ADL_ASSET="BTC")
+    assert code == 0
+    for service in ("recorder", "walls", "flow", "retention"):
+        assert service in out
+
+
+def test_a_strange_asset_is_refused(tmp_path: Path) -> None:
+    code, _, calls = run_deploy(tmp_path, "up", ADL_ASSET="btc; rm -rf /")
+    assert code == 2 and calls == []
+
+
+# --- the candle recorder survives a restart: the day so far is kept -------------------------
+
+
+def trade(time: datetime, price: float, seq: int) -> Trade:
+    return Trade(time, price, 1.0, Side.BUY, seq=seq)
+
+
+def stream(*trades: Trade) -> Any:
+    async def live() -> AsyncIterator[Trade]:
+        for t in trades:
+            yield t
+
+    return live
+
+
+def at(minute: int, second: int) -> datetime:
+    return datetime(2026, 12, 18, 12, minute, second, tzinfo=UTC)
+
+
+def test_a_restarted_recorder_keeps_the_day_and_fills_the_gap(tmp_path: Path) -> None:
+    """Given candles until 12:01 on disk (the recorder crashed), when it starts again at 12:01:50,
+    then the earlier candles stay, the gap comes from the history and the day keeps growing."""
+    store = CandleStore(tmp_path)
+    before = [trade(at(0, 5), 100.0, 1), trade(at(0, 35), 101.0, 2), trade(at(1, 0), 1.0, 3)]
+    store.write("BTC-PERPETUAL", build_candles(before, THIRTY_S, at(1, 0)))
+    asked: list[datetime] = []
+
+    def history(since: datetime) -> list[Trade]:
+        asked.append(since)
+        return [trade(at(1, 5), 102.0, 10), trade(at(1, 40), 103.0, 11)]
+
+    live = stream(trade(at(1, 40), 103.0, 11), trade(at(2, 10), 104.0, 12), trade(at(2, 45), 1, 13))
+    asyncio.run(record(store, "BTC-PERPETUAL", live, history, clock=lambda: at(1, 50)))
+
+    assert asked == [at(1, 0)]
+    candles = store.read("BTC-PERPETUAL", THIRTY_S, at(0, 0), at(5, 0))
+    assert [(c.start, c.close) for c in candles] == [
+        (at(0, 0), 100.0),
+        (at(0, 30), 101.0),
+        (at(1, 0), 102.0),
+        (at(1, 30), 103.0),
+        (at(2, 0), 104.0),
+    ]
+    assert candles[3].trades == 1  # the repeated trade 11 was counted once
+
+
+def test_a_first_start_records_live_at_once(tmp_path: Path) -> None:
+    def history(since: datetime) -> list[Trade]:
+        raise AssertionError("nothing on disk: no history read")
+
+    store = CandleStore(tmp_path)
+    live = stream(trade(at(0, 5), 100.0, 1), trade(at(0, 35), 101.0, 2))
+    asyncio.run(record(store, "BTC-PERPETUAL", live, history, clock=lambda: at(0, 1)))
+    assert [c.start for c in store.read("BTC-PERPETUAL", THIRTY_S, at(0, 0), at(5, 0))] == [
+        at(0, 0)
+    ]
+
+
+def test_an_unreadable_history_still_records_live(tmp_path: Path) -> None:
+    store = CandleStore(tmp_path)
+    store.write("BTC-PERPETUAL", build_candles([trade(at(0, 5), 100.0, 1)], THIRTY_S, at(0, 30)))
+
+    def history(since: datetime) -> list[Trade]:
+        raise ConnectionError("down")
+
+    live = stream(trade(at(3, 5), 105.0, 20), trade(at(3, 35), 106.0, 21))
+    asyncio.run(record(store, "BTC-PERPETUAL", live, history, clock=lambda: at(3, 0)))
+    starts = [c.start for c in store.read("BTC-PERPETUAL", THIRTY_S, at(0, 0), at(5, 0))]
+    assert starts == [at(0, 0), at(3, 0)]

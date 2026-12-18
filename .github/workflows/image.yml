@@ -1,0 +1,76 @@
+name: image
+# The recorders' image (#35). On a pull request: build it and check it (no push), so the change
+# gets a check. On a push to main (a merge): the same, then push it to GHCR tagged with the commit
+# and `main`. scripts/deploy.sh up --tag <sha> runs any pushed commit; an older sha is a rollback.
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # GITHUB_TOKEN may push to this repository's own package; no new secret
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build (linux/amd64) and load it for the checks
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: No secrets in the image, not root, the recorders start
+        run: |
+          image="$IMAGE:${{ github.sha }}"
+          found="$(docker run --rm --entrypoint sh "$image" -c \
+            "find / -xdev \( -name '.env' -o -name '.env.*' \) -print 2>/dev/null")"
+          if [ -n "$found" ]; then echo "env files in the image: $found"; exit 1; fi
+          uid="$(docker run --rm "$image" id -u)"
+          if [ "$uid" = "0" ]; then echo "the image runs as root"; exit 1; fi
+          docker run --rm "$image" adl-candles --help > /dev/null
+          docker run --rm "$image" adl-walls --help > /dev/null
+          docker run --rm "$image" adl-flow --help > /dev/null
+          docker run --rm "$image" python -m agentic_daytrade_lab.data.health --help > /dev/null
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: The image tests (tests/test_deploy.py)
+        run: |
+          pip install -e ".[dev]"
+          ADL_TEST_IMAGE="$IMAGE:${{ github.sha }}" pytest -q tests/test_deploy.py
+      - name: Compose accepts the file
+        run: docker compose config -q
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # amd64 and arm64, so the stack can also run on an ARM host (an Apple Silicon Mac, a
+      # Raspberry Pi, an ARM cloud VM) without emulation.
+      - uses: docker/setup-qemu-action@v3
+        if: github.event_name == 'push'
+      - name: Push ${{ github.sha }} and main
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:main
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
