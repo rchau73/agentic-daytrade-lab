@@ -1,17 +1,18 @@
-%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Planned, not built yet.
-%% Code: none yet (E4); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
-%% Reviewed: 2026-12-17
+%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21), the build (#107) and the exits (#108); the live loop is #109.
+%% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
+%% Reviewed: 2026-12-18
 stateDiagram-v2
     [*] --> Flat
     Flat --> Watching: 5-minute close inside a wall range, buy at the put range or sell at the call range (no buys in negative gamma)
-    Watching --> Flat: no 30-second trigger or no flow
-    Watching --> Building: 30-second trigger + flow confirmation, slice 1 filled with its stop
+    Watching --> Flat: no 30-second trigger or no flow, or a close beyond the range (no chasing)
+    Watching --> Building: 30-second close against us + flow + check_order, stop-limit one tick past the active candle, slice 1 filled with its stop
 
     state Building {
         [*] --> Slices
-        Slices --> Slices: next 30-second trigger + flow, one more slice of B/5 (up to 5)
+        Slices --> Slices: next 30-second trigger + flow + check_order, one more slice of B/5 (up to 5), its stop at the trade's stop
+        Slices --> Slices: slice not filled within its candle, cancelled
     }
-    Building --> Managing: market moves our way (the build stops, no chasing) or 5 slices in
+    Building --> Managing: close beyond the range (the build stops, no chasing) or 5 slices in
 
     state Managing {
         state "Waiting for exit 1" as W1
