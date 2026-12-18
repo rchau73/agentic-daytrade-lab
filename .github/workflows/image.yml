@@ -33,8 +33,9 @@ jobs:
       - name: No secrets in the image, not root, the recorders start
         run: |
           image="$IMAGE:${{ github.sha }}"
+          # find exits 1 on the folders a non-root user cannot read; only its output matters
           found="$(docker run --rm --entrypoint sh "$image" -c \
-            "find / -xdev \( -name '.env' -o -name '.env.*' \) -print 2>/dev/null")"
+            "find / -xdev \( -name '.env' -o -name '.env.*' \) -print 2>/dev/null || true")"
           if [ -n "$found" ]; then echo "env files in the image: $found"; exit 1; fi
           uid="$(docker run --rm "$image" id -u)"
           if [ "$uid" = "0" ]; then echo "the image runs as root"; exit 1; fi
