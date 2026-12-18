@@ -19,6 +19,7 @@ from agentic_daytrade_lab.data.sigma import (
     sigma_at,
 )
 from agentic_daytrade_lab.data.store import SigmaStore, WallStore
+from agentic_daytrade_lab.data.wall_range import RangeRule
 from agentic_daytrade_lab.data.zero_dte import ChainRow
 
 FIXTURE = Path(__file__).parent / "fixtures" / "gex" / "deribit_book_summary_btc_0dte.json"
@@ -147,7 +148,7 @@ def test_the_recorder_takes_the_sigma_once_a_day(tmp_path: Path) -> None:
     clock = Clock(MIDNIGHT - timedelta(minutes=1))
     sigmas = SigmaStore(tmp_path)
     get = fake_get(urls=urls)
-    record_walls(WallStore(tmp_path), "BTC", 1.25, get, clock, clock.sleep, 4, sigmas)
+    record_walls(WallStore(tmp_path), "BTC", RangeRule(), get, clock, clock.sleep, 4, sigmas)
     found = sigmas.read("BTC", MIDNIGHT.date())
     assert found is not None and found.time == MIDNIGHT
     assert sum("public/ticker" in url for url in urls) == 1
@@ -166,7 +167,7 @@ def test_a_failed_fetch_at_midnight_is_retried_next_minute(tmp_path: Path) -> No
 
     clock = Clock(MIDNIGHT)
     sigmas = SigmaStore(tmp_path)
-    record_walls(WallStore(tmp_path), "BTC", 1.25, flaky, clock, clock.sleep, 3, sigmas)
+    record_walls(WallStore(tmp_path), "BTC", RangeRule(), flaky, clock, clock.sleep, 3, sigmas)
     found = sigmas.read("BTC", MIDNIGHT.date())
     assert found is not None and found.time == MIDNIGHT + timedelta(minutes=1)
     assert len(WallStore(tmp_path).read("BTC", MIDNIGHT.date())) == 3

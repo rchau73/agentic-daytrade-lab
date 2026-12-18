@@ -1,21 +1,26 @@
 """One minute's 0DTE walls: the chain in, a `WallRow` out.
 
 Chain (#52) -> per-strike GEX (#50) -> call/put walls, flip, regime (#51) -> ranges around the
-walls (#53), plus the 2nd and 3rd wall a side with their ranges (#84). Every step already exists
-on its own; this module only joins them, so the recorder and later the strategy see exactly the
-numbers the tested parts give.
+walls (#53), as wide as the day's type says (#99), plus the 2nd and 3rd wall a side with their
+ranges (#84). Every step already exists on its own; this module only joins them, so the recorder
+and later the strategy see exactly the numbers the tested parts give.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import pyarrow as pa
 
-from agentic_daytrade_lab.config import DEFAULT_WALL_HALF_WIDTH_PCT
 from agentic_daytrade_lab.data.gex import OptionRow, StrikeGEX, strike_gex
 from agentic_daytrade_lab.data.gexlevels import StrikeRow, Wall, levels, walls
-from agentic_daytrade_lab.data.wall_range import wall_range
+from agentic_daytrade_lab.data.wall_range import (
+    DEFAULT_RANGE_RULE,
+    RangeSettings,
+    day_type,
+    half_width_pct,
+    wall_range,
+)
 from agentic_daytrade_lab.data.zero_dte import ChainRow, Get, zero_dte_chain
 
 NO_CHAIN = "no 0DTE chain"
@@ -53,6 +58,9 @@ class WallRow:
     # Ranked 1..3, strongest first; empty with no chain, and in files written before #84.
     call_walls: list[RankedWall] = field(default_factory=list)
     put_walls: list[RankedWall] = field(default_factory=list)
+    # The UTC day's type and the half-width (percent) the ranges used (#99); None before #99.
+    day_type: str | None = None
+    half_width_pct: float | None = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "WallRow":
@@ -95,6 +103,8 @@ WALL_SCHEMA = pa.schema(
         ("reason", pa.string()),
         ("call_walls", RANKED_WALL_TYPE),
         ("put_walls", RANKED_WALL_TYPE),
+        ("day_type", pa.string()),
+        ("half_width_pct", pa.float64()),
     ]
 )
 
@@ -119,11 +129,10 @@ def to_strike_rows(strikes: list[StrikeGEX]) -> list[StrikeRow]:
     return [StrikeRow(s.strike, s.call_oi, s.put_oi, s.gex_signed) for s in strikes]
 
 
-def with_ranges(ranked: list[Wall], half_width_pct: float) -> list[RankedWall]:
+def with_ranges(ranked: list[Wall], width_pct: float) -> list[RankedWall]:
     """Each ranked wall with its range, the same half-width as the main walls."""
     return [
-        RankedWall(w.rank, w.strike, w.dominance, *wall_range(w.strike, half_width_pct))
-        for w in ranked
+        RankedWall(w.rank, w.strike, w.dominance, *wall_range(w.strike, width_pct)) for w in ranked
     ]
 
 
@@ -131,14 +140,20 @@ def snapshot(
     asset: str,
     now: datetime,
     get: Get,
-    half_width_pct: float = DEFAULT_WALL_HALF_WIDTH_PCT,
+    rule: RangeSettings = DEFAULT_RANGE_RULE,
 ) -> WallRow:
     """The asset's walls at `now`. Pure apart from `get`, which fetches the chain.
+
+    The ranges' half-width comes from the type of `now`'s UTC day (`rule`: the settings, or the
+    defaults), and the row records both, so a backtest knows which width was used.
 
     A chain that cannot be built (nothing expires after `now`) is not an error: the row says so in
     `reason`, so the history shows the gap. A failed fetch (network, API error) is raised for the
     caller to retry, because that is a missing minute, not a market state.
     """
+    day = now.astimezone(UTC).date()
+    kind = day_type(day, rule.holidays)
+    width = half_width_pct(day, rule)
     try:
         expiry, spot, chain = zero_dte_chain(asset, now, get)
     except ValueError:
@@ -157,12 +172,14 @@ def snapshot(
             regime=None,
             score=None,
             reason=NO_CHAIN,
+            day_type=kind,
+            half_width_pct=width,
         )
     strikes = to_strike_rows(strike_gex(to_option_rows(chain), now))
     found = levels(strikes, spot)
     ranked = walls(strikes, spot)
-    call_low, call_high = wall_range(found.call_wall, half_width_pct)
-    put_low, put_high = wall_range(found.put_wall, half_width_pct)
+    call_low, call_high = wall_range(found.call_wall, width)
+    put_low, put_high = wall_range(found.put_wall, width)
     return WallRow(
         time=now,
         asset=asset,
@@ -177,6 +194,8 @@ def snapshot(
         flip=found.flip,
         regime=found.regime,
         score=found.score,
-        call_walls=with_ranges(ranked.call, half_width_pct),
-        put_walls=with_ranges(ranked.put, half_width_pct),
+        call_walls=with_ranges(ranked.call, width),
+        put_walls=with_ranges(ranked.put, width),
+        day_type=kind,
+        half_width_pct=width,
     )
