@@ -352,6 +352,38 @@ class ExecutionState:
         entry.cancel_requested = True
         return None if entry.done else entry.live_order_id
 
+    def movable_entry(self, label: str, trigger_price: float, stop_price: float) -> str | None:
+        """The order id of a stop-limit entry that may still move (#129): resting untriggered,
+        nothing filled, no cancel asked. Raises ValueError for a stop on the wrong side."""
+        entry = self.entries[label]
+        request = entry.request
+        if request.direction == "buy" and stop_price >= trigger_price:
+            raise ValueError(f"{label}: a long's stop must be below its trigger")
+        if request.direction == "sell" and stop_price <= trigger_price:
+            raise ValueError(f"{label}: a short's stop must be above its trigger")
+        if (
+            request.trigger_price is None
+            or entry.cancel_requested
+            or entry.filled > EPSILON
+            or entry.state != "untriggered"
+        ):
+            return None
+        return entry.live_order_id
+
+    def entry_moved(self, label: str, trigger_price: float, price: float) -> None:
+        """The exchange accepted the move: the entry's request follows it (a restart reads it)."""
+        entry = self.entries[label]
+        request = entry.request
+        entry.request = EntryRequest(
+            trade=request.trade,
+            slice=request.slice,
+            direction=request.direction,
+            amount=request.amount,
+            price=price,
+            stop_price=request.stop_price,
+            trigger_price=trigger_price,
+        )
+
     def move_stop(self, label: str, trigger_price: float) -> list[Action]:
         """Move an entry's protective stop (e.g. to break-even). Placed later if none rests yet."""
         entry = self.entries[label]

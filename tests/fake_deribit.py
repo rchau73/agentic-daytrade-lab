@@ -156,7 +156,9 @@ class FakeDeribit:
             return self._place(method.removeprefix("private/"), params)
         if method == "private/edit":
             order = self.open[params["order_id"]]
-            order.update({k: params[k] for k in ("amount", "trigger_price") if k in params})
+            order.update(
+                {k: params[k] for k in ("amount", "price", "trigger_price") if k in params}
+            )
             order["replaced"] = True
             return {"order": dict(order), "trades": []}
         if method == "private/cancel":

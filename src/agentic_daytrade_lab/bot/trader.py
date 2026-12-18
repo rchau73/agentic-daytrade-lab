@@ -6,15 +6,18 @@
    `flatten` is the constitution's kill switch (C11);
 2. the account balance, every 10 s, for the day's and the week's P&L (the books, #106);
 3. the constitution's close-all (`close_all_due`: C3, C9, C11): flat, every order cancelled;
-4. each **30-second close** the candle recorder wrote: the entries (`entries.on_close`) and X5's
-   30-second exception (`exits.on_close_30s`); at a **5-minute close** also the exits
-   (`exits.on_close_5m`), then the decision (`playbook.decide`), which may open a trade;
-5. what the exchange did since: fills, stops that fired (the build ends: stopped out), the
+4. each **30-second close** the candle recorder wrote: the entries (`entries.on_close`: place or
+   move the working stop at the close, #129) and X5's 30-second exception
+   (`exits.on_close_30s`); at a **5-minute close** also the exits (`exits.on_close_5m`), then the
+   decision (`playbook.decide`), which may open a trade;
+5. each **new flow second** while a trade is being built: the flow gate (`entries.on_flow`); a
+   no-go cancels the working stop, a go places one at the last close;
+6. what the exchange did since: fills, stops that fired (the build ends: stopped out), the
    resting stops, the open-trade card, and the trade's end when it is flat.
 
 A close is read only once it is on disk (a candle on disk has closed), and only after the flow
-recorder has written the second that ended with it (or 2 s later): the flow confirmation and
-C10 read that second. Nothing is read ahead of `now` (`stores.py`).
+recorder has written the second that ended with it (or 2 s later): the gate and C10 read that
+second. Nothing is read ahead of `now` (`stores.py`).
 
 **Before every order** the rules call `check_order` (entries), and the constitution's
 `close_all_due` runs every tick. A slice is B ÷ 5 of margin at the owner's leverage
@@ -22,13 +25,16 @@ C10 read that second. Nothing is read ahead of `now` (`stores.py`).
 the next slices, never the trade: it carries over with its stops (C8).
 
 **One trade at a time.** A look-to decision opens a trade only when none is open and the owner
-has not stopped the bot. A trade with no slice yet ends at the next 5-minute close that is not
-the same look-to decision; one with slices ends when it is flat. Its number is its decision's
-5-minute index since 1970, so the labels `adl-<run>-<trade>-<slice>` never repeat.
+has not stopped the bot. Its build ends at the next 5-minute close that is not the same look-to
+decision (#129); a trade with no slice then ends, one with slices ends when it is flat. Its
+number is its decision's 5-minute index since 1970, so the labels `adl-<run>-<trade>-<slice>`
+never repeat.
 
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
-the account the journal does not name refuses the start (`StartupRefused`).
+the account the journal does not name refuses the start (`StartupRefused`). A working stop
+still resting keeps working (#129): the next flow second reads the gate again, the next close
+moves it. With nothing working, the next close places the next slice.
 """
 
 import contextlib
@@ -63,7 +69,7 @@ from agentic_daytrade_lab.trading.constitution import (
     close_all_due,
     day_budget,
 )
-from agentic_daytrade_lab.trading.entries import Build, Direction, EntrySettings
+from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
 from agentic_daytrade_lab.trading.playbook import Action, Decision
 
@@ -170,6 +176,7 @@ class Bot:
         self.reading: AccountReading | None = None
         self.account_at: datetime | None = None
         self.last_30s: datetime | None = None
+        self.flow_seen: datetime | None = None  # the flow second the gate last read
         self.flat_after_close_all = False
 
     # --- start ------------------------------------------------------------------------------
@@ -220,11 +227,23 @@ class Bot:
         labels = {n: journaled.label(n) for n in journaled.slices}
         self.entry_orders.labels.update({(journaled.trade, n): lab for n, lab in labels.items()})
         slices = []
+        pending = None
+        working = [
+            n
+            for n in journaled.slices
+            if (e := state.entries.get(labels[n])) is not None and e.state in OPEN_STATES
+        ]
         for number, js in sorted(journaled.slices.items()):
             entry = state.entries.get(labels[number])
             if entry is None:
                 continue
-            if entry.state in OPEN_STATES:  # a slice lives one candle: the restart ended it
+            if entry.state in OPEN_STATES and number == max(working) and journaled.ended is None:
+                # the working stop keeps working (#129); its fill is counted at the next close
+                pending = entries.Slice(
+                    number, js.trigger, js.limit, js.stop, js.amount, js.placed_at
+                )
+                continue
+            if entry.state in OPEN_STATES:  # not the build's working stop: nothing should rest
                 with contextlib.suppress(*ERRORS):
                     await self.client.cancel_entry(entry.label)
             if entry.filled > EPSILON:
@@ -246,10 +265,12 @@ class Bot:
             decided_at=journaled.decided_at,
             range_low=journaled.range_low,
             range_high=journaled.range_high,
-            previous_close=since[-1].close if since else journaled.previous_close,
+            # with nothing working, the next close places the next slice: never twice at one
+            last_close=None,
             rejection=journaled.rejection,
             extreme=extreme,
             slices=tuple(slices),
+            pending=pending,
             stop=journaled.trade_stop,
             orders=max(journaled.slices, default=0),
             ended=journaled.ended,
@@ -278,6 +299,7 @@ class Bot:
             await self._close_all(due, now)
         for candle in self._new_closes(now):
             await self._on_30s(candle, now)
+        await self._on_flow(now)
         await self._sync(now)
 
     async def _control(self, now: datetime) -> None:
@@ -380,24 +402,41 @@ class Bot:
             if found and found[-1].end == candle.end:
                 await self._on_5m(found[-1], now)
 
-    async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+    def _context(self, now: datetime) -> Context:
         state = self.account_state(now)
         b = day_budget(state, self.config) if state.day_start_balance > 0 else None
         size = Sizing(b, self.config.slices_per_trade, self.leverage).slice()
+        return Context(state, size, self.entry_settings, self.config)
+
+    async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
         step = entries.on_close(
             trade.build,
             candle,
-            active_high=candle.close,  # the active candle's first price: the close
-            active_low=candle.close,
             flow=self.stores.flow_rows(now),
-            account=state,
-            size=size,
+            context=self._context(now),
             now=now,
             pending_filled=self.entry_orders.pending_filled(trade.build),
-            settings=self.entry_settings,
-            constitution=self.config,
         )
         await self._run_entries(step, now)
+
+    async def _on_flow(self, now: datetime, force: bool = False) -> None:
+        """The flow gate, once per new flow second (`latest.json`), while the trade is built."""
+        trade = self.trade
+        if trade is None or trade.build.ended is not None:
+            return
+        flow_end = self.stores.flow_end()
+        if not force and (flow_end is None or flow_end == self.flow_seen):
+            return
+        self.flow_seen = flow_end
+        step = entries.on_flow(
+            trade.build,
+            flow=self.stores.flow_rows(now),
+            context=self._context(now),
+            now=now,
+            pending_filled=self.entry_orders.pending_filled(trade.build),
+        )
+        if step.commands or step.events or step.build != trade.build:
+            await self._run_entries(step, now)
 
     async def _run_entries(self, step: entries.Step, now: datetime) -> None:
         trade = self.trade
@@ -430,8 +469,8 @@ class Bot:
         trade = self.trade
         label = SIGNAL_LABELS.get(decision.action)
         direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
-        watching = trade is not None and not self._has_fills(trade) and trade.build.ended is None
-        if watching and trade is not None and (label is None or direction != trade.direction):
+        building = trade is not None and trade.build.ended is None
+        if building and trade is not None and (label is None or direction != trade.direction):
             await self._end_build(f"5-minute decision: {decision.reason}", now)
         if label is None:
             return
@@ -458,10 +497,11 @@ class Bot:
             direction=direction,
             decided_at=decision.time,
             range=[build.range_low, build.range_high],
-            previous_close=build.previous_close,
+            last_close=decision.snapshot.close,
             reason=decision.reason,
             rule=decision.rule,
         )
+        await self._on_flow(now, force=True)  # the gate now: go places a stop at this close
 
     # --- exits ------------------------------------------------------------------------------
 

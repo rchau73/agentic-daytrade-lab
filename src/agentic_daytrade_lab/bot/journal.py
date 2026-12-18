@@ -134,10 +134,11 @@ class JournaledTrade:
     decided_at: datetime
     range_low: float
     range_high: float
-    previous_close: float
+    last_close: float
+    """The decision's close (`last_close`; `previous_close` in lines before #129)."""
     opened_at: datetime
     rejection: bool = False
-    """The decision was a rejection at the range (#122): its build's no-chasing differs."""
+    """The decision was a rejection at the range (#122): journaled, the same zone (#129)."""
     slices: dict[int, JournaledSlice] = field(default_factory=dict)
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
@@ -169,7 +170,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             decided_at=parse_time(record["decided_at"]),
             range_low=float(low),
             range_high=float(high),
-            previous_close=float(record["previous_close"]),
+            last_close=float(record.get("last_close") or record["previous_close"]),
             opened_at=parse_time(record["time"]),
             rejection=record.get("rule") == Rule.REJECTION,
         )
@@ -190,6 +191,12 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             parse_time(record["time"]),
         )
         trade.stops[trade.label(n)] = float(record["stop"])
+    elif event == "moved" and record.get("slice") in trade.slices:  # the working stop (#129)
+        moved = trade.slices[record["slice"]]
+        moved.trigger = float(record["trigger"])
+        moved.limit = float(record["limit"])
+        moved.stop = float(record["stop"])
+        trade.stops[trade.label(moved.number)] = moved.stop
     elif event == "stop" and "old" in record:  # an exit's stop move
         trade.stops[str(record["label"])] = float(record["new"])
     elif event == "stop" and "trigger" in record:  # an exchange-side stop the entries saw

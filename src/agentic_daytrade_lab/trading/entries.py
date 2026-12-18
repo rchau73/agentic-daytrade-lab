@@ -1,57 +1,71 @@
-"""Entries (PRD §9 E4 §3-§4, C2-C5; tier 2): up to 5 slices on 30-second closes, flow-confirmed.
+"""Entries (PRD §9 E4 §3-§4, C2-C5; tier 2): a stop at the last 30-second close, moved with each
+new close, only inside the range or its edge, behind a continuous flow gate.
 
-PRD v3.14, E4 §3, "Entries (30-second candles, only after a decision)", quoted:
+The owner's decision of 2026-12-18 (`docs/product/decisions/2026-12-18-entries-at-the-range.md`,
+PRD v3.16 E4 §3), for a sell; a buy mirrors every line:
 
-    - After a 30-second candle closes lower, place a **buy-stop at the high of the next (active)
-      candle**. A small pullback up fills it.
-    - If price keeps falling after a fill, repeat after each 30-second close below the previous
-      candle. Each fill is one tranche of B ÷ 5, at most 5 tranches. [...]
-    - **Every tranche needs a market-flow confirmation** in the trade's direction. [...] Without
-      flow there is no tranche.
-    - **A trade can stay smaller than 5 slices:** if the market moves our way before all 5 fill,
-      the bot does not chase. [...]
-    - Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
+    1. The decision is taken at the 5-minute close: a close inside the range, or a rejection.
+    2. The flow is a go/no-go gate, read continuously after the 5-minute close [...]. Go means
+       the aggression is on our side [...]. While the gate says no-go, there is no working
+       entry: a pending stop is cancelled. The decision still stands until the next 5-minute
+       close.
+    3. With the decision and the gate both go, a sell stop is placed at the close of the last
+       30-second candle.
+    4. While the stop has not filled, each new 30-second close inside the range or its edge
+       moves the stop to that close.
+    5. The edge is one half-width of the range beyond its border, on the side the price leaves
+       toward [...]. No slice is placed or moved beyond the edge. This is the chase limit.
+    6. The next slice follows the same rule from the next 30-second close [...], up to 5 slices
+       of B ÷ 5. A trade may stay smaller.
+    7. The initial stop follows §4 as before.
 
-E4 §4: the initial stop sits at the **lower** of the lowest 30-second candle so far and the bottom
-of the wall range (a buy); sells mirror it with the higher of the two.
+It replaces the pullback mechanics of #107 (a stop one tick past the active candle after a
+30-second close against us, flow checked per candle, a slice living one candle) and #122's
+far-side "no chasing" for rejections.
 
-The rules as implemented (a buy; a sell mirrors every line):
+**The zone.** The range plus its edge: one half-width ((top - bottom) ÷ 2, the walls'
+`half_width_pct` of the wall) beyond the border the price leaves toward. A sell at the call
+range: [bottom - half-width, top]; a buy at the put range: [bottom, top + half-width]. Both ends are
+inside. A close inside the range and a rejection use the same zone.
 
-| When a 30 s candle closes                            | The bot                                 |
-|------------------------------------------------------|-----------------------------------------|
-| the slice placed at the last close is unfilled       | cancels it: a slice lives one candle    |
-| ... it filled (even partly)                          | counts it as one slice of the trade     |
-| 5 slices filled (C2)                                 | ends the build                          |
-| the close is above the put range's top               | ends the build: no chasing, the trade   |
-|                                                      | stays at the slices it has              |
-| (a rejection) the close is below the put range's     | ends the build: no chasing, measured    |
-| bottom                                               | from the range's far side               |
-| the close is not lower than the previous close       | nothing                                 |
-| lower, but no flow confirmation                      | no slice; the journal says why          |
-| lower, flow confirmed, `check_order` refuses (C1-C11) | no slice; the refusal is journaled     |
-| lower, flow confirmed, allowed                       | a buy stop-limit one tick above the     |
-|                                                      | active candle's high, for B ÷ 5         |
+**The gate** (`flow_gate`): the monitor meter's decay (#113, `frontend/src/lib/aggression.ts`)
+over the one-second flow rows (#20): each second's buy and sell aggression weighs
+2^(-age / half-life), age from the second's end to `now`, summed over 10 half-lives. Go when
+our side's decayed volume beats the other's: `ours - theirs > gate_min_net` and
+`ours >= gate_min_ratio * theirs`. No row within `gate_max_age` of `now` is no-go (stale flow).
+The half-life and the thresholds are settings; E5 M3 calibrates them.
 
-- **Flow confirmation, the starting rule** (issue #107; E5 M3 calibrates it): over the last
-  30 one-second flow rows (#20), our side's aggressor volume is at least
-  `min_aggression_ratio` x the other side's (buy >= sell for a buy), and the liquidity pulled
-  from our side of the book (bids for a buy) is at most `max_pull_ratio` x the liquidity added
-  there. A missing second or a second without a known book is no confirmation.
-- **The stop** is the lower of the trade's lowest 30 s low since the decision and the range's
-  bottom, on the tick grid, rounded away from the price. Each slice carries it: the order
-  client places a reduce-only stop for the slice the moment it fills (C7) and resizes it with
-  every partial fill. If the trade's stop level moves, every filled slice's stop moves with it.
-- **A rejection** (#122): a decision fired by a rejection at the range builds like a close
-  inside it. Its close is already beyond the range on our side (above the put range for a buy),
-  so "no chasing" is measured from the range's far side: a 30 s close below the put range's
-  bottom (a buy) or above the call range's top (a sell) ends the build (decision
-  2026-12-18-wall-rejection-and-late-book).
+The rules as implemented (a sell; a buy mirrors it):
+
+| When                                        | The bot                                        |
+|---------------------------------------------|------------------------------------------------|
+| the gate turns go, nothing working, the     | places a sell stop-limit at that close (after  |
+| last close is in the zone and unused        | `check_order`), limit a few ticks below        |
+| the gate turns no-go                        | cancels the working stop (a part fill counts   |
+|                                             | as a slice); the decision stands               |
+| a 30 s close, a working stop, not filled,   | moves the stop to that close (`private/edit`)  |
+| the close in the zone, the gate go          |                                                |
+| a 30 s close, nothing working, in the zone, | places the next slice's stop at that close     |
+| the gate go                                 |                                                |
+| a 30 s close outside the zone               | cancels the working stop; nothing placed there |
+| the working stop filled                     | one slice; the next starts at the next close   |
+| 5 slices filled (C2)                        | ends the build                                 |
+
+- **A part fill** is counted as one slice at the next close (or when the gate turns no-go), and
+  the rest is cancelled.
+- **The stop (E4 §4, unchanged):** the higher of the highest 30 s high since the decision and
+  the call range's top (a sell), on the tick grid, rounded away from the price. Each slice
+  carries it; the order client places a reduce-only stop the moment a slice fills (C7). If the
+  trade's stop moves, every filled slice's stop moves with it.
+- **The build ends** at 5 slices, at exit 1, at the next 5-minute decision that differs, on
+  close-all, or by the owner's stop-bot (`end_build`, called by the bot).
 - **No slice without a decision:** a `Build` is made only from a look-to-buy or look-to-sell
   5-minute decision (`start_build`), and its range is that decision's range.
 
-Pure: no clock, no I/O, no orders. `on_close` returns the next `Build`, the orders to send
-(`PlaceSlice`, `CancelSlice`, `MoveStops`) and the journal events; `entry_orders.py` sends them
-through the order client (#100) and writes the journal.
+Pure: no clock, no I/O, no orders. `on_close` (each 30 s close) and `on_flow` (each flow
+second) return the next `Build`, the orders to send (`PlaceSlice`, `MoveSlice`, `CancelSlice`,
+`MoveStops`) and the journal events; `entry_orders.py` sends them through the order client
+(#100) and writes the journal.
 """
 
 import json
@@ -64,7 +78,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from agentic_daytrade_lab.data.candles import Candle
-from agentic_daytrade_lab.data.flow import SECOND, FlowRow
+from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -77,98 +91,92 @@ from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
 
 THIRTY_SECONDS = timedelta(seconds=30)
 EPSILON = 1e-9
+GATE_HORIZON = 10
+"""Seconds older than this many half-lives weigh under 0.1 %: the gate stops summing there (as
+the monitor's meter)."""
 
 Direction = Literal["buy", "sell"]
 
 # The journal's event kinds.
 SLICE = "slice"  # a slice's stop-limit is placed
-NO_SLICE = "no slice"  # a signal without a slice: no flow, or price moved away
+MOVED = "moved"  # the working stop-limit moved to a new 30 s close
+NO_SLICE = "no slice"  # a close with no stop: outside the zone, or the gate is no-go
+GATE = "gate"  # the flow gate turned go or no-go
 REFUSED = "refused"  # the constitution (or the order client) refused the slice
-CANCELLED = "cancelled"  # a slice not filled within its candle
+CANCELLED = "cancelled"  # the working stop-limit is cancelled, unfilled
 FILLED = "filled"  # a slice filled: the trade's stop now covers it
 STOP = "stop"  # the trade's stop level moved, or an exchange stop changed (the adapter)
 ENDED = "build ended"  # no more slices for this trade
 
 
 class EntrySettings(BaseModel, frozen=True):
-    """Tier 2 values (the playbook). The flow thresholds are the starting rule: E5 M3 calibrates
-    them, and the owner approves any change (PRD §2)."""
+    """Tier 2 values (the playbook). The gate's half-life and thresholds are the starting rule:
+    E5 M3 calibrates them, and the owner approves any change (PRD §2)."""
 
-    version: str = "2026-12-18"
+    version: str = "2026-12-18-at-the-range"
     max_slices: int = Field(default=5, ge=1)  # C2: at most 5 slices of B ÷ 5
     tick: float = Field(default=0.5, gt=0)  # BTC-PERPETUAL's price step
     limit_offset_ticks: int = Field(default=4, ge=0)
     """The stop-limit's limit is this many ticks past its trigger: the slippage a slice accepts
     (the value of the testnet proof, #100)."""
-    flow_window: timedelta = THIRTY_SECONDS  # E5 M3 calibrates
-    min_aggression_ratio: float = Field(default=1.0, gt=0)  # E5 M3 calibrates
-    """Our side's aggressor volume must be at least this x the other side's (buy >= sell)."""
-    max_pull_ratio: float = Field(default=1.0, ge=0)  # E5 M3 calibrates
-    """Liquidity pulled from our side of the book must be at most this x the liquidity added
-    there: the book is not pulling on our side."""
+    gate_half_life: timedelta = timedelta(seconds=15)  # the meter's default (#113); E5 M3
+    gate_min_net: float = Field(default=0.0, ge=0)  # E5 M3 calibrates
+    """Go needs our side's decayed aggression to beat the other's by more than this (USD)."""
+    gate_min_ratio: float = Field(default=1.0, gt=0)  # E5 M3 calibrates
+    """Go needs our side's decayed aggression to be at least this x the other side's."""
+    gate_max_age: timedelta = timedelta(seconds=5)
+    """No flow second ended within this of `now`: the flow is stale, the gate is no-go."""
 
 
 DEFAULT_SETTINGS = EntrySettings()
 
 
-# --- flow confirmation ---------------------------------------------------------------------------
+# --- the flow gate -------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class FlowCheck:
-    """The flow confirmation and the figures it read, journaled with every slice or no-slice."""
+class Gate:
+    """The gate and the figures it read, journaled when it turns and with every slice."""
 
-    confirmed: bool
+    go: bool
     reason: str
-    seconds: int  # one-second rows in the window
-    our_volume: float  # aggressor volume on our side (buys for a buy)
-    their_volume: float
-    our_added: float  # liquidity added to our side of the book (bids for a buy)
-    our_pulled: float
+    seconds: int  # one-second rows summed
+    ours: float  # our side's decayed aggressor volume (sells for a sell), USD
+    theirs: float
+
+    @property
+    def net(self) -> float:
+        return self.ours - self.theirs
 
 
-def flow_confirmation(
+def flow_gate(
     rows: Sequence[FlowRow],
     direction: Direction,
     now: datetime,
     settings: EntrySettings = DEFAULT_SETTINGS,
-) -> FlowCheck:
-    """The starting rule over the rows that closed in the last `flow_window` before `now`."""
-    start = now - settings.flow_window
-    window = {row.time: row for row in rows if start < row.end <= now}.values()
-    needed = round(settings.flow_window / SECOND)
+) -> Gate:
+    """The decayed net aggression of the rows that ended by `now`, as the monitor's meter."""
+    half = settings.gate_half_life.total_seconds()
+    seen = {row.time: row for row in rows if row.end <= now}.values()
     buy = direction == "buy"
-    ours, theirs = ("buy", "sell") if buy else ("sell", "buy")
-    book = "bids" if buy else "asks"
-    our_volume = sum(r.buy_volume if buy else r.sell_volume for r in window)
-    their_volume = sum(r.sell_volume if buy else r.buy_volume for r in window)
-    added = sum(r.bid_added if buy else r.ask_added for r in window)
-    pulled = sum(r.bid_pulled if buy else r.ask_pulled for r in window)
-
-    def check(confirmed: bool, reason: str) -> FlowCheck:
-        return FlowCheck(confirmed, reason, len(window), our_volume, their_volume, added, pulled)
-
-    if len(window) < needed:
-        return check(False, f"no flow confirmation: {len(window)} of {needed} flow seconds")
-    if not all(row.book_ok for row in window):
-        return check(False, "no flow confirmation: the book was not known for the whole window")
-    if our_volume <= 0 or our_volume < settings.min_aggression_ratio * their_volume:
-        return check(
-            False,
-            f"no flow confirmation: {theirs} aggression dominates "
-            f"({ours} {our_volume:g} vs {theirs} {their_volume:g} over {needed} s)",
-        )
-    if pulled > settings.max_pull_ratio * added:
-        return check(
-            False,
-            f"no flow confirmation: {book} pulled ({pulled:g} pulled vs {added:g} added "
-            f"over {needed} s)",
-        )
-    return check(
-        True,
-        f"flow confirmed: {ours} {our_volume:g} vs {theirs} {their_volume:g}, "
-        f"{book} {pulled:g} pulled vs {added:g} added over {needed} s",
-    )
+    ours = theirs = 0.0
+    count = 0
+    newest: datetime | None = None
+    for row in seen:
+        age = (now - row.end).total_seconds()
+        if age > GATE_HORIZON * half:
+            continue
+        weight = 2 ** (-age / half)
+        ours += (row.buy_volume if buy else row.sell_volume) * weight
+        theirs += (row.sell_volume if buy else row.buy_volume) * weight
+        count += 1
+        newest = row.end if newest is None else max(newest, row.end)
+    side, other = ("buy", "sell") if buy else ("sell", "buy")
+    figures = f"decayed {side} {ours:,.0f} vs {other} {theirs:,.0f} (half-life {half:g} s)"
+    if newest is None or now - newest > settings.gate_max_age:
+        return Gate(False, "no-go: no recent flow", count, ours, theirs)
+    go = ours - theirs > settings.gate_min_net and ours >= settings.gate_min_ratio * theirs
+    return Gate(go, f"{'go' if go else 'no-go'}: {figures}", count, ours, theirs)
 
 
 # --- the trade being built -----------------------------------------------------------------------
@@ -185,7 +193,7 @@ class Slice:
     stop: float
     amount: float  # USD
     placed_at: datetime
-    filled: float = 0.0  # USD filled by the close that resolved it
+    filled: float = 0.0  # USD filled when it was counted
 
 
 @dataclass(frozen=True)
@@ -197,18 +205,36 @@ class Build:
     decided_at: datetime
     range_low: float  # the decision's put range (a buy) or call range (a sell)
     range_high: float
-    previous_close: float
-    rejection: bool = False  # a rejection decision (#122): no chasing from the far side
+    last_close: float | None
+    """The last 30 s close a stop may still be placed at; None once a fill or a refusal used it,
+    or when it closed outside the zone."""
+    rejection: bool = False  # which rule fired (#122): journaled, the same zone
     extreme: float | None = None  # lowest 30 s low (a buy) / highest high (a sell) so far
     slices: tuple[Slice, ...] = ()  # the filled ones
-    pending: Slice | None = None  # the stop-limit resting for the active candle
+    pending: Slice | None = None  # the working stop-limit
     stop: float | None = None  # where the filled slices' stops rest
     orders: int = 0  # entry orders sent in this trade
+    gate: bool | None = None  # the gate's last reading (None: not read yet)
     ended: str | None = None
 
     @property
     def filled(self) -> float:
         return sum(s.filled for s in self.slices)
+
+    @property
+    def half_width(self) -> float:
+        return (self.range_high - self.range_low) / 2
+
+    @property
+    def zone(self) -> tuple[float, float]:
+        """The range and its edge, one half-width beyond the border the price leaves toward."""
+        if self.direction == "buy":
+            return self.range_low, self.range_high + self.half_width
+        return self.range_low - self.half_width, self.range_high
+
+    def in_zone(self, price: float) -> bool:
+        low, high = self.zone
+        return low - EPSILON <= price <= high + EPSILON
 
 
 def start_build(decision: Decision, trade: int) -> Build:
@@ -224,15 +250,16 @@ def start_build(decision: Decision, trade: int) -> Build:
         raise ValueError(f"no slice without a decision: the decision was {decision.action.value}")
     if bounds is None:
         raise ValueError("the decision has no wall range")
-    return Build(
+    build = Build(
         trade=trade,
         direction=direction,
         decided_at=decision.time,
         range_low=bounds[0],
         range_high=bounds[1],
-        previous_close=snapshot.close,
+        last_close=snapshot.close,  # the 5-minute close is the last 30 s close
         rejection=decision.rule is Rule.REJECTION,
     )
+    return build if build.in_zone(snapshot.close) else replace(build, last_close=None)
 
 
 # --- what to send, and what to journal -----------------------------------------------------------
@@ -258,6 +285,17 @@ class PlaceSlice:
 
 
 @dataclass(frozen=True)
+class MoveSlice:
+    """Move the working stop-limit (not filled) to a new trigger and limit, and its stop."""
+
+    trade: int
+    slice: int
+    trigger: float
+    limit: float
+    stop: float
+
+
+@dataclass(frozen=True)
 class CancelSlice:
     trade: int
     slice: int
@@ -270,7 +308,7 @@ class MoveStops:
     stop: float
 
 
-Command = PlaceSlice | CancelSlice | MoveStops
+Command = PlaceSlice | MoveSlice | CancelSlice | MoveStops
 
 
 @dataclass(frozen=True)
@@ -293,26 +331,192 @@ class Step:
     events: tuple[Event, ...] = ()
 
 
+@dataclass(frozen=True)
+class Context:
+    """What placing a slice needs: the account for `check_order`, the slice's size."""
+
+    account: AccountState
+    size: SliceSize
+    settings: EntrySettings = DEFAULT_SETTINGS
+    constitution: ConstitutionConfig | None = None
+
+
+class _Steps:
+    """The build, the commands and the events of one call, as they accumulate."""
+
+    def __init__(self, build: Build, now: datetime, context: Context | None) -> None:
+        self.build = build
+        self.now = now
+        self._context = context
+        self.commands: list[Command] = []
+        self.events: list[Event] = []
+
+    def event(self, kind: str, reason: str, number: int | None = None, **data: Any) -> None:
+        build = self.build
+        self.events.append(
+            Event(self.now, build.trade, build.direction, kind, reason, number, data)
+        )
+
+    def step(self) -> Step:
+        return Step(self.build, tuple(self.commands), tuple(self.events))
+
+    @property
+    def context(self) -> Context:
+        assert self._context is not None, "placing needs the account and the slice's size"
+        return self._context
+
+    # --- the working stop ---
+
+    def count_fill(self, filled: float, why: str) -> None:
+        """The working stop filled (or partly): one slice; the rest of a part fill is cancelled."""
+        pending = self.build.pending
+        if pending is None or filled <= EPSILON:
+            return
+        if filled < pending.amount - EPSILON:
+            self.commands.append(CancelSlice(self.build.trade, pending.number))
+        done = replace(pending, filled=filled)
+        build = self.build
+        self.build = replace(
+            build, slices=(*build.slices, done), pending=None, stop=pending.stop, last_close=None
+        )
+        max_slices = self.context.settings.max_slices
+        self.event(
+            FILLED,
+            f"slice {len(self.build.slices)} of {max_slices} filled {filled:g} USD{why}; the "
+            f"trade's stop at {pending.stop:g} covers {self.build.filled:g} USD",
+            pending.number,
+            filled=filled,
+            stop=pending.stop,
+            slices=len(self.build.slices),
+            protected=self.build.filled,
+        )
+
+    def cancel(self, filled: float, reason: str) -> None:
+        """No working entry: cancel it (a part fill counts as a slice)."""
+        pending = self.build.pending
+        if pending is None:
+            return
+        if filled > EPSILON:
+            self.count_fill(filled, f" before {reason}")
+            return
+        self.commands.append(CancelSlice(self.build.trade, pending.number))
+        self.build = replace(self.build, pending=None)
+        self.event(CANCELLED, f"{reason}: the working stop is cancelled", pending.number)
+
+    def read_gate(self, gate: Gate) -> None:
+        if gate.go != self.build.gate:
+            self.event(GATE, f"flow gate {gate.reason}", **_gate_data(gate))
+        self.build = replace(self.build, gate=gate.go)
+
+    def full(self) -> bool:
+        return len(self.build.slices) >= self.context.settings.max_slices
+
+    def end(self, reason: str) -> None:
+        pending = self.build.pending
+        if pending is not None:
+            self.commands.append(CancelSlice(self.build.trade, pending.number))
+            self.build = replace(self.build, pending=None)
+        self.build = replace(self.build, ended=reason)
+        build = self.build
+        self.event(
+            ENDED,
+            reason,
+            slices=len(build.slices),
+            filled=build.filled,
+            stop=build.stop,
+        )
+
+    def stop_for(self, trigger: float) -> float:
+        """The trade's stop (E4 §4), always at least a tick past the trigger."""
+        build = self.build
+        tick = self.context.settings.tick
+        stop = _stop(build, build.extreme, tick)
+        return min(stop, trigger - tick) if build.direction == "buy" else max(stop, trigger + tick)
+
+    def limit_for(self, trigger: float) -> float:
+        settings = self.context.settings
+        offset = settings.limit_offset_ticks * settings.tick
+        return trigger + offset if self.build.direction == "buy" else trigger - offset
+
+    def place_or_move(self, price: float, gate: Gate, signal: str) -> None:
+        """A stop-limit at `price`: move the working one there, or place the next slice."""
+        build = self.build
+        settings = self.context.settings
+        stop = self.stop_for(price)
+        limit = self.limit_for(price)
+        pending = build.pending
+        if pending is not None:
+            if abs(pending.trigger - price) <= EPSILON and abs(pending.stop - stop) <= EPSILON:
+                return
+            self.commands.append(MoveSlice(build.trade, pending.number, price, limit, stop))
+            self.build = replace(
+                build, pending=replace(pending, trigger=price, limit=limit, stop=stop)
+            )
+            self.event(
+                MOVED,
+                f"{signal}: the working {build.direction} stop moves from {pending.trigger:g} "
+                f"to {price:g}, limit {limit:g}, stop on fill {stop:g}",
+                pending.number,
+                trigger=price,
+                limit=limit,
+                stop=stop,
+                **_gate_data(gate),
+            )
+            return
+        context = self.context
+        verdict = check_order(
+            context.account,
+            Order(Intent.ENTRY, slices=1, margin=context.size.margin, has_stop=True),
+            self.now,
+            context.constitution or ConstitutionConfig(),
+        )
+        if isinstance(verdict, Refused):
+            self.build = replace(build, last_close=None)
+            self.event(
+                REFUSED,
+                f"{signal}; refused by {verdict.rule}: {verdict.detail}",
+                rule=verdict.rule,
+                detail=verdict.detail,
+                **_gate_data(gate),
+            )
+            return
+        number = build.orders + 1
+        amount = context.size.amount
+        self.build = replace(
+            build,
+            pending=Slice(number, price, limit, stop, amount, self.now),
+            orders=number,
+        )
+        self.commands.append(
+            PlaceSlice(build.trade, number, build.direction, amount, price, limit, stop)
+        )
+        self.event(
+            SLICE,
+            f"{signal}: {build.direction} stop-limit for slice {len(build.slices) + 1} of "
+            f"{settings.max_slices}, trigger {price:g}, limit {limit:g}, stop on fill {stop:g}",
+            number,
+            amount=amount,
+            margin=context.size.margin,
+            trigger=price,
+            limit=limit,
+            stop=stop,
+            **_gate_data(gate),
+        )
+
+
 def on_close(
     build: Build,
     candle: Candle,
     *,
-    active_high: float,
-    active_low: float,
     flow: Sequence[FlowRow],
-    account: AccountState,
-    size: SliceSize,
+    context: Context,
     now: datetime,
     pending_filled: float = 0.0,
-    settings: EntrySettings = DEFAULT_SETTINGS,
-    constitution: ConstitutionConfig | None = None,
 ) -> Step:
     """The build at a 30-second close (the table in the module docstring).
 
-    `active_high`/`active_low`: the new (active) candle's high and low so far; right after the
-    close, its first price. `pending_filled`: what the order client saw fill of the slice
-    placed at the previous close. Raises ValueError for a candle that is not 30 s, still
-    forming, or from before the decision.
+    `pending_filled`: what the order client saw fill of the working stop-limit. Raises
+    ValueError for a candle that is not 30 s, still forming, or from before the decision.
     """
     if candle.interval != THIRTY_SECONDS:
         raise ValueError(f"expected a 30-second candle, got {candle.interval}")
@@ -323,162 +527,110 @@ def on_close(
     if build.ended is not None:
         return Step(build)
 
+    run = _Steps(build, now, context)
+    run.count_fill(pending_filled, " within its candle")  # a part fill: the rest is cancelled
+
     buy = build.direction == "buy"
-    commands: list[Command] = []
-    events: list[Event] = []
-
-    def event(kind: str, reason: str, number: int | None = None, **data: Any) -> None:
-        events.append(Event(now, build.trade, build.direction, kind, reason, number, data))
-
-    # The slice placed at the last close lives one candle: filled (even partly), or cancelled.
-    if build.pending is not None:
-        pending = build.pending
-        if pending_filled < pending.amount - EPSILON:
-            commands.append(CancelSlice(build.trade, pending.number))
-        if pending_filled > EPSILON:
-            done = replace(pending, filled=pending_filled)
-            build = replace(build, slices=(*build.slices, done), pending=None, stop=pending.stop)
-            event(
-                FILLED,
-                f"slice {len(build.slices)} of {settings.max_slices} filled "
-                f"{pending_filled:g} USD; the trade's stop at {pending.stop:g} covers "
-                f"{build.filled:g} USD",
-                pending.number,
-                filled=pending_filled,
-                stop=pending.stop,
-                slices=len(build.slices),
-                protected=build.filled,
-            )
-        else:
-            build = replace(build, pending=None)
-            event(CANCELLED, "not filled within its candle: cancelled", pending.number)
-
     extreme = candle.low if buy else candle.high
     if build.extreme is not None:
         extreme = min(extreme, build.extreme) if buy else max(extreme, build.extreme)
-    stop = _stop(build, extreme, settings.tick)
-    lower = candle.close < build.previous_close if buy else candle.close > build.previous_close
-    build = replace(build, extreme=extreme, previous_close=candle.close)
+    run.build = replace(run.build, extreme=extreme)
+    stop = _stop(run.build, extreme, context.settings.tick)
+    if run.build.slices and run.build.stop is not None and abs(stop - run.build.stop) > EPSILON:
+        numbers = tuple(s.number for s in run.build.slices)
+        run.commands.append(MoveStops(build.trade, numbers, stop))
+        run.event(STOP, f"the trade's stop moves from {run.build.stop:g} to {stop:g}", stop=stop)
+        run.build = replace(run.build, stop=stop)
 
-    if build.slices and build.stop is not None and abs(stop - build.stop) > EPSILON:
-        numbers = tuple(s.number for s in build.slices)
-        commands.append(MoveStops(build.trade, numbers, stop))
-        event(STOP, f"the trade's stop moves from {build.stop:g} to {stop:g}", stop=stop)
-        build = replace(build, stop=stop)
+    if run.full():
+        run.end(f"{context.settings.max_slices} slices filled")
+        return run.step()
 
-    if len(build.slices) >= settings.max_slices:
-        return _end(build, f"{settings.max_slices} slices filled", commands, events, now)
-    if build.rejection:  # the far side of the range: the price went through it
-        away = candle.close < build.range_low if buy else candle.close > build.range_high
-        edge = "below the put range's bottom" if buy else "above the call range's top"
-    else:
-        away = candle.close > build.range_high if buy else candle.close < build.range_low
-        edge = "above the put range's top" if buy else "below the call range's bottom"
-    if away:
-        return _end(
-            build,
-            f"close {candle.close:g} {edge}: no chasing, the trade stays at "
-            f"{len(build.slices)} slice(s)",
-            commands,
-            events,
-            now,
-        )
-    if not lower:
-        return Step(build, tuple(commands), tuple(events))
+    price = candle.close
+    gate = flow_gate(flow, build.direction, now, context.settings)
+    run.read_gate(gate)
+    low, high = run.build.zone
+    signal = f"30 s close {price:g}"
+    if not run.build.in_zone(price):
+        run.build = replace(run.build, last_close=None)
+        where = f"outside the range and its edge [{low:g}, {high:g}]"
+        run.cancel(0.0, f"{signal} {where}")
+        run.event(NO_SLICE, f"{signal} {where}: no stop there")
+        return run.step()
+    run.build = replace(run.build, last_close=price)
+    if not gate.go:
+        run.cancel(0.0, f"flow gate {gate.reason}")
+        run.event(NO_SLICE, f"{signal}; flow gate {gate.reason}", **_gate_data(gate))
+        return run.step()
+    run.place_or_move(price, gate, f"{signal}, flow gate {gate.reason}")
+    return run.step()
 
-    signal = f"30 s close {candle.close:g} {'lower' if buy else 'higher'} than the previous"
-    check = flow_confirmation(flow, build.direction, now, settings)
-    figures = _flow_data(check)
-    if not check.confirmed:
-        event(NO_SLICE, f"{signal}; {check.reason}", **figures)
-        return Step(build, tuple(commands), tuple(events))
 
-    # C2-C5 and the rest of the constitution, before every order.
-    verdict = check_order(
-        account,
-        Order(Intent.ENTRY, slices=1, margin=size.margin, has_stop=True),
-        now,
-        constitution or ConstitutionConfig(),
-    )
-    if isinstance(verdict, Refused):
-        event(
-            REFUSED,
-            f"{signal}; refused by {verdict.rule}: {verdict.detail}",
-            rule=verdict.rule,
-            detail=verdict.detail,
-            **figures,
-        )
-        return Step(build, tuple(commands), tuple(events))
+def on_flow(
+    build: Build,
+    *,
+    flow: Sequence[FlowRow],
+    context: Context,
+    now: datetime,
+    pending_filled: float = 0.0,
+) -> Step:
+    """The build at a new flow second: a filled stop, and the gate turning.
 
-    tick = settings.tick
-    trigger = active_high + tick if buy else active_low - tick
-    offset = settings.limit_offset_ticks * tick
-    limit = trigger + offset if buy else trigger - offset
-    number = build.orders + 1
-    pending = Slice(number, trigger, limit, stop, size.amount, now)
-    build = replace(build, pending=pending, orders=number)
-    commands.append(
-        PlaceSlice(build.trade, number, build.direction, size.amount, trigger, limit, stop)
-    )
-    event(
-        SLICE,
-        f"{signal}; {check.reason}: {build.direction} stop-limit for slice "
-        f"{len(build.slices) + 1} of {settings.max_slices}, trigger {trigger:g}, "
-        f"limit {limit:g}, stop on fill {stop:g}",
-        number,
-        amount=size.amount,
-        margin=size.margin,
-        trigger=trigger,
-        limit=limit,
-        stop=stop,
-        **figures,
-    )
-    return Step(build, tuple(commands), tuple(events))
+    A no-go cancels the working stop; a go with nothing working places one at the last close,
+    if it is still unused and in the zone.
+    """
+    if build.ended is not None:
+        return Step(build)
+    run = _Steps(build, now, context)
+    pending = build.pending
+    if pending is not None and pending_filled >= pending.amount - EPSILON:
+        run.count_fill(pending_filled, "")
+        if run.full():
+            run.end(f"{context.settings.max_slices} slices filled")
+            return run.step()
+    gate = flow_gate(flow, build.direction, now, context.settings)
+    run.read_gate(gate)
+    if not gate.go:
+        run.cancel(pending_filled, f"flow gate {gate.reason}")
+        return run.step()
+    last = run.build.last_close
+    if run.build.pending is None and last is not None and run.build.in_zone(last):
+        run.place_or_move(last, gate, f"flow gate {gate.reason}, last 30 s close {last:g}")
+    return run.step()
 
 
 def end_build(build: Build, reason: str, now: datetime) -> Step:
-    """End the build from outside (exit 1 taken, stopped out, close-all): cancel what rests."""
+    """End the build from outside (exit 1 taken, stopped out, another decision, close-all):
+    cancel the working stop."""
     if build.ended is not None:
         return Step(build)
-    return _end(build, reason, [], [], now)
+    run = _Steps(build, now, None)
+    run.end(reason)
+    return run.step()
 
 
-def _end(
-    build: Build, reason: str, commands: list[Command], events: list[Event], now: datetime
-) -> Step:
-    if build.pending is not None:
-        commands.append(CancelSlice(build.trade, build.pending.number))
-        build = replace(build, pending=None)
-    build = replace(build, ended=reason)
-    events.append(
-        Event(
-            now,
-            build.trade,
-            build.direction,
-            ENDED,
-            reason,
-            data={"slices": len(build.slices), "filled": build.filled, "stop": build.stop},
-        )
-    )
-    return Step(build, tuple(commands), tuple(events))
+def refused(build: Build) -> Build:
+    """The order client refused the slice just placed: nothing works, and the close is used up
+    (the next close tries again)."""
+    return replace(build, pending=None, last_close=None)
 
 
-def _stop(build: Build, extreme: float, tick: float) -> float:
+def _stop(build: Build, extreme: float | None, tick: float) -> float:
     """E4 §4: the lower of the lowest 30 s low and the range's bottom (a buy), on the tick grid,
     rounded away from the price so rounding never brings the stop closer."""
     if build.direction == "buy":
-        return math.floor(min(extreme, build.range_low) / tick + EPSILON) * tick
-    return math.ceil(max(extreme, build.range_high) / tick - EPSILON) * tick
+        low = build.range_low if extreme is None else min(extreme, build.range_low)
+        return math.floor(low / tick + EPSILON) * tick
+    high = build.range_high if extreme is None else max(extreme, build.range_high)
+    return math.ceil(high / tick - EPSILON) * tick
 
 
-def _flow_data(check: FlowCheck) -> dict[str, Any]:
+def _gate_data(gate: Gate) -> dict[str, Any]:
     return {
-        "flow_confirmed": check.confirmed,
-        "flow_seconds": check.seconds,
-        "our_volume": check.our_volume,
-        "their_volume": check.their_volume,
-        "our_added": check.our_added,
-        "our_pulled": check.our_pulled,
+        "gate": gate.go,
+        "gate_seconds": gate.seconds,
+        "our_volume": round(gate.ours, 2),
+        "their_volume": round(gate.theirs, 2),
     }
 
 
