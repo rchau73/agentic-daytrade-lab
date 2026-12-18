@@ -7,6 +7,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Provider = Literal["ollama", "groq", "gemini"]
 
+DEFAULT_WALL_HALF_WIDTH_PCT = 1.25
+"""The owner's starting range around a wall, in percent (see `Settings.wall_half_width_pct`)."""
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ADL_", env_file=".env", extra="ignore")
@@ -41,4 +44,4 @@ class Settings(BaseSettings):
 
     # The owner's starting rule (#11): a wall's range is the wall +/- 1.25 % (40,000 gives
     # 39,500-40,500), until study M1/M2 calibrates it. A percent, not a fraction.
-    wall_half_width_pct: float = Field(default=1.25, gt=0)
+    wall_half_width_pct: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT, gt=0)

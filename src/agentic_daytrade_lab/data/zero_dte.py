@@ -78,7 +78,7 @@ def parse_book_summary(
     return nearest, spot, rows
 
 
-def _http_get(url: str) -> Mapping[str, Any]:
+def http_get(url: str) -> Mapping[str, Any]:
     response = httpx.get(url, timeout=15)
     response.raise_for_status()
     body: Mapping[str, Any] = response.json()
@@ -86,7 +86,7 @@ def _http_get(url: str) -> Mapping[str, Any]:
 
 
 def zero_dte_chain(
-    asset: str, now: datetime, get: Get = _http_get
+    asset: str, now: datetime, get: Get = http_get
 ) -> tuple[datetime, float, list[ChainRow]]:
     """The asset's 0DTE chain from mainnet. Only that one currency is requested."""
     url = f"{MAINNET}/public/get_book_summary_by_currency?currency={asset}&kind=option"

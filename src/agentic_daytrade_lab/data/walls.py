@@ -1,0 +1,130 @@
+"""One minute's 0DTE walls: the chain in, a `WallRow` out.
+
+Chain (#52) -> per-strike GEX (#50) -> call/put walls, flip, regime (#51) -> ranges around the
+walls (#53). Every step already exists on its own; this module only joins them, so the recorder
+and later the strategy see exactly the numbers the tested parts give.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+import pyarrow as pa
+
+from agentic_daytrade_lab.config import DEFAULT_WALL_HALF_WIDTH_PCT
+from agentic_daytrade_lab.data.gex import OptionRow, StrikeGEX, strike_gex
+from agentic_daytrade_lab.data.gexlevels import StrikeRow, levels
+from agentic_daytrade_lab.data.wall_range import wall_range
+from agentic_daytrade_lab.data.zero_dte import ChainRow, Get, zero_dte_chain
+
+NO_CHAIN = "no 0DTE chain"
+
+
+@dataclass(frozen=True)
+class WallRow:
+    """What the walls looked like at one minute. Fields are None when there was no chain."""
+
+    time: datetime  # UTC, the minute the row describes
+    asset: str
+    spot: float | None
+    expiry: datetime | None
+    call_wall: float | None
+    put_wall: float | None
+    call_low: float | None
+    call_high: float | None
+    put_low: float | None
+    put_high: float | None
+    flip: float | None  # None also when the profile never crosses zero
+    regime: str | None
+    score: float | None
+    reason: str | None = None  # why there are no walls; None for a normal row
+
+
+WALL_SCHEMA = pa.schema(
+    [
+        ("time", pa.timestamp("ms", tz="UTC")),
+        ("asset", pa.string()),
+        ("spot", pa.float64()),
+        ("expiry", pa.timestamp("ms", tz="UTC")),
+        ("call_wall", pa.float64()),
+        ("put_wall", pa.float64()),
+        ("call_low", pa.float64()),
+        ("call_high", pa.float64()),
+        ("put_low", pa.float64()),
+        ("put_high", pa.float64()),
+        ("flip", pa.float64()),
+        ("regime", pa.string()),
+        ("score", pa.float64()),
+        ("reason", pa.string()),
+    ]
+)
+
+
+def to_option_rows(chain: list[ChainRow]) -> list[OptionRow]:
+    """`ChainRow` (the fetcher's, with the instrument name) -> `OptionRow` (the GEX maths')."""
+    return [
+        OptionRow(
+            strike=row.strike,
+            expiry=row.expiry,
+            is_call=row.is_call,
+            open_interest=row.open_interest,
+            mark_iv=row.mark_iv,
+            spot=row.spot,
+        )
+        for row in chain
+    ]
+
+
+def to_strike_rows(strikes: list[StrikeGEX]) -> list[StrikeRow]:
+    """`StrikeGEX` (the GEX maths' output) -> `StrikeRow` (the levels' input)."""
+    return [StrikeRow(s.strike, s.call_oi, s.put_oi, s.gex_signed) for s in strikes]
+
+
+def snapshot(
+    asset: str,
+    now: datetime,
+    get: Get,
+    half_width_pct: float = DEFAULT_WALL_HALF_WIDTH_PCT,
+) -> WallRow:
+    """The asset's walls at `now`. Pure apart from `get`, which fetches the chain.
+
+    A chain that cannot be built (nothing expires after `now`) is not an error: the row says so in
+    `reason`, so the history shows the gap. A failed fetch (network, API error) is raised for the
+    caller to retry, because that is a missing minute, not a market state.
+    """
+    try:
+        expiry, spot, chain = zero_dte_chain(asset, now, get)
+    except ValueError:
+        return WallRow(
+            time=now,
+            asset=asset,
+            spot=None,
+            expiry=None,
+            call_wall=None,
+            put_wall=None,
+            call_low=None,
+            call_high=None,
+            put_low=None,
+            put_high=None,
+            flip=None,
+            regime=None,
+            score=None,
+            reason=NO_CHAIN,
+        )
+    found = levels(to_strike_rows(strike_gex(to_option_rows(chain), now)), spot)
+    call_low, call_high = wall_range(found.call_wall, half_width_pct)
+    put_low, put_high = wall_range(found.put_wall, half_width_pct)
+    return WallRow(
+        time=now,
+        asset=asset,
+        spot=spot,
+        expiry=expiry,
+        call_wall=found.call_wall,
+        put_wall=found.put_wall,
+        call_low=call_low,
+        call_high=call_high,
+        put_low=put_low,
+        put_high=put_high,
+        flip=found.flip,
+        regime=found.regime,
+        score=found.score,
+    )
