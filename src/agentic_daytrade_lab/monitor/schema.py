@@ -137,13 +137,19 @@ class WallsData(_Model):
 
 
 class SigmaData(_Model):
-    """The day's implied range (#85): `levels` maps "-2"..."2" to a price, "0" being the open."""
+    """The day's implied range (#85): `levels` maps "-2"..."2" to a price, "0" being the open.
+
+    `late` (#119): the recorder missed 00:00 UTC, so the open is the day's but the IV was taken
+    at `iv_at`, later in the day. `iv_at` is null for a sigma recorded before #119.
+    """
 
     day: date
     open: float
     iv: float
     sd: float
     levels: dict[str, float]
+    late: bool
+    iv_at: UtcTime | None
 
 
 class TradeStopData(_Model):

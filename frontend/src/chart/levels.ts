@@ -9,6 +9,7 @@ import type { RankedWallData, SigmaData, WallsData } from "../schema";
 import type { Switches } from "../lib/switches";
 import { toTime } from "../lib/messages";
 import { hhmm, ZONE_LABEL } from "../lib/time";
+import { lateIv } from "../lib/dayRange";
 import { blend, tokens, withAlpha } from "../lib/tokens";
 
 /** How long a walls row is drawn when no newer row follows it soon: C10's walls age limit. */
@@ -202,19 +203,25 @@ const SIGMA_STYLE: readonly { key: string; name: string; width: 1 | 2; dash: Das
 ];
 
 /** Today's σ lines, from 00:00 UTC: ±1σ solid 2 px, ±2σ dashed 1 px, the open dotted at 30 %.
- * The open's label names its time in BRT, "Open 21:00 BRT" (#114). */
+ * The open's label names its time in BRT, "Open 21:00 BRT" (#114). A late σ (#119) names when
+ * its IV was taken on the σ labels: "+1σ · IV at 11:04 BRT". */
 function sigmaDrawing(sigma: SigmaData): { segment: Segment; tags: LevelTag[] } {
   const lines: LevelLine[] = [];
   const tags: LevelTag[] = [];
   const from = toTime(`${sigma.day}T00:00:00Z`);
+  const late = lateIv(sigma);
   for (const style of SIGMA_STYLE) {
     const price = sigma.levels[style.key];
     if (price === undefined) continue;
     lines.push({ price, color: withAlpha(tokens.sigma, style.alpha), width: style.width, dash: style.dash });
-    const name = style.key === "0" ? `${style.name} ${hhmm(from)} ${ZONE_LABEL}` : style.name;
-    tags.push(tag(price, name, tokens.sigma));
+    tags.push(tag(price, sigmaLabel(style.key, style.name, from, late), tokens.sigma));
   }
   return { segment: { from, to: null, bands: [], lines, main: [] }, tags };
+}
+
+function sigmaLabel(key: string, name: string, open: number, late: string | null): string {
+  if (key === "0") return `${name} ${hhmm(open)} ${ZONE_LABEL}`;
+  return late ? `${name} · ${late}` : name;
 }
 
 /** Whether a main wall may widen the price scale: within the day's ±2σ when today's σ exists,

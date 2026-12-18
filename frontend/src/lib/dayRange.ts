@@ -1,7 +1,7 @@
 // The day's range card (handoff "Flow column": 1σ in USD, the 68 % and 95 % ranges, and where
 // the price is now in σ), from the `sigma` message. Pure: the copy is unit-tested.
 import type { SigmaData } from "../schema";
-import { BOOKS_RESET } from "./time";
+import { BOOKS_RESET, hhmm, ZONE_LABEL } from "./time";
 
 /** The σ day starts at 00:00 UTC, as the books do: "21:00 BRT (00:00 UTC)". */
 export const NO_SIGMA = `No day σ: the 0DTE chain had no IV at ${BOOKS_RESET}`;
@@ -32,4 +32,20 @@ export function dayRange(sigma: SigmaData, price: number | null): DayRange | nul
 export function formatSigma(z: number): string {
   const text = Math.abs(z).toFixed(2);
   return `${z < 0 ? "−" : "+"}${text}σ`;
+}
+
+/** A late σ (#119): "IV at 11:04 BRT", the time its IV was taken. Null for a σ taken at the open. */
+export function lateIv(sigma: SigmaData): string | null {
+  if (!sigma.late || sigma.iv_at === null) return null;
+  return `IV at ${hhmm(sigma.iv_at)} ${ZONE_LABEL}`;
+}
+
+/** The tooltip of a late σ: why its IV is not the open's. Null for a σ taken at the open. */
+export function lateNote(sigma: SigmaData): string | null {
+  if (!sigma.late || sigma.iv_at === null) return null;
+  const at = `${hhmm(sigma.iv_at)} ${ZONE_LABEL}`;
+  return (
+    `Recorded late: the recorder was not running at ${BOOKS_RESET}. ` +
+    `The open is the day's open; the IV was taken at ${at}, not at the open.`
+  );
 }

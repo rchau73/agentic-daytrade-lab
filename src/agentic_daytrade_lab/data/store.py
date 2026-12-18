@@ -257,7 +257,7 @@ class TouchStore:
 
 
 class SigmaStore:
-    """The day's sigma (#85): one row per asset and UTC day, written once at 00:00.
+    """The day's sigma (#85): one row per asset and UTC day, written once (at 00:00, or late, #119).
 
     Layout: `<root>/sigma/BTC/2026-12-18.parquet`. A day with no IV has no file.
     """
@@ -283,7 +283,15 @@ class SigmaStore:
         if not path.exists():
             return None
         raw = pq.read_table(path).to_pylist()[0]
-        return SigmaRow(**{**raw, "time": raw["time"].astimezone(UTC)})
+        iv_at = raw.get("iv_at")  # rows before #119 have neither `late` nor `iv_at`
+        return SigmaRow(
+            **{
+                **raw,
+                "time": raw["time"].astimezone(UTC),
+                "late": bool(raw.get("late") or False),
+                "iv_at": iv_at.astimezone(UTC) if iv_at is not None else None,
+            }
+        )
 
 
 RAW_FLOW_SCHEMA = pa.schema(

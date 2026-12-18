@@ -35,7 +35,7 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
   - A main wall (rank 1) and its range widen the price scale only when the wall is **near**: within the day's ±2σ when today's σ exists, otherwise within 3 % of the last price (on the limit counts as near). A far main wall, the 2nd and 3rd walls, the σ lines and the flip never widen it, so a far wall never squashes the candles; a far wall is still drawn when it is in view (zoom out and it appears).
   - **Edge marker:** a main wall off the screen gets a small pill pinned to the top of the price pane (above) or the bottom (below), in the wall's yellow at 55 %: "▲ Call 1 · 60,000 · +34.5 %" or "▼ Put 1 · 40,000 · −10.3 %" (the distance from the last price). Only with "Call/put walls" on; the 2nd and 3rd walls get none.
 - **Gamma flip:** cyan dashed line, "Gamma flip" on the axis.
-- **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px, the 00:00 open dotted at 30 %.
+- **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px, the 00:00 open dotted at 30 %. A σ recorded late (#119, the recorder missed 00:00 UTC) labels ±1σ and ±2σ with the time of its IV, "+1σ · IV at 11:04 BRT", and the chart's header shows "σ · IV at 11:04 BRT" with a tooltip saying the IV was not taken at the open.
 - **VWAP σ bands (#85):** light gray, ±1σ dashed, ±2σ long dashes.
 - **Markers:**
   - swings: small purple dots;

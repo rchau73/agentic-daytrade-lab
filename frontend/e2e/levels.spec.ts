@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // The chart's test hook, `window.__adlCharts` (its type comes with the module).
 import type { ChartProbe } from "../src/chart/controller";
 import type { Timeframe } from "../src/schema";
-import { envelope, fakeServer, history, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
+import { envelope, fakeServer, history, LATE_SIGMA, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
 import type { WallsData } from "../src/schema";
 
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -201,4 +201,37 @@ test("the chart's test hook is not on a normal page", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("close-5m")).not.toHaveText("–");
   expect(await page.evaluate(() => window.__adlCharts === undefined)).toBe(true);
+});
+
+test("Scenario: a restart after 00:00", async ({ page }) => {
+  // #119: the recorder started at 14:04 UTC; the day's σ was recorded late, the IV at 11:04 BRT
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await onlyCandlesAndLevels(page);
+  await fakeServer(page, [], { walls: [], sigma: LATE_SIGMA });
+  await page.goto("/?test"); // ?test: the chart's test hook
+  const level = LATE_SIGMA.levels["1"]!;
+  // Then the 5 min and 30 s charts show ±1σ and ±2σ with "IV at 11:04 BRT"
+  for (const tf of ["5m", "30s"] as const) {
+    await loaded(page, tf);
+    const model = (await drawn(page, tf))!;
+    expect(model.tags.map((t) => t.text)).toEqual([
+      "+2σ · IV at 11:04 BRT",
+      "+1σ · IV at 11:04 BRT",
+      "Open 21:00 BRT",
+      "−1σ · IV at 11:04 BRT",
+      "−2σ · IV at 11:04 BRT",
+    ]);
+    // the +1σ line is painted where no candle reaches it
+    const below = history(tf).candles.filter((c) => c.high < level - 3).slice(-4);
+    expect(below.length).toBeGreaterThan(0);
+    for (const c of below) {
+      const p = await point(page, tf, Date.parse(c.start) / 1000, level);
+      const [r, g, b] = await pixel(page, tf, p.x + 2, p.y);
+      expect(r! > 50 && b! > g!, `${tf}: the σ line over ${c.start}: ${[r, g, b]}`).toBe(true);
+    }
+    const badge = page.getByTestId(`late-sigma-${tf}`);
+    await expect(badge).toHaveText("σ · IV at 11:04 BRT");
+    await expect(badge).toHaveAttribute("title", /IV was taken at 11:04 BRT, not at the open/);
+  }
+  await expect(page.getByTestId("day-range-late").locator("visible=true")).toHaveText(" · IV at 11:04 BRT");
 });

@@ -12,7 +12,7 @@ from agentic_daytrade_lab.data.cli import retain, show_touches
 from agentic_daytrade_lab.data.gexlevels import MIN_NEXT_WALL_SHARE, StrikeRow, levels, walls
 from agentic_daytrade_lab.data.sigma import SigmaRow
 from agentic_daytrade_lab.data.store import CandleStore, SigmaStore, TouchStore, WallStore
-from agentic_daytrade_lab.data.touches import WallTouch, wall_touches
+from agentic_daytrade_lab.data.touches import TOUCH_SCHEMA, WallTouch, wall_touches
 from agentic_daytrade_lab.data.walls import WALL_SCHEMA, RankedWall, WallRow
 from agentic_daytrade_lab.monitor.levels import walls_data
 
@@ -224,6 +224,25 @@ def test_the_daily_job_writes_ended_days_and_the_cli_prints_them(tmp_path: Path)
     assert isinstance(touch, WallTouch)
     assert (touch.entries, touch.minutes_inside) == (1, 1.0)
     assert touch.max_past_sigma is not None
+    assert touch.sigma_late is False  # recorded on time
 
     printed = show_touches(tmp_path, "BTC", DAY + timedelta(days=1), days=2)
     assert "2026-12-18  put      1     43,500" in printed
+
+
+def test_touch_records_note_a_late_sigma(tmp_path: Path) -> None:
+    """#119: the touch records keep whether the day's sigma was late; old records read None."""
+    rows = [_row(MIDNIGHT, put=43_500)]
+    candles = [_candle(MIDNIGHT + THIRTY_S, 43_600, low=43_065)]
+    [late] = wall_touches("BTC", DAY, candles, rows, sigma_sd=870.0, sigma_late=True)
+    assert late.sigma_late is True and late.max_past_sigma == pytest.approx(0.5)
+    [no_sigma] = wall_touches("BTC", DAY, candles, rows, sigma_late=True)
+    assert no_sigma.sigma_late is None
+    store = TouchStore(tmp_path)
+    store.write("BTC", DAY, [late])
+    assert store.read("BTC", DAY) == [late]
+    old_schema = pa.schema([f for f in TOUCH_SCHEMA if f.name != "sigma_late"])
+    old = {k: v for k, v in late.__dict__.items() if k != "sigma_late"}
+    pq.write_table(pa.Table.from_pylist([old], schema=old_schema), store.path("BTC", DAY))
+    [read] = store.read("BTC", DAY) or []
+    assert read.sigma_late is None

@@ -131,6 +131,26 @@ describe("the day σ", () => {
     expect(buildLevels([], sigma(), toggle(ALL, "daySigma")).segments).toEqual([]);
   });
 
+  it("Scenario: a restart after 00:00: the σ labels say when the IV was taken", () => {
+    // #119: recorded late, the IV at 14:04 UTC; the open stays the day's, at 00:00 UTC
+    const late = sigma({ late: true, iv_at: "2026-12-18T14:04:00.000Z" });
+    const { segments, tags } = buildLevels([], late, ALL);
+    expect(tags.map((t) => t.text)).toEqual([
+      "+2σ · IV at 11:04 BRT",
+      "+1σ · IV at 11:04 BRT",
+      "Open 21:00 BRT",
+      "−1σ · IV at 11:04 BRT",
+      "−2σ · IV at 11:04 BRT",
+    ]);
+    expect(segments[0]?.from).toBe(toTime("2026-12-18T00:00:00Z")); // drawn from the open
+    expect(segments[0]?.lines).toEqual(buildLevels([], sigma(), ALL).segments[0]?.lines);
+  });
+
+  it("a σ recorded before #119 (no iv_at) has the plain labels", () => {
+    const old = buildLevels([], sigma({ iv_at: null }), ALL);
+    expect(old.tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open 21:00 BRT", "−1σ", "−2σ"]);
+  });
+
   it("State: no σ today: no σ lines", () => {
     const store = new MarketStore();
     store.apply(sigmaMessage(null), 0);

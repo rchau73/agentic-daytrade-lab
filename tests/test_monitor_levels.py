@@ -185,7 +185,21 @@ def test_the_days_sigma_is_sent_on_connect_and_when_written(tmp_path: Path) -> N
         "iv": 0.4,
         "sd": 2_000.0,
         "levels": {"-2": 96_000.0, "-1": 98_000.0, "0": 100_000.0, "1": 102_000.0, "2": 104_000.0},
+        "late": False,
+        "iv_at": None,  # a row recorded before #119
     }
+
+
+def test_a_late_sigma_is_sent_with_the_time_of_its_iv(tmp_path: Path) -> None:
+    """#119: the `sigma` message says the IV was taken at 14:04 UTC, not at the open."""
+    iv_at = datetime(2026, 12, 18, 14, 4, tzinfo=UTC)
+    late = SigmaRow(**{**sigma_row(T0.date()).__dict__, "late": True, "iv_at": iv_at})
+    SigmaStore(tmp_path).write(late)
+    with client_for(tmp_path, Clock(T0)) as client, client.websocket_connect("/ws/market") as ws:
+        data = first_of(ws, "sigma")["data"]
+    assert data["late"] is True
+    assert data["iv_at"] == "2026-12-18T14:04:00.000Z"
+    assert data["open"] == 100_000.0 and data["levels"]["1"] == 102_000.0
 
 
 def test_levels_send_only_what_changed(tmp_path: Path) -> None:

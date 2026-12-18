@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayRange, formatSigma, NO_SIGMA } from "./dayRange";
+import { dayRange, formatSigma, lateIv, lateNote, NO_SIGMA } from "./dayRange";
 import { sigma } from "./fixtures";
 
 describe("the day's range card", () => {
@@ -18,5 +18,16 @@ describe("the day's range card", () => {
 
   it("State: no σ today has its copy", () => {
     expect(NO_SIGMA).toBe("No day σ: the 0DTE chain had no IV at 21:00 BRT (00:00 UTC)");
+  });
+
+  it("a late σ (#119) names the time of its IV, with a tooltip", () => {
+    const late = sigma({ late: true, iv_at: "2026-12-18T14:04:00.000Z" });
+    expect(lateIv(late)).toBe("IV at 11:04 BRT");
+    expect(lateNote(late)).toBe(
+      "Recorded late: the recorder was not running at 21:00 BRT (00:00 UTC). " +
+        "The open is the day's open; the IV was taken at 11:04 BRT, not at the open.",
+    );
+    expect(lateIv(sigma())).toBeNull();
+    expect(lateNote(sigma())).toBeNull();
   });
 });

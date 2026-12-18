@@ -164,7 +164,12 @@ export const SIGMA: SigmaData = {
   iv: 0.0074,
   sd: 20,
   levels: { "-2": 98_560, "-1": 98_580, "0": 98_600, "1": 98_620, "2": 98_640 },
+  late: false,
+  iv_at: `${iso(NOW).slice(0, 10)}T00:00:00.000Z`,
 };
+
+/** #119: the same σ recorded late, after a restart at 14:04 UTC (11:04 BRT). */
+export const LATE_SIGMA: SigmaData = { ...SIGMA, late: true, iv_at: iso(NOW + 4 * 60) };
 
 export interface Levels {
   /** The walls history (`GET /api/walls`); the last one is also sent on connect. */
