@@ -37,13 +37,13 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 - **Gamma flip:** cyan dashed line, "Gamma flip" on the axis.
 - **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px. **The day's open (00:00 UTC) is yellow `#FFE14D`, dotted 2 px, at full opacity** (owner, 2026-12-18), brighter than the wall line and SMA 20 so the two never read the same. A σ recorded late (#119, the recorder missed 00:00 UTC) labels ±1σ and ±2σ with the time of its IV, "+1σ · IV at 11:04 BRT", and the chart's header shows "σ · IV at 11:04 BRT" with a tooltip saying the IV was not taken at the open.
 - **VWAP σ bands (#85):** light gray, ±1σ dashed, ±2σ long dashes.
-- **Markers:**
+- **Markers** (swings on every chart; the bot's signal, entries, exits and stop only on the **5 min and 30 s** charts, #136: the 15 min and 1 h charts keep candles, indicators, swings and levels):
   - swings: small purple dots;
   - signal: a blue square with its text ("Look to buy" or "Look to sell");
   - entry slices: blue ▲ E1–E5 under the candle;
   - exit steps: orange ▼ X1–X5 over the candle;
   - stop: a red dashed step line labeled "Stop", which moves to break-even after X1.
-- **Show switches** (one row, every chart at once): EMA 9, SMA 20, VWAP, VWAP σ bands, Day σ, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Signals & trades. Turning off Wall ranges keeps the wall line. The choice is remembered on the device (`localStorage`), never sent to the server.
+- **Show switches** (one row, every chart at once): EMA 9, SMA 20, VWAP, VWAP σ bands, Day σ, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Signals & trades. Turning off Wall ranges keeps the wall line. Signals & trades affects only the 5 min and 30 s charts, the ones that draw them (#136). The choice is remembered on the device (`localStorage`), never sent to the server.
 
 ## Flow column
 
@@ -83,7 +83,7 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
 | Instrument | Name, stream state with a dot (live, connecting, lost, closed) |
 | Margin balance | Balance, B and its DVOL band; a late book (#123) adds "B · late, 11:39 BRT" in amber, with why in its tooltip |
 | **Gamma regime · 0DTE** | ▲ POSITIVE (cyan) or ▼ NEGATIVE (orange; the card border turns orange too); the flip level; "spot N above or below the flip (±x %)"; one line on what it means. Unknown when there are no walls yet. |
-| Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit") |
+| Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit"). Under the total, the split (#136): "Realized −12.40 USD · Open +33.10 USD", signed, same precision; "Open 0.00 USD" with no position. Open is the open position's floating P&L (Deribit's `floating_profit_loss`, BTC, at the index); Realized is Day P&L − Open, so it also carries the BTC price move on the balance. The tooltip gives both in B and says so in one line. Hidden while either part is unknown. |
 | Week P&L | USD, B, a meter from −3 B to +3 B |
 | Data age | Candles, walls and flow against the C10 limits: ✓ / ! / ×; and which channels feed the tapes and the DOM, "flow: raw" or "flow: 100 ms" (#102); the server's clock at its last message, "11:00:00 BRT" (#114) |
 
@@ -160,6 +160,18 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 Scenario: the day against its limits
   Given B = 200 USD and a day P&L of −150 USD
   Then the top bar shows "−150.00 USD", "−0.75 B" and "⚠ 75 % of the daily loss limit"
+
+Scenario: the split (#136)
+  Given Day P&L +20.70 USD and an open short with +33.10 USD unrealized
+  Then the top bar shows Realized −12.40 USD · Open +33.10 USD
+
+Scenario: flat (#136)
+  Given no open position
+  Then Open shows 0.00 USD and Realized equals Day P&L
+
+Scenario: no signals on the higher timeframes (#136)
+  Given a signal and two entries today
+  Then they show on the 5 min and 30 s charts and not on the 15 min or 1 h charts
 
 Scenario: the gamma regime
   Given the flip is 99,100 and the price 98,620

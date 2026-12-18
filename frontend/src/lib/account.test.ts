@@ -9,6 +9,7 @@ import {
   formatPrice,
   formatUsd,
   parseAccountMessage,
+  pnlSplit,
   regimeView,
   signed,
   weekMeter,
@@ -28,6 +29,10 @@ function account(over: Partial<AccountData> = {}): AccountData {
     week_pnl: 0,
     day_pnl_b: 0,
     week_pnl_b: 0,
+    open_pnl_usd: null,
+    realized_pnl_usd: null,
+    open_pnl_b: null,
+    realized_pnl_b: null,
     day_limit: 1,
     day_target: 2,
     week_limit: 3,
@@ -131,6 +136,36 @@ describe("the day meter's states", () => {
     expect(view.usd).toBeNull();
     expect(view.text).toBe("Unavailable: no day P&L in B yet");
     expect(dayMeter(null).state).toBe("unavailable");
+  });
+});
+
+describe("Scenario: the split", () => {
+  it("Day P&L +20.70 USD and an open short with +33.10 USD unrealized: Realized −12.40 USD · Open +33.10 USD", () => {
+    const view = pnlSplit(
+      day(20.7, { open_pnl_usd: 33.1, realized_pnl_usd: -12.4, open_pnl_b: 0.1655, realized_pnl_b: -0.062 }),
+    );
+    expect(view?.text).toBe("Realized −12.40 USD · Open +33.10 USD");
+    expect(view?.realized).toBe("Realized −12.40 USD");
+    expect(view?.open).toBe("Open +33.10 USD");
+  });
+  it("the tooltip gives the B shares and why realized moves with the BTC price", () => {
+    const view = pnlSplit(
+      day(20.7, { open_pnl_usd: 33.1, realized_pnl_usd: -12.4, open_pnl_b: 0.1655, realized_pnl_b: -0.062 }),
+    );
+    expect(view?.note).toContain("Realized −12.40 USD (−0.06 B) · Open +33.10 USD (+0.17 B).");
+    expect(view?.note).toContain("also carries the BTC price move on the balance");
+  });
+});
+
+describe("Scenario: flat", () => {
+  it("no open position: Open 0.00 USD and Realized equals Day P&L", () => {
+    const view = pnlSplit(day(20.7, { open_pnl_usd: 0, realized_pnl_usd: 20.7, open_pnl_b: 0, realized_pnl_b: 0.1035 }));
+    expect(view?.text).toBe("Realized +20.70 USD · Open 0.00 USD");
+  });
+  it("no split while either part is unknown", () => {
+    expect(pnlSplit(null)).toBeNull();
+    expect(pnlSplit(day(20.7, { open_pnl_usd: null, realized_pnl_usd: null }))).toBeNull();
+    expect(pnlSplit(account({ day_pnl: null, open_pnl_usd: 0, realized_pnl_usd: null }))).toBeNull();
   });
 });
 

@@ -121,3 +121,36 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   await page.getByRole("button", { name: "Signals & trades" }).click();
   await expect.poll(async () => (await trades(page))?.markers.length).toBe(0);
 });
+
+async function tradesOn(page: Page, tf: "30s" | "5m" | "15m" | "1h") {
+  return page.evaluate((name) => window.__adlCharts?.[name]?.trades() ?? null, tf);
+}
+
+test("Scenario: no signals on the higher timeframes", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const sockets = await fakeServer(page);
+  await page.goto("/?test");
+  for (const tf of ["5m", "30s", "15m", "1h"]) await expect(page.getByTestId(`close-${tf}`)).not.toHaveText("–");
+  const ws = sockets.at(-1)!;
+  // Given a signal and two entries today, with their stop
+  ws.send(event("signal", T, "Look to buy", { trade_id: null, amount: null }));
+  ws.send(event("entry", T + 40, "E1"));
+  ws.send(stops(T + 41, [98_500]));
+  ws.send(event("entry", T + 100, "E2"));
+  // Then they show on the 5 min and 30 s charts
+  for (const tf of ["5m", "30s"] as const) {
+    await expect.poll(async () => (await tradesOn(page, tf))?.markers.map((m) => m.text)).toEqual(["Look to buy", "E1", "E2"]);
+    expect((await tradesOn(page, tf))?.stops).toHaveLength(1);
+  }
+  // and not on the 15 min or 1 h charts, which keep their candles
+  for (const tf of ["15m", "1h"] as const) {
+    const drawn = await tradesOn(page, tf);
+    expect(drawn?.markers).toEqual([]);
+    expect(drawn?.stops).toEqual([]);
+    await expect(page.getByTestId(`chart-${tf}`).getByRole("img", { name: /chart, time in/ })).not.toHaveAccessibleName(/signals/);
+  }
+  // The switch affects only the charts that draw them
+  await page.getByRole("button", { name: "Signals & trades" }).click();
+  await expect.poll(async () => (await tradesOn(page, "5m"))?.markers.length).toBe(0);
+  expect((await tradesOn(page, "15m"))?.markers).toEqual([]);
+});

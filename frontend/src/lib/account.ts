@@ -205,6 +205,36 @@ export function weekMeter(account: AccountData | null): MeterView {
   );
 }
 
+// --- the day P&L split (#136) -----------------------------------------------------------------
+
+export interface PnlSplitView {
+  /** "Realized −12.40 USD · Open +33.10 USD", under the day's total. */
+  text: string;
+  /** Its two parts, "Realized −12.40 USD" and "Open +33.10 USD", so a phone can wrap between. */
+  realized: string;
+  open: string;
+  /** The tooltip: the B shares, and why the realized part moves with the BTC price. */
+  note: string;
+}
+
+/** The day P&L split into realized and open, as the server computed it (realized = day − open);
+ * null when either part is unknown (no day P&L yet, or the position was not read). */
+export function pnlSplit(account: AccountData | null): PnlSplitView | null {
+  if (account === null || account.realized_pnl_usd === null || account.open_pnl_usd === null) return null;
+  const realized = formatPnlUsd(account.realized_pnl_usd);
+  const open = formatPnlUsd(account.open_pnl_usd);
+  const share = (b: number | null) => (b === null ? "" : ` (${formatB(b)})`);
+  return {
+    text: `Realized ${realized} · Open ${open}`,
+    realized: `Realized ${realized}`,
+    open: `Open ${open}`,
+    note:
+      `Realized ${realized}${share(account.realized_pnl_b)} · Open ${open}${share(account.open_pnl_b)}. ` +
+      "Open is the open position's floating P&L at the index; realized is the day P&L less open, " +
+      "so it also carries the BTC price move on the balance (held in BTC, valued at the index).",
+  };
+}
+
 // --- the balance -------------------------------------------------------------------------------
 
 export interface BalanceView {
@@ -374,9 +404,21 @@ function isAccount(d: Record<string, unknown>): boolean {
     typeof d.connected === "boolean" &&
     typeof d.currency === "string" &&
     ["status", "environment", "as_of"].every((k) => strOrNull(d[k])) &&
-    ["balance", "balance_coin", "b", "band_pct", "day_pnl", "week_pnl", "day_pnl_b", "week_pnl_b", "week_goal"].every(
-      (k) => numOrNull(d[k]),
-    ) &&
+    [
+      "balance",
+      "balance_coin",
+      "b",
+      "band_pct",
+      "day_pnl",
+      "week_pnl",
+      "day_pnl_b",
+      "week_pnl_b",
+      "week_goal",
+      "open_pnl_usd",
+      "realized_pnl_usd",
+      "open_pnl_b",
+      "realized_pnl_b",
+    ].every((k) => numOrNull(d[k])) &&
     ["day_limit", "day_target", "week_limit"].every((k) => num(d[k]) && (d[k] as number) > 0) &&
     (d.day_limit_reached === null || typeof d.day_limit_reached === "boolean") &&
     typeof d.book_late === "boolean" &&

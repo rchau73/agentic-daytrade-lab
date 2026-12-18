@@ -22,12 +22,14 @@ interface Props {
   switches: Switches;
   /** The volume, RSI 14 and delta panes: the 5 min and 30 s charts. */
   panes: boolean;
+  /** The bot's signals, entries, exits and stop lines (#136): the 5 min and 30 s charts. */
+  signals: boolean;
   /** Tailwind height classes. */
   className: string;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
-export function PriceChart({ store, tf, switches, panes, className }: Props) {
+export function PriceChart({ store, tf, switches, panes, signals, className }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -39,6 +41,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     const chart = new ChartController(element, {
       panes,
       seconds: tf === "30s",
+      signals,
       openSpan: OPEN_SPAN[tf],
       step: STEP[tf],
       name: tf,
@@ -56,9 +59,9 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
       chart.destroy();
       controller.current = null;
     };
-  }, [store, tf, panes]);
+  }, [store, tf, panes, signals]);
 
-  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes]);
+  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals]);
 
   const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
   const hasFlip = levels.walls.some((w) => w.flip !== null);
@@ -76,7 +79,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     hasWalls && switches.wallRanges && "their ranges",
     hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
-    switches.trades && "the bot's signals, entries, exits and stops",
+    signals && switches.trades && "the bot's signals, entries, exits and stops",
   ].filter(Boolean);
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +

@@ -13,7 +13,8 @@
   The day's sigma range is #28's `sigma` message on `/ws/market`.
 
 The Deribit key is read only, testnet only for now: any other `DERIBIT_ENV` is refused. Only
-`public/auth` and `private/get_account_summary` can be called (`ALLOWED_METHODS`); the client
+`public/auth`, `private/get_account_summary`, `private/get_position` (the open position's
+floating P&L, #136) and `public/get_index_price` can be called (`ALLOWED_METHODS`); the client
 refuses any other method before it reaches the network, so it can never place, edit or cancel
 an order. The access token stays in this process: never logged, never sent to the browser.
 """
@@ -53,7 +54,12 @@ log = logging.getLogger(__name__)
 TESTNET = "https://test.deribit.com/api/v2"
 TESTNET_ENV = "testnet"
 ALLOWED_METHODS = frozenset(
-    {"public/auth", "private/get_account_summary", "public/get_index_price"}
+    {
+        "public/auth",
+        "private/get_account_summary",
+        "private/get_position",  # #136: the open position's floating P&L, read only
+        "public/get_index_price",
+    }
 )
 """Every Deribit method this module may call: read only. No order endpoint, ever."""
 
@@ -78,6 +84,10 @@ MISSING_BAND = "DVOL band: no books read, so B is unavailable (C1)"
 MISSING_DAY_START = "Balance at 00:00 UTC: no books read, so B is unavailable (C1, C8)"
 MISSING_DAY_PNL = "Day P&L: no books read: no balance at 00:00 UTC to measure from (C8)"
 MISSING_WEEK_PNL = "Week P&L: no books read: no balance at Monday 00:00 UTC to measure from (C5)"
+MISSING_OPEN_PNL = (
+    "Open P&L: the position was not read from Deribit, so the day P&L is not split into "
+    "realized and open"
+)
 
 NO_WALLS = "No walls yet: the first walls are computed at the next full minute"
 
@@ -114,6 +124,9 @@ class AccountReading:
     balance_coin: float  # margin balance in the coin, open P&L included
     balance_usd: float | None  # the account's total margin balance in USD, when Deribit sends it
     initial_margin: float | None = None  # in the coin; 0 when no position is open
+    open_pnl_usd: float | None = None
+    """The open position's floating P&L (#136): Deribit's `floating_profit_loss` (in the coin
+    for the inverse perpetual) valued at the index; 0.0 with no position, None when not read."""
 
 
 class DeribitAccount:
@@ -158,14 +171,19 @@ class DeribitAccount:
             raise
         currency = str(result.get("currency", self._currency))
         coin = float(result["margin_balance"])
+        floating = await self._floating_pnl(currency, token)
         usd = result.get("total_margin_balance_usd")
-        if usd is None:
+        price: float | None = None
+        if usd is None or floating:
             # Deribit's account summary carries no USD figure for a coin account (checked on
-            # testnet, 2026-12-18): value the margin balance at the coin's Deribit index.
+            # testnet, 2026-12-18): value the margin balance, and the open position's floating
+            # P&L, at the coin's Deribit index.
             index = await self._call(
                 "public/get_index_price", {"index_name": f"{currency.lower()}_usd"}
             )
-            usd = coin * float(index["index_price"])
+            price = float(index["index_price"])
+        if usd is None:
+            usd = coin * (price or 0.0)
         margin = result.get("initial_margin")
         return AccountReading(
             as_of=self._clock(),
@@ -173,7 +191,22 @@ class DeribitAccount:
             balance_coin=coin,
             balance_usd=float(usd),
             initial_margin=None if margin is None else float(margin),
+            open_pnl_usd=None if floating is None else floating * (price or 0.0),
         )
+
+    async def _floating_pnl(self, currency: str, token: SecretStr) -> float | None:
+        """The perpetual's open position's floating P&L in the coin (0.0 when flat), or None
+        when Deribit does not answer: the balance is still shown, the split is not (#136)."""
+        try:
+            position = await self._call(
+                "private/get_position", {"instrument_name": f"{currency}-PERPETUAL"}, token=token
+            )
+        except DeribitError as error:
+            log.warning("Deribit position read failed (%s); the open P&L is unknown", error)
+            return None
+        if not float(position.get("size") or 0.0):
+            return 0.0
+        return float(position.get("floating_profit_loss") or 0.0)
 
     async def _valid_token(self) -> SecretStr:
         now = self._clock()
@@ -289,7 +322,19 @@ def account_data(
         if inputs.week_pnl is None:
             missing.append(MISSING_WEEK_PNL)
 
-    b = day_pnl_b = week_pnl_b = None
+    # The day P&L split (#136): open is the position's floating P&L at the index, to the cent as
+    # the day P&L is; realized = day - open, so it also carries the BTC price move on the balance
+    # (held in BTC, valued at the index).
+    open_pnl = None
+    if reading is not None and reading.open_pnl_usd is not None:
+        open_pnl = round(reading.open_pnl_usd, 2)
+    elif reading is not None:
+        missing.append(MISSING_OPEN_PNL)
+    realized = None
+    if inputs.day_pnl is not None and open_pnl is not None:
+        realized = round(inputs.day_pnl - open_pnl, 2)
+
+    b = day_pnl_b = week_pnl_b = open_pnl_b = realized_pnl_b = None
     limit_reached = None
     if inputs.day_start_balance is not None and inputs.band_pct is not None:
         state = AccountState(
@@ -304,6 +349,8 @@ def account_data(
         if b > 0:
             day_pnl_b = None if inputs.day_pnl is None else inputs.day_pnl / b
             week_pnl_b = None if inputs.week_pnl is None else inputs.week_pnl / b
+            open_pnl_b = None if open_pnl is None else open_pnl / b
+            realized_pnl_b = None if realized is None else realized / b
         if inputs.day_pnl is not None:
             limit_reached = close_all_due(state, now, config) == "C3: daily loss limit"
 
@@ -320,6 +367,10 @@ def account_data(
         week_pnl=inputs.week_pnl,
         day_pnl_b=day_pnl_b,
         week_pnl_b=week_pnl_b,
+        open_pnl_usd=open_pnl,
+        realized_pnl_usd=realized,
+        open_pnl_b=open_pnl_b,
+        realized_pnl_b=realized_pnl_b,
         day_limit=config.daily_loss_b,
         day_target=config.daily_target_b,
         week_limit=config.weekly_loss_b,
