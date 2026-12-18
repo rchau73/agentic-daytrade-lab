@@ -1,0 +1,275 @@
+2026-12-18T03:35:28.067725000Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067924000Z [INFO] SPIKE-001.TradingNode:  NAUTILUS TRADER - Automated Algorithmic Trading Platform
+2026-12-18T03:35:28.067925000Z [INFO] SPIKE-001.TradingNode:  by Nautech Systems Pty Ltd.
+2026-12-18T03:35:28.067925001Z [INFO] SPIKE-001.TradingNode:  Copyright (C) 2015-2026. All rights reserved.
+2026-12-18T03:35:28.067925002Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067925003Z [INFO] SPIKE-001.TradingNode: 
+2026-12-18T03:35:28.067927008Z [INFO] SPIKE-001.TradingNode: 
+2026-12-18T03:35:28.067927009Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067928000Z [INFO] SPIKE-001.TradingNode:  SYSTEM SPECIFICATION
+2026-12-18T03:35:28.067928001Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067955000Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067956000Z [INFO] SPIKE-001.TradingNode:  MEMORY USAGE
+2026-12-18T03:35:28.067956001Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067967000Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067967001Z [INFO] SPIKE-001.TradingNode:  IDENTIFIERS
+2026-12-18T03:35:28.067967002Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067968000Z [INFO] SPIKE-001.TradingNode: trader_id: SPIKE-001
+2026-12-18T03:35:28.067970000Z [INFO] SPIKE-001.TradingNode: instance_id: 321e0b93-30b3-4e6c-8867-ede3b965751f
+2026-12-18T03:35:28.067970001Z [INFO] SPIKE-001.TradingNode: PID: 56409
+2026-12-18T03:35:28.067970002Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067970003Z [INFO] SPIKE-001.TradingNode:  VERSIONING
+2026-12-18T03:35:28.067970004Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.067989000Z [INFO] SPIKE-001.TradingNode: nautilus_trader: 1.231.0
+2026-12-18T03:35:28.067994000Z [INFO] SPIKE-001.TradingNode: python: 3.13.0
+2026-12-18T03:35:28.067997000Z [INFO] SPIKE-001.TradingNode: numpy: 2.5.5
+2026-12-18T03:35:28.067999000Z [INFO] SPIKE-001.TradingNode: pandas: 3.1.2
+2026-12-18T03:35:28.068000000Z [INFO] SPIKE-001.TradingNode: msgspec: 0.23.0
+2026-12-18T03:35:28.068002000Z [INFO] SPIKE-001.TradingNode: pyarrow: 26.0.1
+2026-12-18T03:35:28.068004000Z [INFO] SPIKE-001.TradingNode: pytz: 2026.6
+2026-12-18T03:35:28.068006000Z [INFO] SPIKE-001.TradingNode: uvloop: 0.22.1
+2026-12-18T03:35:28.068006001Z [INFO] SPIKE-001.TradingNode: =================================================================
+2026-12-18T03:35:28.068020000Z [INFO] SPIKE-001.TradingNode: Building system kernel
+2026-12-18T03:35:28.068438000Z [INFO] SPIKE-001.MessageBus: config.database=None
+2026-12-18T03:35:28.068440000Z [INFO] SPIKE-001.MessageBus: config.encoding='json'
+2026-12-18T03:35:28.068441000Z [INFO] SPIKE-001.MessageBus: config.timestamps_as_iso8601=False
+2026-12-18T03:35:28.068441001Z [INFO] SPIKE-001.MessageBus: config.buffer_interval_ms=None
+2026-12-18T03:35:28.068442000Z [INFO] SPIKE-001.MessageBus: config.autotrim_mins=None
+2026-12-18T03:35:28.068442001Z [INFO] SPIKE-001.MessageBus: config.use_trader_prefix=True
+2026-12-18T03:35:28.068442002Z [INFO] SPIKE-001.MessageBus: config.use_trader_id=True
+2026-12-18T03:35:28.068443000Z [INFO] SPIKE-001.MessageBus: config.use_instance_id=False
+2026-12-18T03:35:28.068444000Z [INFO] SPIKE-001.MessageBus: config.streams_prefix='stream'
+2026-12-18T03:35:28.068444001Z [INFO] SPIKE-001.MessageBus: config.types_filter=None
+2026-12-18T03:35:28.068579000Z [INFO] SPIKE-001.Cache: READY
+2026-12-18T03:35:28.069377000Z [INFO] SPIKE-001.DataEngine: READY
+2026-12-18T03:35:28.069473000Z [INFO] SPIKE-001.DataEngine: config.graceful_shutdown_on_exception=False
+2026-12-18T03:35:28.069511000Z [INFO] SPIKE-001.RiskEngine: READY
+2026-12-18T03:35:28.069538000Z [INFO] SPIKE-001.RiskEngine: TradingState is ACTIVE
+2026-12-18T03:35:28.069647000Z [INFO] SPIKE-001.Throttler-ORDER_SUBMIT_THROTTLER: READY
+2026-12-18T03:35:28.069666000Z [INFO] SPIKE-001.RiskEngine: Set MAX_ORDER_SUBMIT_RATE: 100/00:00:01
+2026-12-18T03:35:28.069681000Z [INFO] SPIKE-001.Throttler-ORDER_MODIFY_THROTTLER: READY
+2026-12-18T03:35:28.069688000Z [INFO] SPIKE-001.RiskEngine: Set MAX_ORDER_MODIFY_RATE: 100/00:00:01
+2026-12-18T03:35:28.069708000Z [INFO] SPIKE-001.RiskEngine: config.graceful_shutdown_on_exception=False
+2026-12-18T03:35:28.069960000Z [INFO] SPIKE-001.ExecEngine: READY
+2026-12-18T03:35:28.069994000Z [INFO] SPIKE-001.ExecEngine: config.snapshot_orders=False
+2026-12-18T03:35:28.069994001Z [INFO] SPIKE-001.ExecEngine: config.snapshot_positions=False
+2026-12-18T03:35:28.069995000Z [INFO] SPIKE-001.ExecEngine: config.snapshot_positions_interval_secs=None
+2026-12-18T03:35:28.069995001Z [INFO] SPIKE-001.ExecEngine: config.allow_overfills=False
+2026-12-18T03:35:28.070027000Z [INFO] SPIKE-001.ExecEngine: config.reconciliation=False
+2026-12-18T03:35:28.070031000Z [INFO] SPIKE-001.ExecEngine: config.reconciliation_lookback_mins=None
+2026-12-18T03:35:28.070031001Z [INFO] SPIKE-001.ExecEngine: config.reconciliation_instrument_ids=None
+2026-12-18T03:35:28.070032000Z [INFO] SPIKE-001.ExecEngine: config.filter_unclaimed_external_orders=False
+2026-12-18T03:35:28.070032001Z [INFO] SPIKE-001.ExecEngine: config.filter_position_reports=False
+2026-12-18T03:35:28.070033000Z [INFO] SPIKE-001.ExecEngine: config.filtered_client_order_ids=None
+2026-12-18T03:35:28.070033001Z [INFO] SPIKE-001.ExecEngine: config.inflight_check_interval_ms=2000
+2026-12-18T03:35:28.070033002Z [INFO] SPIKE-001.ExecEngine: config.inflight_check_threshold_ms=5000
+2026-12-18T03:35:28.070034000Z [INFO] SPIKE-001.ExecEngine: config.inflight_check_retries=5
+2026-12-18T03:35:28.070034001Z [INFO] SPIKE-001.ExecEngine: config.own_books_audit_interval_secs=None
+2026-12-18T03:35:28.070034002Z [INFO] SPIKE-001.ExecEngine: config.open_check_interval_secs=None
+2026-12-18T03:35:28.070035000Z [INFO] SPIKE-001.ExecEngine: config.open_check_open_only=True
+2026-12-18T03:35:28.070035001Z [INFO] SPIKE-001.ExecEngine: config.open_check_lookback_mins=60
+2026-12-18T03:35:28.070036000Z [INFO] SPIKE-001.ExecEngine: config.open_check_threshold_ms=5000
+2026-12-18T03:35:28.070036001Z [INFO] SPIKE-001.ExecEngine: config.open_check_missing_retries=5
+2026-12-18T03:35:28.070037000Z [INFO] SPIKE-001.ExecEngine: config.max_single_order_queries_per_cycle=10
+2026-12-18T03:35:28.070037001Z [INFO] SPIKE-001.ExecEngine: config.single_order_query_delay_ms=100
+2026-12-18T03:35:28.070038000Z [INFO] SPIKE-001.ExecEngine: config.position_check_interval_secs=None
+2026-12-18T03:35:28.070038001Z [INFO] SPIKE-001.ExecEngine: config.position_check_lookback_mins=60
+2026-12-18T03:35:28.070038002Z [INFO] SPIKE-001.ExecEngine: config.position_check_threshold_ms=5000
+2026-12-18T03:35:28.070039000Z [INFO] SPIKE-001.ExecEngine: config.position_check_retries=3
+2026-12-18T03:35:28.070040000Z [INFO] SPIKE-001.ExecEngine: config.reconciliation_startup_delay_secs=10.0
+2026-12-18T03:35:28.070041000Z [INFO] SPIKE-001.ExecEngine: config.purge_closed_orders_interval_mins=None
+2026-12-18T03:35:28.070041001Z [INFO] SPIKE-001.ExecEngine: config.purge_closed_orders_buffer_mins=None
+2026-12-18T03:35:28.070041002Z [INFO] SPIKE-001.ExecEngine: config.purge_closed_positions_interval_mins=None
+2026-12-18T03:35:28.070042000Z [INFO] SPIKE-001.ExecEngine: config.purge_closed_positions_buffer_mins=None
+2026-12-18T03:35:28.070042001Z [INFO] SPIKE-001.ExecEngine: config.purge_account_events_interval_mins=None
+2026-12-18T03:35:28.070042002Z [INFO] SPIKE-001.ExecEngine: config.purge_account_events_lookback_mins=None
+2026-12-18T03:35:28.070043000Z [INFO] SPIKE-001.ExecEngine: config.purge_from_database=False
+2026-12-18T03:35:28.070043001Z [INFO] SPIKE-001.ExecEngine: config.graceful_shutdown_on_exception=False
+2026-12-18T03:35:28.070206000Z [INFO] SPIKE-001.Cache: Cached 0 general objects from database
+2026-12-18T03:35:28.070213000Z [INFO] SPIKE-001.Cache: Cached 0 currencies from database
+2026-12-18T03:35:28.070215000Z [INFO] SPIKE-001.Cache: Cached 0 instruments from database
+2026-12-18T03:35:28.070217000Z [INFO] SPIKE-001.Cache: Cached 0 accounts from database
+2026-12-18T03:35:28.070219000Z [INFO] SPIKE-001.Cache: Cached 0 orders from database
+2026-12-18T03:35:28.070220000Z [INFO] SPIKE-001.Cache: Cached 0 order lists from database
+2026-12-18T03:35:28.070223000Z [INFO] SPIKE-001.Cache: Cached 0 positions from database
+2026-12-18T03:35:28.070231000Z [INFO] SPIKE-001.Cache: Checking data integrity
+2026-12-18T03:35:28.070241000Z [INFO] SPIKE-001.Cache: Integrity check passed in 7μs
+2026-12-18T03:35:28.070254000Z [INFO] SPIKE-001.ExecEngine: Loaded cache in 0ms
+2026-12-18T03:35:28.070295000Z [INFO] SPIKE-001.OrderEmulator: READY
+2026-12-18T03:35:28.070336000Z [INFO] SPIKE-001.SPIKE-001: READY
+2026-12-18T03:35:28.070351000Z [INFO] SPIKE-001.TradingNode: Initialized in 3ms
+2026-12-18T03:35:28.070359000Z [INFO] SPIKE-001.TradingNode: has_cache_backing=False
+2026-12-18T03:35:28.070360000Z [INFO] SPIKE-001.TradingNode: has_msgbus_backing=False
+2026-12-18T03:35:28.070596000Z [INFO] SPIKE-001.WallStopStrategy: READY
+2026-12-18T03:35:28.070636000Z [INFO] SPIKE-001.ExecEngine: Registered OMS.UNSPECIFIED for Strategy WallStopStrategy-000
+2026-12-18T03:35:28.070640000Z [INFO] SPIKE-001.SPIKE-001: Registered Strategy WallStopStrategy-000
+2026-12-18T03:35:28.070643000Z [INFO] SPIKE-001.TradingNode: Building data client for DERIBIT
+2026-12-18T03:35:28.075598000Z [INFO] SPIKE-001.DeribitInstrumentProvider: READY
+2026-12-18T03:35:28.075635000Z [INFO] SPIKE-001.DataClient-DERIBIT: READY
+2026-12-18T03:35:28.075674000Z [INFO] SPIKE-001.DataClient-DERIBIT: config.product_types=['future']
+2026-12-18T03:35:28.075680000Z [INFO] SPIKE-001.DataClient-DERIBIT: config.environment=mainnet
+2026-12-18T03:35:28.075681000Z [INFO] SPIKE-001.DataClient-DERIBIT: config.http_timeout_secs=60
+2026-12-18T03:35:28.075681001Z [INFO] SPIKE-001.DataClient-DERIBIT: config.max_retries=3
+2026-12-18T03:35:28.075682000Z [INFO] SPIKE-001.DataClient-DERIBIT: config.retry_delay_initial_ms=1000
+2026-12-18T03:35:28.075682001Z [INFO] SPIKE-001.DataClient-DERIBIT: config.retry_delay_max_ms=10000
+2026-12-18T03:35:28.075683000Z [INFO] SPIKE-001.DataClient-DERIBIT: config.update_instruments_interval_mins=60
+2026-12-18T03:35:28.077012000Z [INFO] SPIKE-001.DataEngine: Registered DERIBIT
+2026-12-18T03:35:28.077023000Z [INFO] SPIKE-001.TradingNode: Building data client for WALLS
+2026-12-18T03:35:28.077047000Z [INFO] SPIKE-001.DataClient-WALLS: READY
+2026-12-18T03:35:28.077061000Z [INFO] SPIKE-001.DataEngine: Registered WALLS for default routing
+2026-12-18T03:35:28.077067000Z [INFO] SPIKE-001.TradingNode: Building execution client for DERIBIT
+2026-12-18T03:35:28.077726000Z [INFO] SPIKE-001.InstrumentProvider: READY
+2026-12-18T03:35:28.077747000Z [INFO] SPIKE-001.ExecClient-DERIBIT: READY
+2026-12-18T03:35:28.078005000Z [INFO] SPIKE-001.SimulatedExchange(DERIBIT): OmsType=NETTING
+2026-12-18T03:35:28.078029000Z [INFO] SPIKE-001.ExecClient-DERIBIT: READY
+2026-12-18T03:35:28.078044000Z [INFO] SPIKE-001.SimulatedExchange(DERIBIT): Registered ExecutionClient-DERIBIT
+2026-12-18T03:35:28.078132000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=True, balances=[AccountBalance(total=1.00000000 BTC, locked=0.00000000 BTC, free=1.00000000 BTC)], margins=[], event_id=b10d9cd1-345b-49c4-9623-77c323686e4b)
+2026-12-18T03:35:28.078169000Z [INFO] SPIKE-001.ExecEngine: Registered ExecutionClient-DERIBIT
+2026-12-18T03:35:28.078806000Z [INFO] SPIKE-001.TradingNode: STARTING
+2026-12-18T03:35:28.078843000Z [INFO] SPIKE-001.DataClient-DERIBIT: RUNNING
+2026-12-18T03:35:28.078850000Z [INFO] SPIKE-001.DataClient-WALLS: RUNNING
+2026-12-18T03:35:28.078871000Z [INFO] SPIKE-001.DataEngine: RUNNING
+2026-12-18T03:35:28.078884000Z [INFO] SPIKE-001.RiskEngine: RUNNING
+2026-12-18T03:35:28.078893000Z [INFO] SPIKE-001.ExecClient-DERIBIT: RUNNING
+2026-12-18T03:35:28.078903000Z [INFO] SPIKE-001.ExecEngine: Started reconciliation task
+2026-12-18T03:35:28.078908000Z [INFO] SPIKE-001.ExecEngine: RUNNING
+2026-12-18T03:35:28.078914000Z [INFO] SPIKE-001.DataEngine: Connecting all clients...
+2026-12-18T03:35:28.078916000Z [INFO] SPIKE-001.DataClient-DERIBIT: Connecting...
+2026-12-18T03:35:28.078924000Z [INFO] SPIKE-001.DataClient-WALLS: Connecting...
+2026-12-18T03:35:28.078932000Z [INFO] SPIKE-001.ExecEngine: Connecting all clients...
+2026-12-18T03:35:28.078933000Z [INFO] SPIKE-001.ExecClient-DERIBIT: Connecting...
+2026-12-18T03:35:28.078950000Z [INFO] SPIKE-001.ExecClient-DERIBIT: Connected
+2026-12-18T03:35:28.078958000Z [INFO] SPIKE-001.TradingNode: Awaiting engine connections and initializations (60.0s timeout)...
+2026-12-18T03:35:28.079103000Z [INFO] SPIKE-001.ExecEngine: Starting continuous reconciliation with intervals: inflight=2000ms, consistency=Nones, position=Nones
+2026-12-18T03:35:28.079107000Z [INFO] SPIKE-001.ExecEngine: Startup reconciliation disabled, proceeding with continuous checks
+2026-12-18T03:35:28.079122000Z [INFO] SPIKE-001.DeribitInstrumentProvider: Initializing instruments...
+2026-12-18T03:35:28.079134000Z [INFO] SPIKE-001.DeribitInstrumentProvider: Loading instruments: BTC-PERPETUAL.DERIBIT...
+2026-12-18T03:35:28.079672000Z [INFO] SPIKE-001.DataClient-WALLS: walls for BTC from Deribit mainnet (public)
+2026-12-18T03:35:28.079712000Z [INFO] SPIKE-001.DataClient-WALLS: Connected
+2026-12-18T03:35:28.472281000Z [INFO] SPIKE-001.DeribitInstrumentProvider: Loaded 1 instruments
+2026-12-18T03:35:28.472297000Z [INFO] SPIKE-001.DeribitInstrumentProvider: Initialized instruments
+2026-12-18T03:35:28.475397000Z [INFO] SPIKE-001.SimulatedExchange(DERIBIT): Added instrument BTC-PERPETUAL.DERIBIT and created matching engine
+2026-12-18T03:35:29.385885000Z [INFO] SPIKE-001.DataClient-DERIBIT: Connected to WebSocket wss://www.deribit.com/ws/api/v2
+2026-12-18T03:35:29.386077000Z [INFO] SPIKE-001.DataClient-DERIBIT: Connected
+2026-12-18T03:35:29.386335000Z [WARN] SPIKE-001.TradingNode: Reconciliation deactivated
+2026-12-18T03:35:29.386372000Z [INFO] SPIKE-001.OrderEmulator: No emulated orders to reactivate
+2026-12-18T03:35:29.386420000Z [INFO] SPIKE-001.OrderEmulator: RUNNING
+2026-12-18T03:35:29.386439000Z [INFO] SPIKE-001.Portfolio: Initialized 0 open orders
+2026-12-18T03:35:29.386442000Z [INFO] SPIKE-001.Portfolio: Initialized 0 open positions
+2026-12-18T03:35:29.386455000Z [INFO] SPIKE-001.TradingNode: Awaiting portfolio initialization (10.0s timeout)...
+2026-12-18T03:35:29.386588000Z [INFO] SPIKE-001.TradingNode: Portfolio initialized
+2026-12-18T03:35:29.386681000Z [INFO] SPIKE-001.WallStopStrategy: self.config.oms_type=None
+2026-12-18T03:35:29.386684000Z [INFO] SPIKE-001.WallStopStrategy: self.config.external_order_claims=None
+2026-12-18T03:35:29.386685000Z [INFO] SPIKE-001.WallStopStrategy: self.config.manage_gtd_expiry=False
+2026-12-18T03:35:29.386698000Z [INFO] SPIKE-001.WallStopStrategy: Set ClientOrderIdGenerator client_order_id count to 0
+2026-12-18T03:35:29.386699000Z [INFO] SPIKE-001.WallStopStrategy: Set ClientOrderIdGenerator order_list_id count to 0
+2026-12-18T03:35:29.387093000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> SubscribeBars(bar_type=BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL, client_id=None, venue=DERIBIT)
+2026-12-18T03:35:29.387172000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> SubscribeData(client_id=WALLS, venue=None, data_type=WallData, params={'update_catalog': False})
+2026-12-18T03:35:29.387220000Z [INFO] SPIKE-001.WallStopStrategy: RUNNING
+2026-12-18T03:35:29.387228000Z [INFO] SPIKE-001.SPIKE-001: RUNNING
+2026-12-18T03:35:29.387233000Z [INFO] SPIKE-001.TradingNode: RUNNING
+2026-12-18T03:35:29.393187000Z [INFO] SPIKE-001.DataClient-WALLS: Subscribed WallData
+2026-12-18T03:35:29.396491000Z [INFO] SPIKE-001.DataClient-DERIBIT: Subscribed BTC-PERPETUAL.DERIBIT trades
+2026-12-18T03:35:29.771474000Z [INFO] SPIKE-001.WallStopStrategy: walls spot 44557 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+2026-12-18T03:36:00.007393000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44566.0,44583.0,44560.0,44581.0,359130,1797564960000000000
+2026-12-18T03:36:00.344389000Z [INFO] SPIKE-001.WallStopStrategy: walls spot 44581 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+2026-12-18T03:36:30.003289000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44583.0,44606.0,44557.0,44557.0,760660,1797564990000000000
+2026-12-18T03:36:30.019149000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderInitialized(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, side=BUY, type=STOP_LIMIT, quantity=100, time_in_force=GTC, post_only=False, reduce_only=False, quote_quantity=False, options={'price': '44608.5', 'trigger_price': '44606.5', 'trigger_type': 'LAST_PRICE', 'expire_time_ns': 0, 'display_qty': None}, emulation_trigger=NO_TRIGGER, trigger_instrument_id=None, contingency_type=NO_CONTINGENCY, order_list_id=None, linked_order_ids=None, parent_order_id=None, exec_algorithm_id=None, exec_algorithm_params=None, exec_spawn_id=None, tags=None)
+2026-12-18T03:36:30.022409000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Risk] SubmitOrder(order=StopLimitOrder(BUY 100 BTC-PERPETUAL.DERIBIT STOP_LIMIT @ 44_606.5-STOP[LAST_PRICE] 44_608.5-LIMIT GTC, status=INITIALIZED, client_order_id=O-20261218-033630-001-000-1, venue_order_id=None, position_id=None, tags=None), position_id=None)
+2026-12-18T03:36:30.022462000Z [INFO] SPIKE-001.WallStopStrategy: buy stop-limit trigger 44606.5 limit 44608.5 after close 44557.0
+2026-12-18T03:36:30.029427000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderSubmitted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, account_id=DERIBIT-001, ts_event=1797564989801445000)
+2026-12-18T03:36:30.032604000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:36:30.035482000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=1.00000000 BTC, locked=0.00000000 BTC, free=1.00000000 BTC)], margins=[], event_id=54085b6b-3c3a-45e4-ae8a-9f5a9a5da291)
+2026-12-18T03:36:30.035667000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderAccepted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, venue_order_id=DERIBIT-1-001, account_id=DERIBIT-001, ts_event=1797564989801445000)
+2026-12-18T03:37:00.007896000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44557.0,44593.0,44557.0,44591.5,692560,1797565020000000000
+2026-12-18T03:37:00.009885000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderPendingCancel(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, venue_order_id=DERIBIT-1-001, account_id=DERIBIT-001, ts_event=1797565020008827000)
+2026-12-18T03:37:00.010344000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Execution] CancelOrder(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, venue_order_id=DERIBIT-1-001)
+2026-12-18T03:37:00.010406000Z [INFO] SPIKE-001.WallStopStrategy: entry not triggered within one candle: cancelled
+2026-12-18T03:37:00.012603000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:37:00.012766000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=1.00000000 BTC, locked=0.00000000 BTC, free=1.00000000 BTC)], margins=[], event_id=cfcf56bf-db83-4efe-819a-482d82268cfd)
+2026-12-18T03:37:00.013015000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderCanceled(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033630-001-000-1, venue_order_id=DERIBIT-1-001, account_id=DERIBIT-001, ts_event=1797565019557801000)
+2026-12-18T03:37:00.330565000Z [INFO] SPIKE-001.WallStopStrategy: walls spot 44589 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+2026-12-18T03:37:30.005310000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44588.5,44589.0,44552.0,44576.5,774450,1797565050000000000
+2026-12-18T03:37:30.007949000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderInitialized(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033730-001-000-2, side=BUY, type=STOP_LIMIT, quantity=100, time_in_force=GTC, post_only=False, reduce_only=False, quote_quantity=False, options={'price': '44591.5', 'trigger_price': '44589.5', 'trigger_type': 'LAST_PRICE', 'expire_time_ns': 0, 'display_qty': None}, emulation_trigger=NO_TRIGGER, trigger_instrument_id=None, contingency_type=NO_CONTINGENCY, order_list_id=None, linked_order_ids=None, parent_order_id=None, exec_algorithm_id=None, exec_algorithm_params=None, exec_spawn_id=None, tags=None)
+2026-12-18T03:37:30.008403000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Risk] SubmitOrder(order=StopLimitOrder(BUY 100 BTC-PERPETUAL.DERIBIT STOP_LIMIT @ 44_589.5-STOP[LAST_PRICE] 44_591.5-LIMIT GTC, status=INITIALIZED, client_order_id=O-20261218-033730-001-000-2, venue_order_id=None, position_id=None, tags=None), position_id=None)
+2026-12-18T03:37:30.008491000Z [INFO] SPIKE-001.WallStopStrategy: buy stop-limit trigger 44589.5 limit 44591.5 after close 44576.5
+2026-12-18T03:37:30.009447000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderSubmitted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033730-001-000-2, account_id=DERIBIT-001, ts_event=1797565049981499000)
+2026-12-18T03:37:30.009572000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:37:30.009669000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=1.00000000 BTC, locked=0.00000000 BTC, free=1.00000000 BTC)], margins=[], event_id=af324b73-c719-4380-b77a-862d45f2edd7)
+2026-12-18T03:37:30.009689000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderAccepted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033730-001-000-2, venue_order_id=DERIBIT-1-002, account_id=DERIBIT-001, ts_event=1797565049981499000)
+2026-12-18T03:37:57.428959000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderTriggered(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033730-001-000-2, venue_order_id=DERIBIT-1-002, account_id=DERIBIT-001, ts_event=1797565077421394000)
+2026-12-18T03:37:57.431298000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:37:57.433718000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT account=DERIBIT-001 net_position=100
+2026-12-18T03:37:57.434891000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_maint=0.00000000 BTC
+2026-12-18T03:37:57.434949000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=0.99999922 BTC, locked=0.00000000 BTC, free=0.99999922 BTC)], margins=[], event_id=5d96fd1c-20a0-477b-b371-644e0fefe9ad)
+2026-12-18T03:37:57.435127000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderFilled(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033730-001-000-2, venue_order_id=DERIBIT-1-002, account_id=DERIBIT-001, trade_id=T-29e645b3aa393ffc-001, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, order_side=BUY, order_type=STOP_LIMIT, last_qty=100, last_px=44_589.5 USD, commission=0.00000078 BTC, liquidity_side=TAKER, ts_event=1797565077421394000)
+2026-12-18T03:37:57.436343000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderInitialized(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033757-001-000-3, side=SELL, type=STOP_MARKET, quantity=100, time_in_force=GTC, post_only=False, reduce_only=True, quote_quantity=False, options={'trigger_price': '39500.0', 'trigger_type': 'LAST_PRICE', 'expire_time_ns': 0}, emulation_trigger=NO_TRIGGER, trigger_instrument_id=None, contingency_type=NO_CONTINGENCY, order_list_id=None, linked_order_ids=None, parent_order_id=None, exec_algorithm_id=None, exec_algorithm_params=None, exec_spawn_id=None, tags=None)
+2026-12-18T03:37:57.437892000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Risk] SubmitOrder(order=StopMarketOrder(SELL 100 BTC-PERPETUAL.DERIBIT STOP_MARKET @ 39_500.0[LAST_PRICE] GTC, status=INITIALIZED, client_order_id=O-20261218-033757-001-000-3, venue_order_id=None, position_id=None, tags=None), position_id=None)
+2026-12-18T03:37:57.437975000Z [INFO] SPIKE-001.WallStopStrategy: entry filled; reduce-only sell stop at 39500.0
+2026-12-18T03:37:57.439417000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] PositionOpened(instrument_id=BTC-PERPETUAL.DERIBIT, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, account_id=DERIBIT-001, opening_order_id=O-20261218-033730-001-000-2, closing_order_id=None, entry=BUY, side=LONG, signed_qty=100.0, quantity=100, peak_qty=100, currency=USD, avg_px_open=44589.5, avg_px_close=0.0, realized_return=0.00000, realized_pnl=-0.00000078 BTC, unrealized_pnl=0.00000000 BTC, ts_opened=1797565077421394000, ts_last=1797565077421394000, ts_closed=0, duration_ns=0)
+2026-12-18T03:37:57.439805000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderSubmitted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033757-001-000-3, account_id=DERIBIT-001, ts_event=1797565077421394000)
+2026-12-18T03:37:57.439856000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:37:57.439902000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=0.99999922 BTC, locked=0.00000000 BTC, free=0.99999922 BTC)], margins=[], event_id=517f2c97-5c4e-4d69-9c3c-2990d48f511f)
+2026-12-18T03:37:57.439914000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderAccepted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033757-001-000-3, venue_order_id=DERIBIT-1-003, account_id=DERIBIT-001, ts_event=1797565077421394000)
+2026-12-18T03:38:00.007469000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44573.0,44595.5,44564.0,44583.0,674290,1797565080000000000
+2026-12-18T03:38:00.330301000Z [INFO] SPIKE-001.WallStopStrategy: walls spot 44594 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+2026-12-18T03:38:30.007202000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44583.5,44583.5,44553.0,44563.5,343130,1797565110000000000
+2026-12-18T03:39:00.018335000Z [INFO] SPIKE-001.WallStopStrategy: 30 s bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44563.0,44565.5,44539.5,44542.0,455430,1797565140000000000
+2026-12-18T03:39:00.322787000Z [INFO] SPIKE-001.WallStopStrategy: walls spot 44554 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+2026-12-18T03:39:28.084873000Z [INFO] SPIKE-001.TradingNode: STOPPING
+2026-12-18T03:39:28.103294000Z [INFO] SPIKE-001.WallStopStrategy: Canceling 1 open BTC-PERPETUAL.DERIBIT order
+2026-12-18T03:39:28.115240000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Execution] CancelAllOrders(instrument_id=BTC-PERPETUAL.DERIBIT, order_side=NO_ORDER_SIDE)
+2026-12-18T03:39:28.115560000Z [INFO] SPIKE-001.WallStopStrategy: Closing 1 open position
+2026-12-18T03:39:28.137635000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderInitialized(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033928-001-000-4, side=SELL, type=MARKET, quantity=100, time_in_force=GTC, post_only=False, reduce_only=True, quote_quantity=False, options={}, emulation_trigger=NO_TRIGGER, trigger_instrument_id=None, contingency_type=NO_CONTINGENCY, order_list_id=None, linked_order_ids=None, parent_order_id=None, exec_algorithm_id=None, exec_algorithm_params=None, exec_spawn_id=None, tags=None)
+2026-12-18T03:39:28.139668000Z [INFO] SPIKE-001.WallStopStrategy: [CMD]--> [Risk] SubmitOrder(order=MarketOrder(SELL 100 BTC-PERPETUAL.DERIBIT MARKET GTC, status=INITIALIZED, client_order_id=O-20261218-033928-001-000-4, venue_order_id=None, position_id=None, tags=None), position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000)
+2026-12-18T03:39:28.140310000Z [INFO] SPIKE-001.WallStopStrategy: Canceling executor tasks
+2026-12-18T03:39:28.141550000Z [INFO] SPIKE-001.WallStopStrategy: STOPPED
+2026-12-18T03:39:28.141582000Z [INFO] SPIKE-001.SPIKE-001: STOPPED
+2026-12-18T03:39:28.141665000Z [INFO] SPIKE-001.TradingNode: Awaiting post stop (10.0s timeout)...
+2026-12-18T03:39:28.154490000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:39:28.161860000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=0.99999922 BTC, locked=0.00000000 BTC, free=0.99999922 BTC)], margins=[], event_id=76061ac9-045f-4ddf-92a6-62ca080e52ae)
+2026-12-18T03:39:28.162555000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderCanceled(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033757-001-000-3, venue_order_id=DERIBIT-1-003, account_id=DERIBIT-001, ts_event=1797565167721927000)
+2026-12-18T03:39:28.176198000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderSubmitted(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033928-001-000-4, account_id=DERIBIT-001, ts_event=1797565167721927000)
+2026-12-18T03:39:28.180994000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_init=0.00000000 BTC
+2026-12-18T03:39:28.220260000Z [INFO] SPIKE-001.Portfolio: BTC-PERPETUAL.DERIBIT margin_maint=0.00000000 BTC
+2026-12-18T03:39:28.220350000Z [INFO] SPIKE-001.Portfolio: Updated AccountState(account_id=DERIBIT-001, account_type=MARGIN, base_currency=None, is_reported=False, balances=[AccountBalance(total=0.99999571 BTC, locked=0.00000000 BTC, free=0.99999571 BTC)], margins=[], event_id=0cb37cad-f814-4e16-8cbe-102dadee8eab)
+2026-12-18T03:39:28.220428000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] OrderFilled(instrument_id=BTC-PERPETUAL.DERIBIT, client_order_id=O-20261218-033928-001-000-4, venue_order_id=DERIBIT-1-004, account_id=DERIBIT-001, trade_id=T-28b5ae38daae072c-002, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, order_side=SELL, order_type=MARKET, last_qty=100, last_px=44_535.5 USD, commission=0.00000079 BTC, liquidity_side=TAKER, ts_event=1797565167721927000)
+2026-12-18T03:39:28.221228000Z [INFO] SPIKE-001.WallStopStrategy: <--[EVT] PositionClosed(instrument_id=BTC-PERPETUAL.DERIBIT, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, account_id=DERIBIT-001, opening_order_id=O-20261218-033730-001-000-2, closing_order_id=O-20261218-033928-001-000-4, entry=BUY, side=FLAT, signed_qty=0.0, quantity=0, peak_qty=100, currency=USD, avg_px_open=44589.5, avg_px_close=44535.5, realized_return=-0.00121, realized_pnl=-0.00000429 BTC, unrealized_pnl=0.00000000 BTC, ts_opened=1797565077421394000, ts_last=1797565167721927000, ts_closed=1797565167721927000, duration_ns=90300533000)
+2026-12-18T03:39:38.144070000Z [INFO] SPIKE-001.DataClient-DERIBIT: STOPPED
+2026-12-18T03:39:38.144101000Z [INFO] SPIKE-001.DataClient-WALLS: STOPPED
+2026-12-18T03:39:38.144129000Z [INFO] SPIKE-001.ExecClient-DERIBIT: STOPPED
+2026-12-18T03:39:38.144331000Z [INFO] SPIKE-001.DataEngine: Disconnecting all clients...
+2026-12-18T03:39:38.144354000Z [INFO] SPIKE-001.DataClient-DERIBIT: Disconnecting...
+2026-12-18T03:39:38.144384000Z [INFO] SPIKE-001.DataClient-WALLS: Disconnecting...
+2026-12-18T03:39:38.144396000Z [INFO] SPIKE-001.ExecEngine: Disconnecting all clients...
+2026-12-18T03:39:38.144405000Z [INFO] SPIKE-001.ExecClient-DERIBIT: Disconnecting...
+2026-12-18T03:39:38.144586000Z [INFO] SPIKE-001.ExecClient-DERIBIT: Disconnected
+2026-12-18T03:39:38.144622000Z [INFO] SPIKE-001.TradingNode: Awaiting engine disconnections (10.0s timeout)...
+2026-12-18T03:39:38.148841000Z [INFO] SPIKE-001.DataClient-WALLS: Disconnected
+2026-12-18T03:39:39.148650000Z [INFO] SPIKE-001.DataClient-DERIBIT: Disconnecting WebSocket
+2026-12-18T03:39:39.153426000Z [INFO] SPIKE-001.DataClient-DERIBIT: Disconnected from wss://www.deribit.com/ws/api/v2
+2026-12-18T03:39:39.153526000Z [INFO] SPIKE-001.DataClient-DERIBIT: Disconnected
+2026-12-18T03:39:39.155432000Z [INFO] SPIKE-001.DataEngine: STOPPED
+2026-12-18T03:39:39.155836000Z [INFO] SPIKE-001.RiskEngine: STOPPED
+2026-12-18T03:39:39.156068000Z [INFO] SPIKE-001.ExecEngine: STOPPED
+2026-12-18T03:39:39.156430000Z [INFO] SPIKE-001.OrderEmulator: STOPPED
+2026-12-18T03:39:39.156452000Z [INFO] SPIKE-001.TradingNode: STOPPED
+2026-12-18T03:39:39.159006000Z [INFO] SPIKE-001.DataClient-DERIBIT: DISPOSED
+2026-12-18T03:39:39.159020000Z [INFO] SPIKE-001.DataClient-WALLS: DISPOSED
+2026-12-18T03:39:39.159023000Z [INFO] SPIKE-001.DataEngine: DISPOSED
+2026-12-18T03:39:39.159028000Z [INFO] SPIKE-001.RiskEngine: DISPOSED
+2026-12-18T03:39:39.159045000Z [INFO] SPIKE-001.ExecClient-DERIBIT: DISPOSED
+2026-12-18T03:39:39.159048000Z [INFO] SPIKE-001.ExecEngine: DISPOSED
+2026-12-18T03:39:39.159859000Z [INFO] SPIKE-001.OrderEmulator: DISPOSED
+2026-12-18T03:39:39.159899000Z [INFO] SPIKE-001.SPIKE-001: Cleared actors
+2026-12-18T03:39:39.160084000Z [INFO] SPIKE-001.WallStopStrategy: DISPOSED
+2026-12-18T03:39:39.160266000Z [INFO] SPIKE-001.SPIKE-001: Cleared trading strategies
+2026-12-18T03:39:39.160270000Z [INFO] SPIKE-001.SPIKE-001: Cleared execution algorithms
+2026-12-18T03:39:39.160283000Z [INFO] SPIKE-001.SPIKE-001: DISPOSED
+2026-12-18T03:39:39.162474000Z [INFO] SPIKE-001.Cache: Reset
+2026-12-18T03:39:39.163169000Z [INFO] SPIKE-001.MessageBus: Closed message bus
+2026-12-18T03:39:39.163207000Z [INFO] SPIKE-001.TradingNode: Shutting down executor
+2026-12-18T03:39:39.163926000Z [INFO] SPIKE-001.TradingNode: Closing event loop
+2026-12-18T03:39:39.164340000Z [INFO] SPIKE-001.TradingNode: loop.is_running=False
+2026-12-18T03:39:39.164344000Z [INFO] SPIKE-001.TradingNode: loop.is_closed=True
+2026-12-18T03:39:39.164345000Z [INFO] SPIKE-001.TradingNode: DISPOSED

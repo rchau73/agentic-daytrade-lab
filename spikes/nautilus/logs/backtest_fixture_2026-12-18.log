@@ -1,0 +1,25 @@
+trades in: 8518, walls in: 15, 30 s bars: 29
+  bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44432.5,44482.0,44423.0,44461.0,890020,1797563970000000000  (type, O, H, L, C, volume USD, close time ns)
+  bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44462.0,44462.0,44435.5,44455.0,478180,1797564000000000000  (type, O, H, L, C, volume USD, close time ns)
+  bar BTC-PERPETUAL.DERIBIT-30-SECOND-LAST-INTERNAL,44455.0,44485.0,44450.0,44470.5,606200,1797564030000000000  (type, O, H, L, C, volume USD, close time ns)
+  note: walls spot 44442 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44452 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: buy stop-limit trigger 44462.5 limit 44464.5 after close 44455.0
+  note: entry filled; reduce-only sell stop at 39500.0
+  note: walls spot 44481 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44501 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44515 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+  note: walls spot 44560 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+  note: walls spot 44446 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44456 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44445 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44451 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44456 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44432 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44511 put 39500-40500 call 59250-60750 regime NEGATIVE/ACCELERATION
+  note: walls spot 44579 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+  note: walls spot 44587 put 39500-40500 call 59250-60750 regime POSITIVE/PINNING
+  order: StopLimitOrder(BUY 100 BTC-PERPETUAL.DERIBIT STOP_LIMIT @ 44_462.5-STOP[LAST_PRICE] 44_464.5-LIMIT GTC, status=FILLED, client_order_id=O-20261218-032000-001-000-1, venue_order_id=DERIBIT-1-001, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, tags=None)
+  order: StopMarketOrder(SELL 100 BTC-PERPETUAL.DERIBIT STOP_MARKET @ 39_500.0[LAST_PRICE] GTC, status=CANCELED, client_order_id=O-20261218-032008-001-000-2, venue_order_id=DERIBIT-1-002, position_id=None, tags=None)
+  order: MarketOrder(SELL 100 BTC-PERPETUAL.DERIBIT MARKET GTC, status=FILLED, client_order_id=O-20261218-033359-001-000-3, venue_order_id=DERIBIT-1-003, position_id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000, tags=None)
+  position: Position(FLAT BTC-PERPETUAL.DERIBIT, id=BTC-PERPETUAL.DERIBIT-WallStopStrategy-000)
