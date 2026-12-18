@@ -175,9 +175,11 @@ class AiderCoder:
 # --- the premium tier: Claude Code -------------------------------------------------------------
 
 # The only shell commands Claude may run: the repo's checks and reading git. No push, no gh,
-# no network: the orchestrator commits, pushes and opens the PR itself.
+# no network: the orchestrator commits, pushes and opens the PR itself. pip may install only the
+# repo's own package as it stands (a new dependency is a change to pyproject.toml the reviewer
+# sees), never an arbitrary package, because installing a package runs its code.
 ALLOWED_COMMANDS = (
-    ".venv/bin/pip install *",
+    ".venv/bin/pip install -q -e '.[dev]'",
     ".venv/bin/ruff *",
     ".venv/bin/mypy *",
     ".venv/bin/pytest *",

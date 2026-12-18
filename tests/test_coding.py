@@ -249,6 +249,10 @@ def test_claude_tools_are_limited_to_the_worktree(tmp_path):
             assert rule.startswith(f"{rule[:5]}{root}/")
         if rule.startswith("Bash("):
             assert rule.startswith(("Bash(.venv/bin/", "Bash(git status", "Bash(git diff"))
+    assert not any(
+        r.startswith("Bash(.venv/bin/pip") and r != "Bash(.venv/bin/pip install -q -e '.[dev]')"
+        for r in allowed
+    )
     assert allowed == allowed_tools(tree)
     denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
     assert {"WebFetch", "WebSearch"} <= set(denied)
