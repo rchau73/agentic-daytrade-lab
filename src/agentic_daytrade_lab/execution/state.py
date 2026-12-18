@@ -1,0 +1,496 @@
+"""The bot's orders, fills and protective stops as a pure state machine (#100).
+
+No I/O and no clock: Deribit's order updates and trades go in (`on_order`, `on_trade`), and the
+orders the bot must send come out as actions (`PlaceStop`, `EditStop`). The client in
+`client.py` does the sending; the tests drive this module with recorded-shape messages.
+
+Three rules carry the design:
+
+- **Every order the bot sends has a label** (`adl-<run>-<trade>-<slice>`, its stop the same plus
+  `-stop`). A triggered stop-limit comes back from Deribit as a NEW order with a new id and the
+  same label (and `trigger_order_id` pointing at the stop-limit); the trades carry that new
+  `order_id`. The label (or `trigger_order_id`) links the new id back to its entry. This is the
+  link NautilusTrader 1.231 lost on testnet (#12), so its fills were never seen.
+- **A fill is protected at once.** As soon as any part of an entry fills, a reduce-only
+  stop-market for the filled amount is placed; more fills enlarge it (`private/edit`). A fill
+  after the bot cancelled the entry is protected the same way.
+- **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
+  labels, a protective stop the exchange refused, or an exchange position that differs from the
+  bot's own fills: `halted` says why, and no new entry is sent.
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+Direction = Literal["buy", "sell"]
+LABEL_PREFIX = "adl-"
+STOP_SUFFIX = "-stop"
+CLOSE_SUFFIX = "close"
+EPSILON = 1e-9
+
+# Deribit's order_state values
+OPEN_STATES = frozenset({"open", "untriggered"})
+FINAL_STATES = frozenset({"filled", "cancelled", "rejected"})
+
+
+def opposite(direction: Direction) -> Direction:
+    return "sell" if direction == "buy" else "buy"
+
+
+def signed(direction: str, amount: float) -> float:
+    return amount if direction == "buy" else -amount
+
+
+@dataclass(frozen=True)
+class EntryRequest:
+    """One entry slice: a buy/sell stop-limit (`trigger_price` set) or limit, and its stop.
+
+    `price` is the limit price; `stop_price` is where the protective stop-market triggers once
+    any part fills. Amounts are in USD for Deribit's inverse perpetual (multiples of 10).
+    """
+
+    trade: int
+    slice: int
+    direction: Direction
+    amount: float
+    price: float
+    stop_price: float
+    trigger_price: float | None = None
+
+    @property
+    def order_type(self) -> str:
+        return "limit" if self.trigger_price is None else "stop_limit"
+
+
+@dataclass(frozen=True)
+class PlaceStop:
+    """Send a reduce-only stop-market (`private/buy` or `private/sell`)."""
+
+    label: str
+    direction: Direction
+    amount: float
+    trigger_price: float
+
+
+@dataclass(frozen=True)
+class EditStop:
+    """Resize or move a resting stop (`private/edit`)."""
+
+    order_id: str
+    label: str
+    amount: float
+    trigger_price: float
+
+
+Action = PlaceStop | EditStop
+
+
+@dataclass
+class Stop:
+    label: str
+    direction: Direction
+    trigger_price: float
+    amount: float  # what the bot asked the exchange for (placed or edited)
+    order_ids: list[str] = field(default_factory=list)
+    order_states: dict[str, str] = field(default_factory=dict)
+    filled_by_trades: float = 0.0
+    filled_by_orders: dict[str, float] = field(default_factory=dict)
+    exchange_trigger: float | None = None
+    """The trigger price the exchange last reported for it."""
+    fired: bool = False
+    """Triggered or (partly) filled: it is closing the position, so it is never edited again."""
+    refused: bool = False
+
+    @property
+    def state(self) -> str:
+        """placing (sent, no answer yet), then Deribit's order_state of its newest order."""
+        if self.refused:
+            return "rejected"
+        if not self.order_ids:
+            return "placing"
+        return self.order_states.get(self.order_ids[-1], "placing")
+
+    @property
+    def filled(self) -> float:
+        return max(self.filled_by_trades, sum(self.filled_by_orders.values()))
+
+    @property
+    def resting(self) -> bool:
+        return not self.fired and self.state in OPEN_STATES
+
+
+@dataclass
+class Entry:
+    request: EntryRequest
+    label: str
+    order_ids: list[str] = field(default_factory=list)
+    """The entry's ids, oldest first: the stop-limit's, then the order its trigger created."""
+    order_states: dict[str, str] = field(default_factory=dict)
+    refused: bool = False
+    filled_by_trades: float = 0.0
+    filled_by_orders: dict[str, float] = field(default_factory=dict)
+    cancel_requested: bool = False
+    stop: Stop | None = None
+
+    @property
+    def filled(self) -> float:
+        """Filled amount: from the trades, or the orders' `filled_amount` if those came first."""
+        return max(self.filled_by_trades, sum(self.filled_by_orders.values()))
+
+    @property
+    def state(self) -> str:
+        """sending (no answer yet), then Deribit's order_state of its newest order."""
+        if self.refused:
+            return "rejected"
+        if not self.order_ids:
+            return "sending"
+        return self.order_states.get(self.order_ids[-1], "sending")
+
+    @property
+    def live_order_id(self) -> str | None:
+        """The id to cancel: the newest one (after a trigger, the order it created)."""
+        return self.order_ids[-1] if self.order_ids else None
+
+    @property
+    def done(self) -> bool:
+        return self.state in FINAL_STATES
+
+    @property
+    def protected(self) -> bool:
+        """No fill, or a resting stop covers every filled USD (or the stop already fired)."""
+        if self.filled <= EPSILON:
+            return True
+        stop = self.stop
+        if stop is None:
+            return False
+        if stop.fired:
+            return True
+        return stop.resting and stop.amount + EPSILON >= self.filled
+
+
+@dataclass
+class Fill:
+    """A fill the bot linked to one of its orders; `latency_ms` is filled in by the client."""
+
+    label: str
+    kind: Literal["entry", "stop", "close"]
+    order_id: str
+    trade_id: str
+    direction: str
+    amount: float
+    price: float
+    timestamp_ms: int
+
+
+class ExecutionState:
+    """Everything the bot knows about its own orders on one instrument, in one run."""
+
+    def __init__(self, instrument: str, run: str) -> None:
+        self.instrument = instrument
+        self.run = run
+        self.entries: dict[str, Entry] = {}
+        self._by_order: dict[str, str] = {}  # order id -> label (entry, stop or close)
+        self._trades: set[str] = set()
+        self.closes: dict[str, float] = {}  # close-order label -> filled (signed)
+        self.halted: str | None = None
+        self.fills: list[Fill] = []
+        """Every fill linked to the bot's own orders, in arrival order (the run's log reads it)."""
+
+    # --- labels -------------------------------------------------------------------------------
+
+    def entry_label(self, request: EntryRequest) -> str:
+        return f"{LABEL_PREFIX}{self.run}-{request.trade}-{request.slice}"
+
+    def close_label(self, n: int) -> str:
+        return f"{LABEL_PREFIX}{self.run}-{CLOSE_SUFFIX}-{n}"
+
+    def is_ours(self, label: str | None) -> bool:
+        return bool(label) and str(label).startswith(f"{LABEL_PREFIX}{self.run}-")
+
+    # --- what the bot does --------------------------------------------------------------------
+
+    def register_entry(self, request: EntryRequest) -> Entry:
+        """Called BEFORE the order is sent, so a fill racing the answer is still recognised."""
+        label = self.entry_label(request)
+        if label in self.entries:
+            raise ValueError(f"{label}: an entry with this trade and slice already exists")
+        if request.trigger_price is not None:
+            if request.direction == "buy" and request.stop_price >= request.trigger_price:
+                raise ValueError(f"{label}: a long's stop must be below its trigger")
+            if request.direction == "sell" and request.stop_price <= request.trigger_price:
+                raise ValueError(f"{label}: a short's stop must be above its trigger")
+        entry = Entry(request=request, label=label)
+        self.entries[label] = entry
+        return entry
+
+    def register_close(self) -> str:
+        """A label for a reduce-only order that closes the bot's position (registered first)."""
+        label = self.close_label(len(self.closes) + 1)
+        self.closes[label] = 0.0
+        return label
+
+    def retry_unplaced_stops(self) -> list[Action]:
+        """After a reconnect: a stop whose answer was lost and that no open order shows."""
+        actions: list[Action] = []
+        for entry in self.entries.values():
+            stop = entry.stop
+            if stop is not None and not stop.order_ids and not stop.refused:
+                stop.amount = max(stop.amount, entry.filled)
+                actions.append(
+                    PlaceStop(stop.label, stop.direction, stop.amount, stop.trigger_price)
+                )
+        return actions
+
+    def request_cancel(self, label: str) -> str | None:
+        """The order id to cancel, if any. The entry stays tracked: a late fill is protected."""
+        entry = self.entries[label]
+        entry.cancel_requested = True
+        return None if entry.done else entry.live_order_id
+
+    def move_stop(self, label: str, trigger_price: float) -> list[Action]:
+        """Move an entry's protective stop (e.g. to break-even). Placed later if none rests yet."""
+        entry = self.entries[label]
+        stop = entry.stop
+        if stop is None:
+            entry.request = _with_stop(entry.request, trigger_price)
+            return []
+        stop.trigger_price = trigger_price
+        return self._protect(entry)  # placing: its answer re-checks against the new price
+
+    def stop_failed(self, label: str, reason: str) -> None:
+        """The exchange refused or never answered a protective stop: no new entries."""
+        entry = self.entries.get(label.removesuffix(STOP_SUFFIX))
+        if entry is not None and entry.stop is not None and not entry.stop.resting:
+            entry.stop.refused = True
+        self.halt(f"protective stop {label} failed: {reason}")
+
+    def entry_failed(self, label: str, reason: str) -> None:
+        """The exchange refused the entry itself: nothing filled, nothing to protect."""
+        entry = self.entries[label]
+        if not entry.order_ids and entry.filled <= EPSILON:
+            entry.refused = True
+
+    def halt(self, reason: str) -> None:
+        if self.halted is None:
+            self.halted = reason
+
+    # --- what the exchange says ---------------------------------------------------------------
+
+    def on_order(self, order: Mapping[str, Any]) -> list[Action]:
+        """One order object: an answer to buy/sell/edit, or a `user.orders.*.raw` update."""
+        if order.get("instrument_name", self.instrument) != self.instrument:
+            return []
+        order_id = str(order["order_id"])
+        label = self._owner(order_id, order.get("label"), order.get("trigger_order_id"))
+        if label is None:
+            self.halt(
+                f"order {order_id} ({order.get('order_type')}, label "
+                f"{order.get('label') or 'none'}) was not opened by the bot"
+            )
+            return []
+        self._by_order[order_id] = label
+        state = str(order.get("order_state", ""))
+        filled = float(order.get("filled_amount") or 0.0)
+        if label in self.closes:
+            return []
+        entry = self.entries.get(label)
+        if entry is not None:
+            if order_id not in entry.order_ids:
+                entry.order_ids.append(order_id)
+            if state:
+                entry.order_states[order_id] = state
+            entry.filled_by_orders[order_id] = filled
+            return self._protect(entry)
+        entry = self.entries[label.removesuffix(STOP_SUFFIX)]
+        stop = entry.stop
+        assert stop is not None
+        if order_id not in stop.order_ids:
+            stop.order_ids.append(order_id)
+        if state:
+            stop.order_states[order_id] = state
+        if state == "triggered" or order.get("trigger_order_id") or filled > EPSILON:
+            stop.fired = True
+        if state in OPEN_STATES and not stop.fired:
+            if order.get("amount") is not None:
+                stop.amount = float(order["amount"])
+            if order.get("trigger_price") is not None:
+                stop.exchange_trigger = float(order["trigger_price"])
+        stop.filled_by_orders[order_id] = filled
+        if state == "rejected":
+            self.halt(f"protective stop {stop.label} rejected by the exchange")
+            return []
+        return self._protect(entry)
+
+    def on_trade(self, trade: Mapping[str, Any]) -> list[Action]:
+        """One of the account's own trades (`user.trades.*.raw`, or an order's answer)."""
+        if trade.get("instrument_name", self.instrument) != self.instrument:
+            return []
+        trade_id = str(trade["trade_id"])
+        if trade_id in self._trades:
+            return []
+        self._trades.add(trade_id)
+        order_id = str(trade["order_id"])
+        label = self._owner(order_id, trade.get("label"), None)
+        amount = float(trade["amount"])
+        direction = str(trade["direction"])
+        if label is None:
+            self.halt(
+                f"trade {trade_id} ({direction} {amount:g}) on order {order_id} was not the bot's"
+            )
+            return []
+        self._by_order[order_id] = label
+        kind: Literal["entry", "stop", "close"] = (
+            "close" if label in self.closes else "entry" if label in self.entries else "stop"
+        )
+        self.fills.append(
+            Fill(
+                label=label,
+                kind=kind,
+                order_id=order_id,
+                trade_id=trade_id,
+                direction=direction,
+                amount=amount,
+                price=float(trade["price"]),
+                timestamp_ms=int(trade.get("timestamp", 0)),
+            )
+        )
+        if kind == "close":
+            self.closes[label] += signed(direction, amount)
+            return []
+        if kind == "entry":
+            entry = self.entries[label]
+            if order_id not in entry.order_ids:
+                entry.order_ids.append(order_id)
+            entry.filled_by_trades += amount
+            return self._protect(entry)
+        stop = self.entries[label.removesuffix(STOP_SUFFIX)].stop
+        assert stop is not None
+        if order_id not in stop.order_ids:
+            stop.order_ids.append(order_id)
+        stop.filled_by_trades += amount
+        stop.fired = True
+        return []
+
+    def _owner(self, order_id: str, label: Any, trigger_order_id: Any) -> str | None:
+        """The label of the bot's order this id belongs to, or None (not the bot's)."""
+        if order_id in self._by_order:
+            return self._by_order[order_id]
+        if trigger_order_id is not None and str(trigger_order_id) in self._by_order:
+            return self._by_order[str(trigger_order_id)]  # the order a triggered stop created
+        if not self.is_ours(label):
+            return None
+        text = str(label)
+        if text in self.entries or text in self.closes:
+            return text
+        base = text.removesuffix(STOP_SUFFIX)
+        if text.endswith(STOP_SUFFIX) and base in self.entries and self.entries[base].stop:
+            return text
+        if CLOSE_SUFFIX in text.removeprefix(f"{LABEL_PREFIX}{self.run}-"):
+            self.closes.setdefault(text, 0.0)
+            return text
+        return None
+
+    def _protect(self, entry: Entry) -> list[Action]:
+        """The protective stop for what has filled: place it, or enlarge it."""
+        filled = entry.filled
+        if filled <= EPSILON:
+            return []
+        stop = entry.stop
+        request = entry.request
+        if stop is None:
+            entry.stop = Stop(
+                label=entry.label + STOP_SUFFIX,
+                direction=opposite(request.direction),
+                trigger_price=request.stop_price,
+                amount=filled,
+            )
+            return [PlaceStop(entry.stop.label, entry.stop.direction, filled, request.stop_price)]
+        if not stop.resting:
+            return []  # placing: its answer re-checks; fired, cancelled or refused: nothing to do
+        moved = (
+            stop.exchange_trigger is not None
+            and abs(stop.exchange_trigger - stop.trigger_price) > EPSILON
+        )
+        if filled > stop.amount + EPSILON or moved:
+            stop.amount = max(stop.amount, filled)
+            stop.exchange_trigger = stop.trigger_price
+            return [EditStop(stop.order_ids[-1], stop.label, stop.amount, stop.trigger_price)]
+        return []
+
+    # --- reconciliation -----------------------------------------------------------------------
+
+    @property
+    def position(self) -> float:
+        """The bot's own position from its own fills, in USD (negative: short)."""
+        total = sum(self.closes.values())
+        for entry in self.entries.values():
+            total += signed(entry.request.direction, entry.filled)
+            if entry.stop is not None:
+                total += signed(entry.stop.direction, entry.stop.filled)
+        return total
+
+    def unprotected(self) -> list[str]:
+        """Labels of entries with filled USD that no resting stop covers."""
+        return [label for label, entry in self.entries.items() if not entry.protected]
+
+    def check_position(self, exchange_size: float) -> str | None:
+        """Why the exchange's position differs from the bot's own fills, or None."""
+        if abs(exchange_size - self.position) > EPSILON:
+            return (
+                f"the exchange position is {exchange_size:g} USD but the bot's own fills "
+                f"make {self.position:g} USD"
+            )
+        return None
+
+    def reconcile_orders(self, open_orders: Iterable[Mapping[str, Any]]) -> list[Action]:
+        """After a reconnect: every open order must be the bot's; feed them in as updates."""
+        actions: list[Action] = []
+        for order in open_orders:
+            actions += self.on_order(order)
+        return actions
+
+
+def startup_refusal(
+    instrument: str, position_size: float, open_orders: Iterable[Mapping[str, Any]]
+) -> str | None:
+    """At startup the bot has opened nothing yet: any position or order is not its own."""
+    reasons = []
+    if abs(position_size) > EPSILON:
+        side = "long" if position_size > 0 else "short"
+        reasons.append(f"a {side} position of {abs(position_size):g} USD on {instrument}")
+    orders = list(open_orders)
+    if orders:
+        shown = ", ".join(
+            f"{o.get('order_id')} ({o.get('order_type')}, label {o.get('label') or 'none'})"
+            for o in orders[:5]
+        )
+        more = "" if len(orders) <= 5 else f" and {len(orders) - 5} more"
+        reasons.append(f"{len(orders)} open order(s) on {instrument}: {shown}{more}")
+    if not reasons:
+        return None
+    return (
+        "refusing to trade: the account holds "
+        + " and ".join(reasons)
+        + " that the bot did not open. Close them, or use the bot's own sub-account."
+    )
+
+
+def position_size(position: Mapping[str, Any]) -> float:
+    """`private/get_position`'s size, signed (negative: short), whatever sign Deribit sends."""
+    size = float(position.get("size") or 0.0)
+    if position.get("direction") == "sell" and size > 0:
+        return -size
+    return size
+
+
+def _with_stop(request: EntryRequest, stop_price: float) -> EntryRequest:
+    return EntryRequest(
+        trade=request.trade,
+        slice=request.slice,
+        direction=request.direction,
+        amount=request.amount,
+        price=request.price,
+        stop_price=stop_price,
+        trigger_price=request.trigger_price,
+    )

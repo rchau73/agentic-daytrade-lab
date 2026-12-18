@@ -1,5 +1,5 @@
 %% System design: the whole system, built and planned.
-%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, execution/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
 %% Reviewed: 2026-12-18
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
@@ -27,7 +27,7 @@ flowchart LR
         data[Data platform - E1<br/>walls per minute, macro calendar]:::planned
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
         const[Constitution - E3<br/>check_order, close_all_due]:::built
-        exec[Execution<br/>orders with exchange stops]:::planned
+        exec[Execution - #100<br/>own Deribit order client, testnet only<br/>reduce-only stop on every fill, reconciliation<br/>execution/, ADR 0007]:::built
         journal[(Journal<br/>every decision and its snapshot)]:::planned
         deribit -- trades: WebSocket + history --> candles
         deribit -- trades + book: one WebSocket --> flow
@@ -40,7 +40,8 @@ flowchart LR
         play -- order --> const
         const -- allowed --> exec
         const -. refused, with rule .-> journal
-        exec -- order --> deribit
+        exec -- orders, stops: private WebSocket, bot's sub-account key --> deribit
+        deribit -- user.orders + user.trades: fills --> exec
         play -- decision --> journal
     end
 

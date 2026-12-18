@@ -21,8 +21,9 @@ from nautilus_trader.model.objects import Price
 from nautilus_trader.trading.strategy import Strategy
 
 from spikes.nautilus.model import NANOS, WALLS_CLIENT, WallData
+from spikes.nautilus.rules import WALLS_MAX_AGE, entry_prices, initial_stop, wants_entry
 
-WALLS_MAX_AGE_NS = 120 * NANOS
+WALLS_MAX_AGE_NS = int(WALLS_MAX_AGE.total_seconds()) * NANOS
 """C10: no entry on walls older than 2 minutes."""
 
 
@@ -78,7 +79,7 @@ class WallStopStrategy(Strategy):
             return
         if not self.portfolio.is_flat(self.config.instrument_id):
             return
-        if bar.close >= previous.close:
+        if not wants_entry(float(previous.close), float(bar.close)):
             return
         if not self._walls_fresh(bar.ts_event):
             self._note(f"30 s close lower at {bar.close} but walls stale or missing: no entry")
@@ -100,8 +101,8 @@ class WallStopStrategy(Strategy):
     def _place_entry(self, bar: Bar) -> None:
         assert self.instrument is not None
         tick = self.instrument.price_increment
-        trigger = Price(float(bar.high) + float(tick), tick.precision)
-        limit = Price(float(trigger) + self.config.limit_offset_ticks * float(tick), tick.precision)
+        up, at = entry_prices(float(bar.high), float(tick), self.config.limit_offset_ticks)
+        trigger, limit = Price(up, tick.precision), Price(at, tick.precision)
         order = self.order_factory.stop_limit(
             instrument_id=self.config.instrument_id,
             order_side=OrderSide.BUY,
@@ -120,7 +121,8 @@ class WallStopStrategy(Strategy):
     def _place_stop(self) -> None:
         """Initial stop: the lower of the signal candle's low and the put range's bottom (Q4)."""
         assert self.instrument is not None and self.signal is not None and self.walls is not None
-        level = min(float(self.signal.low), self.walls.put_low)
+        tick = float(self.instrument.price_increment)
+        level = initial_stop(float(self.signal.low), self.walls.put_low, tick)
         trigger = self.instrument.make_price(level)
         order = self.order_factory.stop_market(
             instrument_id=self.config.instrument_id,

@@ -33,7 +33,7 @@ It refuses to act on walls older than 2 minutes (C10).
 
 The logs in `spikes/nautilus/logs/` are the runs' own output; only the host's details (machine id, OS, CPU, memory) were removed.
 
-### The testnet run still to do (point 3)
+### The first testnet run of point 3 (through the Nautilus adapter; failed, see below)
 
 Create a testnet account and an API key with trade permission at <https://test.deribit.com> (separate from mainnet), then:
 
@@ -48,6 +48,38 @@ It trades 10 USD of BTC-PERPETUAL on testnet, with testnet trades, and the walls
 Accept when the log shows, for one entry: `OrderAccepted` for the `STOP_LIMIT` with a Deribit order id, `OrderTriggered` then `OrderFilled`, and `OrderAccepted` for the reduce-only `STOP_MARKET`; and the stop is visible as an open trigger order in the testnet web UI under "Open orders".
 On stop the run cancels its orders and closes its position, so nothing is left on testnet.
 Add the log to `spikes/nautilus/logs/` and move this ADR to Accepted, or record what failed.
+
+## Testnet result and decision (2026-12-18)
+
+**The testnet run of point 3 failed** (NautilusTrader 1.231.0, 10 min, the run is on #12):
+
+1. **Fills of triggered stop-limits were lost.** Deribit replaces a triggered stop-limit with a new order under a new id; the adapter could not parse that order's report (`trigger_type … was equal to 'NONE'`). 4 of 8 entries filled on the exchange, the strategy never knew, and **no protective stop was placed**.
+2. **Startup reconciliation failed** (`invalid type: floating point 50.0, expected i64`), so Nautilus believed the account was flat while it held a short of 11,600 USD.
+
+**Decision: the owner chose option (a) on #12.** Execution goes through **our own thin Deribit order client** (#100, `src/agentic_daytrade_lab/execution/`); **NautilusTrader stays for backtests** and the strategy logic.
+
+- `execution/state.py` is a pure state machine: entries, fills, protective stops, reconciliation. Every order carries a label (`adl-<run>-<trade>-<slice>`, its stop `…-stop`); a triggered stop-limit's new order id is linked back to its entry through the label and the order's `trigger_order_id`, which is the link Nautilus lost.
+- The protective stop is a reduce-only `stop_market` resting **on the exchange**. It is placed as soon as any part of an entry fills, sized to the filled amount, and enlarged with `private/edit` as more fills arrive. A fill that races a cancel is protected the same way.
+- `execution/client.py` speaks JSON-RPC over one WebSocket: testnet only (`DERIBIT_ENV=testnet` and the host `test.deribit.com`, or it refuses to start), the bot's own sub-account key (`DERIBIT_CLIENT_ID` and `DERIBIT_CLIENT_SECRET`) sent only inside `public/auth` and never in a URL or log line, and a fixed list of allowed methods. It subscribes to `user.orders.{instrument}.raw` and `user.trades.{instrument}.raw`.
+- **Reconciliation.**
+  - At startup it reads `private/get_position` and `private/get_open_orders_by_instrument`. If the account holds anything the bot did not open, it refuses to trade and says why.
+  - Before each entry, the exchange position must equal the bot's own fills.
+  - After a reconnect it subscribes again, replays the account's trades since the gap, and re-reads the open orders and the position. It halts on anything it cannot explain.
+- The rerun of point 3 is `spikes/nautilus/live_own.py`. It makes `WallStopStrategy`'s decisions through the same rule functions (`spikes/nautilus/rules.py`, now used by both), on the lab's own 30 s candles from testnet trades and the walls from mainnet, with orders through this client:
+
+```bash
+.venv/bin/python -m spikes.nautilus.live_own --minutes 10 2>&1 | tee spikes/nautilus/logs/live_own_testnet_<date>.log
+```
+
+It trades the smallest size (10 USD) on the bot's sub-account. Accept when, for each filled entry, the log shows `fill entry … seen N ms after the trade` with N under 1000, then `protective stop … resting`, and the stop is listed under "Open orders" in the testnet UI while the position is open. The summary must say every filled entry was protected, and no key value may appear in the log. At the end the run cancels its orders and closes its own position.
+
+**What this changes in the decision below.**
+- Point 4 holds for backtests only. The live path does not run the Nautilus `Strategy` class. It runs the same decision functions with a different order route.
+- E2's engine package keeps Nautilus for the research harness.
+- E4's live trading builds on `execution/`.
+- The block-trade gap of point 1 no longer applies to live bars: the live candles are the lab's own (`build_candles`), which already exclude off-book trades.
+
+The status above stays **Proposed** until the reviewer reruns point 3 through the new client on testnet and records the result here.
 
 ## What the spike found that the PRD or E2 must handle
 

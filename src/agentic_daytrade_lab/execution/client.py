@@ -1,0 +1,644 @@
+"""The bot's Deribit order client (#100): JSON-RPC over one WebSocket, testnet only.
+
+It replaces NautilusTrader's Deribit execution adapter (#12, option a). The orders, fills and
+stops live in the pure `ExecutionState`; this module only talks to Deribit:
+
+- **Testnet only.** `DERIBIT_ENV` must be `testnet` and the URL must be test.deribit.com, or the
+  constructor refuses: no connection is opened and no order endpoint can be called.
+- **The key** (`DERIBIT_CLIENT_ID`, `DERIBIT_CLIENT_SECRET`: the bot's own sub-account) goes out
+  once per connection inside the `public/auth` message. It is never in a URL, never logged; the
+  log names methods only, never their parameters, and Deribit's errors are logged as their
+  message and code only.
+- **Fills** arrive on `user.orders.{instrument}.raw` and `user.trades.{instrument}.raw`; the state
+  machine links them to the bot's entries and answers with the protective stop, which this
+  client sends at once (a reduce-only `stop_market`).
+- **Reconciliation.** At startup: `private/get_position` and
+  `private/get_open_orders_by_instrument`; anything there was not opened by this run, so the
+  client refuses to trade and says why. Before
+  each entry: the exchange position must equal the bot's own fills. After a reconnect: subscribe
+  again, replay the account's trades since the connection was lost, re-read the open orders and
+  the position, and halt on anything that does not match.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import time
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from datetime import UTC, datetime
+from itertools import count
+from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
+
+import websockets
+from pydantic import SecretStr
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data.deribit import TESTNET_WS, TLS
+from agentic_daytrade_lab.execution.state import (
+    Action,
+    EditStop,
+    Entry,
+    EntryRequest,
+    ExecutionState,
+    Fill,
+    PlaceStop,
+    position_size,
+    startup_refusal,
+)
+
+log = logging.getLogger(__name__)
+
+TESTNET_ENV = "testnet"
+TESTNET_HOST = "test.deribit.com"
+DEFAULT_INSTRUMENT = "BTC-PERPETUAL"
+TRIGGER = "last_price"  # the spike strategy's trigger (Nautilus TriggerType.LAST_PRICE)
+
+ORDER_METHODS = frozenset(
+    {
+        "private/buy",
+        "private/sell",
+        "private/edit",
+        "private/cancel",
+        "private/cancel_all_by_instrument",
+    }
+)
+"""The methods that place, change or cancel an order."""
+
+ALLOWED_METHODS = ORDER_METHODS | frozenset(
+    {
+        "public/auth",
+        "public/set_heartbeat",
+        "public/test",
+        "private/subscribe",
+        "private/get_position",
+        "private/get_open_orders_by_instrument",
+        "private/get_user_trades_by_instrument",
+    }
+)
+"""Every Deribit method this client may call. No withdrawal, no transfer, nothing else."""
+
+NO_KEY = "no trading key: set DERIBIT_CLIENT_ID and DERIBIT_CLIENT_SECRET (the bot's sub-account)"
+NOT_TESTNET = "DERIBIT_ENV is not testnet: the order client trades on Deribit testnet only"
+
+REAUTH_BEFORE = 60.0  # seconds before the token expires
+REPLAY_MARGIN_MS = 10_000  # trades replayed from this long before a connection was lost
+
+
+class NotTestnet(ValueError):
+    """Asked for an environment or a host other than Deribit testnet."""
+
+
+class MethodNotAllowed(Exception):
+    """A method outside `ALLOWED_METHODS`: refused before anything is sent."""
+
+
+class StartupRefused(RuntimeError):
+    """The account holds a position or an order the bot did not open."""
+
+
+class TradingHalted(RuntimeError):
+    """The bot found something it cannot explain and sends no new entry."""
+
+
+class ConnectionLost(ConnectionError):
+    """The WebSocket closed before Deribit answered."""
+
+
+class DeribitError(Exception):
+    """Deribit answered with an error. The text is Deribit's message and code: never params."""
+
+    def __init__(self, method: str, message: str, code: int | None = None) -> None:
+        super().__init__(f"{method}: {message}" + ("" if code is None else f" (code {code})"))
+        self.method = method
+        self.code = code
+
+
+class Connection(Protocol):
+    """The part of a WebSocket the client uses; tests pass a fake."""
+
+    async def send(self, message: str) -> None: ...
+
+    async def recv(self) -> str | bytes: ...
+
+    async def close(self) -> None: ...
+
+
+Connect = Callable[[str], Awaitable[Connection]]
+OnFill = Callable[[Fill], None]
+
+
+async def websocket_connect(url: str) -> Connection:
+    return cast(Connection, await websockets.connect(url, ping_interval=20, ssl=TLS))
+
+
+def default_run() -> str:
+    """A run id for the labels: the start time, so two runs never share a label."""
+    return datetime.now(UTC).strftime("%m%d%H%M%S")
+
+
+class DeribitOrderClient:
+    """Orders, fills and protective stops on one instrument of the bot's testnet sub-account."""
+
+    def __init__(
+        self,
+        client_id: SecretStr,
+        client_secret: SecretStr,
+        environment: str | None,
+        instrument: str = DEFAULT_INSTRUMENT,
+        *,
+        connect: Connect = websocket_connect,
+        url: str = TESTNET_WS,
+        run: str | None = None,
+        request_timeout: float = 10.0,
+        heartbeat: int = 15,
+        max_backoff: float = 30.0,
+        now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
+        on_fill: OnFill | None = None,
+    ) -> None:
+        if environment != TESTNET_ENV:
+            raise NotTestnet(NOT_TESTNET)
+        if urlsplit(url).hostname != TESTNET_HOST:
+            raise NotTestnet(f"{url} is not Deribit testnet ({TESTNET_HOST})")
+        self.environment = environment
+        self.instrument = instrument
+        self.state = ExecutionState(instrument, run or default_run())
+        self._id = client_id
+        self._secret = client_secret
+        self._connect = connect
+        self._url = url
+        self._timeout = request_timeout
+        self._heartbeat = heartbeat
+        self._max_backoff = max_backoff
+        self._now_ms = now_ms
+        self._on_fill = on_fill
+        self._ids = count(1)
+        self._pending: dict[int, tuple[str, asyncio.Future[Any]]] = {}
+        self._events: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+        self._conn: Connection | None = None
+        self._reader: asyncio.Task[None] | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._closing = False
+        self._lost_at_ms: int | None = None
+        self.ready = asyncio.Event()
+        """Set while connected, authenticated, subscribed and reconciled."""
+        self.reconnects = 0
+
+    def __repr__(self) -> str:
+        return (
+            f"DeribitOrderClient(environment={self.environment!r}, "
+            f"instrument={self.instrument!r}, run={self.state.run!r})"
+        )
+
+    @property
+    def orders_channel(self) -> str:
+        return f"user.orders.{self.instrument}.raw"
+
+    @property
+    def trades_channel(self) -> str:
+        return f"user.trades.{self.instrument}.raw"
+
+    @property
+    def halted(self) -> str | None:
+        return self.state.halted
+
+    # --- life cycle ---------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        """Connect, authenticate, subscribe, then refuse to trade on a non-flat account."""
+        await self._open()
+        self._spawn(self._process())
+        size = await self.exchange_position()
+        orders = await self.open_orders()
+        refusal = startup_refusal(self.instrument, size, orders)
+        if refusal is not None:
+            self.state.halt(refusal)
+            log.error("%s", refusal)
+            await self.close()
+            raise StartupRefused(refusal)
+        self.ready.set()
+        log.info(
+            "order client ready on Deribit testnet: %s flat, no open orders; labels adl-%s-*",
+            self.instrument,
+            self.state.run,
+        )
+
+    async def close(self) -> None:
+        """Stop reading and close the connection (orders on the exchange are left as they are)."""
+        self._closing = True
+        self.ready.clear()
+        for task in [*self._tasks, *([self._reader] if self._reader else [])]:
+            task.cancel()
+        for task in [*self._tasks, *([self._reader] if self._reader else [])]:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if self._conn is not None:
+            with contextlib.suppress(Exception):
+                await self._conn.close()
+        self._fail_pending(ConnectionLost("client closed"))
+
+    async def _open(self) -> None:
+        conn = await self._connect(self._url)
+        self._conn = conn
+        self._reader = asyncio.create_task(self._read(conn))
+        await self._authenticate()
+        await self._call("public/set_heartbeat", {"interval": self._heartbeat})
+        await self._call(
+            "private/subscribe", {"channels": [self.orders_channel, self.trades_channel]}
+        )
+        log.info("subscribed to %s and %s", self.orders_channel, self.trades_channel)
+
+    async def _authenticate(self) -> None:
+        result = await self._call(
+            "public/auth",
+            {
+                "grant_type": "client_credentials",
+                "client_id": self._id.get_secret_value(),
+                "client_secret": self._secret.get_secret_value(),
+            },
+        )
+        expires = float(result.get("expires_in") or 0)
+        refresh = SecretStr(str(result.get("refresh_token", "")))
+        if expires > REAUTH_BEFORE and refresh.get_secret_value():
+            self._spawn(self._refresh(expires - REAUTH_BEFORE, refresh))
+        log.info("authenticated on Deribit testnet")
+
+    async def _refresh(self, wait: float, token: SecretStr) -> None:
+        """Renew the session before its token expires (the refresh token, never logged)."""
+        while True:
+            await asyncio.sleep(wait)
+            try:
+                result = await self._call(
+                    "public/auth",
+                    {"grant_type": "refresh_token", "refresh_token": token.get_secret_value()},
+                )
+            except (DeribitError, ConnectionError, TimeoutError) as error:
+                log.warning("token refresh failed (%s); the reconnect will authenticate", error)
+                return
+            token = SecretStr(str(result.get("refresh_token", "")))
+            wait = max(REAUTH_BEFORE, float(result.get("expires_in") or 0) - REAUTH_BEFORE)
+
+    def _spawn(self, coro: Awaitable[Any]) -> None:
+        task = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    # --- JSON-RPC -----------------------------------------------------------------------------
+
+    async def _call(self, method: str, params: Mapping[str, Any]) -> Any:
+        """One request on the WebSocket; its answer's `result`. Only `ALLOWED_METHODS` pass."""
+        if method not in ALLOWED_METHODS:
+            raise MethodNotAllowed(f"{method} is not a method the order client may call")
+        if method in ORDER_METHODS and self.environment != TESTNET_ENV:  # belt and braces
+            raise NotTestnet(NOT_TESTNET)
+        conn = self._conn
+        if conn is None:
+            raise ConnectionLost(f"{method}: not connected")
+        request_id = next(self._ids)
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._pending[request_id] = (method, future)
+        log.debug("-> %s", method)  # the method only: params can hold the key or a token
+        try:
+            await conn.send(
+                json.dumps(
+                    {"jsonrpc": "2.0", "id": request_id, "method": method, "params": dict(params)}
+                )
+            )
+            return await asyncio.wait_for(future, self._timeout)
+        except (OSError, websockets.WebSocketException) as error:
+            raise ConnectionLost(f"{method}: {type(error).__name__}") from None
+        finally:
+            self._pending.pop(request_id, None)
+
+    async def _read(self, conn: Connection) -> None:
+        try:
+            while True:
+                self._handle(conn, await conn.recv())
+        except asyncio.CancelledError:
+            raise
+        except (OSError, ConnectionError, websockets.WebSocketException) as error:
+            if conn is self._conn and not self._closing:
+                log.warning("Deribit connection lost (%s)", type(error).__name__)
+                self._lost(conn)
+
+    def _handle(self, conn: Connection, raw: str | bytes) -> None:
+        body = json.loads(raw)
+        request_id = body.get("id")
+        if isinstance(request_id, int) and request_id in self._pending:
+            method, future = self._pending.pop(request_id)
+            if future.done():
+                return
+            error = body.get("error")
+            if error is not None:
+                message = error.get("message", "error") if isinstance(error, dict) else "error"
+                code = error.get("code") if isinstance(error, dict) else None
+                future.set_exception(
+                    DeribitError(method, str(message), code if isinstance(code, int) else None)
+                )
+            else:
+                future.set_result(body.get("result"))
+            return
+        params = body.get("params") or {}
+        if body.get("method") == "subscription":
+            self._events.put_nowait((str(params.get("channel")), params.get("data")))
+        elif body.get("method") == "heartbeat" and params.get("type") == "test_request":
+            self._spawn(self._answer_heartbeat())
+
+    async def _answer_heartbeat(self) -> None:
+        with contextlib.suppress(DeribitError, ConnectionError, TimeoutError):
+            await self._call("public/test", {})
+
+    def _fail_pending(self, error: Exception) -> None:
+        for _, future in self._pending.values():
+            if not future.done():
+                future.set_exception(error)
+        self._pending.clear()
+
+    def _lost(self, conn: Connection) -> None:
+        self.ready.clear()
+        self._conn = None
+        self._lost_at_ms = self._now_ms()
+        self._fail_pending(ConnectionLost("the connection closed"))
+        self._spawn(self._reconnect())
+
+    async def _reconnect(self) -> None:
+        """Connect again with backoff, resubscribe, and reconcile what happened meanwhile."""
+        wait = 0.5
+        while not self._closing:
+            await asyncio.sleep(wait)
+            try:
+                await self._open()
+                await self._reconcile_after_gap()
+            except (OSError, ConnectionError, TimeoutError, DeribitError) as error:
+                log.warning("reconnect failed (%s); retrying in %.1f s", error, wait)
+                if self._conn is not None:
+                    with contextlib.suppress(Exception):
+                        await self._conn.close()
+                    self._conn = None
+                wait = min(wait * 2, self._max_backoff)
+                continue
+            self.reconnects += 1
+            self.ready.set()
+            log.info("reconnected (%d) and reconciled", self.reconnects)
+            return
+
+    async def _reconcile_after_gap(self) -> None:
+        since = (self._lost_at_ms or self._now_ms()) - REPLAY_MARGIN_MS
+        result = await self._call(
+            "private/get_user_trades_by_instrument",
+            {
+                "instrument_name": self.instrument,
+                "start_timestamp": since,
+                "count": 1000,
+                "sorting": "asc",
+            },
+        )
+        trades = result.get("trades", []) if isinstance(result, dict) else []
+        actions = self._take_trades(trades)
+        actions += self.state.reconcile_orders(await self.open_orders())
+        actions += self.state.retry_unplaced_stops()
+        await self._run(actions)
+        mismatch = self.state.check_position(await self.exchange_position())
+        if mismatch is not None:
+            self.state.halt(f"after a reconnect, {mismatch}")
+        if self.halted:
+            log.error("trading halted: %s", self.halted)
+
+    # --- the account's events -----------------------------------------------------------------
+
+    async def _process(self) -> None:
+        """One event at a time: update the state, then send what it asks for (the stops)."""
+        while True:
+            channel, data = await self._events.get()
+            try:
+                items = data if isinstance(data, list) else [data]
+                if channel == self.orders_channel:
+                    actions: list[Action] = []
+                    for order in items:
+                        actions += self.state.on_order(order)
+                elif channel == self.trades_channel:
+                    actions = self._take_trades(items)
+                else:
+                    continue
+                await self._run(actions)
+                if self.halted:
+                    log.error("trading halted: %s", self.halted)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # one bad message must not stop the protection of the next fill
+                log.exception("could not process a %s message", channel)
+
+    def _take_trades(self, trades: Iterable[Mapping[str, Any]]) -> list[Action]:
+        actions: list[Action] = []
+        for trade in trades:
+            seen = len(self.state.fills)
+            actions += self.state.on_trade(trade)
+            for fill in self.state.fills[seen:]:
+                self._report_fill(fill)
+        return actions
+
+    def _report_fill(self, fill: Fill) -> None:
+        latency = self._now_ms() - fill.timestamp_ms if fill.timestamp_ms else None
+        log.info(
+            "fill %s %s: %s %g USD at %g (order %s, trade %s)%s",
+            fill.kind,
+            fill.label,
+            fill.direction,
+            fill.amount,
+            fill.price,
+            fill.order_id,
+            fill.trade_id,
+            "" if latency is None else f", seen {latency} ms after the trade",
+        )
+        if self._on_fill is not None:
+            self._on_fill(fill)
+
+    def _take_answer(self, result: Any) -> list[Action]:
+        """buy/sell/edit answer `{order, trades}`; cancel answers the order alone."""
+        if not isinstance(result, dict):
+            return []
+        actions: list[Action] = []
+        order = result.get("order", result if "order_id" in result else None)
+        if isinstance(order, dict):
+            actions += self.state.on_order(order)
+        actions += self._take_trades(result.get("trades") or [])
+        return actions
+
+    async def _run(self, actions: list[Action]) -> None:
+        """Send the stops the state asked for; their answers may ask for more (a resize)."""
+        while actions:
+            action = actions.pop(0)
+            try:
+                if isinstance(action, PlaceStop):
+                    result = await self._call(
+                        f"private/{action.direction}",
+                        {
+                            "instrument_name": self.instrument,
+                            "amount": action.amount,
+                            "type": "stop_market",
+                            "trigger_price": action.trigger_price,
+                            "trigger": TRIGGER,
+                            "reduce_only": True,
+                            "label": action.label,
+                        },
+                    )
+                    actions += self._take_answer(result)
+                    log.info(
+                        "protective stop %s resting: %s %g USD, stop-market at %g, reduce-only",
+                        action.label,
+                        action.direction,
+                        action.amount,
+                        action.trigger_price,
+                    )
+                elif isinstance(action, EditStop):
+                    result = await self._call(
+                        "private/edit",
+                        {
+                            "order_id": action.order_id,
+                            "amount": action.amount,
+                            "trigger_price": action.trigger_price,
+                        },
+                    )
+                    actions += self._take_answer(result)
+                    log.info(
+                        "protective stop %s now %g USD at %g",
+                        action.label,
+                        action.amount,
+                        action.trigger_price,
+                    )
+            except DeribitError as error:
+                log.error("protective stop %s refused: %s", action.label, error)
+                self.state.stop_failed(action.label, str(error))
+            except (ConnectionError, TimeoutError) as error:
+                # Maybe placed, maybe not: the reconnect's reconciliation finds out and retries.
+                log.error("protective stop %s unanswered: %s", action.label, type(error).__name__)
+                if self._conn is not None:  # connected but no answer: stop entering
+                    self.state.halt(f"protective stop {action.label} unanswered")
+
+    # --- what the bot asks for ----------------------------------------------------------------
+
+    async def exchange_position(self) -> float:
+        result = await self._call("private/get_position", {"instrument_name": self.instrument})
+        return position_size(result if isinstance(result, dict) else {})
+
+    async def open_orders(self) -> list[dict[str, Any]]:
+        """Every open order, plain and trigger ones, by order id."""
+        found: dict[str, dict[str, Any]] = {}
+        for kind in ("all", "trigger_all"):
+            result = await self._call(
+                "private/get_open_orders_by_instrument",
+                {"instrument_name": self.instrument, "type": kind},
+            )
+            for order in result or []:
+                found[str(order["order_id"])] = order
+        return list(found.values())
+
+    def _require_trading(self) -> None:
+        if self.halted:
+            raise TradingHalted(self.halted)
+        if not self.ready.is_set():
+            raise TradingHalted("not connected and reconciled")
+
+    async def place_entry(self, request: EntryRequest) -> Entry:
+        """A stop-limit or limit entry, after checking the position matches the bot's fills."""
+        self._require_trading()
+        mismatch = self.state.check_position(await self.exchange_position())
+        if mismatch is not None:
+            self.state.halt(f"before an entry, {mismatch}")
+            log.error("trading halted: %s", self.halted)
+            raise TradingHalted(self.state.halted or mismatch)
+        entry = self.state.register_entry(request)
+        params: dict[str, Any] = {
+            "instrument_name": self.instrument,
+            "amount": request.amount,
+            "type": request.order_type,
+            "price": request.price,
+            "label": entry.label,
+            "time_in_force": "good_til_cancelled",
+        }
+        if request.trigger_price is not None:
+            params |= {"trigger_price": request.trigger_price, "trigger": TRIGGER}
+        try:
+            result = await self._call(f"private/{request.direction}", params)
+        except DeribitError as error:
+            self.state.entry_failed(entry.label, str(error))
+            log.error("entry %s refused: %s", entry.label, error)
+            raise
+        log.info(
+            "entry %s sent: %s %s %g USD%s limit %g, stop %g",
+            entry.label,
+            request.direction,
+            request.order_type,
+            request.amount,
+            "" if request.trigger_price is None else f" trigger {request.trigger_price:g}",
+            request.price,
+            request.stop_price,
+        )
+        await self._run(self._take_answer(result))
+        return entry
+
+    async def cancel_entry(self, label: str) -> None:
+        """Cancel what is left of an entry. A fill that races the cancel is still protected."""
+        order_id = self.state.request_cancel(label)
+        if order_id is None:
+            return
+        try:
+            result = await self._call("private/cancel", {"order_id": order_id})
+        except DeribitError as error:  # already filled or gone: its fills come on the stream
+            log.info("cancel %s: %s", label, error)
+            return
+        await self._run(self._take_answer(result))
+        log.info("entry %s cancelled", label)
+
+    async def move_stop(self, label: str, trigger_price: float) -> None:
+        await self._run(self.state.move_stop(label, trigger_price))
+
+    async def cancel_all(self) -> None:
+        """Every order on the instrument, protective stops included: only before a close."""
+        await self._call(
+            "private/cancel_all_by_instrument", {"instrument_name": self.instrument, "type": "all"}
+        )
+        log.info("all orders on %s cancelled", self.instrument)
+
+    async def close_position(self) -> float:
+        """Close the bot's own position with a reduce-only market order; the size closed.
+
+        Refused when the exchange position differs from the bot's own fills: it closes only
+        what it opened.
+        """
+        size = await self.exchange_position()
+        mismatch = self.state.check_position(size)
+        if mismatch is not None:
+            self.state.halt(f"before closing, {mismatch}")
+            raise TradingHalted(self.state.halted or mismatch)
+        if size == 0:
+            return 0.0
+        label = self.state.register_close()
+        result = await self._call(
+            f"private/{'sell' if size > 0 else 'buy'}",
+            {
+                "instrument_name": self.instrument,
+                "amount": abs(size),
+                "type": "market",
+                "reduce_only": True,
+                "label": label,
+            },
+        )
+        await self._run(self._take_answer(result))
+        log.info("position of %g USD closed (%s)", size, label)
+        return size
+
+
+def order_client(
+    settings: Settings, instrument: str = DEFAULT_INSTRUMENT, **options: Any
+) -> DeribitOrderClient | str:
+    """The order client the settings allow, or why there is none."""
+    if settings.deribit_env != TESTNET_ENV:
+        return NOT_TESTNET
+    client_id, secret = settings.deribit_client_id, settings.deribit_client_secret
+    if client_id is None or secret is None:
+        return NO_KEY
+    if not client_id.get_secret_value() or not secret.get_secret_value():
+        return NO_KEY
+    return DeribitOrderClient(client_id, secret, settings.deribit_env, instrument, **options)
