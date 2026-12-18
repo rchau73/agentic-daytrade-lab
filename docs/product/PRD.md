@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.12 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.13 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -15,7 +15,7 @@ Version 3.12 (draft) · 2026-12-17 · owner: PM · status: approved on merge
   2. A **playbook**, the owner's strategy: wall ranges, 5-step entries on 30 seconds, 5-step exits on 5 minutes, break-even stops.
   3. **Parameters** that models calibrate from history and keep improving through an agentic loop. That loop proposes changes, proves them on data and asks the owner.
 - **Why now:** the owner's experience running an options bot proved the methods: gamma walls, the flip and its range, a margin policy, a journal and a kill switch. A LangGraph orchestrator prototype exists.
-- **An independent system** (decided 2026-12-17): the Day Trade system shares no code, data or process with optionsBot. The methods it borrows (the GEX method, the DVOL bands) are its own implementations, tested here. It records its own history. Nothing reads optionsBot's files, imports its code or runs from its repository.
+- **An independent system** (decided 2026-12-17): the Day Trade system shares no code, data or process with optionsBot. The methods it borrows (the GEX method, the DVOL bands) are its own implementations, tested here. It records its own history. Nothing reads optionsBot's files at run time, imports its code or runs from its repository. Its recorded history (hourly option-chain snapshots) may be **copied** once into the system's own store for rules research and backtests: a duplicate the system owns, never a shared file.
 - **Decision this version asks for:** approve the three tiers (§2), the constitution (E3), the playbook (E4) and the MVP epics E1–E4 and E7, and answer the questions left in §11.
 
 ## 2. Vision and the three tiers of rules
@@ -102,6 +102,17 @@ Win rate is reported for context only.
 **Outcome:** every input the playbook and the models need, live and historical, reproducible, by 2027-01-31.
 **Pipeline:**
 - Orchestrated jobs (Prefect, open source) write Parquet files, queried with DuckDB.
+- **Retention** (decided 2026-12-17). Data is rolled up to a coarser candle before the finer one is deleted:
+
+| Data | Kept as | For |
+|---|---|---|
+| DOM and Times & Trades (millisecond book snapshots and aggressions, raw) | raw | the last 5 days |
+| Candles | 30 seconds | the last 90 days |
+| Candles | 5 minutes (rolled up from 30 s) | from 90 days to 6 months old |
+| Candles | 15 minutes (rolled up from 5 min) | from 6 months to 1 year old |
+| Candles | 1 hour (rolled up from 15 min) | from 1 to 2 years old |
+| Anything | deleted as stale | older than 2 years |
+
 - Live data is recorded as it arrives, so backtests replay exactly what the bot saw.
 - Every dataset has a quality check: gaps, staleness, outliers.
 
@@ -119,7 +130,7 @@ Win rate is reported for context only.
 | Sessions: Asia (Tokyo, HK/SG), Europe (London/Frankfurt), US/LATAM business hours, CME open and close, Deribit 08:00 UTC expiry | Clock | Computed, daylight saving handled |
 | The bot's journal: every decision, order, fill and "do nothing" with its snapshot | Event | The bot |
 
-**Stories (seed):** 30-second candles from trades · walls per minute (own GEX code) · flow features · cross-asset daily set from FRED · macro calendar · the walls recorder (the system's own history).
+**Stories (seed):** 30-second candles from trades · walls per minute (own GEX code) · flow features · cross-asset daily set from FRED · macro calendar · the walls recorder (the system's own history) · the retention roll-up · a one-time copy of optionsBot's recorded option chains.
 
 ### E2 · Research and evaluation harness
 <!-- epic: {"id": "E2", "status": "approved", "rank": 2, "rule_areas": [], "ui": false} -->
