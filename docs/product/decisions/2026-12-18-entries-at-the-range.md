@@ -46,10 +46,10 @@ The owner, 2026-12-18:
 ## Exits on touch (decided later the same day)
 
 - **Exits X1–X4 execute on touch:** the price reaching the level fills the exit, without waiting for the 5-minute close. The exit order rests on the exchange as a reduce-only limit at the level, and moves when the level is re-read at each 5-minute close.
-- **The RSI filters stay:** X1 requires RSI ≤ 35 for a long (≥ 65 for a short), and X2 requires 40 ≤ RSI ≤ 60.
-  - The RSI is the **last closed 5-minute candle's**, so the order can rest before the touch. This is the PM's default: the owner said the filter stays but not when it is read.
-  - Reading it live at the touch would mean no resting order, and an exit sent after the touch.
+- **No RSI filter on exits:** X1 (EMA 9) and X2 (SMA 20) rest like X3 and X4. The owner corrected this the same day: "the RSI does not apply to exits, only to entries." The X1 ≤ 35 / ≥ 65 and X2 40–60 conditions are removed.
 - **X5 is unchanged:** its 30-second signal inside the next wall range.
-- **The replay of 2026-12-18:** EMA 9 (44,584.7) was touched at 11:57:30 BRT. A short in place by then would have taken X1 only if the RSI was ≥ 65; it was 64.3 at the 11:50 close.
+- **The replay of 2026-12-18:** EMA 9 (44,584.7) was touched at 11:57:30 BRT. A short in place by then would have taken X1 there.
 
-Owner, 2026-12-18: "the exits always on touch. No need to wait for the close, and yes, the RSI filter still applies."
+Owner, 2026-12-18: "the exits always on touch, no need to wait for the close." Then: "the RSI does not apply to exits, only to entries."
+
+- **Open:** how the RSI applies to entries (asked 2026-12-18).

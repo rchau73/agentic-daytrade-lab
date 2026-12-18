@@ -207,18 +207,16 @@ Win rate is reported for context only.
 
 | Level | Long (exit = sell) | Short (exit = buy) |
 |---|---|---|
-| X1 | EMA 9, when RSI ≤ 35 | EMA 9, when RSI ≥ 65 |
-| X2 | SMA 20, when 40 ≤ RSI ≤ 60 | the same |
+| X1 | EMA 9 | EMA 9 |
+| X2 | SMA 20 | SMA 20 |
 | X3 | VWAP | VWAP |
 | X4 | Previous swing high | Previous swing low |
 | X5 | The next wall range (call range). **The one 30-second exception:** inside that range, a 30-second sell signal triggers the exit. | The next wall range (put range), mirrored |
 
 - **Close levels merge:** when EMA 9, SMA 20 and VWAP are "close" to each other, they count as one target, and the next exit moves to the following level.
 - What "close" means is calibrated in E5. It starts as 0.25 × the 5-minute ATR.
-- **Exits execute on touch** (decided 2026-12-18): the exit order rests on the exchange at the level (a reduce-only limit) and fills when the price reaches it; it never waits for the 5-minute close.
+- **Exits execute on touch, with no RSI filter** (decided 2026-12-18; the RSI applies to entries only): the exit order rests on the exchange at the level (a reduce-only limit) and fills when the price reaches it; it never waits for the 5-minute close.
   - The levels (EMA 9, SMA 20, VWAP, the swing) are re-read at each 5-minute close, and the resting orders move with them.
-  - **The RSI filters still apply:** X1 only when RSI ≤ 35 for a long (≥ 65 for a short), X2 only when 40 ≤ RSI ≤ 60. The RSI is the last closed 5-minute candle's, so the order can rest on the exchange before the touch.
-  - When the RSI condition holds, the order rests; when it doesn't, there is no order at that level.
   - X5 keeps its 30-second signal inside the next wall range.
 
 **6. Exit steps**
@@ -236,13 +234,14 @@ Each step is a share of the position held, whatever number of slices built it: a
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
 - When price **pulls back** after an intermediate exit, the bot **re-enters one slice** (B ÷ 5) at any of these levels:
-  - EMA 9, with the same RSI rule as X1 (long: RSI ≤ 35; short: RSI ≥ 65);
-  - SMA 20, with the same RSI rule as X2 (40 ≤ RSI ≤ 60);
+  - EMA 9, when RSI ≤ 35 for a long (≥ 65 for a short);
+  - SMA 20, when 40 ≤ RSI ≤ 60;
+  (the RSI filters belong to entries only; exits have none, decided 2026-12-18)
   - VWAP, when price comes back to it.
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
 - **Same entry discipline as any entry:**
   - the pullback is decided on a 5-minute close;
-  - it is timed on 30 seconds (a buy-stop at the high of the next candle, mirrored for sells);
+  - it is timed with the §3 mechanics (the stop at the last 30-second close, the continuous flow gate);
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
 - **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
