@@ -20,6 +20,7 @@ import contextlib
 import json
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -347,6 +348,9 @@ def record_sigma(store: SigmaStore, asset: str, now: datetime, get: Get) -> None
 
 
 FLUSH_EVERY = timedelta(minutes=1)
+RECENT_ROWS = 120
+"""The last 2 minutes of rows, rewritten every second for the bot (#109): the flow
+confirmation reads the 30 s before a close the moment it closes."""
 Stream = Callable[[], AsyncGenerator[tuple[str, Any], None]]
 
 
@@ -416,6 +420,7 @@ async def record_flow(
     - A row is closed every second by the clock, even with no message, and `latest.json` is
       rewritten with its end: that is the age C10 reads.
     - Rows and raw messages are written to Parquet once a minute; a crash loses at most that.
+      The last 2 minutes of rows are also rewritten every second (`recent.parquet`, #109).
     - A book sequence gap (a missed change) drops the connection and subscribes again, since
       only a new snapshot can repair the book; the seconds in between are marked `book_ok` False.
     Returns the engine when the stream ends (tests; live, it never does).
@@ -427,6 +432,7 @@ async def record_flow(
             logging.info("%s warm-up: %d trades", instrument, count)
     raw: list[RawMessage] = []
     rows: list[FlowRow] = []
+    recent: deque[FlowRow] = deque(maxlen=RECENT_ROWS)
     last_flush = clock()
 
     def flush() -> None:
@@ -443,7 +449,9 @@ async def record_flow(
         closed = engine.close(now)
         if closed:
             rows.extend(closed)
-            store.write_latest(instrument, closed[-1].end)
+            recent.extend(closed)
+            store.write_recent(instrument, list(recent))  # before latest.json: the bot reads
+            store.write_latest(instrument, closed[-1].end)  # the age, then the rows
         if now - last_flush >= flush_every:
             flush()
             last_flush = now

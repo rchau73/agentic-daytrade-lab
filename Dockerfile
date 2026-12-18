@@ -27,11 +27,12 @@ LABEL org.opencontainers.image.source="https://github.com/rchau73/agentic-daytra
       org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --create-home --uid 10001 adl \
-    && mkdir -p /app/data && chown adl:adl /app/data
+    && mkdir -p /app/data /app/bot && chown adl:adl /app/data /app/bot
 COPY --from=build /opt/venv /opt/venv
 COPY --from=page /frontend/dist /app/frontend/dist
 WORKDIR /app
 USER adl
-# A named volume mounted here starts with this directory's owner, so the recorders can write.
-VOLUME ["/app/data"]
+# A named volume mounted here starts with this directory's owner, so the recorders (and, in
+# /app/bot, the bot's journal, #109) can write.
+VOLUME ["/app/data", "/app/bot"]
 CMD ["adl-candles", "--help"]

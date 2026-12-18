@@ -1,0 +1,774 @@
+"""The bot's loop (#109): the playbook on a clock, through the order client, into the journal.
+
+**The clock.** `tick(now)` runs about 4 times a second (`run`):
+
+1. the owner's switch (`control.py`): `pause` cancels the resting entry and ends the build,
+   `flatten` is the constitution's kill switch (C11);
+2. the account balance, every 10 s, for the day's and the week's P&L (the books, #106);
+3. the constitution's close-all (`close_all_due`: C3, C9, C11): flat, every order cancelled;
+4. each **30-second close** the candle recorder wrote: the entries (`entries.on_close`) and X5's
+   30-second exception (`exits.on_close_30s`); at a **5-minute close** also the exits
+   (`exits.on_close_5m`), then the decision (`playbook.decide`), which may open a trade;
+5. what the exchange did since: fills, stops that fired (the build ends: stopped out), the
+   resting stops, the open-trade card, and the trade's end when it is flat.
+
+A close is read only once it is on disk (a candle on disk has closed), and only after the flow
+recorder has written the second that ended with it (or 2 s later): the flow confirmation and
+C10 read that second. Nothing is read ahead of `now` (`stores.py`).
+
+**Before every order** the rules call `check_order` (entries), and the constitution's
+`close_all_due` runs every tick. A slice is B ÷ 5 of margin at the owner's leverage
+(`sizing.py`), B from the day's book. 00:00 UTC changes the books, the journal file and B for
+the next slices, never the trade: it carries over with its stops (C8).
+
+**One trade at a time.** A look-to decision opens a trade only when none is open and the owner
+has not stopped the bot. A trade with no slice yet ends at the next 5-minute close that is not
+the same look-to decision; one with slices ends when it is flat. Its number is its decision's
+5-minute index since 1970, so the labels `adl-<run>-<trade>-<slice>` never repeat.
+
+**Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
+orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
+the account the journal does not name refuses the start (`StartupRefused`).
+"""
+
+import contextlib
+import json
+import logging
+import math
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from agentic_daytrade_lab.bot import journal as bj
+from agentic_daytrade_lab.bot.control import Control, Mode
+from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
+from agentic_daytrade_lab.bot.sizing import Sizing
+from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
+from agentic_daytrade_lab.data.candles import Candle, bucket_start
+from agentic_daytrade_lab.data.indicators import by_timeframe, indicator_set
+from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.execution.client import (
+    ConnectionLost,
+    DeribitError,
+    DeribitOrderClient,
+    TradingHalted,
+)
+from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
+from agentic_daytrade_lab.monitor.account import AccountReading
+from agentic_daytrade_lab.monitor.books import books_state
+from agentic_daytrade_lab.trading import entries, exit_orders, exits, playbook
+from agentic_daytrade_lab.trading.constitution import (
+    AccountState,
+    ConstitutionConfig,
+    close_all_due,
+    day_budget,
+)
+from agentic_daytrade_lab.trading.entries import Build, Direction, EntrySettings
+from agentic_daytrade_lab.trading.entry_orders import EntryOrders
+from agentic_daytrade_lab.trading.playbook import Action, Decision
+
+log = logging.getLogger(__name__)
+
+EPSILON = 1e-9
+HISTORY = timedelta(days=2)
+"""5-minute candles read for the indicators: EMA 9, RSI 14 and SMA 20 warm, the 1 h levels."""
+ACCOUNT_EVERY = timedelta(seconds=10)
+ACCOUNT_STALE = timedelta(minutes=1)
+"""No balance read for this long: the connection is degraded (C10), no new entry."""
+FLOW_WAIT = timedelta(seconds=2)
+"""How long a 30 s close waits for the flow row of its last second before it is read anyway."""
+SIGNAL_LABELS = {Action.LOOK_TO_BUY: "Look to buy", Action.LOOK_TO_SELL: "Look to sell"}
+ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
+
+
+def trade_number(decision_time: datetime) -> int:
+    """The trade's number: its decision's 5-minute index since 1970 (unique, one per close)."""
+    return int(decision_time.timestamp()) // int(FIVE_MIN.total_seconds())
+
+
+@dataclass(frozen=True)
+class ExitMeta:
+    """The exits' ladder between closes (`exits.Position` without its slices)."""
+
+    steps_taken: int = 0
+    base: float | None = None
+    exited: float = 0.0
+    used: frozenset[str] = frozenset()
+    runner_target: tuple[float, float] | None = None
+
+    @classmethod
+    def of(cls, position: exits.Position) -> "ExitMeta":
+        return cls(
+            position.steps_taken,
+            position.base,
+            position.exited,
+            position.used,
+            position.runner_target,
+        )
+
+    @classmethod
+    def from_journal(cls, record: dict[str, Any] | None) -> "ExitMeta":
+        if record is None:
+            return cls()
+        target = record.get("runner_target")
+        return cls(
+            steps_taken=int(record.get("steps_taken") or 0),
+            base=record.get("base"),
+            exited=float(record.get("exited") or 0.0),
+            used=frozenset(record.get("used") or ()),
+            runner_target=None if target is None else (float(target[0]), float(target[1])),
+        )
+
+
+@dataclass
+class OpenTrade:
+    trade: int
+    run: str
+    direction: Direction
+    build: Build
+    meta: ExitMeta = ExitMeta()
+    exit_steps: dict[str, int] = field(default_factory=dict)  # exit label -> step
+    closes: dict[str, str] = field(default_factory=dict)  # close-all label -> reason
+    entry_marks: dict[str, str] = field(default_factory=dict)  # entry label -> "E1"...
+    fills_seen: set[str] = field(default_factory=set)  # Deribit trade ids journaled
+    marked: set[str] = field(default_factory=set)  # exit orders and stop seconds marked
+    last_stops: list[dict[str, float]] = field(default_factory=list)
+    card: dict[str, Any] | None = None
+
+    @property
+    def side(self) -> exits.Side:
+        return "long" if self.direction == "buy" else "short"
+
+
+class Bot:
+    """One asset's bot on one order client."""
+
+    def __init__(
+        self,
+        client: DeribitOrderClient,
+        stores: Stores,
+        journal: BotJournal,
+        control: Control,
+        *,
+        leverage: float,
+        constitution: ConstitutionConfig | None = None,
+        entry_settings: EntrySettings | None = None,
+        exit_settings: exits.ExitSettings | None = None,
+    ) -> None:
+        self.client = client
+        self.stores = stores
+        self.journal = journal
+        self.control = control
+        self.asset = stores.asset
+        self.leverage = leverage
+        self.config = constitution or ConstitutionConfig()
+        self.entry_settings = entry_settings or entries.DEFAULT_SETTINGS
+        self.exit_settings = exit_settings or exits.DEFAULT_EXIT_SETTINGS
+        self.entry_orders = EntryOrders(client, journal.path(datetime.now(UTC)))
+        self.trade: OpenTrade | None = None
+        self.mode: Mode | None = None
+        self.reading: AccountReading | None = None
+        self.account_at: datetime | None = None
+        self.last_30s: datetime | None = None
+        self.flat_after_close_all = False
+
+    # --- start ------------------------------------------------------------------------------
+
+    async def start(self, now: datetime) -> None:
+        """Reconcile with the exchange: take over the journal's open trade, or start flat.
+
+        Raises `StartupRefused` (from the order client) when the account holds anything the
+        journal does not name; the refusal is journaled first.
+        """
+        journaled = self.journal.open_trade(now)
+        try:
+            if journaled is None:
+                await self.client.start()
+            else:
+                if journaled.run != self.client.state.run:
+                    raise ValueError(
+                        f"the open trade is run {journaled.run}'s; the client runs as "
+                        f"{self.client.state.run}"
+                    )
+                await self.client.resume(adoption(journaled, self.client.state.instrument))
+        except Exception as error:
+            self.journal.write(now, bj.BOT, status="refused", reason=str(error))
+            raise
+        self.mode = self.control.read()
+        last = self.stores.last_closed(THIRTY_S, now)
+        self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
+        if journaled is not None:
+            await self._restore(journaled, now)
+        self.journal.write(
+            now,
+            bj.BOT,
+            status="resumed" if journaled else "started",
+            run=self.client.state.run,
+            trade=journaled.trade if journaled else None,
+            stopped=self.mode,
+            leverage=self.leverage,
+            reason=(
+                f"took over trade {journaled.trade} from the journal and the exchange"
+                if journaled
+                else "flat account: no position, no open order"
+            ),
+        )
+        await self._read_account(now)
+
+    async def _restore(self, journaled: JournaledTrade, now: datetime) -> None:
+        state = self.client.state
+        labels = {n: journaled.label(n) for n in journaled.slices}
+        self.entry_orders.labels.update({(journaled.trade, n): lab for n, lab in labels.items()})
+        slices = []
+        for number, js in sorted(journaled.slices.items()):
+            entry = state.entries.get(labels[number])
+            if entry is None:
+                continue
+            if entry.state in OPEN_STATES:  # a slice lives one candle: the restart ended it
+                with contextlib.suppress(*ERRORS):
+                    await self.client.cancel_entry(entry.label)
+            if entry.filled > EPSILON:
+                stop = entry.stop.trigger_price if entry.stop else js.stop
+                slices.append(
+                    entries.Slice(
+                        number, js.trigger, js.limit, stop, js.amount, js.placed_at, entry.filled
+                    )
+                )
+        since = self.stores.closed(THIRTY_S, journaled.decided_at, now)
+        extreme = None
+        if since:
+            lows = [c.low for c in since] if journaled.direction == "buy" else []
+            highs = [c.high for c in since] if journaled.direction == "sell" else []
+            extreme = min(lows) if lows else max(highs)
+        build = Build(
+            trade=journaled.trade,
+            direction=journaled.direction,
+            decided_at=journaled.decided_at,
+            range_low=journaled.range_low,
+            range_high=journaled.range_high,
+            previous_close=since[-1].close if since else journaled.previous_close,
+            extreme=extreme,
+            slices=tuple(slices),
+            stop=journaled.trade_stop,
+            orders=max(journaled.slices, default=0),
+            ended=journaled.ended,
+        )
+        self.trade = OpenTrade(
+            trade=journaled.trade,
+            run=journaled.run,
+            direction=journaled.direction,
+            build=build,
+            meta=ExitMeta.from_journal(journaled.exit_state),
+            exit_steps={label: step for label, (step, _) in journaled.exits.items()},
+            entry_marks=dict(journaled.entry_marks),
+            fills_seen=set(journaled.fills),
+            last_stops=list(journaled.last_stops),
+        )
+
+    # --- the loop ---------------------------------------------------------------------------
+
+    async def tick(self, now: datetime) -> None:
+        await self._control(now)
+        if self.account_at is None or now - self.account_at >= ACCOUNT_EVERY:
+            await self._read_account(now)
+        state = self.account_state(now)
+        due = close_all_due(replace(state, kill_switch=self.mode == "flatten"), now, self.config)
+        if due is not None:
+            await self._close_all(due, now)
+        for candle in self._new_closes(now):
+            await self._on_30s(candle, now)
+        await self._sync(now)
+
+    async def _control(self, now: datetime) -> None:
+        mode = self.control.read()
+        if mode != self.mode:
+            self.mode = mode
+            what = {None: "started", "pause": "paused", "flatten": "flattening"}[mode]
+            self.journal.write(
+                now,
+                bj.BOT,
+                status=what,
+                reason=(
+                    "start-bot: entries allowed again"
+                    if mode is None
+                    else "stop-bot: no new entries; the open position keeps its stops"
+                    if mode == "pause"
+                    else "stop-bot --flatten: the kill switch (C11), cancel, flatten, stay idle"
+                ),
+            )
+        trade = self.trade
+        if mode is not None and trade is not None and trade.build.ended is None:
+            await self._end_build(f"stopped by the owner ({mode}): no new entries", now)
+
+    async def _read_account(self, now: datetime) -> None:
+        self.account_at = now
+        try:
+            summary = await self.client.account_summary(self.asset)
+            coin = float(summary["margin_balance"])
+            usd = summary.get("total_margin_balance_usd")
+            if usd is None:
+                usd = coin * await self.client.index_price(self.asset)
+            margin = summary.get("initial_margin")
+            self.reading = AccountReading(
+                as_of=now,
+                currency=str(summary.get("currency", self.asset)),
+                balance_coin=coin,
+                balance_usd=float(usd),
+                initial_margin=None if margin is None else float(margin),
+            )
+        except (*ERRORS, KeyError) as error:
+            log.warning("account not read: %s", error)
+
+    def account_state(self, now: datetime) -> AccountState:
+        """What the constitution reads now: the books, the balance, the feeds' ages."""
+        inputs = books_state(self.stores.books, self.asset, now, self.reading)
+        ages: dict[str, timedelta] = {}
+        if self.last_30s is not None:
+            ages["candles_30s"] = now - self.last_30s
+        walls = self.stores.walls_at(now)
+        if walls is not None:
+            ages["walls"] = now - walls.time
+        flow_end = self.stores.flow_end()
+        if flow_end is not None:
+            ages["flow"] = max(now - flow_end, timedelta(0))
+        trade = self.trade
+        fresh = self.reading is not None and now - self.reading.as_of <= ACCOUNT_STALE
+        return AccountState(
+            day_start_balance=inputs.day_start_balance or 0.0,
+            band_pct=inputs.band_pct or 0.0,
+            day_pnl=inputs.day_pnl or 0.0,
+            week_pnl=inputs.week_pnl or 0.0,
+            open_slices=len(self._open_slices()),
+            data_age=ages,
+            building_trade=trade is not None
+            and trade.build.ended is None
+            and trade.meta.steps_taken == 0,
+            connection_ok=self.client.ready.is_set() and self.client.halted is None and fresh,
+            kill_switch=self.mode is not None,
+        )
+
+    def _new_closes(self, now: datetime) -> list[Candle]:
+        """The 30 s candles closed since the last one handled, once the flow caught up."""
+        if self.last_30s is None or now < self.last_30s + THIRTY_S:
+            return []
+        found = self.stores.closed(THIRTY_S, self.last_30s, now)
+        if not found:
+            return []
+        flow_end = self.stores.flow_end()
+        newest = found[-1].end
+        if (flow_end is None or flow_end < newest) and now < newest + FLOW_WAIT:
+            return []  # its last second's flow is not written yet: wait for it (C10)
+        return found
+
+    # --- the closes -------------------------------------------------------------------------
+
+    async def _on_30s(self, candle: Candle, now: datetime) -> None:
+        self.last_30s = candle.end
+        trade = self.trade
+        if trade is not None and trade.build.ended is None and candle.end > trade.build.decided_at:
+            await self._entries(trade, candle, now)
+        position = self.position()
+        walls = self.stores.walls_at(now)
+        if trade is not None and position is not None and position.size > EPSILON and walls:
+            recent = self.stores.closed(THIRTY_S, candle.end - 3 * THIRTY_S, candle.end)
+            if len(recent) >= 3:
+                ranges = exits.wall_ranges(walls, trade.side)
+                await self._apply_exits(exits.on_close_30s(position, recent, ranges), now)
+        if candle.end == bucket_start(candle.end, FIVE_MIN):
+            found = self.stores.closed(FIVE_MIN, candle.end - FIVE_MIN, candle.end)
+            if found and found[-1].end == candle.end:
+                await self._on_5m(found[-1], now)
+
+    async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+        state = self.account_state(now)
+        b = day_budget(state, self.config) if state.day_start_balance > 0 else None
+        size = Sizing(b, self.config.slices_per_trade, self.leverage).slice()
+        step = entries.on_close(
+            trade.build,
+            candle,
+            active_high=candle.close,  # the active candle's first price: the close
+            active_low=candle.close,
+            flow=self.stores.flow_rows(now),
+            account=state,
+            size=size,
+            now=now,
+            pending_filled=self.entry_orders.pending_filled(trade.build),
+            settings=self.entry_settings,
+            constitution=self.config,
+        )
+        await self._run_entries(step, now)
+
+    async def _run_entries(self, step: entries.Step, now: datetime) -> None:
+        trade = self.trade
+        assert trade is not None
+        self.entry_orders.journal_path = self.journal.path(now)
+        try:
+            trade.build = await self.entry_orders.run(step, now)
+        except ERRORS as error:
+            trade.build = step.build
+            self.journal.write(now, bj.ERROR, trade=trade.trade, reason=f"entries: {error}")
+
+    async def _end_build(self, reason: str, now: datetime) -> None:
+        trade = self.trade
+        if trade is not None and trade.build.ended is None:
+            await self._run_entries(entries.end_build(trade.build, reason, now), now)
+
+    async def _on_5m(self, candle: Candle, now: datetime) -> None:
+        history = self.stores.closed(FIVE_MIN, candle.end - HISTORY, now)
+        position = self.position()
+        if self.trade is not None and position is not None and position.size > EPSILON:
+            market = exits.market_5m(indicator_set(history), now)
+            await self._apply_exits(exits.on_close_5m(position, market, self.exit_settings), now)
+        walls = self.stores.walls_at(now)
+        levels = playbook.higher_timeframe_levels(by_timeframe(history), now)
+        decision = playbook.decide(candle, walls, levels, now)
+        self.journal.write_line(now, playbook.journal_line(decision))
+        await self._on_decision(decision, walls, now)
+
+    async def _on_decision(self, decision: Decision, walls: WallRow | None, now: datetime) -> None:
+        trade = self.trade
+        label = SIGNAL_LABELS.get(decision.action)
+        direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+        watching = trade is not None and not self._has_fills(trade) and trade.build.ended is None
+        if watching and trade is not None and (label is None or direction != trade.direction):
+            await self._end_build(f"5-minute decision: {decision.reason}", now)
+        if label is None:
+            return
+        number = trade_number(decision.time)
+        self._mark(
+            now,
+            kind="signal",
+            time=decision.time,
+            price=decision.snapshot.close,
+            side=direction,
+            label=label,
+            trade=number if self.trade is None and self.mode is None else None,
+            reason=decision.reason,
+        )
+        if self.trade is not None or self.mode is not None:
+            return
+        build = entries.start_build(decision, number)
+        self.trade = OpenTrade(number, self.client.state.run, direction, build)
+        self.journal.write(
+            now,
+            bj.TRADE,
+            trade=number,
+            run=self.client.state.run,
+            direction=direction,
+            decided_at=decision.time,
+            range=[build.range_low, build.range_high],
+            previous_close=build.previous_close,
+            reason=decision.reason,
+        )
+
+    # --- exits ------------------------------------------------------------------------------
+
+    def _slices(self) -> list[exits.Slice]:
+        """The trade's filled slices, in order: what is still open of each, its stop, its fill."""
+        trade = self.trade
+        if trade is None:
+            return []
+        state = self.client.state
+        out = []
+        numbered = sorted(
+            (n, lab) for (t, n), lab in self.entry_orders.labels.items() if t == trade.trade
+        )
+        for _, label in numbered:
+            entry = state.entries.get(label)
+            if entry is None or entry.filled <= EPSILON:
+                continue
+            stopped = entry.stop.filled if entry.stop is not None else 0.0
+            size = max(entry.filled - entry.exited - stopped, 0.0)
+            fills = [(f.amount, f.price) for f in state.fills if f.label == label]
+            usd = sum(a for a, _ in fills)
+            price = (
+                usd / sum(a / p for a, p in fills)  # USD-weighted harmonic: an inverse contract
+                if usd > EPSILON
+                else entry.request.trigger_price or entry.request.price
+            )
+            stop = entry.stop.trigger_price if entry.stop else entry.request.stop_price
+            out.append(exits.Slice(label, price, entry.filled, size, stop))
+        return out
+
+    def _open_slices(self) -> list[exits.Slice]:
+        return [s for s in self._slices() if s.size > EPSILON]
+
+    def position(self) -> exits.Position | None:
+        """The open trade as the exits see it: the order client's fills and stops, the ladder."""
+        trade = self.trade
+        slices = tuple(self._slices())
+        if trade is None or not slices:
+            return None
+        meta = trade.meta
+        return exits.Position(
+            side=trade.side,
+            slices=slices,
+            steps_taken=meta.steps_taken,
+            base=meta.base,
+            exited=meta.exited,
+            used=meta.used,
+            runner_target=meta.runner_target,
+        )
+
+    async def _apply_exits(self, decision: exits.ExitDecision, now: datetime) -> None:
+        trade = self.trade
+        assert trade is not None
+        if not decision.steps and not decision.stop_moves:
+            return
+        for line in exits.journal_lines(decision, self.asset):
+            record = {**_loads(line), "trade": trade.trade, "run": trade.run}
+            self.journal.write_line(now, bj.dumps(record))
+        trade.meta = ExitMeta.of(decision.position)
+        self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
+        state = self.client.state
+        try:
+            for call in exit_orders.calls(decision):
+                if isinstance(call, exit_orders.Reduce):
+                    label = state.close_label(len(state.closes) + 1)  # what the client will use
+                    self.journal.write(
+                        now,
+                        bj.EXIT_ORDER,
+                        trade=trade.trade,
+                        step=call.step,
+                        label=label,
+                        allocations=list(call.allocations.items()),
+                    )
+                    trade.exit_steps[label] = call.step
+                    await self.client.reduce_position(call.allocations)
+                else:
+                    await self.client.move_stop(call.label, call.trigger_price)
+        except ERRORS as error:
+            self.journal.write(now, bj.ERROR, trade=trade.trade, reason=f"exits: {error}")
+        if decision.steps:
+            steps = ", ".join(str(s.step) for s in decision.steps)
+            await self._end_build(f"exit step {steps} taken: the build ends", now)
+
+    # --- close-all --------------------------------------------------------------------------
+
+    async def _close_all(self, reason: str, now: datetime) -> None:
+        trade = self.trade
+        holding = abs(self.client.state.position) > EPSILON or self._resting_orders()
+        if trade is not None and trade.build.ended is None:
+            await self._end_build(f"close-all: {reason}", now)
+        if not holding:
+            return
+        state = self.client.state
+        label = state.close_label(len(state.closes) + 1)
+        self.journal.write(
+            now, bj.CLOSE_ALL, trade=trade.trade if trade else None, reason=reason, label=label
+        )
+        if trade is not None:
+            trade.closes[label] = reason
+        try:
+            await self.client.close_position()
+            await self.client.cancel_all()
+        except ERRORS as error:
+            self.journal.write(now, bj.ERROR, reason=f"close-all ({reason}): {error}")
+
+    def _resting_orders(self) -> bool:
+        for entry in self.client.state.entries.values():
+            if entry.state in OPEN_STATES or (entry.stop is not None and entry.stop.resting):
+                return True
+        return False
+
+    # --- what the exchange did --------------------------------------------------------------
+
+    async def _sync(self, now: datetime) -> None:
+        trade = self.trade
+        if trade is None:
+            return
+        self._journal_fills(trade, now)
+        state = self.client.state
+        mine = [state.entries[lab] for (t, _), lab in self.entry_orders.labels.items()
+                if t == trade.trade and lab in state.entries]  # fmt: skip
+        if trade.build.ended is None and any(e.stop is not None and e.stop.fired for e in mine):
+            await self._end_build("stopped out: a protective stop fired", now)
+        self._journal_stops(trade, now)
+        flat = abs(state.position) <= EPSILON and not any(e.state in OPEN_STATES for e in mine)
+        if trade.build.ended is not None and trade.build.pending is None and flat:
+            if self._resting_orders():
+                with contextlib.suppress(*ERRORS):
+                    await self.client.cancel_all()  # a stop left over once flat
+            self._journal_card(trade, now, closed=True)
+            self.journal.write(
+                now,
+                bj.TRADE_CLOSED,
+                trade=trade.trade,
+                reason="flat" if self._has_fills(trade) else "no slice filled",
+            )
+            self.trade = None
+            return
+        self._journal_card(trade, now)
+
+    def _has_fills(self, trade: OpenTrade) -> bool:
+        state = self.client.state
+        return any(
+            state.entries[lab].filled > EPSILON
+            for (t, _), lab in self.entry_orders.labels.items()
+            if t == trade.trade and lab in state.entries
+        )
+
+    def _journal_fills(self, trade: OpenTrade, now: datetime) -> None:
+        state = self.client.state
+        ours = {lab for (t, _), lab in self.entry_orders.labels.items() if t == trade.trade}
+        for fill in state.fills:
+            if fill.trade_id in trade.fills_seen:
+                continue
+            entry_label = fill.label.removesuffix(bj.STOP_SUFFIX)
+            if fill.kind != "close" and entry_label not in ours:
+                continue
+            if fill.kind == "close" and fill.label not in trade.exit_steps | trade.closes:
+                continue
+            trade.fills_seen.add(fill.trade_id)
+            at = datetime.fromtimestamp(fill.timestamp_ms / 1000, UTC) if fill.timestamp_ms else now
+            self.journal.write(
+                now,
+                bj.FILL,
+                trade=trade.trade,
+                fill_time=at,
+                label=fill.label,
+                kind=fill.kind,
+                direction=fill.direction,
+                amount=fill.amount,
+                price=fill.price,
+                trade_id=fill.trade_id,
+            )
+            self._mark_fill(trade, fill, at, now)
+
+    def _mark_fill(self, trade: OpenTrade, fill: Fill, at: datetime, now: datetime) -> None:
+        """One marker per order: E1-E5 at a slice's first fill, X1-X5 at an exit step's (its
+        step), "Close" for a close-all, "Stop" when protective stops fire (one per second and
+        price, however many slices they close)."""
+        if fill.kind == "entry":
+            if fill.label in trade.entry_marks:
+                return
+            label = f"E{len(trade.entry_marks) + 1}"
+            trade.entry_marks[fill.label] = label
+            self._mark(now, "entry", at, fill.price, trade.direction, label, trade.trade,
+                       amount=fill.amount, order=fill.label)  # fmt: skip
+            return
+        if fill.kind == "close":
+            key = fill.label
+            step = trade.exit_steps.get(fill.label)
+            label = f"X{step}" if step else "Close"
+            reason = trade.closes.get(fill.label) or f"exit step {step}"
+        else:
+            key = f"stop {at:%Y%m%d%H%M%S} {fill.price}"
+            label, reason = "Stop", "a protective stop fired"
+        if key in trade.marked:
+            return
+        trade.marked.add(key)
+        self._mark(now, "exit", at, fill.price, trade.direction, label, trade.trade,
+                   amount=fill.amount, order=fill.label, reason=reason)  # fmt: skip
+
+    def _resting_stops(self, trade: OpenTrade) -> list[dict[str, float]]:
+        state = self.client.state
+        by_price: dict[float, float] = {}
+        for (t, _), label in self.entry_orders.labels.items():
+            entry = state.entries.get(label)
+            if t != trade.trade or entry is None or entry.stop is None or not entry.stop.resting:
+                continue
+            price = entry.stop.trigger_price
+            by_price[price] = by_price.get(price, 0.0) + entry.stop.amount
+        return [{"price": p, "amount": a} for p, a in sorted(by_price.items())]
+
+    def _journal_stops(self, trade: OpenTrade, now: datetime) -> None:
+        stops = self._resting_stops(trade)
+        if stops == trade.last_stops:
+            return
+        trade.last_stops = stops
+        main = max(stops, key=lambda s: s["amount"])["price"] if stops else None
+        self._mark(now, "stop", now, main, trade.direction, "Stop", trade.trade, stops=stops)
+
+    def _journal_card(self, trade: OpenTrade, now: datetime, closed: bool = False) -> None:
+        card = self._card(trade, closed)
+        if card == trade.card:
+            return
+        trade.card = card
+        self.journal.write(now, bj.OPEN_TRADE, **card)
+
+    def _card(self, trade: OpenTrade, closed: bool) -> dict[str, Any]:
+        position = self.position()
+        slices = self._slices()
+        filled = sum(s.filled for s in slices)
+        average = None
+        if slices:
+            average = exits.Position(trade.side, tuple(slices)).average_entry
+        status = (
+            "closed"
+            if closed
+            else "building"
+            if trade.build.ended is None and slices
+            else "watching"
+            if not slices
+            else "open"
+        )
+        return {
+            "trade": trade.trade,
+            "run": trade.run,
+            "status": status,
+            "side": trade.direction,
+            "decided_at": trade.build.decided_at,
+            "range": [trade.build.range_low, trade.build.range_high],
+            "average_entry": None if average is None else round(average, 2),
+            "slices": len(slices),
+            "max_slices": self.config.slices_per_trade,
+            "filled": filled,
+            "open": 0.0 if position is None or closed else position.size,
+            "stops": [] if closed else self._resting_stops(trade),
+            "exits": sorted(trade.exit_steps.values()),
+            "steps_taken": trade.meta.steps_taken,
+            "build": trade.build.ended,
+        }
+
+    def _mark(
+        self,
+        now: datetime,
+        kind: str,
+        time: datetime,
+        price: float | None,
+        side: Direction,
+        label: str,
+        trade: int | None,
+        **fields: Any,
+    ) -> None:
+        self.journal.write(
+            now,
+            bj.MARK,
+            kind=kind,
+            mark_time=time,
+            price=price,
+            side=side,
+            label=label,
+            trade=trade,
+            **fields,
+        )
+
+
+def adoption(journaled: JournaledTrade, instrument: str) -> Adoption:
+    """The order client's `Adoption` from the journal's open trade."""
+    requests = []
+    for number, js in sorted(journaled.slices.items()):
+        label = journaled.label(number)
+        requests.append(
+            (
+                label,
+                EntryRequest(
+                    trade=journaled.trade,
+                    slice=number,
+                    direction=journaled.direction,
+                    amount=js.amount,
+                    price=js.limit,
+                    stop_price=journaled.stops.get(label, js.stop),
+                    trigger_price=js.trigger,
+                ),
+            )
+        )
+    exits_ = tuple((label, allocations) for label, (_, allocations) in journaled.exits.items())
+    since = journaled.decided_at - timedelta(minutes=1)
+    return Adoption(tuple(requests), exits_, math.floor(since.timestamp() * 1000))
+
+
+def _loads(line: str) -> dict[str, Any]:
+    record: dict[str, Any] = json.loads(line)
+    return record

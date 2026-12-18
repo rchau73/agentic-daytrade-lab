@@ -118,6 +118,11 @@ class Settings(BaseSettings):
         default=None, validation_alias="DERIBIT_MAINNET_READ_CLIENT_SECRET"
     )
 
+    # The bot (#109): how many USD of BTC-PERPETUAL one USD of the slice's margin (B / 5) buys.
+    # 5 by default: a full trade of 5 slices is then 5 B of exposure, one margin balance at the
+    # 20 % band. The owner sets it (ADL_BOT_LEVERAGE); the constitution checks margin = size / it.
+    bot_leverage: float = Field(default=5.0, ge=1, le=10)
+
     # The premium coding step (#31, ADR 0005): Claude Code headless after the free models fail.
     # Off until the owner turns it on: it spends the Claude subscription. At most this many runs
     # a UTC day (counted in .adl/checkpoints.sqlite); above it the card goes to Blocked and no

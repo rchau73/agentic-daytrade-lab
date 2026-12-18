@@ -30,6 +30,7 @@ describe("the Show switches", () => {
       "Wall labels",
       "Gamma flip",
       "Swings",
+      "Signals & trades",
     ]);
   });
 

@@ -16,23 +16,26 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   TickMarkType,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineWidth,
+  type SeriesMarker,
   type SeriesType,
   type Time,
   type TimeScaleOptions,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { Levels, Series } from "../lib/market";
+import type { Levels, Series, Trades } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
+import { stopLines, tradeMarkers } from "./trades";
 
 export interface ChartSetup {
   /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
@@ -61,6 +64,11 @@ export interface ChartProbe {
   /** The labels the chart's own options give a time (UTC seconds): the crosshair's, and the
    * axis' for a day tick and a time tick (#114: BRT). */
   timeLabels(time: number): { crosshair: string; day: string; time: string };
+  /** The bot's trade markers and stop lines as drawn (#109): each stop line's priced points. */
+  trades(): {
+    markers: { time: number; text: string; shape: string; position: string; color: string }[];
+    stops: { time: number; price: number }[][];
+  };
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -115,6 +123,10 @@ export class ChartController {
   private readonly markers: ISeriesMarkersPluginApi<Time>;
   private readonly levels: LevelsPrimitive;
   private levelsData: Levels | null = null;
+  private tradesData: Trades | null = null;
+  private readonly stopSeries: ISeriesApi<"Line">[] = [];
+  private drawnMarkers: SeriesMarker<Time>[] = [];
+  private drawnStops: { time: number; price: number }[][] = [];
   private price: number | null = null;
   private switches: Switches | null = null;
   private revision = -1;
@@ -234,6 +246,18 @@ export class ChartController {
           time: tick(TickMarkType.Time),
         };
       },
+      trades: () => ({
+        markers: this.drawnMarkers
+          .filter((m) => m.text)
+          .map((m) => ({
+            time: m.time as number,
+            text: m.text ?? "",
+            shape: m.shape,
+            position: m.position,
+            color: m.color,
+          })),
+        stops: this.drawnStops,
+      }),
     };
   }
 
@@ -285,6 +309,7 @@ export class ChartController {
       }
     }
     this.drawMarkers();
+    this.drawStops();
     if (!this.framed && series.loaded) {
       this.framed = true;
       this.chart.timeScale().setVisibleRange({
@@ -328,11 +353,58 @@ export class ChartController {
       if (id) this.lines.get(key)?.applyOptions({ visible: switches[id] });
     }
     this.drawMarkers();
+    this.drawStops();
+  }
+
+  /** The bot's trade events (#109): markers and the stop lines, as the switches say. */
+  syncTrades(trades: Trades): void {
+    if (trades === this.tradesData) return;
+    this.tradesData = trades;
+    this.drawMarkers();
+    this.drawStops();
+  }
+
+  private lastBar(): number | null {
+    return this.bars.at(-1)?.time ?? null;
   }
 
   private drawMarkers(): void {
-    const show = this.switches?.swings ?? true;
-    this.markers.setMarkers(show ? swingMarkers(this.bars) : []);
+    const swings = this.switches?.swings ?? true;
+    const trades = (this.switches?.trades ?? true) && this.tradesData && this.bars.length > 0;
+    const markers = [
+      ...(swings ? swingMarkers(this.bars) : []),
+      ...(trades && this.tradesData ? tradeMarkers(this.tradesData.events, this.setup.step, this.lastBar()) : []),
+    ].sort((a, b) => (a.time as number) - (b.time as number));
+    this.drawnMarkers = markers;
+    this.markers.setMarkers(markers);
+  }
+
+  private drawStops(): void {
+    const show = (this.switches?.trades ?? true) && this.tradesData && this.bars.length > 0;
+    const lines = show && this.tradesData ? stopLines(this.tradesData.events, this.setup.step, this.lastBar()) : [];
+    while (this.stopSeries.length < lines.length) {
+      this.stopSeries.push(
+        this.chart.addSeries(
+          LineSeries,
+          {
+            color: tokens.stop,
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            lineType: LineType.WithSteps,
+            lastValueVisible: true,
+            priceLineVisible: false,
+            crosshairMarkerVisible: false,
+            title: "Stop",
+            priceFormat: PRICE_FORMAT,
+          },
+          PRICE_PANE,
+        ),
+      );
+    }
+    this.stopSeries.forEach((series, i) => series.setData(lines[i] ?? []));
+    this.drawnStops = lines.map((line) =>
+      line.flatMap((p) => ("value" in p ? [{ time: p.time as number, price: p.value }] : [])),
+    );
   }
 
   destroy(): void {

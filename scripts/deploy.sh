@@ -3,22 +3,25 @@
 #
 #   scripts/deploy.sh up                 build the image here and start (or update) the stack
 #   scripts/deploy.sh up --tag <sha>     run an image CI pushed to GHCR instead (rollback: an older sha)
-#   scripts/deploy.sh down               stop and remove the containers (the data volume is kept)
+#   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
 #   scripts/deploy.sh status             containers, health, and the age of each recorder's data
 #   scripts/deploy.sh logs [service] [--follow]
+#   scripts/deploy.sh start-bot          the OWNER ONLY: allow entries and start the bot (testnet)
+#   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
+#   scripts/deploy.sh stop-bot --flatten the kill switch (C11): cancel, flatten, stay idle
 #
 # The bot's asset is ADL_ASSET (from the shell, else .env, else BTC); the stack is named after it
 # (adl-btc), so a second asset is a second stack with its own data. ADL_DEPLOY_WAIT sets how many
-# seconds `up` waits for the recorders to be healthy (default 120).
+# seconds `up` waits for the recorders to be healthy (default 120). `up` never starts the bot.
 set -euo pipefail
 
-SERVICES="recorder walls flow retention monitor books"
+SERVICES="recorder walls flow retention monitor books bot"
 # The ones `up` waits for: flow reads the day's trades history first and can take many minutes.
 MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
 
 usage() {
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -42,6 +45,13 @@ project="adl-$(printf '%s' "$asset" | tr '[:upper:]' '[:lower:]')"
 
 compose() {
     docker compose -p "$project" "$@"
+}
+
+# The bot's own command in a one-off container on its volume: it only writes the stop switch,
+# so it works whether the bot is running or not (the running bot reads it within a second).
+bot_switch() {
+    compose --profile bot run --rm --no-deps -T bot \
+        adl-bot --root /app/data --journal-root /app/bot "$@"
 }
 
 known_service() {
@@ -140,8 +150,34 @@ case "$cmd" in
         ;;
     down)
         [ $# -eq 0 ] || die "down takes no arguments" 2
-        compose down
+        compose --profile bot down
         echo "stack $project stopped; its data volume is kept"
+        ;;
+    start-bot)
+        # Placing orders, even on testnet, is the owner's to start (docs/process.md).
+        [ $# -eq 0 ] || die "start-bot takes no arguments" 2
+        export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
+        echo "starting the bot of stack $project on Deribit testnet: it places orders"
+        bot_switch start
+        compose --profile bot up -d --no-build bot
+        echo "bot: $(state_of bot); its journal: scripts/deploy.sh logs bot --follow"
+        ;;
+    stop-bot)
+        mode=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --flatten) mode=(--flatten) ;;
+                *) die "unknown option for stop-bot: $1" 2 ;;
+            esac
+            shift
+        done
+        export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
+        bot_switch stop ${mode[@]+"${mode[@]}"}
+        if [ ${#mode[@]} -eq 0 ]; then
+            echo "bot: no new entries; resting entries cancelled, the position keeps its stops"
+        else
+            echo "bot: kill switch: cancelling, flattening, then idle"
+        fi
         ;;
     status)
         [ $# -eq 0 ] || die "status takes no arguments" 2

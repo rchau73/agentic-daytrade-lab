@@ -1,5 +1,5 @@
 %% System design: the whole system, built and planned.
-%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, execution/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, execution/, bot/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
 %% Reviewed: 2026-12-18
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
@@ -25,29 +25,33 @@ flowchart LR
         ind[Indicators - E1<br/>EMA 9, SMA 20, VWAP, RSI 14, swings<br/>on 5 m, 15 m, 1 h]:::built
         flow[Flow - E1<br/>T&T aggression + DOM every second, raw kept 5 days<br/>Parquet + DuckDB, adl-flow]:::built
         data[Data platform - E1<br/>walls per minute, macro calendar]:::planned
-        play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
+        play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits; re-entries not yet]:::built
+        bot[Bot - #109<br/>adl-bot run: the clock, B/5 slices, testnet only<br/>restart takeover, owner's stop switch]:::built
         const[Constitution - E3<br/>check_order, close_all_due, DVOL band]:::built
         books[(Books at 00:00 UTC - #106<br/>balance, DVOL band, B; Monday starts the week<br/>transfers flagged; Parquet, adl-books)]:::built
         exec[Execution - #100<br/>own Deribit order client, testnet only<br/>reduce-only stop on every fill, reconciliation<br/>execution/, ADR 0007]:::built
-        journal[(Journal<br/>every decision and its snapshot)]:::planned
+        journal[(Journal - #109<br/>JSONL per asset and UTC day: decisions, orders,<br/>fills, stops, marks, the open trade)]:::built
         deribit -- trades: WebSocket + history --> candles
         deribit -- trades + book: one WebSocket --> flow
         deribit -- options OI --> data
         candles --> ind
         candles --> data
         ind --> play
-        data -- features --> play
-        flow -- flow features, age for C10 --> play
+        candles -- closed candles only, no look-ahead --> bot
+        data -- walls at the close --> bot
+        flow -- recent flow rows, age for C10 --> bot
+        bot -- each close --> play
         deribit -- DVOL daily closes: public --> books
         deribit -- account summary: read-only key, testnet --> books
         const -- confirmed band, B --> books
         books -- day start, band, week start --> const
-        play -- order --> const
+        play -- slice, exit --> const
         const -- allowed --> exec
         const -. refused, with rule .-> journal
         exec -- orders, stops: private WebSocket, bot's sub-account key --> deribit
         deribit -- user.orders + user.trades: fills --> exec
-        play -- decision --> journal
+        bot -- intent before each order, fills, marks --> journal
+        journal -- open trade on restart --> bot
     end
 
     subgraph improve[Research and improvement - E2, E5, E6]
@@ -70,7 +74,8 @@ flowchart LR
     gh -- merged --> owner
     owner -- answers, approvals --> gh
     orch -. escalation .-> owner
-    journal --> monitor
+    journal -- trade_event, open_trade: read only --> monitor
+    owner -- deploy.sh start-bot / stop-bot --> bot
     data -- stored walls and day σ, re-read each minute --> monitor
     flow -- flow age, C10 --> monitor
     deribit -- trades, book: WebSocket, raw with a mainnet read-only key, else 100 ms --> monitor

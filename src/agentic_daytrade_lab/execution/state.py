@@ -21,9 +21,14 @@ Three rules carry the design:
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
   bot's own fills: `halted` says why, and no new entry is sent.
+- **A restart takes over the open trade (#109).** The bot's journal names the entries and exits
+  of its open trade (`Adoption`); `adopt` registers them under their own labels, the account's
+  trades since the trade began are replayed through `on_trade` (fills, stops fired, exits), and
+  `adopt_orders` links the resting orders, keeping each resting stop where the exchange has it.
+  Anything the journal does not name still halts it.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -96,6 +101,20 @@ class CancelStop:
 
 
 Action = PlaceStop | EditStop | CancelStop
+
+
+@dataclass(frozen=True)
+class Adoption:
+    """The open trade the journal names, for the bot to take over after a restart (#109).
+
+    `entries`: every entry order the journal says was sent, (label, request), with the stop the
+    journal last gave it. `exits`: every exit order sent, (label, [(entry label, USD), ...]).
+    `since_ms`: the account's trades are replayed from this time (the trade's start).
+    """
+
+    entries: tuple[tuple[str, EntryRequest], ...]
+    exits: tuple[tuple[str, tuple[tuple[str, float], ...]], ...]
+    since_ms: int
 
 
 @dataclass
@@ -277,6 +296,42 @@ class ExecutionState:
         self.exit_plans[label] = [[name, amount] for name, amount in allocations.items()]
         return label, opposite(directions.pop()), sum(allocations.values())
 
+    def adopt(self, adoption: Adoption) -> None:
+        """Register the journal's entries and exits under their own labels (a restart, #109).
+
+        Their fills come next, from the account's trades (`on_trade`), and their resting orders
+        from `adopt_orders`. A label of another run is refused: the client runs under the run
+        that opened the trade.
+        """
+        for label, request in adoption.entries:
+            if not self.is_ours(label) or label.endswith(STOP_SUFFIX):
+                raise ValueError(f"{label} is not an entry label of run {self.run}")
+            self.entries.setdefault(label, Entry(request=request, label=label))
+        for label, allocations in adoption.exits:
+            if not self.is_ours(label):
+                raise ValueError(f"{label} is not an exit label of run {self.run}")
+            self.closes.setdefault(label, 0.0)
+            self.exit_plans.setdefault(label, [[name, amount] for name, amount in allocations])
+
+    def adopt_orders(self, open_orders: Sequence[Mapping[str, Any]]) -> list[Action]:
+        """Link the resting orders after a restart; the stop orders still needed (#109).
+
+        A resting stop stays at the exchange's trigger price (a break-even move made before the
+        restart is kept, never undone); only its size follows what is open. A slice with no
+        resting stop for what is open gets one at the journal's stop. Anything not the bot's
+        halts it, as `on_order` does.
+        """
+        for order in open_orders:
+            self.on_order(order)  # what it asks for is decided below, with the exchange's prices
+        actions: list[Action] = []
+        for entry in self.entries.values():
+            stop = entry.stop
+            if stop is not None and stop.resting and stop.exchange_trigger is not None:
+                stop.trigger_price = stop.exchange_trigger
+            if stop is not None and stop.resting:
+                actions += self._protect(entry)
+        return actions + self.retry_unplaced_stops()
+
     def retry_unplaced_stops(self) -> list[Action]:
         """After a reconnect: a stop whose answer was lost and that no open order shows."""
         actions: list[Action] = []
@@ -306,6 +361,19 @@ class ExecutionState:
             return []
         stop.trigger_price = trigger_price
         return self._protect(entry)  # placing: its answer re-checks against the new price
+
+    def mark_gone(self, open_ids: set[str]) -> None:
+        """After a cancel-all: every order the state thinks open but the exchange no longer lists
+        is cancelled (a fill on it still arrives as a trade and is counted then)."""
+        for entry in self.entries.values():
+            for order_id in [i for i in entry.order_ids if i not in open_ids]:
+                if entry.order_states.get(order_id) in OPEN_STATES:
+                    entry.order_states[order_id] = "cancelled"
+            stop = entry.stop
+            if stop is not None:
+                for order_id in [i for i in stop.order_ids if i not in open_ids]:
+                    if stop.order_states.get(order_id) in OPEN_STATES:
+                        stop.order_states[order_id] = "cancelled"
 
     def stop_failed(self, label: str, reason: str) -> None:
         """The exchange refused or never answered a protective stop: no new entries."""

@@ -14,7 +14,10 @@ stops live in the pure `ExecutionState`; this module only talks to Deribit:
   client sends at once (a reduce-only `stop_market`).
 - **Reconciliation.** At startup: `private/get_position` and
   `private/get_open_orders_by_instrument`; anything there was not opened by this run, so the
-  client refuses to trade and says why. Before
+  client refuses to trade and says why. A restart with an open trade (#109) starts with `resume`
+  instead: the journal's entries and exits are adopted, the account's trades since the trade
+  began are replayed, the resting orders are linked, and anything the journal does not name, or
+  a position its fills do not explain, is refused the same way. Before
   each entry: the exchange position must equal the bot's own fills. After a reconnect: subscribe
   again, replay the account's trades since the connection was lost, re-read the open orders and
   the position, and halt on anything that does not match.
@@ -38,6 +41,7 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.deribit import TESTNET_WS, TLS
 from agentic_daytrade_lab.execution.state import (
     Action,
+    Adoption,
     CancelStop,
     EditStop,
     Entry,
@@ -76,6 +80,8 @@ ALLOWED_METHODS = ORDER_METHODS | frozenset(
         "private/get_position",
         "private/get_open_orders_by_instrument",
         "private/get_user_trades_by_instrument",
+        "private/get_account_summary",  # the bot's balance for the day's P&L (#109), read only
+        "public/get_index_price",  # to value a coin balance in USD
     }
 )
 """Every Deribit method this client may call. No withdrawal, no transfer, nothing else."""
@@ -223,6 +229,42 @@ class DeribitOrderClient:
             "order client ready on Deribit testnet: %s flat, no open orders; labels adl-%s-*",
             self.instrument,
             self.state.run,
+        )
+
+    async def resume(self, adoption: Adoption) -> None:
+        """Connect and take over the open trade the journal names (#109), or refuse.
+
+        Subscribed first, so nothing is missed: the journal's entries and exits are registered,
+        the account's trades since the trade began are replayed (fills, stops that fired, exits
+        made while the bot was down), and the resting orders are linked. An order or a trade the
+        journal does not name, or an exchange position its fills do not explain, refuses the
+        start as `start` does. The stops still needed are placed; nothing else is sent.
+        """
+        await self._open()
+        try:
+            self.state.adopt(adoption)
+            for trade in await self.trades_since(adoption.since_ms):
+                self.state.on_trade(trade)  # replayed: the stops are decided with the orders
+            actions = self.state.adopt_orders(await self.open_orders())
+            refusal = self.state.halted
+            if refusal is None:
+                refusal = self.state.check_position(await self.exchange_position())
+        except ValueError as error:
+            refusal = str(error)
+        if refusal is not None:
+            reason = f"refusing to trade: {refusal}; it is not what the bot's journal holds"
+            self.state.halted = reason
+            log.error("%s", reason)
+            await self.close()
+            raise StartupRefused(reason)
+        self._spawn(self._process())
+        await self._run(actions)
+        self.ready.set()
+        log.info(
+            "order client ready on Deribit testnet: took over %d entries of run %s, %g USD",
+            len(self.state.entries),
+            self.state.run,
+            self.state.position,
         )
 
     async def close(self) -> None:
@@ -543,6 +585,39 @@ class DeribitOrderClient:
                 found[str(order["order_id"])] = order
         return list(found.values())
 
+    async def trades_since(self, since_ms: int) -> list[dict[str, Any]]:
+        """The account's trades on the instrument from `since_ms`, oldest first (paged)."""
+        out: list[dict[str, Any]] = []
+        start = since_ms
+        while True:
+            result = await self._call(
+                "private/get_user_trades_by_instrument",
+                {
+                    "instrument_name": self.instrument,
+                    "start_timestamp": start,
+                    "count": 1000,
+                    "sorting": "asc",
+                },
+            )
+            batch = result.get("trades", []) if isinstance(result, dict) else []
+            out += batch
+            if not batch or not result.get("has_more"):
+                return out
+            start = int(batch[-1]["timestamp"])
+
+    async def account_summary(self, currency: str) -> dict[str, Any]:
+        """`private/get_account_summary` of the bot's own sub-account (read only)."""
+        result = await self._call(
+            "private/get_account_summary", {"currency": currency, "extended": True}
+        )
+        return result if isinstance(result, dict) else {}
+
+    async def index_price(self, currency: str) -> float:
+        result = await self._call(
+            "public/get_index_price", {"index_name": f"{currency.lower()}_usd"}
+        )
+        return float(result["index_price"])
+
     def _require_trading(self) -> None:
         if self.halted:
             raise TradingHalted(self.halted)
@@ -633,6 +708,9 @@ class DeribitOrderClient:
         await self._call(
             "private/cancel_all_by_instrument", {"instrument_name": self.instrument, "type": "all"}
         )
+        # The answer is a count: what is no longer open is cancelled (#109), so the state does
+        # not wait for every order's own update to know nothing rests.
+        self.state.mark_gone({str(o["order_id"]) for o in await self.open_orders()})
         log.info("all orders on %s cancelled", self.instrument)
 
     async def close_position(self) -> float:

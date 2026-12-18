@@ -7,7 +7,8 @@ These Pydantic models are the source of truth; `frontend/src/schema.ts` is gener
 Adding a field is not a version bump; removing or renaming one is.
 
 #27 has `candle`, `indicator` and `freshness`; #28 adds `walls` and `sigma`; #29 adds `trade` and
-`book` (`WS /ws/flow`); #30 adds the others.
+`book` (`WS /ws/flow`); #30 adds the others; #109 adds `trade_event` and `open_trade`, read from the
+bot's journal.
 """
 
 from datetime import UTC, date, datetime
@@ -24,6 +25,9 @@ TradeSide = Literal["buy", "sell"]
 Regime = Literal["positive", "negative", "neutral"]
 FlowFeed = Literal["raw", "100ms"]
 """Which Deribit channels feed `/ws/flow` (#102): raw (every change, a mainnet key) or 100 ms."""
+TradeEventKind = Literal["signal", "entry", "exit", "stop"]
+OpenTradeStatus = Literal["watching", "building", "open"]
+"""watching: a look-to decision, no slice yet; building: slices being added; open: the exits."""
 
 
 def iso_ms(time: datetime) -> str:
@@ -142,6 +146,59 @@ class SigmaData(_Model):
     levels: dict[str, float]
 
 
+class TradeStopData(_Model):
+    """One resting protective stop price of the trade and the USD it covers."""
+
+    price: float
+    amount: float
+
+
+class TradeEventData(_Model):
+    """What the chart draws for the bot's trade (#109), as the bot journaled it.
+
+    `kind`: `signal` (the 5-minute decision, a blue square, `label` "Look to buy" or "Look to
+    sell"), `entry` (a slice's first fill, a blue ▲ `E1`-`E5`), `exit` (an exit step's fill, an
+    orange ▼ `X1`-`X5` by step, "Close" for a close-all, "Stop" when protective stops fire) and
+    `stop` (the resting stops changed: `stops` lists every price and the USD it covers, empty
+    once the trade is flat; `price` is the one covering the most). `side` is the trade's ("buy":
+    long). `trade_id` is null for a signal that opened no trade.
+    """
+
+    kind: TradeEventKind
+    time: UtcTime
+    price: float | None
+    side: TradeSide
+    label: str
+    trade_id: str | None
+    amount: float | None
+    stops: list[TradeStopData]
+    reason: str | None
+
+
+class OpenTradeData(_Model):
+    """The open-trade card (#109): the bot's open trade, from its journal's latest line.
+
+    Money in USD. `average_entry` is the trade's (USD-weighted harmonic, as Deribit's inverse
+    perpetual), null before the first fill; `slices` filled of `max_slices`; `filled` what was
+    bought (sold) and `open` what is still open; `exits` the exit steps sent (1-5).
+    """
+
+    trade_id: str
+    status: OpenTradeStatus
+    side: TradeSide
+    decided_at: UtcTime
+    range_low: float
+    range_high: float
+    average_entry: float | None
+    slices: int
+    max_slices: int
+    filled: float
+    open: float
+    stops: list[TradeStopData]
+    exits: list[int]
+    as_of: UtcTime
+
+
 class _Envelope(_Model):
     v: Literal[1] = VERSION
     asset: str
@@ -175,8 +232,26 @@ class SigmaMessage(_Envelope):
     data: SigmaData | None
 
 
+class TradeEventMessage(_Envelope):
+    type: Literal["trade_event"] = "trade_event"
+    data: TradeEventData
+
+
+class OpenTradeMessage(_Envelope):
+    """The open trade; `data` is null when the bot holds none."""
+
+    type: Literal["open_trade"] = "open_trade"
+    data: OpenTradeData | None
+
+
 MarketMessage = Annotated[
-    CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage,
+    CandleMessage
+    | IndicatorMessage
+    | FreshnessMessage
+    | WallsMessage
+    | SigmaMessage
+    | TradeEventMessage
+    | OpenTradeMessage,
     Field(discriminator="type"),
 ]
 """What `WS /ws/market` sends."""
@@ -321,11 +396,16 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     RankedWallData,
     WallsData,
     SigmaData,
+    TradeStopData,
+    TradeEventData,
+    OpenTradeData,
     CandleMessage,
     IndicatorMessage,
     FreshnessMessage,
     WallsMessage,
     SigmaMessage,
+    TradeEventMessage,
+    OpenTradeMessage,
     CandleHistory,
     WallsHistory,
     Health,

@@ -9,6 +9,8 @@ export type SwingKind = "high" | "low";
 export type TradeSide = "buy" | "sell";
 export type Regime = "positive" | "negative" | "neutral";
 export type FlowFeed = "raw" | "100ms";
+export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
+export type OpenTradeStatus = "watching" | "building" | "open";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -80,6 +82,43 @@ export interface SigmaData {
   levels: Record<string, number>;
 }
 
+/** One resting protective stop price of the trade and the USD it covers. */
+export interface TradeStopData {
+  price: number;
+  amount: number;
+}
+
+/** What the chart draws for the bot's trade (#109), as the bot journaled it. */
+export interface TradeEventData {
+  kind: TradeEventKind;
+  time: string;
+  price: number | null;
+  side: TradeSide;
+  label: string;
+  trade_id: string | null;
+  amount: number | null;
+  stops: TradeStopData[];
+  reason: string | null;
+}
+
+/** The open-trade card (#109): the bot's open trade, from its journal's latest line. */
+export interface OpenTradeData {
+  trade_id: string;
+  status: OpenTradeStatus;
+  side: TradeSide;
+  decided_at: string;
+  range_low: number;
+  range_high: number;
+  average_entry: number | null;
+  slices: number;
+  max_slices: number;
+  filled: number;
+  open: number;
+  stops: TradeStopData[];
+  exits: number[];
+  as_of: string;
+}
+
 export interface CandleMessage {
   v: 1;
   asset: string;
@@ -119,6 +158,23 @@ export interface SigmaMessage {
   ts: string;
   type: "sigma";
   data: SigmaData | null;
+}
+
+export interface TradeEventMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "trade_event";
+  data: TradeEventData;
+}
+
+/** The open trade; `data` is null when the bot holds none. */
+export interface OpenTradeMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "open_trade";
+  data: OpenTradeData | null;
 }
 
 /** `GET /api/candles`: the window's candles and their indicators, oldest first. */
@@ -252,6 +308,6 @@ export interface RegimeMessage {
   data: RegimeData;
 }
 
-export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage;
+export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;
 export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

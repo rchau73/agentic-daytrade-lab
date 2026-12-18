@@ -6,7 +6,9 @@ One Deribit subscription feeds one `Market`; a publisher sends what changed to e
 recorder writes new ones (`Levels`, read from the stores twice a second). Another (trades and
 the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`, or every 50 ms when it
 reads Deribit's raw channels (#102, `flow_feed.py`). The top bar's account and
-gamma regime (#30) go out every 5 s on `/ws/account`. No authentication yet: it listens on
+gamma regime (#30) go out every 5 s on `/ws/account`. The bot's trade events and its open trade
+(#109) are read from its journal (`TradeJournal`) every publish and sent on `/ws/market`.
+No authentication yet: it listens on
 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
 
@@ -42,6 +44,7 @@ from agentic_daytrade_lab.monitor.schema import (
     Timeframe,
     WallsHistory,
 )
+from agentic_daytrade_lab.monitor.trades import TradeJournal
 
 log = logging.getLogger(__name__)
 
@@ -98,8 +101,10 @@ class MarketService:
         settings: Settings | None = None,
         levels: Levels | None = None,
         flow_feed: FeedKind = no_flow,
+        trades: TradeJournal | None = None,
     ) -> None:
         self.market = market
+        self.trades = trades
         self._flow_feed = flow_feed
         self._feed = feed
         self._ages = ages
@@ -146,10 +151,13 @@ class MarketService:
         self.market.close_stream(self.clock())
 
     def on_connect(self) -> list[str]:
-        """What a page gets first: the data's age, then the current walls and sigma."""
+        """What a page gets first: the data's age, the current walls and sigma, then the bot's
+        trade events of yesterday and today and its open trade."""
         out = [self.freshness().model_dump_json()]
         if self.levels is not None:
             out.extend(m.model_dump_json() for m in self.levels.snapshot(self.clock()))
+        if self.trades is not None:
+            out.extend(m.model_dump_json() for m in self.trades.snapshot(self.clock()))
         return out
 
     async def run_publisher(self) -> None:
@@ -168,6 +176,13 @@ class MarketService:
                     log.exception("could not read the walls or the sigma")
                     changed = []
                 messages.extend(m.model_dump_json() for m in changed)
+            if self.trades is not None:  # every publish: a trade event is on the page within 1 s
+                try:
+                    events = self.trades.refresh(self.clock())
+                except Exception:
+                    log.exception("could not read the bot's journal")
+                    events = []
+                messages.extend(m.model_dump_json() for m in events)
             for text in messages:
                 self._send(text)
             await asyncio.sleep(self.settings.publish_every)

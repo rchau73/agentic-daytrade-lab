@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { CandleHistory } from "../schema";
-import { candle, freshness, indicator, message, T0 } from "./fixtures";
+import {
+  candle,
+  freshness,
+  indicator,
+  message,
+  openTrade,
+  openTradeMessage,
+  T0,
+  tradeEvent,
+  tradeEventMessage,
+} from "./fixtures";
 import { MarketStore } from "./market";
 import { toTime } from "./messages";
 
@@ -62,5 +72,24 @@ describe("Scenario: live candles", () => {
     expect(store.get("5m").bars).toHaveLength(0);
     expect(store.freshness?.data.candles_30s).toBe(3);
     expect(store.freshness?.receivedAt).toBe(42);
+  });
+});
+
+describe("the bot's trades (#109)", () => {
+  it("keeps the trade events once each, oldest first, and the open trade", () => {
+    const store = new MarketStore();
+    expect(store.trades.open).toBeUndefined();
+    const e2 = tradeEvent({ label: "E2", time: "2026-12-18T12:01:10.000Z" });
+    const e1 = tradeEvent();
+    store.apply(tradeEventMessage(e2), 0);
+    store.apply(tradeEventMessage(e1), 0);
+    store.apply(tradeEventMessage(e1), 0); // a reconnect sends it again
+    expect(store.trades.events.map((e) => e.label)).toEqual(["E1", "E2"]);
+    store.apply(openTradeMessage(openTrade()), 0);
+    expect(store.trades.open?.slices).toBe(2);
+    const before = store.trades.revision;
+    store.apply(openTradeMessage(null), 0);
+    expect(store.trades.open).toBeNull();
+    expect(store.trades.revision).toBe(before + 1);
   });
 });

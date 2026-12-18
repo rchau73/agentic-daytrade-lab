@@ -186,7 +186,7 @@ export function App() {
   const flow = (
     <>
       <DayRangeCard store={store} />
-      <OpenTradeCard />
+      <OpenTradeCard store={store} />
       {aggression}
       {bigTape}
       {oneTape}

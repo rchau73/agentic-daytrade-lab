@@ -96,9 +96,10 @@ services:
   # the trading key (DERIBIT_CLIENT_ID/SECRET). Times & Trades and the DOM (#102) read mainnet's raw
   # channels only with ADL_FLOW_RAW=true and a separate MAINNET read-only key (a testnet key does
   # not work on mainnet); otherwise the public 100 ms channels.
+  # The bot's trades (#109) come from the bot's journal: its volume, mounted read only.
   monitor:
     <<: *recorder
-    command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
@@ -112,6 +113,7 @@ services:
       - "127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"
     volumes:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
+      - bot:/app/bot:ro
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s
@@ -136,9 +138,35 @@ services:
       - DERIBIT_ENV=${DERIBIT_ENV:-}
     stop_signal: SIGINT
 
+  # The bot (#109): the playbook on Deribit TESTNET, on its own sub-account. It places orders, so it
+  # is NOT started by `deploy.sh up` (the `bot` profile): the owner starts it with
+  # `deploy.sh start-bot` and stops new entries with `deploy.sh stop-bot` (docs/process.md). It is
+  # the only service given the trading key (DERIBIT_CLIENT_ID/SECRET, the bot's sub-account), and
+  # DERIBIT_ENV is fixed to testnet: the order client refuses anything else. It reads the
+  # recorders' stores read only and writes only its own volume: the journal the monitor draws and
+  # the owner's stop switch. It restarts after a crash (and takes over its open trade from the
+  # journal), but not forever: a refused start (the account holds what the journal does not name)
+  # exits 3, and three failures in a row leave it stopped for the owner to look.
+  bot:
+    <<: *recorder
+    profiles: ["bot"]
+    restart: on-failure:3
+    command: ["adl-bot", "--root", "/app/data", "--journal-root", "/app/bot", "run"]
+    environment:
+      - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_BOT_LEVERAGE
+      - DERIBIT_CLIENT_ID=${DERIBIT_CLIENT_ID:-}
+      - DERIBIT_CLIENT_SECRET=${DERIBIT_CLIENT_SECRET:-}
+      - DERIBIT_ENV=testnet
+    stop_signal: SIGINT
+    volumes:
+      - ${ADL_DATA_DIR:-data}:/app/data:ro
+      - bot:/app/bot
+
   # Later, as it lands (not built yet, so not here):
   # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
   #                will be the one service given env_file: .env
 
 volumes:
   data:
+  bot:          # the bot's journal and its stop switch (#109)

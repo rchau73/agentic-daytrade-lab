@@ -167,7 +167,7 @@ def compose() -> dict[str, Any]:
 
 def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
     services = compose()["services"]
-    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor", "books"}
+    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor", "books", "bot"}
     commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
     assert commands == {
         "recorder": ["adl-candles", "record"],
@@ -175,11 +175,28 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "flow": ["adl-flow", "record"],
         "monitor": ["adl-monitor", "--host"],
         "books": ["adl-books"],
+        "bot": ["adl-bot", "--root"],
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
-    for service in services.values():
-        assert service["restart"] == "unless-stopped"
+    for name, service in services.items():
+        restart = "on-failure:3" if name == "bot" else "unless-stopped"
+        assert service["restart"] == restart, name
         assert any(v.endswith((":/app/data", ":/app/data:ro")) for v in service["volumes"])
+
+
+def test_the_bot_is_not_started_by_default_and_writes_only_its_own_volume() -> None:
+    """#109: the bot places orders, so `up` never starts it (a profile the owner names); it
+    reads the recorders' data read only and writes only its journal volume, which the monitor
+    mounts read only."""
+    services = compose()["services"]
+    bot = services["bot"]
+    assert bot["profiles"] == ["bot"]
+    assert all("profiles" not in s for name, s in services.items() if name != "bot")
+    assert bot["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro", "bot:/app/bot"]
+    assert bot["command"][-1] == "run" and "/app/bot" in bot["command"]
+    assert "bot:/app/bot:ro" in services["monitor"]["volumes"]
+    assert "/app/bot" in services["monitor"]["command"]
+    assert "bot" in compose()["volumes"]
 
 
 def test_the_monitor_is_published_on_this_machine_only() -> None:
@@ -187,7 +204,7 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
     shared data without being able to change it."""
     monitor = compose()["services"]["monitor"]
     assert monitor["ports"] == ["127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"]
-    assert monitor["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro"]
+    assert monitor["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro", "bot:/app/bot:ro"]
     assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
 
 
@@ -212,19 +229,28 @@ MONITOR_KEY = (
 )
 
 
+BOT_KEY = ("DERIBIT_CLIENT_ID", "DERIBIT_CLIENT_SECRET", "DERIBIT_ENV")
+"""The bot's trading key (#109): its own sub-account, testnet only."""
+
+
 def test_the_recorders_get_no_api_keys() -> None:
     """The recorders read public data: .env is not passed whole, only ADL_ settings are. The
-    monitor also gets its read-only Deribit keys (#30, #102), and the books (#106) the testnet one;
-    never the trading key."""
+    monitor also gets its read-only Deribit keys (#30, #102), and the books (#106) the testnet one.
+    Only the bot (#109) gets the trading key, with DERIBIT_ENV fixed to testnet."""
     text = (ROOT / "compose.yaml").read_text()
     assert not any(name in text for name in SECRET_NAMES)
-    assert "DERIBIT_CLIENT_ID=" not in text and "DERIBIT_CLIENT_SECRET=" not in text
+    assert text.count("DERIBIT_CLIENT_ID=") == 1 and text.count("DERIBIT_CLIENT_SECRET=") == 1
     for name, service in compose()["services"].items():
         assert "env_file" not in service
         names = [item.split("=", 1)[0] for item in service["environment"]]
         extra = [n for n in names if not n.startswith("ADL_")]
-        expected = {"monitor": list(MONITOR_KEY), "books": list(MONITOR_KEY[:3])}
+        expected = {
+            "monitor": list(MONITOR_KEY),
+            "books": list(MONITOR_KEY[:3]),
+            "bot": list(BOT_KEY),
+        }
         assert extra == expected.get(name, []), name
+    assert "DERIBIT_ENV=testnet" in compose()["services"]["bot"]["environment"]
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")
@@ -329,7 +355,38 @@ def test_up_fails_when_the_recorders_are_not_healthy_in_time(tmp_path: Path) -> 
 def test_down_keeps_the_data_volume(tmp_path: Path) -> None:
     code, _, calls = run_deploy(tmp_path, "down", ADL_ASSET="ETH")
     assert code == 0
-    assert calls == ["ADL_IMAGE_TAG= ADL_ASSET=ETH docker compose -p adl-eth down"]
+    assert calls == ["ADL_IMAGE_TAG= ADL_ASSET=ETH docker compose -p adl-eth --profile bot down"]
+
+
+def test_up_never_starts_the_bot(tmp_path: Path) -> None:
+    code, _, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
+    assert code == 0
+    assert not any("--profile bot" in c for c in calls)
+    assert not any(" up " in c and c.endswith(" bot") for c in calls)
+
+
+def test_stop_bot_writes_the_switch_and_keeps_the_stops(tmp_path: Path) -> None:
+    """`stop-bot` runs the bot's own `stop` on its volume: the running bot cancels its resting
+    entries and places no new one; nothing here cancels a stop or closes the position."""
+    code, out, calls = run_deploy(tmp_path, "stop-bot", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert calls == [
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc --profile bot run --rm "
+        "--no-deps -T bot adl-bot --root /app/data --journal-root /app/bot stop"
+    ]
+    assert "keeps its stops" in out
+    code, _, calls = run_deploy(tmp_path, "stop-bot", "--flatten", ADL_ASSET="BTC")
+    assert code == 0 and calls[0].endswith(" stop --flatten")
+    code, _, _ = run_deploy(tmp_path, "stop-bot", "--now", ADL_ASSET="BTC")
+    assert code == 2
+
+
+def test_start_bot_allows_entries_then_starts_the_bot_service(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "start-bot", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert calls[0].endswith("adl-bot --root /app/data --journal-root /app/bot start")
+    assert calls[1].endswith("docker compose -p adl-btc --profile bot up -d --no-build bot")
+    assert "places orders" in out
 
 
 def test_logs_of_one_service(tmp_path: Path) -> None:

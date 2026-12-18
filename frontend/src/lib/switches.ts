@@ -22,7 +22,7 @@ export interface SwitchDef {
 }
 
 // The handoff's order. Day σ, walls, ranges, labels and the flip are drawn since #28; trade
-// markers and the stop come with the journal (#30 and later).
+// markers and the stop since the bot's journal (#109).
 export const SWITCHES: readonly SwitchDef[] = [
   { id: "ema9", label: "EMA 9", built: true },
   { id: "sma20", label: "SMA 20", built: true },
@@ -34,7 +34,7 @@ export const SWITCHES: readonly SwitchDef[] = [
   { id: "wallLabels", label: "Wall labels", built: true },
   { id: "flip", label: "Gamma flip", built: true },
   { id: "swings", label: "Swings", built: true },
-  { id: "trades", label: "Signals & trades", built: false },
+  { id: "trades", label: "Signals & trades", built: true },
 ];
 
 export type Switches = Record<SwitchId, boolean>;
