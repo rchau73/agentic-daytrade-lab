@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.15 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.16 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -189,12 +189,12 @@ Win rate is reported for context only.
   - **Weaker:** price has been inside the call range for a while, and on 15 minutes it pulls back to the SMA 20 or the swing high on **very low volume**: that is a test, and price tends to return to the main trend. The 5-minute sell is less likely to work even though it is at a call wall, so it needs more volume and flow to confirm (mirrored for buys).
   - Until M11 has evidence, the bot only records these levels and the volume with every decision; it changes nothing (decided 2026-12-17).
 
-**3. Entries (30-second candles, only after a decision)**
-- After a 30-second candle closes lower, place a **buy-stop at the high of the next (active) candle**. A small pullback up fills it.
-- If price keeps falling after a fill, repeat after each 30-second close below the previous candle. Each fill is one tranche of B ÷ 5, at most 5 tranches. The goal is a better **average** entry price.
-- **Every tranche needs a market-flow confirmation** in the trade's direction. Flow is Times & Trades and the DOM read together: the aggression growing on our side, the book stopping the move against us, liquidity created on our side or pulled from the other (E1 flow; the exact definition is calibrated in E5 M3). Without flow there is no tranche.
-- **A trade can stay smaller than 5 slices:** if the market moves our way before all 5 fill, the bot does not chase. The position is a USD amount, not a count of contracts, so it still exits in the **5 steps, runner included**, each step a share of the position held (decided 2026-12-17).
-- Sells mirror this: a sell-stop at the low of the next candle after a 30-second close higher.
+**3. Entries (only after a decision, only inside the range or its edge)** (decided 2026-12-18, replaces the pullback mechanics of 2026-12-17)
+- **The gate:** after the 5-minute decision, the **market flow is a continuous go/no-go gate**: Times & Trades aggression on our side (the decayed aggression, calibrated in E5 M3), not tied to the 30-second candles. A no-go cancels any working entry; the decision stands until the next 5-minute close.
+- **The entry:** with the decision and the gate go, a **sell-stop at the close of the last 30-second candle** (a buy-stop for a buy). If the price comes back our way through it, the slice fills; if not, it was not a trade.
+- **Moving the stop:** while it has not filled, each new 30-second close **inside the range or its edge** moves the stop to that close, so the average entry improves and the stop distance shortens.
+- **The edge:** one half-width of the range beyond its border on the side the price leaves toward. **No slice is placed or moved beyond the edge:** the bot never chases.
+- **Slices:** each fill is one slice of B ÷ 5, at most 5; the next slice follows the same rule from the next 30-second close. A trade may stay smaller than 5 slices. The position is a USD amount, not a count of contracts, so it still exits in the **5 steps, runner included**, each step a share of the position held (decided 2026-12-17).
 
 **4. Stops**
 - **Initial:** at the **lower** of the lowest 30-second candle so far and the bottom of the wall range (a buy), so a fill near the range bottom still has room. Sells mirror it with the higher of the two (decided).
@@ -203,18 +203,21 @@ Win rate is reported for context only.
 - **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
 - **Flow against:** if the flow turns strongly against the trade after a stop level has been hit, close the remaining tranches.
 
-**5. Exit levels (5-minute closes, in the trade's favour)**
+**5. Exit levels (executed on touch, in the trade's favour)** (decided 2026-12-18: an exit never waits for a candle close)
 
 | Level | Long (exit = sell) | Short (exit = buy) |
 |---|---|---|
-| X1 | EMA 9, when RSI ≤ 35 | EMA 9, when RSI ≥ 65 |
-| X2 | SMA 20, when 40 ≤ RSI ≤ 60 | the same |
+| X1 | EMA 9 | EMA 9 |
+| X2 | SMA 20 | SMA 20 |
 | X3 | VWAP | VWAP |
 | X4 | Previous swing high | Previous swing low |
 | X5 | The next wall range (call range). **The one 30-second exception:** inside that range, a 30-second sell signal triggers the exit. | The next wall range (put range), mirrored |
 
 - **Close levels merge:** when EMA 9, SMA 20 and VWAP are "close" to each other, they count as one target, and the next exit moves to the following level.
 - What "close" means is calibrated in E5. It starts as 0.25 × the 5-minute ATR.
+- **Exits execute on touch, with no RSI filter** (decided 2026-12-18; the RSI applies to entries only): the exit order rests on the exchange at the level (a reduce-only limit) and fills when the price reaches it; it never waits for the 5-minute close.
+  - The levels (EMA 9, SMA 20, VWAP, the swing) are re-read at each 5-minute close, and the resting orders move with them.
+  - X5 keeps its 30-second signal inside the next wall range.
 
 **6. Exit steps**
 
@@ -231,13 +234,14 @@ Each step is a share of the position held, whatever number of slices built it: a
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
 - When price **pulls back** after an intermediate exit, the bot **re-enters one slice** (B ÷ 5) at any of these levels:
-  - EMA 9, with the same RSI rule as X1 (long: RSI ≤ 35; short: RSI ≥ 65);
-  - SMA 20, with the same RSI rule as X2 (40 ≤ RSI ≤ 60);
+  - EMA 9, when RSI ≤ 35 for a long (≥ 65 for a short);
+  - SMA 20, when 40 ≤ RSI ≤ 60;
+  (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
   - VWAP, when price comes back to it.
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
 - **Same entry discipline as any entry:**
   - the pullback is decided on a 5-minute close;
-  - it is timed on 30 seconds (a buy-stop at the high of the next candle, mirrored for sells);
+  - it is timed with the §3 mechanics (the stop at the last 30-second close, the continuous flow gate);
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
 - **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
