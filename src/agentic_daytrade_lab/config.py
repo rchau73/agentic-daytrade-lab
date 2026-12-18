@@ -15,7 +15,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     # Groq retired Llama 3.3 70B in 2026; gpt-oss-120b is its strongest open model now.
     groq_model: str = "openai/gpt-oss-120b"
-    gemini_model: str = "gemini-2.5-flash"
+    # An alias Google moves to its current free Flash model: gemini-2.5-flash was closed to new
+    # users in 2026 ("no longer available"), which broke the coding agents' first runs.
+    gemini_model: str = "gemini-flash-latest"
 
     # The providers' own variable names, so the keys work with their other tools too.
     groq_api_key: SecretStr | None = Field(
