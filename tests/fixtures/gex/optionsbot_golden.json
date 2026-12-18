@@ -1,0 +1,171 @@
+{
+  "_about": "Made by optionsBot's Go code (internal/gex: ComputeExpiryGEXAt, BuildSnapshot = nearest-spot flip) on 2026-12-17. One 0DTE expiry, so no expiry weighting. mark_iv is fractional (0.48 = 48 %). Regenerate only from optionsBot.",
+  "example_a": {
+    "input": {
+      "chain": [
+        {
+          "mark_iv": 0.55,
+          "open_interest": 300,
+          "strike": 98000,
+          "type": "put"
+        },
+        {
+          "mark_iv": 0.5,
+          "open_interest": 500,
+          "strike": 99000,
+          "type": "put"
+        },
+        {
+          "mark_iv": 0.5,
+          "open_interest": 50,
+          "strike": 99000,
+          "type": "call"
+        },
+        {
+          "mark_iv": 0.45,
+          "open_interest": 200,
+          "strike": 100000,
+          "type": "put"
+        },
+        {
+          "mark_iv": 0.45,
+          "open_interest": 250,
+          "strike": 100000,
+          "type": "call"
+        },
+        {
+          "mark_iv": 0.48,
+          "open_interest": 600,
+          "strike": 101000,
+          "type": "call"
+        },
+        {
+          "mark_iv": 0.48,
+          "open_interest": 40,
+          "strike": 101000,
+          "type": "put"
+        },
+        {
+          "mark_iv": 0.52,
+          "open_interest": 350,
+          "strike": 102000,
+          "type": "call"
+        }
+      ],
+      "expiry": "2026-12-16T08:00:00Z",
+      "now": "2026-12-16T02:00:00Z",
+      "spot": 100000
+    },
+    "snapshot": {
+      "call_wall": 101000,
+      "gamma_flip": 99857.15857219796,
+      "gamma_flip_found": true,
+      "put_wall": 99000,
+      "regime": "POSITIVE/PINNING",
+      "regime_score": 511115811.786307
+    },
+    "strikes": [
+      {
+        "Strike": 98000,
+        "CallOI": 0,
+        "PutOI": 300,
+        "GEXCall": 0,
+        "GEXPut": 307387423.6307763,
+        "GEXSigned": -307387423.6307763
+      },
+      {
+        "Strike": 99000,
+        "CallOI": 50,
+        "PutOI": 500,
+        "GEXCall": 112927817.66301696,
+        "GEXPut": 1129278176.6301694,
+        "GEXSigned": -1016350358.9671525
+      },
+      {
+        "Strike": 100000,
+        "CallOI": 250,
+        "PutOI": 200,
+        "GEXCall": 846849936.119222,
+        "GEXPut": 677479948.8953776,
+        "GEXSigned": 169369987.2238444
+      },
+      {
+        "Strike": 101000,
+        "CallOI": 600,
+        "PutOI": 40,
+        "GEXCall": 1399297835.617946,
+        "GEXPut": 93286522.37452973,
+        "GEXSigned": 1306011313.243416
+      },
+      {
+        "Strike": 102000,
+        "CallOI": 350,
+        "PutOI": 0,
+        "GEXCall": 359472293.9169754,
+        "GEXPut": 0,
+        "GEXSigned": 359472293.9169754
+      }
+    ]
+  },
+  "example_b_no_flip": {
+    "input": {
+      "chain": [
+        {
+          "mark_iv": 0.5,
+          "open_interest": 100,
+          "strike": 99000,
+          "type": "call"
+        },
+        {
+          "mark_iv": 0.45,
+          "open_interest": 200,
+          "strike": 100000,
+          "type": "call"
+        },
+        {
+          "mark_iv": 0.48,
+          "open_interest": 300,
+          "strike": 101000,
+          "type": "call"
+        }
+      ],
+      "expiry": "2026-12-16T08:00:00Z",
+      "now": "2026-12-16T02:00:00Z",
+      "spot": 100000
+    },
+    "snapshot": {
+      "call_wall": 101000,
+      "gamma_flip": 0,
+      "gamma_flip_found": false,
+      "put_wall": 99000,
+      "regime": "POSITIVE/PINNING",
+      "regime_score": 1602984502.0303845
+    },
+    "strikes": [
+      {
+        "Strike": 99000,
+        "CallOI": 100,
+        "PutOI": 0,
+        "GEXCall": 225855635.32603392,
+        "GEXPut": 0,
+        "GEXSigned": 225855635.32603392
+      },
+      {
+        "Strike": 100000,
+        "CallOI": 200,
+        "PutOI": 0,
+        "GEXCall": 677479948.8953776,
+        "GEXPut": 0,
+        "GEXSigned": 677479948.8953776
+      },
+      {
+        "Strike": 101000,
+        "CallOI": 300,
+        "PutOI": 0,
+        "GEXCall": 699648917.808973,
+        "GEXPut": 0,
+        "GEXSigned": 699648917.808973
+      }
+    ]
+  }
+}

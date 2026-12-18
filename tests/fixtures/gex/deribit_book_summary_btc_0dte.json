@@ -1,0 +1,72 @@
+{
+  "_about": "Deribit mainnet public/get_book_summary_by_currency?currency=BTC&kind=option, 2026-12-17 ~22:40 UTC, cut to the 6 largest-OI instruments of the nearest expiry (18DEC26 08:00 UTC). mark_iv is in PERCENT here (150.49 = 1.5049).",
+  "jsonrpc": "2.0",
+  "result": [
+    {
+      "instrument_name": "BTC-18DEC26-60000-C",
+      "open_interest": 2638.2,
+      "mark_iv": 150.49,
+      "underlying_price": 45124.3,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334739,
+      "mark_price": 0.0,
+      "bid_price": null,
+      "ask_price": 0.0002
+    },
+    {
+      "instrument_name": "BTC-18DEC26-52000-C",
+      "open_interest": 1868.5,
+      "mark_iv": 150.46,
+      "underlying_price": 45126.07,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334739,
+      "mark_price": 4.18e-06,
+      "bid_price": null,
+      "ask_price": 0.0002
+    },
+    {
+      "instrument_name": "BTC-18DEC26-66000-C",
+      "open_interest": 1347.6,
+      "mark_iv": 150.49,
+      "underlying_price": 45126.07,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334749,
+      "mark_price": 0.0,
+      "bid_price": null,
+      "ask_price": 0.0001
+    },
+    {
+      "instrument_name": "BTC-18DEC26-45000-P",
+      "open_interest": 1257.8,
+      "mark_iv": 67.46,
+      "underlying_price": 45126.07,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334743,
+      "mark_price": 0.00617221,
+      "bid_price": 0.0055,
+      "ask_price": 0.0065
+    },
+    {
+      "instrument_name": "BTC-18DEC26-51000-C",
+      "open_interest": 1220.8,
+      "mark_iv": 150.46,
+      "underlying_price": 45126.07,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334748,
+      "mark_price": 2.262e-05,
+      "bid_price": null,
+      "ask_price": 0.0002
+    },
+    {
+      "instrument_name": "BTC-18DEC26-62000-C",
+      "open_interest": 1179.7,
+      "mark_iv": 150.49,
+      "underlying_price": 45126.07,
+      "underlying_index": "BTC-18DEC26",
+      "creation_timestamp": 1797556334745,
+      "mark_price": 0.0,
+      "bid_price": null,
+      "ask_price": 0.0001
+    }
+  ]
+}
