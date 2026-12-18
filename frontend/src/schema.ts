@@ -55,9 +55,10 @@ export interface FreshnessData {
 export interface RankedWallData {
   rank: number;
   wall: number;
-  dominance: number;
   low: number;
   high: number;
+  oi: number | null;
+  gex: number | null;
 }
 
 /** The 0DTE walls computed at `computed_at` (the walls recorder's minute row). */

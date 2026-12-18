@@ -31,7 +31,7 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 - **Walls:** 0DTE only, up to 3 a side (#84).
   - The main wall is yellow at 55 %, 2 px; the 2nd and 3rd are yellow at 30 %, 1 px.
   - Each wall's range is a gray band (12 % for the main wall, 5 % for the others) with dotted edges.
-  - The axis label reads "Call 1 · 2,140 BTC OI".
+  - The axis label reads "Call 1 · 285 BTC OI · $111M γ": the side's open interest at the strike and its gamma exposure, in millions of USD (#104; one decimal under $10M). A wall recorded before #104 has neither and reads "Call 1".
   - A main wall (rank 1) and its range widen the price scale only when the wall is **near**: within the day's ±2σ when today's σ exists, otherwise within 3 % of the last price (on the limit counts as near). A far main wall, the 2nd and 3rd walls, the σ lines and the flip never widen it, so a far wall never squashes the candles; a far wall is still drawn when it is in view (zoom out and it appears).
   - **Edge marker:** a main wall off the screen gets a small pill pinned to the top of the price pane (above) or the bottom (below), in the wall's yellow at 55 %: "▲ Call 1 · 60,000 · +34.5 %" or "▼ Put 1 · 40,000 · −10.3 %" (the distance from the last price). Only with "Call/put walls" on; the 2nd and 3rd walls get none.
 - **Gamma flip:** cyan dashed line, "Gamma flip" on the axis.

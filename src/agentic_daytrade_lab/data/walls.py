@@ -2,11 +2,12 @@
 
 Chain (#52) -> per-strike GEX (#50) -> call/put walls, flip, regime (#51) -> ranges around the
 walls (#53), as wide as the day's type says (#99), plus the 2nd and 3rd wall a side with their
-ranges (#84). Every step already exists on its own; this module only joins them, so the recorder
-and later the strategy see exactly the numbers the tested parts give.
+ranges (#84). The walls are ranked by gamma exposure on each side of the price (#104). Every
+step already exists on its own; this module only joins them, so the recorder and later the
+strategy see exactly the numbers the tested parts give.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from typing import Any
 
@@ -28,13 +29,24 @@ NO_CHAIN = "no 0DTE chain"
 
 @dataclass(frozen=True)
 class RankedWall:
-    """One of the top walls of a side, with its range. Rank 1 is the row's call_wall/put_wall."""
+    """One of the top walls of a side, with its range. Rank 1 is the row's call_wall/put_wall.
+
+    `gex` (USD gamma exposure of the side) and `oi` (the side's open interest, BTC) are None in
+    files written before #104, whose walls were ranked by open interest.
+    """
 
     rank: int
     strike: float
-    dominance: float
     low: float
     high: float
+    gex: float | None = None
+    oi: float | None = None
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "RankedWall":
+        """A wall as read from Parquet; an old file's extra `dominance` (#84) is dropped."""
+        known = {f.name for f in fields(cls)}
+        return cls(**{key: value for key, value in raw.items() if key in known})
 
 
 @dataclass(frozen=True)
@@ -66,7 +78,7 @@ class WallRow:
     def from_dict(cls, raw: dict[str, Any]) -> "WallRow":
         """A row as read from Parquet: the ranked walls come back as dicts, or are missing."""
         ranked = {
-            key: [RankedWall(**wall) for wall in raw.get(key) or []]
+            key: [RankedWall.from_dict(wall) for wall in raw.get(key) or []]
             for key in ("call_walls", "put_walls")
         }
         return cls(**{**raw, **ranked})
@@ -77,9 +89,10 @@ RANKED_WALL_TYPE = pa.list_(
         [
             ("rank", pa.int64()),
             ("strike", pa.float64()),
-            ("dominance", pa.float64()),
             ("low", pa.float64()),
             ("high", pa.float64()),
+            ("gex", pa.float64()),
+            ("oi", pa.float64()),
         ]
     )
 )
@@ -126,13 +139,17 @@ def to_option_rows(chain: list[ChainRow]) -> list[OptionRow]:
 
 def to_strike_rows(strikes: list[StrikeGEX]) -> list[StrikeRow]:
     """`StrikeGEX` (the GEX maths' output) -> `StrikeRow` (the levels' input)."""
-    return [StrikeRow(s.strike, s.call_oi, s.put_oi, s.gex_signed) for s in strikes]
+    return [
+        StrikeRow(s.strike, s.call_oi, s.put_oi, s.gex_signed, s.gex_call, s.gex_put)
+        for s in strikes
+    ]
 
 
 def with_ranges(ranked: list[Wall], width_pct: float) -> list[RankedWall]:
     """Each ranked wall with its range, the same half-width as the main walls."""
     return [
-        RankedWall(w.rank, w.strike, w.dominance, *wall_range(w.strike, width_pct)) for w in ranked
+        RankedWall(w.rank, w.strike, *wall_range(w.strike, width_pct), gex=w.gex, oi=w.oi)
+        for w in ranked
     ]
 
 
@@ -178,8 +195,8 @@ def snapshot(
     strikes = to_strike_rows(strike_gex(to_option_rows(chain), now))
     found = levels(strikes, spot)
     ranked = walls(strikes, spot)
-    call_low, call_high = wall_range(found.call_wall, width)
-    put_low, put_high = wall_range(found.put_wall, width)
+    call_low, call_high = _range(found.call_wall, width)
+    put_low, put_high = _range(found.put_wall, width)
     return WallRow(
         time=now,
         asset=asset,
@@ -199,3 +216,8 @@ def snapshot(
         day_type=kind,
         half_width_pct=width,
     )
+
+
+def _range(wall: float | None, width_pct: float) -> tuple[float | None, float | None]:
+    """The wall's range, or (None, None) when its side has no wall."""
+    return (None, None) if wall is None else wall_range(wall, width_pct)

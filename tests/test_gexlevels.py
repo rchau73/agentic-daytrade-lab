@@ -1,4 +1,8 @@
-"""Levels must equal the golden fixture's snapshot and skip empty strikes."""
+"""Levels must equal the golden fixture's flip, regime and score, and skip empty strikes.
+
+The golden walls are the old open-interest rule's; the walls by gamma are tested in
+`test_gex_walls.py` (#104).
+"""
 
 import json
 from pathlib import Path
@@ -14,12 +18,11 @@ GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "gex" / "gex_golden.js
 def test_same_levels_as_the_golden_fixture(name: str) -> None:
     example = GOLDEN[name]
     rows = [
-        StrikeRow(s["Strike"], s["CallOI"], s["PutOI"], s["GEXSigned"]) for s in example["strikes"]
+        StrikeRow(s["Strike"], s["CallOI"], s["PutOI"], s["GEXSigned"], s["GEXCall"], s["GEXPut"])
+        for s in example["strikes"]
     ]
     snap = example["snapshot"]
     got = levels(rows, example["input"]["spot"])
-    assert got.call_wall == snap["call_wall"]
-    assert got.put_wall == snap["put_wall"]
     assert got.regime == snap["regime"]
     assert got.score == pytest.approx(snap["regime_score"], rel=1e-9)
     if snap["gamma_flip_found"]:
@@ -64,8 +67,24 @@ def test_no_flip_regime_from_sign_of_score() -> None:
     assert zero.flip is None
 
 
+def test_golden_example_a_walls_by_gamma() -> None:
+    """Spot 100,000: the put wall is the strike below with the most put gamma, the call wall the
+    strike above with the most call gamma (#104)."""
+    example = GOLDEN["example_a"]
+    rows = [
+        StrikeRow(s["Strike"], s["CallOI"], s["PutOI"], s["GEXSigned"], s["GEXCall"], s["GEXPut"])
+        for s in example["strikes"]
+    ]
+    got = levels(rows, example["input"]["spot"])
+    assert (got.put_wall, got.call_wall) == (99_000, 101_000)
+
+
 def test_wall_tie_goes_to_lowest_strike() -> None:
-    rows = [StrikeRow(110, 5, 0, 1), StrikeRow(100, 5, 0, 1)]
-    got = levels(rows, 105)
-    assert got.call_wall == 100
-    assert got.put_wall == 100
+    rows = [StrikeRow(110, 5, 0, 1, gex_call=1), StrikeRow(108, 5, 0, 1, gex_call=1)]
+    assert levels(rows, 105).call_wall == 108
+
+
+def test_a_side_with_no_gamma_has_no_wall() -> None:
+    got = levels([StrikeRow(110, 5, 0, 1, gex_call=1)], 105)
+    assert got.call_wall == 110
+    assert got.put_wall is None

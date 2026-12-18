@@ -3,7 +3,7 @@
 //
 // The lines and bands are drawn in the "bottom" layer: under every series, so the candles (and
 // the lines over them) are always drawn on top (handoff "Drawing order", layer 1). The labels
-// ("Call 1 · 2,140 BTC OI", "Gamma flip", "+1σ") are drawn with the candles so they stay
+// ("Call 1 · 640 BTC OI · $277M γ", "Gamma flip", "+1σ") are drawn with the candles so they stay
 // readable; with the prices on the axis, translucent. Only the main walls widen the price scale
 // (`autoscaleInfo`), and only when near the price (`isNear`): a far wall never squashes the
 // candles. A main wall off the screen gets a pill pinned to the pane's top or bottom edge.

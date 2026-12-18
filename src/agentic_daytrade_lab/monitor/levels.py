@@ -61,7 +61,7 @@ def sigma_data(row: SigmaRow | None) -> SigmaData | None:
 
 def _ranked(wall: RankedWall) -> RankedWallData:
     return RankedWallData(
-        rank=wall.rank, wall=wall.strike, dominance=wall.dominance, low=wall.low, high=wall.high
+        rank=wall.rank, wall=wall.strike, low=wall.low, high=wall.high, oi=wall.oi, gex=wall.gex
     )
 
 

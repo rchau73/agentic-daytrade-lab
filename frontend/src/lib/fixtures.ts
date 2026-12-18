@@ -61,9 +61,14 @@ export function message(data: CandleData | IndicatorData): MarketMessage {
   return { v: 1, type, asset: "BTC", ts: T0, data } as MarketMessage;
 }
 
-/** A wall of rank `rank` at `wall`, its range ±500. */
-export function ranked(rank: number, wall: number, dominance = 2_140): RankedWallData {
-  return { rank, wall, dominance, low: wall - 500, high: wall + 500 };
+/** A wall of rank `rank` at `wall`, its range ±500, with its side's open interest and gamma. */
+export function ranked(
+  rank: number,
+  wall: number,
+  oi: number | null = 2_140,
+  gex: number | null = 277_373_204,
+): RankedWallData {
+  return { rank, wall, low: wall - 500, high: wall + 500, oi, gex };
 }
 
 /** A walls row: the put walls at 40,000, 39,000, 38,000 and the calls at 44,000, 45,000, 46,000. */

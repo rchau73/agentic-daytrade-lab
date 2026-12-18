@@ -39,18 +39,20 @@ describe("Scenario: a wall range on the chart", () => {
     ]);
   });
 
-  it("labels each wall on the axis: \"Call 1 · 2,140 BTC OI\"", () => {
+  it("labels each wall on the axis with its OI and $γ: \"Call 1 · 2,140 BTC OI · $277M γ\"", () => {
     const { tags } = buildLevels([walls()], null, ALL);
     expect(tags.map((t) => t.text)).toEqual([
-      "Call 1 · 2,140 BTC OI",
-      "Call 2 · 900 BTC OI",
-      "Call 3 · 400 BTC OI",
-      "Put 1 · 2,140 BTC OI",
-      "Put 2 · 900 BTC OI",
-      "Put 3 · 400 BTC OI",
+      "Call 1 · 2,140 BTC OI · $277M γ",
+      "Call 2 · 900 BTC OI · $277M γ",
+      "Call 3 · 400 BTC OI · $277M γ",
+      "Put 1 · 2,140 BTC OI · $277M γ",
+      "Put 2 · 900 BTC OI · $277M γ",
+      "Put 3 · 400 BTC OI · $277M γ",
       "Gamma flip",
     ]);
-    expect(wallLabel("Put", ranked(1, 40_000, 12_345.6))).toBe("Put 1 · 12,346 BTC OI");
+    expect(wallLabel("Put", ranked(1, 43_500, 637.2, 277_373_204))).toBe("Put 1 · 637 BTC OI · $277M γ");
+    expect(wallLabel("Call", ranked(2, 48_000, 12_345.6, 4_420_000))).toBe("Call 2 · 12,346 BTC OI · $4.4M γ");
+    expect(wallLabel("Call", ranked(1, 45_500, null, null))).toBe("Call 1"); // recorded before #104
     const hidden = buildLevels([walls()], null, toggle(ALL, "wallLabels")).tags;
     expect(hidden.map((t) => t.text)).toEqual(["Gamma flip"]);
   });
