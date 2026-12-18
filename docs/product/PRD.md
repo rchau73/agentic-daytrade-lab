@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.16 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.17 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -171,8 +171,9 @@ Win rate is reported for context only.
 
 **1. Wall ranges (where it trades)**
 - Each wall is a **range, not a line**, like a gamma flip's range but much narrower.
-  - Example: put wall 40,000 → put range 39,900–40,100 on a normal day.
-  - The width is ± a percentage of the wall's price, set by the **type of day** (UTC): **0.10 %** on weekends and holidays, **0.25 %** on normal days, **0.50 %** on high-volatility days (Friday, the month's last business day, options expiry) (decided 2026-12-18).
+  - Example: put wall 40,000 → put range 39,920–40,080 on a normal day.
+  - The width is ± a percentage of the wall's price, set by the **type of day** (UTC): **0.10 %** on weekends and holidays, **0.20 %** on normal days, **0.30 %** on high-volatility days (Friday, the month's last business day, options expiry) (decided 2026-12-18, narrowed the same day; under test).
+  - While they are tested, the widths are **adjustable at runtime** without a deploy, and each wall row records the width it used.
   - These are starting values. The volatility study (E5 M2) calibrates them, including by session and around outside events.
 - **New trades open only inside a wall range, or on a rejection at its edge** (§2, decided 2026-12-18). **Between the walls**, an open trade travels to its exits, and a pullback may re-enter slices already exited (§7 re-entries). It never opens a new 5-slice trade there (decided 2026-12-18).
 
