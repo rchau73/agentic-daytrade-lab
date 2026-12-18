@@ -115,7 +115,7 @@ describe("Scenario: switching off the ranges keeps the walls", () => {
 });
 
 describe("the day σ", () => {
-  it("purple, today only: ±1σ solid 2 px, ±2σ dashed 1 px, the open dotted at 30 %", () => {
+  it("today only: ±1σ purple solid 2 px, ±2σ purple dashed 1 px, the open yellow dotted 2 px", () => {
     const { segments, tags } = buildLevels([], sigma(), ALL);
     expect(segments).toHaveLength(1);
     expect(segments[0]?.from).toBe(toTime("2026-12-18T00:00:00Z"));
@@ -123,11 +123,13 @@ describe("the day σ", () => {
     expect(segments[0]?.lines).toEqual([
       { price: 104_000, color: withAlpha(tokens.sigma, 0.5), width: 1, dash: "dashed" },
       { price: 102_000, color: withAlpha(tokens.sigma, 0.5), width: 2, dash: "solid" },
-      { price: 100_000, color: withAlpha(tokens.sigma, 0.3), width: 1, dash: "dotted" },
+      { price: 100_000, color: withAlpha(tokens.open, 1), width: 2, dash: "dotted" },
       { price: 98_000, color: withAlpha(tokens.sigma, 0.5), width: 2, dash: "solid" },
       { price: 96_000, color: withAlpha(tokens.sigma, 0.5), width: 1, dash: "dashed" },
     ]);
     expect(tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open 21:00 BRT", "−1σ", "−2σ"]);
+    expect(tags[2]?.color).toBe(tokens.open); // the open's tag in its own yellow, the σ tags purple
+    expect(tags[1]?.color).toBe(tokens.sigma);
     expect(buildLevels([], sigma(), toggle(ALL, "daySigma")).segments).toEqual([]);
   });
 
