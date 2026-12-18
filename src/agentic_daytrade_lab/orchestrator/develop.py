@@ -4,10 +4,15 @@ One card, start to finish:
 1. the card moves to In progress with the `agent:free` label;
 2. the LangGraph orchestrator triages, gates, plans and reviews it on the free tiers;
    an escalation becomes a question on the issue and the card goes to Blocked;
-3. Aider writes the change in its own git worktree from the plan, trying each free model in
-   turn (Groq, then Gemini, then local Ollama) until the repo's checks pass;
+3. the coding step (`orchestrator/coding.py`): Aider writes the change in its own git worktree
+   from the plan, trying each free model in turn (Gemini, Groq, then local Ollama), up to
+   `ADL_MAX_ATTEMPTS` rounds each with the test output as feedback, until the repo's checks pass;
+   all free models failing: the premium step, Claude Code headless, if the owner turned it on
+   (`ADL_PREMIUM_ENABLED`) and today's cap (`ADL_PREMIUM_RUNS_PER_DAY`) is not used up; else
+   Blocked with the reason, and no Claude call;
 4. a change to a trading rule or the PRD goes to Blocked for the owner (tier 1/2, ADR 0006);
-5. otherwise the branch is pushed, a pull request opened and the card moves to In review.
+5. otherwise the branch is pushed, a pull request opened (the tier in its body) and the card
+   moves to In review.
 
 At most `ADL_WIP_LIMIT` cards (default 2; `--parallel` overrides it) are held by the free
 agents at once: the WIP limit. A run that reaches its token budget stops before its next model
@@ -43,19 +48,19 @@ from agentic_daytrade_lab.orchestrator.board import (
     run,
 )
 from agentic_daytrade_lab.orchestrator.budget import BudgetExceeded, budget_comment
+from agentic_daytrade_lab.orchestrator.coding import (
+    DEFAULT_CLAUDE,
+    AiderCoder,
+    Attempt,
+    Premium,
+    changed_files,
+    premium_for,
+)
 
 log = logging.getLogger(__name__)
 
 # Files only the owner changes: the constitution, the playbook's rules, the product contract.
 PROTECTED = ("src/agentic_daytrade_lab/trading/", "docs/product/PRD.md", "docs/product/decisions/")
-
-
-# What CI runs, in the worktree's own environment. The install comes first so a story that adds
-# a dependency (sentence-transformers, nautilus_trader…) is checked with it.
-CHECKS = (
-    ".venv/bin/pip install -q -e '.[dev]' && .venv/bin/ruff check . && "
-    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x"
-)
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,7 @@ class Setup:
     aider: Path
     models: tuple[str, ...]  # Aider model names, tried in order
     env: dict[str, str] = field(default_factory=dict)  # API keys for Aider, never logged
+    rounds: int = 3  # Aider rounds per model, the test output fed back (ADL_MAX_ATTEMPTS)
 
 
 # Coding sends the repo map and whole files: Gemini's free tier takes that in one request,
@@ -112,8 +118,16 @@ class Developer:
 
     git_lock = threading.Lock()  # two agents share one repository: git takes turns
 
-    def __init__(self, setup: Setup, board: BoardPort, graph: Any, shell: Shell = run) -> None:
+    def __init__(
+        self,
+        setup: Setup,
+        board: BoardPort,
+        graph: Any,
+        shell: Shell = run,
+        premium: Premium | None = None,
+    ) -> None:
         self.setup, self.board, self.graph, self.sh = setup, board, graph, shell
+        self.premium = premium  # None: the premium step is off (the default)
 
     def build(self, card: Card) -> Result:
         n = card.number
@@ -144,17 +158,12 @@ class Developer:
             )
         try:
             self.sh([str(self.setup.python), "-m", "venv", ".venv"], cwd=tree)
-            model = self.code(tree, card, body, steps)
-            if model is None:
-                return self.block(
-                    n,
-                    "No free model produced a change that passes the checks "
-                    f"({', '.join(self.setup.models)}). Needs a person or the "
-                    "premium step.",
-                )
-            changed = self.changed_files(tree)
-            self.commit_and_push(tree, branch, card, model)
-            pr = self.open_pr(tree, branch, card, steps, model, changed)
+            done = self.code(tree, card, body, steps)
+            if isinstance(done, str):
+                return self.block(n, done)
+            changed = changed_files(self.sh, tree)
+            self.commit_and_push(tree, branch, card, done)
+            pr = self.open_pr(tree, branch, card, steps, done, changed)
             touched = [f for f in changed if f.startswith(PROTECTED)]
             if touched:
                 return self.block(
@@ -165,7 +174,8 @@ class Developer:
             self.board.move(n, "In review")
             self.board.comment(
                 n,
-                f"🤖 **Free dev agent**: {pr} is open, built by `{model}`; "
+                f"🤖 **Free dev agent**: {pr} is open, built on the {done.tier} tier by "
+                f"`{done.agent}`; "
                 "the checks pass locally. Waiting for CI and review.",
             )
             return Result(n, "In review", pr)
@@ -190,51 +200,38 @@ class Developer:
             return str(paused[0].value.get("reason", "a decision is needed"))
         return list(result["plan"].steps)
 
-    def code(self, tree: Path, card: Card, body: str, steps: list[str]) -> str | None:
-        """Run Aider with each model until the checks pass; the model that made it, or None."""
+    def code(self, tree: Path, card: Card, body: str, steps: list[str]) -> Attempt | str:
+        """The passing attempt: the free models first, then the premium step; or the reason."""
         message = brief(card, body, steps)
+        failed: list[Attempt] = []
         for model in self.setup.models:
             log.info("#%d: %s is coding", card.number, model)
-            try:
-                self.sh(self.aider(model, message), cwd=tree, env=self.setup.env)
-                if not self.changed_files(tree):  # a rate limit or a refusal writes nothing
-                    raise RuntimeError("no file changed")
-                self.sh(["bash", "-c", CHECKS], cwd=tree)
-                return model
-            except RuntimeError as err:
-                log.warning("#%d: %s did not pass: %s", card.number, model, str(err)[-400:])
-                self.sh(["git", "reset", "-q", "--hard"], cwd=tree)
-                self.sh(["git", "clean", "-qfd"], cwd=tree)
-        return None
+            coder = AiderCoder(self.setup.aider, model, self.setup.env, self.sh, self.setup.rounds)
+            attempt = coder.attempt(tree, message)
+            if attempt.passed:
+                return attempt
+            failed.append(attempt)
+        reason = (
+            "No free model produced a change that passes the checks ("
+            + ", ".join(f"`{a.agent}` {a.rounds} round(s)" for a in failed)
+            + ")."
+        )
+        if failed:
+            reason += f"\n\nLast failure:\n```\n{failed[-1].feedback[-800:]}\n```"
+        if self.premium is None:
+            return reason + "\n\nThe premium step is off (`ADL_PREMIUM_ENABLED`): needs a person."
+        if stop := self.premium.take(f"dev-{card.number}"):
+            return f"{reason}\n\nThe premium step did not run: {stop}"
+        log.info("#%d: premium step, %s", card.number, self.premium.coder.name)
+        attempt = self.premium.coder.attempt(tree, message)
+        if attempt.passed:
+            return attempt
+        return (
+            f"{reason}\n\nThe premium step (`{attempt.agent}`) did not pass either:\n"
+            f"```\n{attempt.feedback[-800:]}\n```"
+        )
 
-    def changed_files(self, tree: Path) -> list[str]:
-        """Files the change touches: tracked edits plus new files, never Aider's own."""
-        changed = self.sh(["git", "diff", "--name-only", "HEAD"], cwd=tree).split()
-        changed += self.sh(["git", "ls-files", "--others", "--exclude-standard"], cwd=tree).split()
-        return [f for f in changed if not f.startswith(".aider")]
-
-    def aider(self, model: str, message: str) -> list[str]:
-        return [
-            str(self.setup.aider),
-            "--model",
-            model,
-            "--yes-always",
-            "--no-auto-commits",
-            "--no-show-model-warnings",
-            "--no-check-update",
-            "--no-analytics",
-            "--no-gitignore",
-            "--auto-test",
-            "--test-cmd",
-            CHECKS,
-            # Groq's free tier: 8,000 tokens a minute, so a smaller repo map than the default 4k.
-            "--map-tokens",
-            "1024" if model.startswith("groq/") else "4096",
-            "--message",
-            message,
-        ]
-
-    def commit_and_push(self, tree: Path, branch: str, card: Card, model: str) -> None:
+    def commit_and_push(self, tree: Path, branch: str, card: Card, done: Attempt) -> None:
         self.sh(["git", "add", "-A"], cwd=tree)
         self.sh(
             [
@@ -243,22 +240,29 @@ class Developer:
                 "-q",
                 "-m",
                 f"{card.title} (#{card.number})\n\n"
-                f"Built by the free dev agent (adl-develop) with {model}.",
+                f"Built by the dev agent (adl-develop), {done.tier} tier: {done.agent}.",
             ],
             cwd=tree,
         )
         self.sh(["git", "push", "-q", "-u", "origin", branch], cwd=tree)
 
     def open_pr(
-        self, tree: Path, branch: str, card: Card, steps: list[str], model: str, changed: list[str]
+        self,
+        tree: Path,
+        branch: str,
+        card: Card,
+        steps: list[str],
+        done: Attempt,
+        changed: list[str],
     ) -> str:
         plan = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
         files = "\n".join(f"- `{f}`" for f in changed)
         body = (
-            f"Closes #{card.number}\n\nBuilt by the **free dev agent** (`adl-develop`) with "
-            f"`{model}`; ruff, mypy and pytest passed in its worktree.\n\n## Plan (orchestrator, "
-            f"reviewed)\n{plan}\n\n## Files\n{files}\n\n"
-            "A free-model change: a reviewer reads it before the merge."
+            f"Closes #{card.number}\n\n**Tier:** {done.tier} — `{done.agent}`, "
+            f"{done.rounds} round(s), {done.tokens:,} tokens reported.\n\n"
+            "Built by the dev agent (`adl-develop`); ruff, mypy and pytest passed in its "
+            f"worktree.\n\n## Plan (orchestrator, reviewed)\n{plan}\n\n## Files\n{files}\n\n"
+            "An agent's change: a reviewer reads it before the merge."
         )
         out = self.sh(
             [
@@ -287,10 +291,11 @@ class Developer:
 
 
 def brief(card: Card, body: str, steps: list[str]) -> str:
-    plan = "\n".join(f"- {s}" for s in steps)
+    """The coder's message. The benchmark passes no steps: it measures the coder alone."""
+    plan = "Reviewed plan:\n" + "\n".join(f"- {s}" for s in steps) + "\n\n" if steps else ""
     return (
         f"Implement GitHub issue #{card.number}: {card.title}\n\n{body}\n\n"
-        f"Reviewed plan:\n{plan}\n\n"
+        f"{plan}"
         "Repository rules: Python 3.12+, ruff (line length 100), mypy strict on src/, tests in "
         "tests/ with pytest and no network (use fakes). Pure functions take `now` instead of "
         "calling the clock. Never change files under src/agentic_daytrade_lab/trading/ or "
@@ -328,6 +333,7 @@ def setup_for(settings: Settings, aider: Path) -> Setup:
         aider=aider,
         models=aider_models(settings),
         env=aider_env(settings),
+        rounds=settings.max_attempts,
     )
 
 
@@ -355,6 +361,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--dry-run", action="store_true", help="show what would start")
     parser.add_argument("--aider", type=Path, default=DEFAULT_AIDER)
+    parser.add_argument(
+        "--claude", type=Path, default=DEFAULT_CLAUDE, help="Claude Code, for the premium step"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -382,8 +391,9 @@ def main(argv: list[str] | None = None) -> None:
 
     Path(".adl").mkdir(exist_ok=True)
     with sqlite3.connect(".adl/checkpoints.sqlite", check_same_thread=False) as conn:
-        graph, _, trace = open_graph(settings, conn)
-        developer = Developer(setup_for(settings, args.aider), board, graph)
+        graph, meter, trace = open_graph(settings, conn)
+        premium = premium_for(settings, meter.ledger, run, args.claude)
+        developer = Developer(setup_for(settings, args.aider), board, graph, run, premium)
         while True:
             for result in tick(board, developer, parallel, args.issue):
                 print(f"#{result.number} → {result.status}: {result.detail}")

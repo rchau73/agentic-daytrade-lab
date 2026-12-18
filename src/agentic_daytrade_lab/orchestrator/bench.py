@@ -1,0 +1,259 @@
+"""`adl-bench`: the ADR 0005 benchmark. Replay closed issues through each coding option.
+
+    adl-bench --issue 20 --issue 22 ... --dry-run          # the tasks it found, nothing run
+    adl-bench --issue 20 --issue 22 ...                    # Aider on Groq, Gemini and Ollama
+    adl-bench --issue 20 ... --option claude-code          # Claude Code too (the subscription)
+
+For each closed issue: the pull request that closed it, and the commit `main` was at just before
+that merge. For each option, in a fresh worktree at that commit, the coder gets the issue (no
+orchestrator plan: this measures the coder alone) and the same coding step as `adl-develop`
+(`orchestrator/coding.py`). Then:
+- **passed**: a non-empty change and the repo's checks (ruff, mypy, pytest) pass;
+- **reference tests**: the merged PR's own test files are put over the change and the checks run
+  again, as a stricter second column (the agent may name things differently and still be right).
+
+Each run is appended to `runs.jsonl` as it ends, so a long benchmark can be stopped and read;
+`results.md` holds the summary per option (pass rate, attempts, tokens, time) and every run, for
+all the runs in the folder: options run on different days add up.
+The Claude Code option runs only when named, and is not counted in the premium daily cap.
+"""
+
+import argparse
+import json
+import logging
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.orchestrator.board import REPO, Card, Shell, run
+from agentic_daytrade_lab.orchestrator.coding import (
+    DEFAULT_CLAUDE,
+    AiderCoder,
+    ClaudeCoder,
+    Coder,
+    run_checks,
+)
+from agentic_daytrade_lab.orchestrator.develop import DEFAULT_AIDER, aider_env, brief
+
+log = logging.getLogger(__name__)
+
+FREE_OPTIONS = ("aider-groq", "aider-gemini", "aider-ollama")
+OPTIONS = (*FREE_OPTIONS, "claude-code")
+
+
+@dataclass(frozen=True)
+class Task:
+    """A closed issue, and the merged pull request that solved it."""
+
+    number: int
+    title: str
+    body: str
+    pr: int
+    base: str  # main just before the merge: where the coder starts
+    merge: str  # the merge commit: where the reference tests come from
+    tests: tuple[str, ...]  # test files the PR added or changed
+
+
+@dataclass(frozen=True)
+class Row:
+    issue: int
+    option: str
+    agent: str
+    passed: bool
+    reference_passed: bool | None  # None: not run (the change failed, or the PR had no tests)
+    rounds: int
+    tokens: int
+    seconds: float
+    note: str = ""
+
+
+def resolve(sh: Shell, repo: Path, number: int) -> Task:
+    """The task for a closed issue: its closing PR, the base commit and the PR's test files."""
+    issue = json.loads(
+        sh(
+            [
+                "gh",
+                "issue",
+                "view",
+                str(number),
+                "-R",
+                REPO,
+                "--json",
+                "title,body,closedByPullRequestsReferences",
+            ]
+        )
+    )
+    refs = issue.get("closedByPullRequestsReferences") or []
+    if not refs:
+        raise ValueError(f"#{number} was not closed by a pull request")
+    pr_number = int(refs[0]["number"])
+    pr = json.loads(
+        sh(["gh", "pr", "view", str(pr_number), "-R", REPO, "--json", "mergeCommit,files"])
+    )
+    merge = (pr.get("mergeCommit") or {}).get("oid")
+    if not merge:
+        raise ValueError(f"#{number}: pull request #{pr_number} is not merged")
+    base = sh(["git", "rev-parse", f"{merge}^1"], cwd=repo).strip()
+    tests = tuple(
+        f["path"] for f in pr.get("files") or [] if str(f.get("path", "")).startswith("tests/")
+    )
+    return Task(number, issue["title"], issue.get("body") or "", pr_number, base, merge, tests)
+
+
+def coder_for(option: str, settings: Settings, sh: Shell, aider: Path, claude: Path) -> Coder:
+    """The coder one option names; the same classes `adl-develop` uses."""
+    rounds, env = settings.max_attempts, aider_env(settings)
+    models = {
+        "aider-groq": f"groq/{settings.groq_model}",
+        "aider-gemini": f"gemini/{settings.gemini_model}",
+        "aider-ollama": f"ollama_chat/{settings.ollama_model}",
+    }
+    if option in models:
+        return AiderCoder(aider, models[option], env, sh, rounds)
+    if option == "claude-code":
+        return ClaudeCoder(claude, settings.premium_model, settings.premium_max_turns, sh)
+    raise ValueError(f"unknown option {option!r}; one of {', '.join(OPTIONS)}")
+
+
+class Bench:
+    """Replays tasks through coders, one worktree per (task, option), and records each run."""
+
+    def __init__(self, repo: Path, python: Path, sh: Shell, out: Path) -> None:
+        self.repo, self.python, self.sh, self.out = repo, python, sh, out
+
+    def run_one(self, task: Task, option: str, coder: Coder) -> Row:
+        tree = self.repo.parent / f"adl-bench-{task.number}-{option}"
+        self.sh(["git", "worktree", "add", "-q", "--detach", str(tree), task.base], cwd=self.repo)
+        try:
+            self.sh([str(self.python), "-m", "venv", ".venv"], cwd=tree)
+            card = Card(task.number, task.title, "Done", "P1", ())
+            attempt = coder.attempt(tree, brief(card, task.body, []))
+            reference = None
+            if attempt.passed and task.tests:
+                self.sh(["git", "checkout", task.merge, "--", *task.tests], cwd=tree)
+                reference = run_checks(self.sh, tree) is None
+            return Row(
+                task.number,
+                option,
+                attempt.agent,
+                attempt.passed,
+                reference,
+                attempt.rounds,
+                attempt.tokens,
+                round(attempt.seconds, 1),
+                "" if attempt.passed else last_line(attempt.feedback),
+            )
+        finally:
+            self.sh(["git", "worktree", "remove", "--force", str(tree)], cwd=self.repo)
+
+    def run(self, tasks: Sequence[Task], coders: dict[str, Coder]) -> list[Row]:
+        self.out.mkdir(parents=True, exist_ok=True)
+        rows = []
+        for task in tasks:
+            for option, coder in coders.items():
+                log.info("#%d with %s", task.number, option)
+                try:
+                    row = self.run_one(task, option, coder)
+                except RuntimeError as err:  # the worktree or the venv failed: not the coder
+                    row = Row(task.number, option, coder.name, False, None, 0, 0, 0.0, str(err))
+                rows.append(row)
+                with (self.out / "runs.jsonl").open("a") as f:
+                    f.write(json.dumps(asdict(row)) + "\n")
+        # The table covers every run in this folder, so options run on different days add up.
+        (self.out / "results.md").write_text(results_table(load_rows(self.out / "runs.jsonl")))
+        return rows
+
+
+def load_rows(path: Path) -> list[Row]:
+    return [Row(**json.loads(line)) for line in path.read_text().splitlines() if line.strip()]
+
+
+def last_line(text: str) -> str:
+    """The last non-empty line of a failure, short: the table's note."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[-1].strip()[:120] if lines else ""
+
+
+def results_table(rows: Sequence[Row]) -> str:
+    """The summary per option, then every run, as Markdown for ADR 0005."""
+    lines = [
+        "# ADR 0005 benchmark",
+        "",
+        "| Option | Issues | Pass rate | Reference tests | Mean attempts | Tokens | Mean time (s) "
+        "|",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    options = list(dict.fromkeys(r.option for r in rows))
+    for option in options:
+        mine = [r for r in rows if r.option == option]
+        n = len(mine)
+        passed = sum(r.passed for r in mine)
+        checked = [r for r in mine if r.reference_passed is not None]
+        reference = (
+            f"{sum(bool(r.reference_passed) for r in checked)}/{len(checked)}" if checked else "n/a"
+        )
+        lines.append(
+            f"| {option} | {n} | {passed}/{n} ({passed / n:.0%}) | {reference} | "
+            f"{sum(r.rounds for r in mine) / n:.1f} | {sum(r.tokens for r in mine):,} | "
+            f"{sum(r.seconds for r in mine) / n:.0f} |"
+        )
+    lines += [
+        "",
+        "## Runs",
+        "",
+        "| Issue | Option | Agent | Passed | Reference tests | Attempts | Tokens | Time (s) "
+        "| Note |",
+        "|---|---|---|---|---|---:|---:|---:|---|",
+    ]
+    for r in rows:
+        ref = "n/a" if r.reference_passed is None else ("yes" if r.reference_passed else "no")
+        note = r.note.replace("|", "\\|")
+        lines.append(
+            f"| #{r.issue} | {r.option} | `{r.agent}` | {'yes' if r.passed else 'no'} | {ref} | "
+            f"{r.rounds} | {r.tokens:,} | {r.seconds:.0f} | {note} |"
+        )
+    lines += [
+        "",
+        "Passed: a non-empty change and ruff, mypy and pytest pass. Reference tests: the merged "
+        "PR's own test files over the change, checked again. Tokens as each tool reports them.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None, sh: Shell = run) -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument(
+        "--issue", type=int, action="append", default=[], required=True, help="a closed issue"
+    )
+    parser.add_argument(
+        "--option",
+        action="append",
+        choices=OPTIONS,
+        help=f"repeat for several (default: {', '.join(FREE_OPTIONS)}; claude-code only if named)",
+    )
+    parser.add_argument("--out", type=Path, default=Path(".adl/bench"))
+    parser.add_argument("--aider", type=Path, default=DEFAULT_AIDER)
+    parser.add_argument("--claude", type=Path, default=DEFAULT_CLAUDE)
+    parser.add_argument("--dry-run", action="store_true", help="resolve the tasks, run nothing")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+
+    settings = Settings()
+    repo = Path.cwd()
+    sh(["git", "fetch", "-q", "origin"], cwd=repo)
+    tasks = [resolve(sh, repo, n) for n in args.issue]
+    options = args.option or list(FREE_OPTIONS)
+    for t in tasks:
+        print(f"#{t.number} ← PR #{t.pr}, base {t.base[:9]}, {len(t.tests)} test file(s)")
+    if args.dry_run:
+        print(f"options: {', '.join(options)}; nothing run")
+        return
+    coders = {o: coder_for(o, settings, sh, args.aider, args.claude) for o in options}
+    Bench(repo, Path(sys.executable), sh, args.out).run(tasks, coders)
+    print(f"results: {args.out / 'results.md'}")
+
+
+if __name__ == "__main__":
+    main()
