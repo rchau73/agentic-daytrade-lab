@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.14 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.15 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -158,7 +158,7 @@ Win rate is reported for context only.
 | C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
-| C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). | decided 2026-12-17 (replaces "flat before 00:00") |
+| C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). **A missed 00:00** (the bot was down): the day's book is recorded at the first run that day, marked late, and the day's P&L counts from it (decided 2026-12-18). | decided 2026-12-17 (replaces "flat before 00:00"); late book 2026-12-18 |
 | C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
 | C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
@@ -174,11 +174,12 @@ Win rate is reported for context only.
   - Example: put wall 40,000 → put range 39,900–40,100 on a normal day.
   - The width is ± a percentage of the wall's price, set by the **type of day** (UTC): **0.10 %** on weekends and holidays, **0.25 %** on normal days, **0.50 %** on high-volatility days (Friday, the month's last business day, options expiry) (decided 2026-12-18).
   - These are starting values. The volatility study (E5 M2) calibrates them, including by session and around outside events.
-- **New trades open only inside a wall range.** **Between the walls**, an open trade travels to its exits, and a pullback may re-enter slices already exited (§7 re-entries). It never opens a new 5-slice trade there (decided 2026-12-18).
+- **New trades open only inside a wall range, or on a rejection at its edge** (§2, decided 2026-12-18). **Between the walls**, an open trade travels to its exits, and a pullback may re-enter slices already exited (§7 re-entries). It never opens a new 5-slice trade there (decided 2026-12-18).
 
 **2. Decision (5-minute candle close)**
 - **Positive gamma**, a 5-minute close inside the put range → **look to buy**.
 - **Positive gamma**, a close inside the call range → **look to sell**.
+- **A rejection counts too** (decided 2026-12-18): a 5-minute candle whose high reached the call range and that closed below it → **look to sell**; a candle whose low reached the put range and that closed above it → **look to buy** (the gamma rules below still apply). The journal records which rule fired.
 - **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
 - **Neutral gamma** follows the positive rules (decided 2026-12-18).
 - A close exactly on a range edge is inside. When the put and call ranges overlap, the bot does nothing, and the volatility is still recorded (decided 2026-12-18).
