@@ -48,6 +48,19 @@ export function FreshnessChips({ view }: { view: StreamView }) {
             {c.symbol} {c.label} {formatAge(c.age)}
           </span>
         ))}
+        {view.flowFeed && (
+          <span
+            className="rounded-full border border-line px-2 py-0.5 text-[12px] text-muted"
+            data-testid="flow-feed"
+            title={
+              view.flowFeed === "flow: raw"
+                ? "Times & Trades and the DOM: every trade and book change as it happens (raw channels)"
+                : "Times & Trades and the DOM: Deribit's 100 ms channels (no mainnet read-only key for the raw ones)"
+            }
+          >
+            {view.flowFeed}
+          </span>
+        )}
       </div>
     </section>
   );

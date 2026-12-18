@@ -27,6 +27,7 @@ ALIASES: dict[str, Any] = {
     "SwingKind": schema.SwingKind,
     "TradeSide": schema.TradeSide,
     "Regime": schema.Regime,
+    "FlowFeed": schema.FlowFeed,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {

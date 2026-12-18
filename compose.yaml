@@ -93,7 +93,9 @@ services:
   # day's sigma (#28) and the flow's age from the shared volume, read-only, and follows Deribit's
   # public trades itself. The top bar (#30) reads the Deribit testnet account with the monitor's
   # own read-only key: only this service gets these three names, never the recorders, and never
-  # the trading key (DERIBIT_CLIENT_ID/SECRET).
+  # the trading key (DERIBIT_CLIENT_ID/SECRET). Times & Trades and the DOM (#102) read mainnet's raw
+  # channels only with ADL_FLOW_RAW=true and a separate MAINNET read-only key (a testnet key does
+  # not work on mainnet); otherwise the public 100 ms channels.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]
@@ -102,6 +104,9 @@ services:
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
+      - ADL_FLOW_RAW=${ADL_FLOW_RAW:-false}
+      - DERIBIT_MAINNET_READ_CLIENT_ID=${DERIBIT_MAINNET_READ_CLIENT_ID:-}
+      - DERIBIT_MAINNET_READ_CLIENT_SECRET=${DERIBIT_MAINNET_READ_CLIENT_SECRET:-}
     stop_signal: SIGINT
     ports:
       - "127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"

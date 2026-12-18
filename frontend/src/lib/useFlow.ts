@@ -10,7 +10,8 @@ function flowUrl(): string {
 /** The live link to `WS /ws/flow` and its store. On each (re)connect the server sends the last
  * 5 minutes of trades and the whole book first, so nothing needs reloading here. */
 export function useFlow(): FlowStore {
-  const store = useMemo(() => new FlowStore(), []);
+  // At most one redraw per animation frame, however fast the book changes (#102).
+  const store = useMemo(() => new FlowStore((run) => window.requestAnimationFrame(run)), []);
   useEffect(() => {
     const connection = new StreamConnection(
       flowUrl(),

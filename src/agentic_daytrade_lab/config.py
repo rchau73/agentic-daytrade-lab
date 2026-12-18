@@ -104,6 +104,19 @@ class Settings(BaseSettings):
     deribit_client_secret: SecretStr | None = Field(
         default=None, validation_alias="DERIBIT_CLIENT_SECRET"
     )
+    # The monitor's Times & Trades and DOM (#102): Deribit's raw channels (every trade and book
+    # change as it happens) need an authorized connection, and the market data must be
+    # mainnet's. A Deribit key works only in its own environment, so the testnet key above can
+    # never be used for this: it takes a separate mainnet read-only key (no read_write scope),
+    # under these exact names, and ADL_FLOW_RAW=true. Without both, the flow stays on the
+    # public 100 ms channels.
+    flow_raw: bool = False
+    deribit_mainnet_read_client_id: SecretStr | None = Field(
+        default=None, validation_alias="DERIBIT_MAINNET_READ_CLIENT_ID"
+    )
+    deribit_mainnet_read_client_secret: SecretStr | None = Field(
+        default=None, validation_alias="DERIBIT_MAINNET_READ_CLIENT_SECRET"
+    )
 
     # The premium coding step (#31, ADR 0005): Claude Code headless after the free models fail.
     # Off until the owner turns it on: it spends the Claude subscription. At most this many runs

@@ -8,6 +8,7 @@ export type StreamState = "live" | "reconnecting" | "closed";
 export type SwingKind = "high" | "low";
 export type TradeSide = "buy" | "sell";
 export type Regime = "positive" | "negative" | "neutral";
+export type FlowFeed = "raw" | "100ms";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -47,6 +48,7 @@ export interface FreshnessData {
   flow: number | null;
   stream: StreamState;
   since: string;
+  flow_feed: FlowFeed | null;
 }
 
 /** One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high]. */

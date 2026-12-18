@@ -201,12 +201,19 @@ def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
     }
 
 
-MONITOR_KEY = ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET", "DERIBIT_ENV")
+MONITOR_KEY = (
+    "DERIBIT_READ_CLIENT_ID",
+    "DERIBIT_READ_CLIENT_SECRET",
+    "DERIBIT_ENV",
+    # the flow's own mainnet read-only key (#102), for the raw channels
+    "DERIBIT_MAINNET_READ_CLIENT_ID",
+    "DERIBIT_MAINNET_READ_CLIENT_SECRET",
+)
 
 
 def test_the_recorders_get_no_api_keys() -> None:
     """The recorders read public data: .env is not passed whole, only ADL_ settings are. The
-    monitor alone also gets its read-only Deribit key (#30), never the trading key."""
+    monitor alone also gets its read-only Deribit keys (#30, #102), never the trading key."""
     text = (ROOT / "compose.yaml").read_text()
     assert not any(name in text for name in SECRET_NAMES)
     assert "DERIBIT_CLIENT_ID=" not in text and "DERIBIT_CLIENT_SECRET=" not in text

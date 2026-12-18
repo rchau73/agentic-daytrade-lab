@@ -1,7 +1,8 @@
 // Times & Trades (handoff "Flow column"): two tapes of the same trades, filtered by size in the
 // coin, and the aggression of the last 5 minutes. The server sends every trade; the filters are
-// views, not streams (ADR 0008).
+// views, not streams (ADR 0008). The owner sets each tape's threshold (#102, tapeFilters.ts).
 import type { TapeTrade } from "../schema";
+import { formatThreshold } from "./tapeFilters";
 
 export const BIG_PLAYERS_BTC = 5;
 export const TAPE_MIN_BTC = 1;
@@ -67,9 +68,10 @@ export function formatTime(iso: string): string {
   return iso.slice(11, 19);
 }
 
-export function summaryLine(s: Summary): string {
+/** The tape's 5-minute line, with its threshold: "Last 5 min ≥ 2 BTC: 3 prints · …". */
+export function summaryLine(s: Summary, minBtc: number): string {
   return (
-    `Last 5 min: ${s.prints} print${s.prints === 1 ? "" : "s"} · buy ${formatBtc(s.buy)} · ` +
+    `Last 5 min ≥ ${formatThreshold(minBtc)} BTC: ${s.prints} print${s.prints === 1 ? "" : "s"} · buy ${formatBtc(s.buy)} · ` +
     `sell ${formatBtc(s.sell)} · net ${formatSigned(s.net)} BTC`
   );
 }

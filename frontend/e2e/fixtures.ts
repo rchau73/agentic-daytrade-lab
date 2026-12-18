@@ -80,6 +80,7 @@ export function freshness(stream = "live", candles = 5) {
     candles_30s: candles,
     walls: 20,
     flow: 0.3,
+    flow_feed: "100ms",
     stream,
     since: iso(NOW - 3600),
   });

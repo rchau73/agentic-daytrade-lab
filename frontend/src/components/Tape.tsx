@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { FlowStore } from "../lib/flow";
 import {
   filterTape,
@@ -9,38 +9,62 @@ import {
   formatUsdK,
   summarize,
   summaryLine,
-  TAPE_MIN_BTC,
 } from "../lib/tape";
+import {
+  formatThreshold,
+  MAX_BTC,
+  MIN_BTC,
+  parseThreshold,
+  PRESETS,
+  rowBackground,
+} from "../lib/tapeFilters";
 
 /** Rows drawn per tape: the newest; the summary line counts the whole 5 minutes. */
 const ROWS = 60;
+const CUSTOM = "custom";
 
 function useRevision(store: FlowStore): number {
   return useSyncExternalStore(store.subscribe, () => store.revision);
 }
 
-function Card({ title, children, testId }: { title: string; children: ReactNode; testId: string }) {
+function Card({
+  title,
+  children,
+  testId,
+  control,
+}: {
+  title: string;
+  children: ReactNode;
+  testId: string;
+  control?: ReactNode;
+}) {
   return (
     <section
       className="flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-surface p-3"
       data-testid={testId}
       aria-label={title}
     >
-      <h2 className="mb-1.5 text-[13px] font-semibold">{title}</h2>
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-[13px] font-semibold" data-testid={`${testId}-title`}>
+          {title}
+        </h2>
+        {control}
+      </div>
       {children}
     </section>
   );
 }
 
-/** Aggression >= 1 BTC over the last 5 minutes: buy against sell, and the net (handoff). */
-export function AggressionBar({ store }: { store: FlowStore }) {
+/** Aggression over the last 5 minutes, from the lower of the tapes' thresholds: buy against
+ * sell, and the net (handoff). */
+export function AggressionBar({ store, minBtc }: { store: FlowStore; minBtc: number }) {
   useRevision(store);
-  const s = summarize(store.trades, TAPE_MIN_BTC, store.serverNow);
+  const s = summarize(store.trades, minBtc, store.serverNow);
   const total = s.buy + s.sell;
   const buyPct = total > 0 ? (100 * s.buy) / total : 50;
   const label = `Aggression, last 5 min: buy ${formatBtc(s.buy)} BTC, sell ${formatBtc(s.sell)} BTC, net ${formatSigned(s.net)} BTC`;
   return (
-    <Card title="Aggression ≥ 1 BTC, last 5 min" testId="aggression">
+    <Card title={`Aggression ≥ ${formatThreshold(minBtc)} BTC, last 5 min`} testId="aggression">
       <div className="flex h-2.5 overflow-hidden rounded-full bg-line" role="img" aria-label={label}>
         {total > 0 && (
           <>
@@ -61,16 +85,117 @@ export function AggressionBar({ store }: { store: FlowStore }) {
   );
 }
 
-/** One Times & Trades tape: the prints of `minBtc` or more, newest on top (handoff "TapeTable"). */
-export function TapeTable({ store, minBtc, title }: { store: FlowStore; minBtc: number; title: string }) {
+/** The tape's size filter: the presets, or a custom value from 0.01 to 1000 BTC (#102). */
+function ThresholdPicker({
+  name,
+  value,
+  onChange,
+  testId,
+}: {
+  name: string;
+  value: number;
+  onChange: (btc: number) => void;
+  testId: string;
+}) {
+  const id = useId();
+  const preset = PRESETS.includes(value);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(String(value));
+  const parsed = parseThreshold(text);
+  const apply = () => {
+    if (parsed === null) return;
+    onChange(parsed);
+    setEditing(false);
+  };
+  return (
+    <div className="flex items-center gap-1.5 text-[12px]">
+      <label htmlFor={id} className="text-muted">
+        Filter
+      </label>
+      <select
+        id={id}
+        aria-label={`${name} size filter, BTC`}
+        data-testid={`${testId}-filter`}
+        className="rounded-md border border-line bg-bg px-1.5 py-0.5 text-text focus-visible:outline-2 focus-visible:outline-info"
+        value={editing ? CUSTOM : preset ? String(value) : CUSTOM}
+        onChange={(e) => {
+          if (e.target.value === CUSTOM) {
+            setText(String(value));
+            setEditing(true);
+          } else {
+            setEditing(false);
+            onChange(Number(e.target.value));
+          }
+        }}
+      >
+        {PRESETS.map((p) => (
+          <option key={p} value={String(p)}>
+            ≥ {formatThreshold(p)} BTC
+          </option>
+        ))}
+        <option value={CUSTOM}>{preset ? "Custom…" : `Custom: ≥ ${formatThreshold(value)} BTC`}</option>
+      </select>
+      {editing && (
+        <form
+          className="flex items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            apply();
+          }}
+        >
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`${name} custom size filter, ${MIN_BTC} to ${MAX_BTC} BTC`}
+            aria-invalid={parsed === null}
+            data-testid={`${testId}-custom`}
+            className="w-16 rounded-md border border-line bg-bg px-1.5 py-0.5 text-right text-text focus-visible:outline-2 focus-visible:outline-info"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            autoFocus
+          />
+          <button
+            type="submit"
+            disabled={parsed === null}
+            className="rounded-md border border-line px-1.5 py-0.5 text-text disabled:text-muted"
+          >
+            Set
+          </button>
+          {parsed === null && <span className="text-warn">0.01–1000</span>}
+        </form>
+      )}
+    </div>
+  );
+}
+
+/** One Times & Trades tape: the prints of `minBtc` or more, newest on top, buys tinted green and
+ * sells red, stronger with size (handoff "TapeTable", #102). */
+export function TapeTable({
+  store,
+  minBtc,
+  name,
+  testId,
+  onChange,
+}: {
+  store: FlowStore;
+  minBtc: number;
+  /** "Big players" or "Times & Trades": the title adds "≥ N BTC". */
+  name: string;
+  testId: string;
+  onChange: (btc: number) => void;
+}) {
   useRevision(store);
   const rows = filterTape(store.trades, minBtc);
   const summary = summarize(store.trades, minBtc, store.serverNow);
-  const id = `tape-${minBtc}`;
+  const title = `${name} ≥ ${formatThreshold(minBtc)} BTC`;
   return (
-    <Card title={title} testId={id}>
-      <p className="mb-1 text-[12px] text-muted" data-testid={`${id}-summary`}>
-        {summaryLine(summary)}
+    <Card
+      title={title}
+      testId={testId}
+      control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
+    >
+      <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
+        {summaryLine(summary, minBtc)}
       </p>
       <div className="max-h-[320px] overflow-y-auto">
         <table className="w-full text-[12px]">
@@ -86,17 +211,21 @@ export function TapeTable({ store, minBtc, title }: { store: FlowStore; minBtc: 
           </thead>
           <tbody>
             {rows.slice(0, ROWS).map((t) => (
+              // On the tint every cell is in `text`, >= 4.5:1 up to the 40 % tint; the side
+              // keeps its ▲ Buy / ▼ Sell, so colour is never the only signal.
               <tr
                 key={t.id}
-                className={`border-t border-line ${t.large ? `font-bold ${t.side === "buy" ? "bg-up/15" : "bg-down/15"}` : ""}`}
+                data-side={t.side}
+                className={`border-t border-line text-text ${t.large ? "font-bold" : ""}`}
+                style={{ backgroundColor: rowBackground(t.side, t.amount_btc, minBtc) }}
               >
-                <td className="py-0.5">{formatTime(t.time)}</td>
+                <td className="py-0.5 pl-1">{formatTime(t.time)}</td>
                 <td className="text-right">{formatPrice(t.price, 1)}</td>
                 <td className="text-right">{formatBtc(t.amount_btc)}</td>
                 <td className="text-right">{formatUsdK(t.amount)}</td>
-                <td className={`pl-2 ${t.side === "buy" ? "text-up-text" : "text-down-text"}`}>
+                <td className="pl-2 font-semibold">
                   {t.side === "buy" ? "▲ Buy" : "▼ Sell"}
-                  {t.block && <span className="ml-1 text-muted">· block</span>}
+                  {t.block && <span className="ml-1 font-normal">· block</span>}
                 </td>
               </tr>
             ))}
@@ -104,7 +233,9 @@ export function TapeTable({ store, minBtc, title }: { store: FlowStore; minBtc: 
         </table>
         {rows.length === 0 && (
           <p className="py-2 text-muted">
-            {store.connected ? `No prints of ${minBtc} BTC or more yet.` : "Waiting for the flow stream…"}
+            {store.connected
+              ? `No prints of ${formatThreshold(minBtc)} BTC or more yet.`
+              : "Waiting for the flow stream…"}
           </p>
         )}
       </div>

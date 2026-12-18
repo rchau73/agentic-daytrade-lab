@@ -22,6 +22,8 @@ StreamState = Literal["live", "reconnecting", "closed"]
 SwingKind = Literal["high", "low"]
 TradeSide = Literal["buy", "sell"]
 Regime = Literal["positive", "negative", "neutral"]
+FlowFeed = Literal["raw", "100ms"]
+"""Which Deribit channels feed `/ws/flow` (#102): raw (every change, a mainnet key) or 100 ms."""
 
 
 def iso_ms(time: datetime) -> str:
@@ -86,6 +88,8 @@ class FreshnessData(_Model):
     """The age in seconds of each feed C10 reads (None: never seen), and the stream's state.
 
     The browser shows these ages as they are: it never computes an age from its own clock.
+    `flow_feed` (#102): which channels feed Times & Trades and the DOM, "raw" or "100ms" (the
+    data-age card says "flow: 100 ms"); None when the monitor has no flow stream.
     """
 
     candles_30s: float | None
@@ -93,6 +97,7 @@ class FreshnessData(_Model):
     flow: float | None
     stream: StreamState
     since: UtcTime
+    flow_feed: FlowFeed | None = None
 
 
 class RankedWallData(_Model):

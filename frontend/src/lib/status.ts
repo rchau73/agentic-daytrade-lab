@@ -2,6 +2,7 @@
 // Ages come from the server's `freshness` (ADR 0008: never from this device's wall clock, which
 // on a phone can be minutes off); between messages they grow by the time elapsed on this page's
 // monotonic clock, so a page cut off from the server still shows the age growing.
+import type { FlowFeed } from "../schema";
 import type { Freshness, Link } from "./market";
 
 /** C10's limits (src/agentic_daytrade_lab/trading/constitution.py, max_data_age), seconds. */
@@ -25,6 +26,15 @@ export interface StreamView {
   /** The banner's text, or null when live. */
   banner: string | null;
   chips: Chip[];
+  /** Which Deribit channels feed the tapes and the DOM (#102): "flow: raw" or "flow: 100 ms";
+   * null when the server says nothing (no flow stream, or an older server). */
+  flowFeed: string | null;
+}
+
+export function flowFeedLabel(feed: FlowFeed | null | undefined): string | null {
+  if (feed === "raw") return "flow: raw";
+  if (feed === "100ms") return "flow: 100 ms";
+  return null;
 }
 
 const LABELS: Record<Feed, string> = { candles_30s: "Candles", walls: "Walls", flow: "Flow" };
@@ -38,6 +48,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
     const age = base === null ? null : base + elapsed;
     return chip(feed, age, lost);
   });
+  const flowFeed = flowFeedLabel(fresh?.data.flow_feed);
 
   if (link.refused) {
     return {
@@ -45,6 +56,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       lostFor: null,
       banner: `Stream refused: the server sends ${link.refused}, this page reads version 1. Reload the page.`,
       chips,
+      flowFeed,
     };
   }
   if (link.state === "lost") {
@@ -59,6 +71,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
         `Reconnecting (attempt ${link.attempt}, next in ${next} s). ` +
         "The bot takes no entries on stale data (C10).",
       chips,
+      flowFeed,
     };
   }
   if (fresh && serverLost) {
@@ -74,9 +87,10 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
           `${clock(fresh.data.since)} UTC, greyed. The server is reconnecting to Deribit. ` +
           "The bot takes no entries on stale data (C10).",
       chips,
+      flowFeed,
     };
   }
-  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips };
+  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed };
 }
 
 function chip(feed: Feed, age: number | null, lost: boolean): Chip {

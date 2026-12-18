@@ -28,7 +28,7 @@ describe("the flow store", () => {
     const store = new FlowStore();
     store.apply(tradeMessage([trade("a", 2, T), trade("b", 0.4, T + 1), trade("c", 7.5, T + 2)]));
     store.apply(tradeMessage([trade("c", 7.5, T + 2), trade("d", 1, T + 3)])); // a reconnect repeats c
-    expect(store.trades.map((t) => t.id)).toEqual(["d", "c", "a"]);
+    expect(store.trades.map((t) => t.id)).toEqual(["d", "c", "b", "a"]);
   });
 
   it("applies a snapshot, then the changed levels; 0 removes a level", () => {
@@ -57,5 +57,29 @@ describe("the flow store", () => {
     expect(old).toMatchObject({ ok: false, reason: "version" });
     const bad = parseFlowMessage(JSON.stringify(bookMessage({ bids: [[1]] as unknown as [number, number][] })));
     expect(bad).toMatchObject({ ok: false, reason: "malformed" });
+  });
+});
+
+describe("the flow store's redraws (#102)", () => {
+  it("tells the page at most once per animation frame, however many messages came", () => {
+    const frames: (() => void)[] = [];
+    const store = new FlowStore((run) => frames.push(run));
+    let calls = 0;
+    store.subscribe(() => (calls += 1));
+    store.apply(bookMessage({ snapshot: true, bids: [[99_999.5, 3]], asks: [[100_000, 5]] }));
+    for (let i = 1; i <= 10; i += 1) store.apply(bookMessage({ bids: [[99_999.5, 3 + i]] }));
+    expect(frames).toHaveLength(1);
+    expect(calls).toBe(0);
+    frames.shift()!();
+    expect(calls).toBe(1);
+    expect(store.levels("bid")).toEqual([[99_999.5, 13]]); // every change applied
+    store.apply(bookMessage({ bids: [[99_999.5, 1]] }));
+    expect(frames).toHaveLength(1);
+  });
+
+  it("keeps trades down to the smallest threshold, 0.01 BTC", () => {
+    const store = new FlowStore();
+    store.apply(tradeMessage([trade("a", 0.005), trade("b", 0.01, T + 1), trade("c", 0.3, T + 2)]));
+    expect(store.trades.map((t) => t.id)).toEqual(["c", "b"]);
   });
 });

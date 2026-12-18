@@ -10,7 +10,14 @@ const TABS: { id: PhoneTab; label: string }[] = [
 ];
 
 /** On a phone, the two tapes, the DOM and the 15 m and 1 h charts share one switch. */
-export function PhoneSwitch({ panels }: { panels: Record<PhoneTab, ReactNode> }) {
+export function PhoneSwitch({
+  panels,
+  labels = {},
+}: {
+  panels: Record<PhoneTab, ReactNode>;
+  /** The tapes' tabs follow their thresholds (#102). */
+  labels?: Partial<Record<PhoneTab, string>>;
+}) {
   const [tab, setTab] = useState<PhoneTab>("big");
   return (
     <div>
@@ -28,7 +35,7 @@ export function PhoneSwitch({ panels }: { panels: Record<PhoneTab, ReactNode> })
               tab === t.id ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
             }`}
           >
-            {t.label}
+            {labels[t.id] ?? t.label}
           </button>
         ))}
       </div>

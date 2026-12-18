@@ -6,8 +6,11 @@ adl-monitor --port 8080 --root data  # the stores the recorders write (candles, 
 It listens on 127.0.0.1 only unless `--host` says otherwise: the page has no login yet.
 At start it reads the stored 30 s candles of the last 5 days, then the trades since the last of
 them from Deribit's history (at most `--backfill-hours`), then follows the live trades.
-Times & Trades and the DOM (`/ws/flow`, #29) come from a second subscription: the instrument's
-`trades.*.100ms` and `book.*.100ms` channels (raw ones need a key).
+Times & Trades and the DOM (`/ws/flow`, #29) come from a second subscription to mainnet: with
+ADL_FLOW_RAW=true and a mainnet read-only key (DERIBIT_MAINNET_READ_CLIENT_ID / _SECRET, #102)
+the `trades.*.raw` and `book.*.raw` channels, every change as it happens; otherwise the public
+`trades.*.100ms` and `book.*.100ms` ones, and the data-age card says "flow: 100 ms". The testnet
+key below is never sent to mainnet (`flow_feed.py`).
 The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own read-only key,
 DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
 without one it says "account not connected" and the rest of the page works. The gamma card
@@ -30,14 +33,12 @@ from agentic_daytrade_lab.data.cli import history_until_now
 from agentic_daytrade_lab.data.deribit import (
     DeribitPublic,
     StreamState,
-    book_channel,
-    live_messages,
     live_trades,
-    trades_channel,
 )
 from agentic_daytrade_lab.data.store import CandleStore
 from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.flow_feed import FlowSource, mainnet_key
 from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
 
 log = logging.getLogger(__name__)
@@ -85,11 +86,16 @@ def main(argv: list[str] | None = None) -> int:
             None if flow is None else (now - flow).total_seconds(),
         )
 
-    def flow_feed() -> AsyncGenerator[tuple[str, Any], None]:
-        return live_messages([trades_channel(instrument), book_channel(instrument)])
+    source = FlowSource(instrument, mainnet_key(settings))
+    log.info("flow: %s channels%s", source.kind, f" ({source.reason})" if source.reason else "")
 
-    flow = FlowService(Flow(asset), flow_feed)
-    service = MarketService(market, feed, ages, levels=Levels(root, asset))
+    def flow_feed() -> AsyncGenerator[tuple[str, Any], None]:
+        return source.messages()
+
+    flow = FlowService(Flow(asset), flow_feed, kind=lambda: source.kind)
+    service = MarketService(
+        market, feed, ages, levels=Levels(root, asset), flow_feed=lambda: source.kind
+    )
     reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
     if isinstance(reader, str):
         log.warning("top bar: %s", reader)

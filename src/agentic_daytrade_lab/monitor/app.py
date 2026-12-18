@@ -4,7 +4,8 @@
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
 recorder writes new ones (`Levels`, read from the stores twice a second). Another (trades and
-the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`. The top bar's account and
+the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`, or every 50 ms when it
+reads Deribit's raw channels (#102, `flow_feed.py`). The top bar's account and
 gamma regime (#30) go out every 5 s on `/ws/account`. No authentication yet: it listens on
 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
@@ -34,6 +35,7 @@ from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.schema import (
     CandleHistory,
+    FlowFeed,
     FreshnessData,
     FreshnessMessage,
     Health,
@@ -48,9 +50,13 @@ Feed = Callable[[OnStreamState], AsyncIterator[Trade]]
 Ages = Callable[[datetime], tuple[float | None, float | None]]
 """The age in seconds of the walls and the flow at a time (None: never recorded)."""
 Clock = Callable[[], datetime]
-FlowFeed = Callable[[], AsyncGenerator[tuple[str, Any], None]]
+Feeds = Callable[[], AsyncGenerator[tuple[str, Any], None]]
 """(channel, data) from Deribit's trades and book channels of the bot's instrument; called
 again to subscribe again (a book sequence gap needs a new snapshot)."""
+FeedKind = Callable[[], FlowFeed | None]
+"""Which channels feed the flow now ("raw" or "100ms"); None: no flow stream."""
+RAW_PUBLISH_EVERY = 0.05
+"""On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
 
 DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
     # Each chart opens on less (handoff: 1 h, 6 h, 1 day, 5 days); the rest is there to pan to.
@@ -66,6 +72,10 @@ CLOSED = None  # put in a page's queue when the server drops it
 
 def no_ages(now: datetime) -> tuple[float | None, float | None]:
     return None, None
+
+
+def no_flow() -> FlowFeed | None:
+    return None
 
 
 @dataclass
@@ -87,8 +97,10 @@ class MarketService:
         clock: Clock = lambda: datetime.now(UTC),
         settings: Settings | None = None,
         levels: Levels | None = None,
+        flow_feed: FeedKind = no_flow,
     ) -> None:
         self.market = market
+        self._flow_feed = flow_feed
         self._feed = feed
         self._ages = ages
         self.levels = levels
@@ -118,6 +130,7 @@ class MarketService:
                 flow=flow,
                 stream=stream.state,
                 since=stream.since,
+                flow_feed=self._flow_feed(),
             ),
         )
 
@@ -278,21 +291,26 @@ class FlowService:
     """Times & Trades and the DOM (#29): the flow feed, its `Flow`, and the pages on `/ws/flow`.
 
     A page that falls `queue_size` messages behind is dropped; it reconnects and starts again
-    from a new snapshot, as on `/ws/market`.
+    from a new snapshot, as on `/ws/market`. `kind` says which channels the feed reads: on the
+    raw ones (#102) what changed goes out every `raw_publish_every` (50 ms) instead of 100 ms.
     """
 
     def __init__(
         self,
         flow: Flow,
-        feed: FlowFeed,
+        feed: Feeds,
         clock: Clock = lambda: datetime.now(UTC),
         publish_every: float = 0.1,  # trades batched and the book at most 10 times a second
         queue_size: int = 2000,
+        kind: FeedKind = lambda: "100ms",
+        raw_publish_every: float = RAW_PUBLISH_EVERY,
     ) -> None:
         self.flow = flow
         self._feed = feed
+        self.kind = kind
         self.clock = clock
         self.publish_every = publish_every
+        self.raw_publish_every = raw_publish_every
         self.queue_size = queue_size
         self._pages: set[asyncio.Queue[str | None]] = set()
 
@@ -336,7 +354,8 @@ class FlowService:
                         self._pages.discard(queue)
                         queue.get_nowait()
                         queue.put_nowait(CLOSED)
-            await asyncio.sleep(self.publish_every)
+            raw = self.kind() == "raw"
+            await asyncio.sleep(self.raw_publish_every if raw else self.publish_every)
 
 
 def _flow_route(app: FastAPI, flow: FlowService) -> None:

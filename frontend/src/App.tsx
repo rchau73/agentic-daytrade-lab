@@ -14,7 +14,13 @@ import { useMediaQuery, useNow } from "./lib/hooks";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { streamView } from "./lib/status";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
-import { BIG_PLAYERS_BTC, TAPE_MIN_BTC } from "./lib/tape";
+import {
+  aggressionMin,
+  formatThreshold,
+  loadFilters,
+  saveFilters,
+  type TapeId,
+} from "./lib/tapeFilters";
 import { useAccount } from "./lib/useAccount";
 import { useFlow } from "./lib/useFlow";
 import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
@@ -103,6 +109,14 @@ export function App() {
       return next;
     });
   }, []);
+  const [filters, setFilters] = useState(() => loadFilters(window.localStorage));
+  const onFilter = useCallback((id: TapeId, btc: number) => {
+    setFilters((current) => {
+      const next = { ...current, [id]: btc };
+      saveFilters(window.localStorage, next);
+      return next;
+    });
+  }, []);
   const phone = !useMediaQuery("(min-width: 768px)");
   // The live tapes and the DOM are mounted once, where the width puts them (not hidden copies).
   const xl = useMediaQuery("(min-width: 1200px)");
@@ -118,9 +132,25 @@ export function App() {
       {chart("1h", false, "h-[260px]")}
     </>
   );
-  const aggression = <AggressionBar store={flowStore} />;
-  const bigTape = <TapeTable store={flowStore} minBtc={BIG_PLAYERS_BTC} title="Big players ≥ 5 BTC" />;
-  const oneTape = <TapeTable store={flowStore} minBtc={TAPE_MIN_BTC} title="Times & Trades ≥ 1 BTC" />;
+  const aggression = <AggressionBar store={flowStore} minBtc={aggressionMin(filters)} />;
+  const bigTape = (
+    <TapeTable
+      store={flowStore}
+      minBtc={filters.big}
+      name="Big players"
+      testId="tape-big"
+      onChange={(btc) => onFilter("big", btc)}
+    />
+  );
+  const oneTape = (
+    <TapeTable
+      store={flowStore}
+      minBtc={filters.small}
+      name="Times & Trades"
+      testId="tape-small"
+      onChange={(btc) => onFilter("small", btc)}
+    />
+  );
   const flow = (
     <>
       <DayRangeCard store={store} />
@@ -148,6 +178,7 @@ export function App() {
             <>
               {aggression}
               <PhoneSwitch
+                labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
                 panels={{
                   big: bigTape,
                   one: oneTape,

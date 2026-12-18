@@ -1,11 +1,12 @@
 """Times & Trades and the DOM for the monitor (#29): what `WS /ws/flow` sends.
 
-Pure: no clock, no I/O, as `market.py`. The server feeds it Deribit's `trades.*.100ms` and
-`book.*.100ms` events (`add_trade`, `add_book`, parsed by `data/flow.py`) and asks it every
-100 ms what changed (`drain`), which is what keeps the browser at 10 book messages a second.
+Pure: no clock, no I/O, as `market.py`. The server feeds it Deribit's `trades.*` and `book.*`
+events, raw or 100 ms (#102, `flow_feed.py`; `add_trade`, `add_book`, parsed by `data/flow.py`)
+and asks it every 100 ms, or 50 ms on the raw channels, what changed (`drain`), which keeps the
+browser at 10 (20) book messages a second at most.
 
-- Trades go out as they came, in USD and in the coin (`amount_btc`); the browser filters the
-  tapes (>= 5 and >= 1 BTC) and sums the aggression bar from them.
+- Trades go out as they came, one row each, in USD and in the coin (`amount_btc`); the browser
+  filters the tapes by the owner's thresholds (#102) and sums the aggression bar from them.
 - The book is kept whole; the browser gets the levels within 3,000 USD of the mid, in the coin,
   first as a snapshot and then as the levels that changed, so it can group them by 0.01 to
   1000 USD without another request (ADR 0008).
