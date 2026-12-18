@@ -59,7 +59,7 @@ Add the log to `spikes/nautilus/logs/` and move this ADR to Accepted, or record 
 - **The aggressor side matters to the simulator.** The simulated venue moves its bid/ask from each trade's side; trades with the right side (Deribit gives it) are needed, or a stop is rejected as "in the market".
 - **Partial fills.** The simulator fills a 100 USD entry in parts against 10 USD trades; the stop is placed when the entry is complete. The playbook's tranches will need the same care.
 - **Sandbox quirk.** In a first live run (log not kept) the sandbox reported `OrderTriggered` four times for one order; Nautilus logged `InvalidStateTrigger` and ignored the repeats. It did not recur in the committed run. Harmless here; a reason to use the sandbox for plumbing only.
-- **The walls client fetches with a blocking call in a thread** (about 0.3 s a minute). Fine for 1-minute walls; the flow features (C10: ≤ 1 s) must come from Nautilus's own book and trade streams, not from a client like this.
+- **The walls client fetches with a blocking call in a thread** (about 0.3 s a minute). Fine for 1-minute walls. The flow features (#20, `data/flow.py`, C10: ≤ 1 s) are pure and event-fed, so in Nautilus they would run inside an actor fed by the adapter's trade and book streams, not through a polling client like this one; that wiring is an E2 story, not tested here.
 - **No native OCO or bracket on Deribit in the adapter**, and no trailing stop: the playbook's stops must be separate orders that the strategy moves itself (which it does anyway, to break-even).
 
 ## Options
