@@ -66,7 +66,7 @@ class Setup:
 # Coding sends the repo map and whole files: Gemini's free tier takes that in one request,
 # Groq's free tier caps a minute at 8,000 tokens (a first run asked for ~9,000 and wrote nothing),
 # and the local model is the last resort. So Aider's order differs from the planning tier's.
-CODING_ORDER = ("gemini", "groq", "ollama")
+CODING_ORDER = ("gemini", "gemini-lite", "groq", "ollama")
 
 
 def aider_models(settings: Settings) -> tuple[str, ...]:
@@ -74,13 +74,14 @@ def aider_models(settings: Settings) -> tuple[str, ...]:
     names = {
         "groq": f"groq/{settings.groq_model}",
         "gemini": f"gemini/{settings.gemini_model}",
+        "gemini-lite": f"gemini/{settings.gemini_lite_model}",
         "ollama": f"ollama_chat/{settings.ollama_model}",
     }
     usable = []
     for provider in CODING_ORDER:
         if provider == "groq" and settings.groq_api_key is None:
             continue
-        if provider == "gemini" and settings.google_api_key is None:
+        if provider.startswith("gemini") and settings.google_api_key is None:
             continue
         usable.append(names[provider])
     return tuple(usable)

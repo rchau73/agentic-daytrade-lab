@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # An alias Google moves to its current free Flash model: gemini-2.5-flash was closed to new
     # users in 2026 ("no longer available"), which broke the coding agents' first runs.
     gemini_model: str = "gemini-flash-latest"
+    # Coding only: a second Gemini model with its own free daily quota. The free tier allowed
+    # gemini-flash-latest 20 requests a day (2026-12-17), about one Aider story.
+    gemini_lite_model: str = "gemini-flash-lite-latest"
 
     # The providers' own variable names, so the keys work with their other tools too.
     groq_api_key: SecretStr | None = Field(

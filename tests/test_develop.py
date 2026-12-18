@@ -84,6 +84,7 @@ def test_models_follow_the_heavy_tier_and_skip_providers_without_a_key(monkeypat
     s = settings(groq_api_key="g", google_api_key="k")
     assert aider_models(s) == (
         "gemini/gemini-flash-latest",
+        "gemini/gemini-flash-lite-latest",
         "groq/openai/gpt-oss-120b",
         "ollama_chat/qwen2.5-coder:7b",
     )
