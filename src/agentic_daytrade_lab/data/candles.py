@@ -115,11 +115,15 @@ def _from_book(trades: list[Trade], interval: timedelta, now: datetime) -> list[
     return candles
 
 
-def aggregate(candles: Sequence[Candle], interval: timedelta) -> list[Candle]:
+def aggregate(
+    candles: Sequence[Candle], interval: timedelta, partial: bool = False
+) -> list[Candle]:
     """Bigger candles from smaller ones (30 s → 5 min), aligned to UTC.
 
-    The input must be complete: a bigger bucket is returned only when all its smaller
+    By default the input must be complete: a bigger bucket is returned only when all its smaller
     candles are there, so a partial 5-minute candle is never mistaken for a closed one.
+    With `partial=True` every bucket that has at least one smaller candle is returned, built from
+    the candles it has: retention uses it so a recorder gap never loses data on a roll-up.
     """
     if not candles:
         return []
@@ -132,7 +136,7 @@ def aggregate(candles: Sequence[Candle], interval: timedelta) -> list[Candle]:
         groups.setdefault(bucket_start(candle.start, interval), []).append(candle)
     out = []
     for start, group in sorted(groups.items()):
-        if len(group) != needed:
+        if len(group) != needed and not partial:
             continue
         group.sort(key=lambda c: c.start)
         out.append(
