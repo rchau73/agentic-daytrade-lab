@@ -1,20 +1,20 @@
 """Turns the entries' decisions (`entries.py`) into order-client calls (#100), and journals them.
 
-The rules are all in `entries.on_close`, pure. This adapter only:
+The rules are all in `entries.on_close` and `entries.on_flow`, pure. This adapter only:
 
-- reads from the order client what the pending slice filled, and passes it in;
+- reads from the order client what the working slice filled, and passes it in;
 - writes every event to the trade journal (`journal.py`);
 - sends the commands: a slice is a stop-limit entry (`place_entry`) whose `stop_price` is the
   trade's stop, so the client places its reduce-only stop the moment it fills (C7) and resizes
-  it with every partial fill; `CancelSlice` is `cancel_entry`; `MoveStops` is `move_stop` on
-  every filled slice;
+  it with every partial fill; `MoveSlice` is `move_entry` (`private/edit`, #129);
+  `CancelSlice` is `cancel_entry`; `MoveStops` is `move_stop` on every filled slice;
 - journals each change of a slice's exchange-side stop (placed, resized, moved), as the client's
   state shows it.
 
-No loop and no clock: the 30-second loop that calls `on_close` is #109.
+No loop and no clock: the bot's loop (#109) calls it at each 30 s close and flow second.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -29,6 +29,7 @@ from agentic_daytrade_lab.trading.entries import (
     CancelSlice,
     Command,
     Event,
+    MoveSlice,
     MoveStops,
     PlaceSlice,
     Step,
@@ -44,6 +45,10 @@ class OrderClient(Protocol):
     async def place_entry(self, request: EntryRequest) -> Entry: ...
 
     async def cancel_entry(self, label: str) -> None: ...
+
+    async def move_entry(
+        self, label: str, trigger_price: float, price: float, stop_price: float
+    ) -> bool: ...
 
     async def move_stop(self, label: str, trigger_price: float) -> None: ...
 
@@ -65,7 +70,7 @@ class EntryOrders:
         self._stops: dict[str, _StopSeen] = {}
 
     def pending_filled(self, build: Build) -> float:
-        """What the order client saw fill of the slice resting for the active candle."""
+        """What the order client saw fill of the working slice."""
         if build.pending is None:
             return 0.0
         label = self.labels.get((build.trade, build.pending.number))
@@ -154,8 +159,35 @@ class EntryOrders:
                         {"rule": "order client", "detail": str(error)},
                     )
                 )
-                return replace(build, pending=None)
+                return entries.refused(build)
             self.labels[(command.trade, command.slice)] = entry.label
+        elif isinstance(command, MoveSlice):
+            label = self.labels.get((command.trade, command.slice))
+            if label is None:
+                return build
+            try:
+                moved = await self.client.move_entry(
+                    label, command.trigger, command.limit, command.stop
+                )
+            except (TradingHalted, DeribitError, ValueError) as error:
+                reason = (
+                    f"slice order {command.slice} not moved: the order client refused ({error})"
+                )
+                moved = False
+            else:
+                reason = f"slice order {command.slice} not moved: it has triggered or filled"
+            if not moved:
+                self._write(
+                    Event(
+                        now,
+                        build.trade,
+                        build.direction,
+                        REFUSED,
+                        reason,
+                        command.slice,
+                        {"rule": "order client", "detail": reason},
+                    )
+                )
         elif isinstance(command, CancelSlice):
             label = self.labels.get((command.trade, command.slice))
             if label is not None:

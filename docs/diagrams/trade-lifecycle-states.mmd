@@ -1,18 +1,21 @@
-%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21) and its rejection rule (#122), the build (#107), the exits (#108) and the live loop on testnet (#109); re-entries not yet.
+%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21) and its rejection rule (#122), the build (#107, rebuilt at the range by #129), the exits (#108) and the live loop on testnet (#109); re-entries not yet.
 %% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing), bot/trader.py (the clock, the journal, restart); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
-%% Reviewed: 2026-12-18
+%% Reviewed: 2026-12-18 (#129)
 stateDiagram-v2
     [*] --> Flat
-    Flat --> Watching: 5-minute close inside a wall range, or a rejection at it (high into the call range, close below it; mirrored at the put range), buy at the put range or sell at the call range (no buys in negative gamma)
-    Watching --> Flat: no 30-second trigger or no flow, or a close beyond the range (no chasing)
-    Watching --> Building: 30-second close against us + flow + check_order, stop-limit one tick past the active candle, slice 1 filled with its stop
+    Flat --> Watching: 5-minute close inside a wall range, or a rejection at it (high into the call range, close below it, mirrored at the put range), buy at the put range or sell at the call range (no buys in negative gamma)
+    Watching --> Watching: flow gate go (decayed net aggression on our side, read every second) + check_order, a stop-limit at the last 30-second close inside the range or its edge, each new close inside moves it there, gate no-go or a close beyond the edge cancels it
+    Watching --> Building: the working stop fills, slice 1 with its stop
 
     state Building {
-        [*] --> Slices
-        Slices --> Slices: next 30-second trigger + flow + check_order, one more slice of B/5 (up to 5), its stop at the trade's stop
-        Slices --> Slices: slice not filled within its candle, cancelled
+        state "Next close" as Next
+        state "Working stop" as Working
+        [*] --> Next
+        Next --> Working: a 30-second close inside the range or its edge, gate go + check_order, a stop-limit at that close
+        Working --> Working: a new close inside, the stop moves there
+        Working --> Next: it fills (one more slice of B/5, up to 5, its stop at the trade's stop), or gate no-go or a close beyond the edge cancels it (the decision stands)
     }
-    Building --> Managing: close beyond the range (the build stops, no chasing) or 5 slices in
+    Building --> Managing: 5 slices in, exit 1, or the next 5-minute decision differs (the working stop cancelled)
     Building --> Managing: owner's stop-bot, resting entry cancelled, stops kept
     Watching --> Flat: owner's stop-bot, or another decision with no slice filled
 

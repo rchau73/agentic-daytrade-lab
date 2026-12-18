@@ -272,14 +272,15 @@ class World:
 
 
 async def open_trade(world: World) -> Bot:
-    """Up to a trade of 2 slices, both filled and protected (the restart and kill tests)."""
+    """Up to a trade of 2 slices, both filled and protected, and a 3rd working (#129)."""
     bot = await world.start(NOON - timedelta(seconds=10))
-    await world.tick(NOON + timedelta(milliseconds=200))  # 12:00: a close inside the put range
-    await world.close(43_550.0, low=43_540.0)  # lower, flow: slice 1
+    # 12:00: a close inside the put range, buyers in the flow: a buy stop at that close, 43,607.5
+    await world.tick(NOON + timedelta(milliseconds=200))
+    await world.close(43_550.0, low=43_540.0)  # not filled: the stop moves to 43,550
     await world.fill_entry(1, 43_551.0)
-    await world.close(43_500.0, low=43_490.0)  # lower again: slice 1 counted, slice 2
+    await world.close(43_500.0, low=43_490.0)  # slice 1 counted; slice 2's stop at 43,500
     await world.fill_entry(2, 43_501.0)
-    await world.close(43_520.0)  # higher: slice 2 counted, nothing new
+    await world.close(43_520.0)  # slice 2 counted; slice 3's stop at 43,520, working
     return bot
 
 
@@ -295,25 +296,29 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         bot = await open_trade(world)
         trade = bot.trade
         assert trade is not None and trade.trade == trade_number(NOON)
-        # two slices of B / 5 at leverage 5: 20 contracts each, a stop-limit one tick up
+        # slices of B / 5 at leverage 5: 20 contracts each, a stop-limit at the last close
         entries = world.entry_calls()
         assert [(p["type"], p["amount"], p["trigger_price"]) for p in entries] == [
-            ("stop_limit", SLICE, 43_550.5),
-            ("stop_limit", SLICE, 43_500.5),
+            ("stop_limit", SLICE, 43_607.5),
+            ("stop_limit", SLICE, 43_500.0),
+            ("stop_limit", SLICE, 43_520.0),
         ]
-        assert [p["label"] for p in entries] == [
-            f"adl-{RUN}-{trade.trade}-1",
-            f"adl-{RUN}-{trade.trade}-2",
-        ]
+        assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
+        [edit] = world.fake.called("private/edit")  # slice 1 moved to the next close
+        assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
         # C7: each fill has its reduce-only stop at the trade's stop, the range's bottom
         assert sorted((s["amount"], s["trigger_price"]) for s in world.fake.stops()) == [
             (SLICE, 43_300.0),
             (SLICE, 43_300.0),
         ]
-        # the market rallies past the range (no chasing), then on through VWAP and the swing
+        # the market rallies: slice 3's stop follows to the edge (43,900), is cancelled beyond
+        # it, then the price goes on through VWAP and the swing
         for price in (43_650.0, 43_720.0, 43_800.0, 43_900.0, 44_000.0, 44_100.0, 44_150.0):
             await world.close(price)
-        assert trade.build.ended is not None and "no chasing" in trade.build.ended
+        moves = [p["trigger_price"] for p in world.fake.called("private/edit")[1:4]]
+        assert moves == [43_650.0, 43_720.0, 43_800.0]
+        assert not [o for o in world.fake.open.values() if o["label"].endswith("-3")]
+        assert trade.build.ended is not None
         exits = [p for p in world.fake.called("private/sell") if p.get("reduce_only")]
         sold = [p for p in exits if p["type"] == "market"]
         assert sold, "an exit step at the 12:05 close"
@@ -356,7 +361,7 @@ def test_a_restart_mid_trade(tmp_path: Path) -> None:
         before = await open_trade(world)
         trade = before.trade
         assert trade is not None
-        await world.close(43_480.0, low=43_470.0)  # lower: slice 3 is resting at the crash
+        await world.close(43_480.0, low=43_470.0)  # slice 3 moves to 43,480: working at the crash
         resting = world.entry_calls()[-1]["label"]
         stops_before = sorted((s["order_id"], s["trigger_price"]) for s in world.fake.stops())
         assert world.client is not None
@@ -369,22 +374,27 @@ def test_a_restart_mid_trade(tmp_path: Path) -> None:
         new = [r for r in world.fake.requests[sent:]]
         placed = [r for r in new if r.method in ("private/buy", "private/sell", "private/edit")]
         assert placed == [], "nothing placed again: the stops rest, the slices are known"
-        cancels = [r.params["order_id"] for r in new if r.method == "private/cancel"]
-        assert [world.client.state.entries[resting].order_ids[0]] == cancels
+        assert [r for r in new if r.method == "private/cancel"] == []  # the working stop works
+        assert [o["label"] for o in world.fake.open.values() if o["label"] == resting] == [resting]
         assert (
             sorted((s["order_id"], s["trigger_price"]) for s in world.fake.stops()) == stops_before
         )
         resumed = after.trade
         assert resumed is not None and resumed.trade == trade.trade
         assert [s.number for s in resumed.build.slices] == [1, 2]
+        pending = resumed.build.pending
+        assert pending is not None and (pending.number, pending.trigger) == (3, 43_480.0)
         assert after.position() is not None and after.position().size == 2 * SLICE
         assert world.events("bot")[-1]["status"] == "resumed"
 
-        # the trade goes on: the next lower close places slice 4 (3 was never filled)
+        # the trade goes on: the next close moves the working stop; nothing is placed twice
         await world.close(43_460.0, low=43_455.0)
         labels = [p["label"] for p in world.entry_calls()]
-        assert len(labels) == len(set(labels)) == 4
-        assert labels[-1] == f"adl-{RUN}-{trade.trade}-4"
+        assert len(labels) == len(set(labels)) == 3
+        assert world.fake.called("private/edit")[-1]["trigger_price"] == 43_460.0
+        await world.fill_entry(3, 43_461.0)
+        await world.close(43_470.0)  # slice 3 counted; slice 4 at this close
+        assert [p["label"] for p in world.entry_calls()][-1] == f"adl-{RUN}-{trade.trade}-4"
         await world.client.close()
 
     run(scenario)
@@ -397,7 +407,7 @@ def test_the_kill_switch(tmp_path: Path) -> None:
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
         bot = await open_trade(world)
-        await world.close(43_480.0, low=43_470.0)  # slice 3 resting
+        await world.close(43_480.0, low=43_470.0)  # slice 3 working
         resting = world.entry_calls()[-1]["label"]
         stops = sorted((s["order_id"], s["trigger_price"]) for s in world.fake.stops())
 
@@ -540,7 +550,7 @@ def test_the_bot_sizes_from_a_late_book(tmp_path: Path) -> None:
         BooksStore(tmp_path).write(late)
         bot = await open_trade(world)
         assert bot.trade is not None
-        assert [p["amount"] for p in world.entry_calls()] == [SLICE, SLICE]  # B = 200: B / 5
+        assert {p["amount"] for p in world.entry_calls()} == {SLICE}  # B = 200: B / 5
         await world.client.close()  # type: ignore[union-attr]
 
     run(scenario)
@@ -555,19 +565,66 @@ def test_a_slice_is_b_over_5_of_margin_in_contracts() -> None:
     assert Sizing(None, 5, 5.0).slice().amount == 0
 
 
-def test_a_restart_keeps_a_rejection_s_no_chasing(tmp_path: Path) -> None:
-    """The trade line journals which rule fired (#122); a restart rebuilds the build with it."""
+def test_a_restart_keeps_the_rule_and_reads_old_journal_lines(tmp_path: Path) -> None:
+    """The trade line journals which rule fired (#122); lines written before #129 (the trade's
+    `previous_close`, a slice with its per-candle flow figures, a cancelled slice) still read,
+    and a `moved` line moves the working stop a restart takes over."""
     journal = BotJournal(tmp_path, "BTC")
     now = datetime(2026, 12, 18, 14, 51, tzinfo=UTC)
     common = {"run": "r", "direction": "sell", "range": [45_272.5, 45_727.5]}
     journal.write(now, "trade", trade=1, decided_at=now, previous_close=45_136.5,
                   reason="rejected at the call range, positive gamma", rule="rejection",
                   **common)  # fmt: skip
+    journal.write(now, "slice", trade=1, direction="sell", slice=1, trigger=45_100.0,
+                  limit=45_098.0, stop=45_727.5, amount=200.0, margin=40.0,
+                  flow_confirmed=True, flow_seconds=30, our_volume=9.0, their_volume=3.0,
+                  our_added=5.0, our_pulled=0.0, reason="30 s close 45100 higher")  # fmt: skip
+    journal.write(now, "cancelled", trade=1, direction="sell", slice=1,
+                  reason="not filled within its candle: cancelled")  # fmt: skip
     journaled = journal.open_trade(now)
     assert journaled is not None and journaled.rejection
+    assert journaled.last_close == 45_136.5  # read from the old `previous_close`
+    assert journaled.slices[1].trigger == 45_100.0
+    journal.write(now, "moved", trade=1, direction="sell", slice=1, trigger=45_080.0,
+                  limit=45_078.0, stop=45_730.0, reason="30 s close 45080")  # fmt: skip
+    journaled = journal.open_trade(now)
+    assert journaled is not None
+    assert (journaled.slices[1].trigger, journaled.slices[1].limit) == (45_080.0, 45_078.0)
+    assert journaled.stops["adl-r-1-1"] == 45_730.0
     journal.write(now, "trade closed", trade=1)
     journal.write(now + timedelta(minutes=5), "trade", trade=2, decided_at=now,
-                  previous_close=45_300.0, reason="close inside the call range, positive gamma",
+                  last_close=45_300.0, reason="close inside the call range, positive gamma",
                   rule="close inside", **common)  # fmt: skip
     inside = journal.open_trade(now + timedelta(minutes=5))
     assert inside is not None and inside.trade == 2 and not inside.rejection
+    assert inside.last_close == 45_300.0
+
+
+def test_the_gate_is_read_every_flow_second(tmp_path: Path) -> None:
+    """Between two 30 s closes the flow turns to sellers (a buy's no-go): the working stop is
+    cancelled at that flow second; buyers again place it back at the last close."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        bot = await world.start(NOON - timedelta(seconds=10))
+        await world.tick(NOON + timedelta(milliseconds=200))
+        assert bot.trade is not None and bot.trade.build.pending is not None
+        [first] = world.entry_calls()
+        flow = FlowStore(tmp_path)
+        later = NOON + timedelta(seconds=7)
+        flow.write_recent(INSTRUMENT, flow_rows(later, buy=1.0, sell=3.0))
+        flow.write_latest(INSTRUMENT, later)
+        await world.tick(later + timedelta(milliseconds=200))
+        assert bot.trade.build.pending is None and bot.trade.build.gate is False
+        assert not [o for o in world.fake.open.values() if o["label"] == first["label"]]
+        cancelled = [x for x in world.events("cancelled") if x["slice"] == 1]
+        assert len(cancelled) == 1 and "flow gate no-go" in cancelled[0]["reason"]
+        again = later + timedelta(seconds=1)
+        flow.write_recent(INSTRUMENT, flow_rows(again))
+        flow.write_latest(INSTRUMENT, again)
+        await world.tick(again + timedelta(milliseconds=200))
+        calls = world.entry_calls()
+        assert len(calls) == 2 and calls[-1]["trigger_price"] == first["trigger_price"]
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)

@@ -675,6 +675,37 @@ class DeribitOrderClient:
         await self._run(self._take_answer(result))
         log.info("entry %s cancelled", label)
 
+    async def move_entry(
+        self, label: str, trigger_price: float, price: float, stop_price: float
+    ) -> bool:
+        """Move a resting, untriggered stop-limit entry (#129, `private/edit`): its trigger, its
+        limit, and the stop it gets on a fill. False when it can no longer move (triggered,
+        filled, cancelled): its fills come on the stream as usual."""
+        self._require_trading()
+        order_id = self.state.movable_entry(label, trigger_price, stop_price)
+        if order_id is None:
+            return False
+        amount = self.state.entries[label].request.amount
+        try:
+            result = await self._call(
+                "private/edit",
+                {
+                    "order_id": order_id,
+                    "amount": amount,
+                    "price": price,
+                    "trigger_price": trigger_price,
+                },
+            )
+        except DeribitError as error:
+            log.warning("entry %s not moved: %s", label, error)
+            raise
+        self.state.entry_moved(label, trigger_price, price)
+        await self._run(self.state.move_stop(label, stop_price) + self._take_answer(result))
+        log.info(
+            "entry %s moved: trigger %g, limit %g, stop %g", label, trigger_price, price, stop_price
+        )
+        return True
+
     async def move_stop(self, label: str, trigger_price: float) -> None:
         await self._run(self.state.move_stop(label, trigger_price))
 
