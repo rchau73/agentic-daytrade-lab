@@ -218,9 +218,14 @@ def test_give_up_after_3_attempts(tmp_path: Path):
     comments = shell.posted("comment")
     assert len(comments) == 1 and comments[0][3] == "90"
     body = comments[0][-1]
-    assert body.startswith("🤖 **Orchestrator** could not triage this issue after 3 attempts:")
-    assert "rate limit" in body and "retry after" not in body  # the error's first line only
+    assert body.startswith("🤖 **Orchestrator** could not triage this issue after 3 attempts")
+    assert "RuntimeError" in body
     assert read_failed(state) == {}
+
+
+def test_the_give_up_comment_never_posts_the_error_message():
+    body = give_up_comment(RuntimeError("POST https://x.googleapis.com/v1?key=AIzaSECRET failed"))
+    assert "AIza" not in body and "key=" not in body and "RuntimeError" in body
 
 
 def test_failed_issues_are_retried_before_the_new_ones(tmp_path: Path):

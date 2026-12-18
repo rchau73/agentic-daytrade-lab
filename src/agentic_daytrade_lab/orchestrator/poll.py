@@ -67,11 +67,14 @@ def give_up_comment(error: Exception) -> str:
 
     It starts with the agent mark and carries an agent tag, so `owner_reply` never reads it as
     the owner's answer even though it is posted with the owner's account.
+
+    Only the error's type is posted, never its message: the repository is public, and an LLM
+    client's error can carry a request URL with an API key in it (Gemini sends `?key=`). The
+    full error is in the poller's log.
     """
-    lines = str(error).strip().splitlines()
-    reason = lines[0] if lines else type(error).__name__
     return (
-        f"{HEADER} could not triage this issue after {MAX_ATTEMPTS} attempts: {reason}"
+        f"{HEADER} could not triage this issue after {MAX_ATTEMPTS} attempts "
+        f"({type(error).__name__}; the details are in the poller's log)."
         f"\n\n{GIVE_UP_TAG}"
     )
 
