@@ -10,7 +10,7 @@ import asyncio
 import json
 import math
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -524,6 +524,23 @@ def test_the_daily_loss_limit_stops_entries(tmp_path: Path) -> None:
         ended = [x for x in world.events("build ended") if x["trade"] == opened["trade"]]
         assert [x["reason"] for x in ended] == ["close-all: C3: daily loss limit"]
         assert len(world.events("close all")) == 1, "flat once; nothing left to close after"
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_the_bot_sizes_from_a_late_book(tmp_path: Path) -> None:
+    """#123 (C8): a book taken late (a books restart at 11:39 UTC) gives B like an on-time one:
+    the bot sizes its slices from it and trades."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        taken = datetime(2026, 12, 18, 11, 39, tzinfo=UTC)
+        late = replace(book(NOON.date()), recorded_at=taken, late=True, taken_at=taken)
+        BooksStore(tmp_path).write(late)
+        bot = await open_trade(world)
+        assert bot.trade is not None
+        assert [p["amount"] for p in world.entry_calls()] == [SLICE, SLICE]  # B = 200: B / 5
         await world.client.close()  # type: ignore[union-attr]
 
     run(scenario)

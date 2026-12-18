@@ -9,7 +9,7 @@ import {
   type RegimeData,
 } from "../schema";
 import type { ParsedAs } from "./connection";
-import { bothZones, BOOKS_RESET, dayTime, utcExact, WEEK_RESET, ZONE_LABEL } from "./time";
+import { bothZones, BOOKS_RESET, dayTime, hhmm, utcExact, WEEK_RESET, ZONE_LABEL } from "./time";
 
 const MINUS = "−";
 /** From this share of a loss limit the meter turns amber (handoff "Bad day"). */
@@ -214,11 +214,34 @@ export interface BalanceView {
   b: string;
   band: string;
   status: string | null;
+  /** A late book (#123): "B · late, 11:39 BRT", with why in `note` (the tooltip). Null on time. */
+  late: { text: string; note: string } | null;
+}
+
+/** A late book (#123): the books service missed 00:00 UTC and took the day's book later. */
+export function lateBook(account: AccountData | null): { text: string; note: string } | null {
+  if (account === null || !account.book_late || account.book_taken_at === null) return null;
+  const at = `${hhmm(account.book_taken_at)} ${ZONE_LABEL}`;
+  return {
+    text: `B · late, ${at}`,
+    note:
+      `Book taken late: the books service missed ${BOOKS_RESET} (not running, or no account read). ` +
+      `B and the day's P&L count from the balance at ${at}; ` +
+      `what happened before ${at} is not in the day's P&L.`,
+  };
 }
 
 export function balanceView(account: AccountData | null): BalanceView {
   if (account === null) {
-    return { connected: false, balance: "–", coin: null, b: "B –", band: "", status: "Waiting for the account…" };
+    return {
+      connected: false,
+      balance: "–",
+      coin: null,
+      b: "B –",
+      band: "",
+      status: "Waiting for the account…",
+      late: null,
+    };
   }
   const balance =
     account.balance !== null
@@ -236,6 +259,7 @@ export function balanceView(account: AccountData | null): BalanceView {
     b: account.b === null ? "B unavailable" : `B ${formatUsd(account.b)}`,
     band: account.band_pct === null ? "DVOL band unavailable" : `${Math.round(account.band_pct * 100)} % DVOL band`,
     status: account.status,
+    late: lateBook(account),
   };
 }
 
@@ -355,6 +379,8 @@ function isAccount(d: Record<string, unknown>): boolean {
     ) &&
     ["day_limit", "day_target", "week_limit"].every((k) => num(d[k]) && (d[k] as number) > 0) &&
     (d.day_limit_reached === null || typeof d.day_limit_reached === "boolean") &&
+    typeof d.book_late === "boolean" &&
+    strOrNull(d.book_taken_at) &&
     Array.isArray(d.missing) &&
     Array.isArray(d.flags)
   );

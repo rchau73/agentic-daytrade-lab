@@ -250,7 +250,8 @@ class AccountInputs:
 
     None: not available. `missing` holds the source's own reasons for its None values; left None,
     the generic ones are used. `flags` are what the owner should look at (a deposit or a
-    withdrawal seen in the balance), shown on the bar.
+    withdrawal seen in the balance), shown on the bar. `book_late` (#123): the day's book was
+    taken late, at `book_taken_at`, so B and the day P&L count from then, not from 00:00 UTC.
     """
 
     day_start_balance: float | None = None
@@ -259,6 +260,8 @@ class AccountInputs:
     week_pnl: float | None = None
     missing: tuple[str, ...] | None = None
     flags: tuple[str, ...] = ()
+    book_late: bool = False
+    book_taken_at: datetime | None = None
 
 
 def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
@@ -324,6 +327,8 @@ def account_data(
         day_limit_reached=limit_reached,
         missing=missing,
         flags=list(inputs.flags),
+        book_late=inputs.book_late,
+        book_taken_at=inputs.book_taken_at,
         as_of=None if reading is None else reading.as_of,
     )
 

@@ -1,5 +1,5 @@
 """The books at 00:00 UTC (#106; PRD C1, C3-C5, C8): the DVOL band, the day-start balance and B,
-and the day and week P&L.
+and the day and week P&L; a late book when 00:00 UTC was missed (#123).
 
 `adl-books` (the `books` compose service) runs once a minute:
 
@@ -8,8 +8,15 @@ and the day and week P&L.
   only), and the asset's DVOL daily closes from Deribit's public `get_volatility_index_data`
   (mainnet, no key). The constitution confirms the band (`confirmed_band`) and computes B
   (`day_budget`); the day's book is written to `<root>/books/<ASSET>/<day>.parquet`. Monday's book
-  starts the week. Later than the grace the balance is no longer the 00:00 one, so the day gets
-  no book: nothing here makes one up.
+  starts the week.
+- **A late book** (#123, C8): past the grace with no book for the day (the service restarted
+  after 00:00, or could not read the account in time), the book is taken at the first run that
+  day, on start and then each minute until it is written: the balance read then, open P&L
+  included, and the band and B from the last completed DVOL daily close, as at 00:00. It is
+  marked `late`, with `taken_at`. The day P&L counts from it: what happened between 00:00 and
+  `taken_at` is not in the day's P&L, and that gap is written to the books log
+  (`<root>/books/<ASSET>/log/<day>.jsonl`). A Monday late book starts the week. A book taken on
+  time is never replaced, and no book is ever rewritten.
 - **Every minute**: the coin balance is compared with the minute before. A jump with no position
   open at either reading is a deposit or a withdrawal, not P&L. It is written to
   `<root>/books/<ASSET>/transfers/<day>.parquet` and flagged on the monitor's top bar.
@@ -24,6 +31,7 @@ loss from them.
 import argparse
 import asyncio
 import contextlib
+import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
@@ -57,15 +65,16 @@ from agentic_daytrade_lab.trading.constitution import (
 log = logging.getLogger(__name__)
 
 BOOKS_GRACE = timedelta(minutes=10)
-"""How long after 00:00 UTC the day's book may still be written (a failed read is retried each
-minute). Later than that the balance is no longer the day's start."""
+"""How long after 00:00 UTC the day's book is still taken on time (a failed read is retried each
+minute). Later than that the balance is no longer the day's start: the book is taken late."""
 POLL_EVERY = 60.0  # seconds
 DVOL_DAYS = 30  # daily closes read to confirm the band
 TRANSFER_MIN_SHARE = 0.001
 """A coin-balance move above this share of the balance, with no position open, is a transfer."""
 ONE_DAY = timedelta(days=1)
 
-MISSED = "the books service was not running, or could not read the account, at 00:00 UTC"
+LATE_BOOK = "late book"
+"""The books log's event for a late book (#123)."""
 
 Clock = Callable[[], datetime]
 DvolSource = Callable[[datetime], Awaitable[list[float]]]
@@ -78,19 +87,21 @@ class DvolError(Exception):
 
 @dataclass(frozen=True)
 class DayBook:
-    """One UTC day's book, written once at 00:00 UTC (C8). Money in USD."""
+    """One UTC day's book, written once at 00:00 UTC, or late (#123) (C8). Money in USD."""
 
     asset: str
     day: date
     recorded_at: datetime
     currency: str
     balance_coin: float
-    day_start_balance: float  # the margin balance in USD at 00:00, open P&L included
+    day_start_balance: float  # USD margin balance at 00:00 (late: at `taken_at`), open P&L in it
     dvol: float  # the last completed DVOL daily close
     band_pct: float  # the confirmed band (C1)
     b: float  # day_budget: the band's share of the day-start balance
     week_start: date  # the Monday whose book starts this day's week (C5)
     config_version: str
+    late: bool = False  # the service missed 00:00 UTC: the balance is the one at `taken_at`
+    taken_at: datetime | None = None  # UTC, when the book was taken; None in books before #123
 
 
 @dataclass(frozen=True)
@@ -121,6 +132,8 @@ BOOK_SCHEMA = pa.schema(
         ("b", pa.float64()),
         ("week_start", pa.date32()),
         ("config_version", pa.string()),
+        ("late", pa.bool_()),
+        ("taken_at", pa.timestamp("ms", tz="UTC")),
     ]
 )
 TRANSFER_SCHEMA = pa.schema(
@@ -142,8 +155,9 @@ def _write(path: Path, rows: list[dict[str, Any]], schema: pa.Schema) -> None:
 
 class BooksStore:
     """Layout: `<root>/books/BTC/2026-12-18.parquet` (one row) and
-    `<root>/books/BTC/transfers/2026-12-18.parquet` (a row per transfer). A day with no book has
-    no file."""
+    `<root>/books/BTC/transfers/2026-12-18.parquet` (a row per transfer), and the books log
+    `<root>/books/BTC/log/2026-12-18.jsonl` (a late book's gap, #123). A day with no book has no
+    file."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -154,8 +168,12 @@ class BooksStore:
     def transfers_path(self, asset: str, day: date) -> Path:
         return self.root / "books" / asset / "transfers" / f"{day.isoformat()}.parquet"
 
+    def log_path(self, asset: str, day: date) -> Path:
+        return self.root / "books" / asset / "log" / f"{day.isoformat()}.jsonl"
+
     def write(self, book: DayBook) -> Path:
-        """Write the day's book (writing it again replaces it), via a temporary name."""
+        """Write the day's book (writing it again replaces it), via a temporary name. The recorder
+        writes a day's book once: it never calls this for a day that has one."""
         path = self.path(book.asset, book.day)
         _write(path, [asdict(book)], BOOK_SCHEMA)
         return path
@@ -165,7 +183,31 @@ class BooksStore:
         if not path.exists():
             return None
         raw = pq.read_table(path).to_pylist()[0]
-        return DayBook(**{**raw, "recorded_at": raw["recorded_at"].astimezone(UTC)})
+        taken_at = raw.get("taken_at")  # books before #123 have neither `late` nor `taken_at`
+        return DayBook(
+            **{
+                **raw,
+                "recorded_at": raw["recorded_at"].astimezone(UTC),
+                "late": bool(raw.get("late") or False),
+                "taken_at": taken_at.astimezone(UTC) if taken_at is not None else None,
+            }
+        )
+
+    def add_log(self, asset: str, when: datetime, event: str, **fields: Any) -> Path:
+        """One JSON line in the day's books log."""
+        path = self.log_path(asset, when.astimezone(UTC).date())
+        record = {"time": when.astimezone(UTC).isoformat(), "asset": asset, "event": event}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({**record, **fields}, separators=(",", ":")) + "\n")
+        return path
+
+    def log(self, asset: str, day: date) -> list[dict[str, Any]]:
+        path = self.log_path(asset, day)
+        if not path.exists():
+            return []
+        lines = (raw.strip() for raw in path.read_text(encoding="utf-8").splitlines())
+        return [json.loads(raw) for raw in lines if raw]
 
     def add_transfer(self, asset: str, transfer: Transfer) -> Path:
         day = transfer.time.astimezone(UTC).date()
@@ -212,8 +254,13 @@ def open_book(
     reading: AccountReading,
     closes: list[float],
     config: ConstitutionConfig,
+    late: bool = False,
 ) -> DayBook | str:
-    """The day's book from the 00:00 balance and the DVOL closes, or why there is none."""
+    """The day's book from the balance read now and the DVOL closes, or why there is none.
+
+    On time (within the grace) the balance is the 00:00 one; `late` (#123) it is the balance at
+    `now`. Either way the band is confirmed from the closes completed by `now`, which past 00:00
+    are the same as at 00:00 (today's candle is still forming), and B is computed as at 00:00."""
     if reading.balance_usd is None:
         return "no USD margin balance in the account reading"
     band = confirmed_band(closes, config)
@@ -239,6 +286,8 @@ def open_book(
         b=day_budget(state, config),
         week_start=week_start(now.date()),
         config_version=config.version,
+        late=late,
+        taken_at=now,
     )
 
 
@@ -294,8 +343,15 @@ def transfer_flag(transfer: Transfer) -> str:
 def no_book(day: date) -> str:
     return (
         f"No book for {day}: the books service records the balance at 00:00 UTC, the DVOL band "
-        "and B (C1, C8); until it does, B and the day P&L are unavailable"
+        "and B (C1, C8), or a late book at its first run that day; until it does, B and the day "
+        "P&L are unavailable"
     )
+
+
+def late_gap(book: DayBook) -> str:
+    """The books log's line for a late book (#123): what the day's P&L leaves out."""
+    at = book.taken_at or book.recorded_at
+    return f"day book late at {at:%H:%M} UTC; 00:00 → {at:%H:%M} not in the day's P&L"
 
 
 def no_week(monday: date) -> str:
@@ -347,6 +403,8 @@ def books_state(
         week_pnl=None if week_book is None else less_deposits(week_book),
         missing=tuple(missing),
         flags=tuple(transfer_flag(t) for t in transfers),
+        book_late=book is not None and book.late,
+        book_taken_at=None if book is None else book.taken_at,
     )
 
 
@@ -381,7 +439,8 @@ def deribit_dvol(http: httpx.AsyncClient, currency: str, base_url: str = MAINNET
 
 
 class BooksRecorder:
-    """Each `step` reads the balance, flags a transfer, and writes the day's book at 00:00."""
+    """Each `step` reads the balance, flags a transfer, and writes the day's book: at 00:00, or
+    late at the first run past the grace (#123)."""
 
     def __init__(
         self,
@@ -402,7 +461,7 @@ class BooksRecorder:
         self.config = config or ConstitutionConfig()
         self.grace = grace
         self.poll_every = poll_every
-        self._settled: date | None = None  # the day whose book is written, or known missed
+        self._settled: date | None = None  # the day whose book is written
         self._last: AccountReading | None = None
 
     async def step(self) -> None:
@@ -433,34 +492,44 @@ class BooksRecorder:
         day = now.date()
         if self._settled == day:
             return
-        if self.store.read(self.asset, day) is not None:
+        if self.store.read(self.asset, day) is not None:  # on time or late: never replaced
             self._settled = day
             return
-        if now - midnight(day) > self.grace:
-            log.warning("books %s %s: no book: %s", self.asset, day, MISSED)
-            self._settled = day
-            return
+        late = now - midnight(day) > self.grace
         try:
             closes = await self._dvol(now)
         except (httpx.HTTPError, DvolError, KeyError, ValueError, TypeError, IndexError) as error:
             log.warning("books %s %s: DVOL read failed (%s); retrying", self.asset, day, error)
             return
-        book = open_book(self.asset, now, reading, closes, self.config)
+        book = open_book(self.asset, now, reading, closes, self.config, late=late)
         if isinstance(book, str):
             log.warning("books %s %s: no book yet: %s; retrying", self.asset, day, book)
             return
         self.store.write(book)
         self._settled = day
         log.info(
-            "books %s %s: day start %.2f USD, DVOL %.2f, band %.0f %%, B %.2f USD%s",
+            "books %s %s: day start %.2f USD, DVOL %.2f, band %.0f %%, B %.2f USD%s%s",
             self.asset,
             day,
             book.day_start_balance,
             book.dvol,
             book.band_pct * 100,
             book.b,
+            " (late)" if late else "",
             "; the week starts" if book.week_start == day else "",
         )
+        if late:
+            gap = late_gap(book)
+            self.store.add_log(
+                self.asset,
+                now,
+                LATE_BOOK,
+                taken_at=now.isoformat(),
+                gap_from=midnight(day).isoformat(),
+                gap_to=now.isoformat(),
+                text=gap,
+            )
+            log.warning("books %s %s: %s", self.asset, day, gap)
 
     async def run(self) -> None:
         """A step at the start of every minute (00:00 UTC is a minute's start)."""
@@ -476,7 +545,7 @@ class BooksRecorder:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="adl-books",
-        description="The books at 00:00 UTC: balance, DVOL band, B; transfers flagged.",
+        description="The books at 00:00 UTC (or late): balance, DVOL band, B; transfers flagged.",
     )
     parser.add_argument("--root", default="data", help="where the books are written (Parquet)")
     args = parser.parse_args(argv)

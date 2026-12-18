@@ -1,5 +1,5 @@
 """The books at 00:00 UTC (#106): the DVOL band, the day-start balance and B, the day and week
-P&L, and deposits or withdrawals flagged.
+P&L, and deposits or withdrawals flagged; a late book when 00:00 UTC was missed (#123).
 
 No network: the account is an `httpx.MockTransport` (the credentials here are made up), and the
 DVOL closes are given or served by a mock of Deribit's public answer.
@@ -8,14 +8,18 @@ DVOL closes are given or served by a mock of Deribit's public answer.
 import asyncio
 import json
 import logging
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from pydantic import SecretStr
 
+from agentic_daytrade_lab.bot.sizing import Sizing
 from agentic_daytrade_lab.monitor.account import (
     AccountReading,
     AccountService,
@@ -23,7 +27,8 @@ from agentic_daytrade_lab.monitor.account import (
     account_data,
 )
 from agentic_daytrade_lab.monitor.books import (
-    MISSED,
+    BOOK_SCHEMA,
+    LATE_BOOK,
     BooksRecorder,
     BooksStore,
     DayBook,
@@ -32,6 +37,7 @@ from agentic_daytrade_lab.monitor.books import (
     books_state,
     deribit_dvol,
     dvol_closes,
+    late_gap,
     transfer_between,
     week_start,
 )
@@ -284,13 +290,151 @@ def test_first_run_with_no_books_yet_shows_why_and_does_not_crash(tmp_path: Path
     assert any("no book for Monday 2026-12-14" in m for m in data.missing)
 
 
-def test_a_mid_day_start_writes_no_book(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    """Later than the grace the balance is not the 00:00 one: the day gets no book."""
-    caplog.set_level(logging.WARNING)
-    clock = Clock(at(FRIDAY, 14))
-    asyncio.run(recorder(tmp_path, FakeAccount(), clock).step())
+# --- a late book (#123, C8) ---------------------------------------------------------------------
+
+
+def test_a_restart_after_00_00(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Scenario: a restart after 00:00. Given the books service starts at 14:39 UTC and the day
+    has no book, then a book is recorded with the balance at 14:39, the band from the last DVOL
+    close, marked late, and the bot can size slices that day."""
+    caplog.set_level(logging.INFO)
+    clock = Clock(at(FRIDAY, 14, 39, 2))
+    asyncio.run(recorder(tmp_path, FakeAccount(coin=0.0105), clock).step())  # 1,050 USD at 14:39
+    store = BooksStore(tmp_path)
+    written = store.read("BTC", FRIDAY)
+    assert written is not None
+    assert written.late is True and written.taken_at == at(FRIDAY, 14, 39, 2)
+    assert written.day_start_balance == pytest.approx(1_050.0)
+    assert written.dvol == 45.0 and written.band_pct == 0.20  # the last close: as at 00:00
+    assert written.b == pytest.approx(210.0)
+    # The gap is recorded in the books log, and logged.
+    (line,) = store.log("BTC", FRIDAY)
+    assert line["event"] == LATE_BOOK
+    assert line["text"] == "day book late at 14:39 UTC; 00:00 → 14:39 not in the day's P&L"
+    assert line["gap_from"] == "2026-12-18T00:00:00+00:00"
+    assert line["gap_to"] == "2026-12-18T14:39:02+00:00"
+    assert "00:00 → 14:39 not in the day's P&L" in caplog.text
+    # The day P&L counts from the late book; B is there to size slices with.
+    now = at(FRIDAY, 15)
+    inputs = books_state(store, "BTC", now, reading(now, 0.0100))
+    assert inputs.day_start_balance == pytest.approx(1_050.0) and inputs.band_pct == 0.20
+    assert inputs.day_pnl == pytest.approx(-50.0)
+    assert inputs.book_late is True and inputs.book_taken_at == at(FRIDAY, 14, 39, 2)
+    assert not any("No book for" in m for m in inputs.missing or ())
+    data = account_data(None, inputs, now, CFG)
+    assert data.b == pytest.approx(210.0) and data.day_pnl_b == pytest.approx(-50.0 / 210.0)
+    assert data.book_late is True and data.book_taken_at == at(FRIDAY, 14, 39, 2)
+    size = Sizing(data.b, CFG.slices_per_trade, 5.0).slice()  # the bot's sizing (#109)
+    assert size.amount == 210.0 and size.margin == pytest.approx(42.0)  # B / 5 of margin
+
+
+def test_an_on_time_book_is_never_replaced(tmp_path: Path) -> None:
+    """Scenario: an on-time book is never replaced. Given the book was recorded at 00:00, when the
+    service restarts at 14:39, then the book stays as recorded."""
+    clock = Clock(at(FRIDAY, 0, 0, 5))
+    asyncio.run(recorder(tmp_path, FakeAccount(coin=0.01), clock).step())
+    store = BooksStore(tmp_path)
+    before = store.read("BTC", FRIDAY)
+    assert before is not None and before.late is False and before.taken_at == at(FRIDAY, 0, 0, 5)
+    written = store.path("BTC", FRIDAY).stat().st_mtime_ns
+    clock.now = at(FRIDAY, 14, 39)
+    restarted = recorder(tmp_path, FakeAccount(coin=0.02), clock)  # a new process, more money
+    asyncio.run(restarted.step())
+    clock.now = at(FRIDAY, 14, 40)
+    asyncio.run(restarted.step())
+    assert store.read("BTC", FRIDAY) == before
+    assert store.path("BTC", FRIDAY).stat().st_mtime_ns == written
+    assert store.log("BTC", FRIDAY) == []
+
+
+def test_a_late_monday(tmp_path: Path) -> None:
+    """Scenario: a late Monday. Given Monday's book is late at 09:10 UTC, then the week starts
+    from that book."""
+    store = BooksStore(tmp_path)
+    store.write(book(SUNDAY, 1_400.0))
+    clock = Clock(at(MONDAY, 9, 10))
+    fake = FakeAccount(coin=0.012)  # 1,200 USD at 09:10
+    books = recorder(tmp_path, fake, clock)
+    asyncio.run(books.step())
+    monday = store.read("BTC", MONDAY)
+    assert monday is not None and monday.late and monday.week_start == MONDAY
+    assert monday.day_start_balance == pytest.approx(1_200.0)
+    now = at(MONDAY, 12)
+    inputs = books_state(store, "BTC", now, reading(now, 0.0125))
+    assert inputs.week_pnl == pytest.approx(50.0) and inputs.day_pnl == pytest.approx(50.0)
+    clock.now = at(TUESDAY, 0, 0, 5)  # Tuesday on time: still Monday's week
+    asyncio.run(books.step())
+    tuesday = store.read("BTC", TUESDAY)
+    assert tuesday is not None and not tuesday.late and tuesday.week_start == MONDAY
+    now = at(TUESDAY, 12)
+    inputs = books_state(store, "BTC", now, reading(now, 0.013))
+    assert inputs.week_pnl == pytest.approx(100.0)  # from Monday's late 1,200, not Sunday's
+
+
+def test_a_late_book_is_retried_each_minute_until_written(tmp_path: Path) -> None:
+    """A failed read or DVOL past the grace: no book yet, the next minute tries again."""
+    clock = Clock(at(FRIDAY, 14, 39))
+    books = recorder(tmp_path, FakeAccount(coin=0.01, fail=1), clock)
+    asyncio.run(books.step())
     assert BooksStore(tmp_path).read("BTC", FRIDAY) is None
-    assert MISSED in caplog.text
+    clock.now = at(FRIDAY, 14, 40)
+    asyncio.run(books.step())
+    written = BooksStore(tmp_path).read("BTC", FRIDAY)
+    assert written is not None and written.late and written.taken_at == at(FRIDAY, 14, 40)
+
+
+def test_within_the_grace_the_book_is_on_time(tmp_path: Path) -> None:
+    clock = Clock(at(FRIDAY, 0, 10))
+    asyncio.run(recorder(tmp_path, FakeAccount(), clock).step())
+    written = BooksStore(tmp_path).read("BTC", FRIDAY)
+    assert written is not None and written.late is False
+    assert BooksStore(tmp_path).log("BTC", FRIDAY) == []
+    clock.now = at(SUNDAY, 0, 10, 1)  # a second past the grace
+    asyncio.run(recorder(tmp_path, FakeAccount(), clock).step())
+    sunday = BooksStore(tmp_path).read("BTC", SUNDAY)
+    assert sunday is not None and sunday.late is True
+
+
+def test_a_book_before_123_reads_as_on_time(tmp_path: Path) -> None:
+    """Old rows have neither `late` nor `taken_at`: they read as on time, taken_at None."""
+    old_schema = pa.schema([f for f in BOOK_SCHEMA if f.name not in ("late", "taken_at")])
+    row = {k: v for k, v in asdict(book(FRIDAY, 1_000.0)).items() if k in old_schema.names}
+    store = BooksStore(tmp_path)
+    store.path("BTC", FRIDAY).parent.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist([row], schema=old_schema), store.path("BTC", FRIDAY))
+    read = store.read("BTC", FRIDAY)
+    assert read is not None and read.late is False and read.taken_at is None
+    assert read.day_start_balance == 1_000.0
+    inputs = books_state(store, "BTC", at(FRIDAY, 9), reading(at(FRIDAY, 9), 0.01))
+    assert inputs.book_late is False and inputs.book_taken_at is None
+    data = account_data(None, inputs, at(FRIDAY, 9), CFG)
+    assert data.book_late is False and data.book_taken_at is None
+
+
+def test_the_gap_line_names_the_minutes_left_out() -> None:
+    late = DayBook(**{**asdict(book(FRIDAY, 1_000.0)), "late": True, "taken_at": at(FRIDAY, 9, 5)})
+    assert late_gap(late) == "day book late at 09:05 UTC; 00:00 → 09:05 not in the day's P&L"
+
+
+def test_a_deposit_after_a_late_book_is_still_flagged_and_kept_out(tmp_path: Path) -> None:
+    """Deposits are still flagged with a late book; one before it is in the start balance."""
+    store = BooksStore(tmp_path)
+    clock = Clock(at(FRIDAY, 14, 38))
+    fake = FakeAccount(coin=0.005)
+    books = recorder(tmp_path, fake, clock)
+    asyncio.run(books.step())  # the late book: 500 USD
+    fake.coin = 0.01  # +0.005 BTC with no position open: a deposit
+    clock.now = at(FRIDAY, 14, 39)
+    asyncio.run(books.step())
+    (deposit,) = store.transfers("BTC", FRIDAY)
+    assert deposit.excluded
+    late = store.read("BTC", FRIDAY)
+    assert late is not None and late.late and late.day_start_balance == pytest.approx(500.0)
+    now = at(FRIDAY, 15)
+    inputs = books_state(store, "BTC", now, reading(now, 0.0099))
+    assert inputs.day_pnl == pytest.approx(-10.0)  # not +490: the deposit is not P&L
+    (flag,) = inputs.flags
+    assert flag.startswith("Deposit of +0.005000 BTC") and "kept out of the P&L" in flag
 
 
 def test_a_failed_read_at_00_00_is_retried_the_next_minute(tmp_path: Path) -> None:
