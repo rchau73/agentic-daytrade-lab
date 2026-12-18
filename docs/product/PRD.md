@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.17 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.18 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -184,6 +184,7 @@ Win rate is reported for context only.
 - **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
 - **Neutral gamma** follows the positive rules (decided 2026-12-18).
 - A close exactly on a range edge is inside. When the put and call ranges overlap, the bot does nothing, and the volatility is still recorded (decided 2026-12-18).
+- **Trend continuation instead of defence** (decided 2026-12-18, `decisions/2026-12-18-trend-continuation.md`): when, on a 5-minute close, EMA 9 is above SMA 20 by at least the average body of the last 5 candles, the RSI moves within 50–70, the candle closes above the last swing high, and the flow confirms, the bot **buys at the call range instead of selling** (mirrored at the put range). It applies in either gamma regime. The entry uses the re-entry mechanics, RSI filter included: after a candle touches or closes below EMA 9, SMA 20 or VWAP (the average defended), a buy-stop at that candle's close. The initial stop is the low of the buying candle. The targets and exits are unchanged. A trade open on the other side closes at once, and the bot looks for a re-entry in the new trend.
 - **Later, confluence:** once the correlation and flow studies mature (E5 M10), a buy in negative gamma may be allowed when the playbook rules, the macro picture, money flow and price flow all converge and the measured probability supports it. That is a playbook change the owner approves, based on M10's evidence.
 - **Higher timeframes weigh the decision (E5 M11, a hypothesis to prove):** the 15-minute and 1-hour swing highs and lows and SMA 20 act as strong resistance and support for the 5-minute trade.
   - **Stronger:** a sell at the call range near a 15-minute or 1-hour swing high or SMA 20 (mirrored: a buy at the put range near a swing low or SMA 20).
