@@ -136,6 +136,28 @@ def test_a_swing_is_sent_again_once_known() -> None:
     assert (pivot.start, "high") in swings
 
 
+def test_a_5_minute_swing_is_marked_once_its_5th_right_candle_closes() -> None:
+    """#149: the 5-minute swing is a 5/5 fractal. A high at 11:30 with 5 lower 5-minute candles
+    before and after: no marker while the 5th right one (11:55) forms; when it closes at 12:00
+    the 11:30 indicator is sent again with `swing: "high"`. The 30 s chart keeps 2 candles."""
+    pivot = T0 - timedelta(minutes=30)
+    history = [
+        Candle(c.start, THIRTY_S, c.open, 200_000.0, c.low, c.close, 1, 1, 1)
+        if pivot <= c.start < pivot + timedelta(minutes=5)
+        else c
+        for c in candles(120, end=T0 - THIRTY_S)
+    ]
+    market = Market("BTC", history, started=T0)
+    _, before = market.history("5m", pivot, pivot + timedelta(minutes=5))
+    assert [d.swing for d in before] == [None]  # 4 of its 5 right candles have closed
+    market.add(trade(T0 - timedelta(seconds=10), 100_000.0, seq=1))
+    market.add(trade(T0 + timedelta(seconds=1), 100_000.0, seq=2))
+    sent = [m.data for m in market.drain(T0 + timedelta(seconds=1)) if m.type == "indicator"]
+    assert (pivot, "high") in {(d.start, d.swing) for d in sent if d.tf == "5m"}
+    _, after = market.history("5m", pivot, pivot + timedelta(minutes=5))
+    assert [d.swing for d in after] == ["high"]
+
+
 def test_history_returns_the_window_and_the_forming_candle_last() -> None:
     market = Market("BTC", candles(120), started=T0)
     market.add(trade(T0 + timedelta(seconds=2), 100_000.0, seq=1))

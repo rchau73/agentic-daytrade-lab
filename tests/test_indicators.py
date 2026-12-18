@@ -307,14 +307,22 @@ def test_a_swing_is_not_reported_before_its_right_side_exists() -> None:
 
 
 def test_swing_lows_mirror_highs() -> None:
-    lows = [100, 99, 95, 97, 98]
+    """The 5-minute swing (#149): 5 candles on each side; known when the 5th right one closes."""
+    lows = [100, 101, 99, 100, 98, 95, 97, 98, 96, 99, 97]
     candles = [candle(TEN + i * M5, low + 10, low, low + 5) for i, low in enumerate(lows)]
-    assert swings(candles) == [Swing(SwingKind.LOW, TEN + 2 * M5, 95, TEN + timedelta(minutes=25))]
+    assert swings(candles) == [Swing(SwingKind.LOW, TEN + 5 * M5, 95, TEN + 11 * M5)]
+    assert swings(candles, left=2, right=2) == [  # the 2-candle fractal also takes 96
+        Swing(SwingKind.LOW, TEN + 5 * M5, 95, TEN + 8 * M5),
+        Swing(SwingKind.LOW, TEN + 8 * M5, 96, TEN + 11 * M5),
+    ]
 
 
-def test_a_tie_is_not_a_swing() -> None:
+def test_of_two_equal_highs_the_first_is_the_swing() -> None:
+    """Strictly above the candles before it, not below the ones after it (#149): a tie on the
+    right keeps the swing, a tie on the left is none."""
     candles = [flat(i * 5, p) for i, p in enumerate([100, 101, 105, 105, 102, 101])]
-    assert [s for s in swings(candles) if s.kind is SwingKind.HIGH] == []
+    highs = [s for s in swings(candles, left=2, right=2) if s.kind is SwingKind.HIGH]
+    assert highs == [Swing(SwingKind.HIGH, TEN + 2 * M5, 105, TEN + 5 * M5)]
 
 
 def test_a_gap_inside_the_window_skips_the_pivot() -> None:
@@ -327,7 +335,7 @@ def test_no_swing_on_the_recorded_day_is_known_before_its_right_side_closes() ->
     found = swings(candles)
     assert found
     for s in found:
-        assert s.known_at == s.time + 3 * M5
+        assert s.known_at == s.time + 6 * M5  # the pivot and its 5 right-side candles
         # Computed on only the candles closed by then, the swing is already there.
         closed = [c for c in candles if c.end <= s.known_at]
         assert s in swings(closed)
@@ -349,7 +357,11 @@ def test_every_timeframe_comes_from_the_same_5_minute_candles() -> None:
     assert hourly.vwap == vwap(hourly.candles)
     sd = vwap_sd(hourly.candles)
     assert hourly.vwap_p2 == [v + 2 * s for v, s in zip(hourly.vwap, sd, strict=True)]
-    assert all(s.known_at == s.time + 3 * H1 for s in hourly.swings)
+    assert all(s.known_at == s.time + 3 * H1 for s in hourly.swings)  # still 2 on each side
+    assert all(s.known_at == s.time + 3 * M15 for s in sets[M15].swings)
+    assert sets[M5].swings == swings(candles, 5, 5) != swings(candles, 2, 2)
+    assert by_timeframe(candles, 3)[M5].swings == swings(candles, 3, 3)
+    assert by_timeframe(candles, 3)[M15].swings == sets[M15].swings
 
 
 def test_by_timeframe_wants_5_minute_candles() -> None:

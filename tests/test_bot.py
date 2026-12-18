@@ -298,7 +298,7 @@ async def open_trade(world: World) -> Bot:
     await world.fill_entry(1, 43_551.0)
     await world.close(43_500.0, low=43_490.0)  # slice 1 counted; slice 2's stop at 43,500
     await world.fill_entry(2, 43_501.0)
-    await world.close(43_520.0)  # slice 2 counted; slice 3's stop at 43,520, working
+    await world.close(43_490.0)  # slice 2 counted; slice 3's stop at 43,490 (below 43,501), working
     return bot
 
 
@@ -319,24 +319,31 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         assert [(p["type"], p["amount"], p["trigger_price"]) for p in entries] == [
             ("stop_limit", SLICE, 43_607.5),
             ("stop_limit", SLICE, 43_500.0),
-            ("stop_limit", SLICE, 43_520.0),
+            ("stop_limit", SLICE, 43_490.0),
         ]
         assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
         [edit] = entry_edits(world)  # slice 1 moved to the next close
         assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
-        # C7: each fill has its reduce-only stop at the trade's stop, the range's bottom
+        # C7: each fill has its reduce-only stop at the trade's one stop (#149): the history has
+        # no 5-minute swing low below the close, so the edge, the bottom - half-width 200
+        [opened] = world.events("trade")
+        assert opened["stop"] == 43_100.0
+        assert opened["stop_reason"] == (
+            "stop 43,100 = the edge (no 5-minute swing low known below the close 43,607.5)"
+        )
         assert sorted((s["amount"], s["trigger_price"]) for s in world.fake.stops()) == [
-            (SLICE, 43_300.0),
-            (SLICE, 43_300.0),
+            (SLICE, 43_100.0),
+            (SLICE, 43_100.0),
         ]
-        # the market rallies: slice 3's stop follows to 43,650; on the way to 43,720 the price
-        # touches exit 1 resting at the nearest level (#130), the build ends, slice 3 cancelled; the
-        # price goes on through the other resting exits
+        # the market rallies: slice 3's stop stays at 43,490, the closes are not below the last
+        # fill (the DCA rule, #149); on the way to 43,720 the price touches exit 1 resting at
+        # the nearest level (#130), the build ends, slice 3 cancelled; the price goes on through
+        # the other resting exits
         for price in (43_650.0, 43_720.0, 43_800.0, 43_900.0, 44_000.0, 44_100.0, 44_150.0):
             await world.close(price)
         moves = [p["trigger_price"] for p in entry_edits(world)[1:4]]
         # on the way to 43,720 the price touched exit 1 (#130): the build ends there
-        assert moves == [43_650.0]
+        assert moves == []
         assert "exit step 1" in str(trade.build.ended)
         assert not [o for o in world.fake.open.values() if o["label"].endswith("-3")]
         assert trade.build.ended is not None
@@ -366,7 +373,7 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         assert any(kind == "exit" and label.startswith("X") for kind, label in labels)
         assert ("exit", "Stop") in labels
         stops = [e for e in events if e.kind == "stop"]
-        assert [s.price for s in stops[0].stops] == [43_300.0]
+        assert [s.price for s in stops[0].stops] == [43_100.0]
         assert any(s.price == be for e in stops for s in e.stops)
         assert stops[-1].stops == []
         assert page[-1].type == "open_trade" and page[-1].data is None
@@ -416,8 +423,42 @@ def test_a_restart_mid_trade(tmp_path: Path) -> None:
         assert len(labels) == len(set(labels)) == 3
         assert world.fake.called("private/edit")[-1]["trigger_price"] == 43_460.0
         await world.fill_entry(3, 43_461.0)
-        await world.close(43_470.0)  # slice 3 counted; slice 4 at this close
+        await world.close(43_450.0)  # slice 3 counted; slice 4 at this close, below 43,461
         assert [p["label"] for p in world.entry_calls()][-1] == f"adl-{RUN}-{trade.trade}-4"
+        await world.client.close()
+
+    run(scenario)
+
+
+def test_the_trade_s_stop_is_the_previous_5_5_swing_low(tmp_path: Path) -> None:
+    """#149 through the bot: a dip to 43,450 in the 11:20 five-minute candle, with 5 higher ones
+    on each side, is the last confirmed 5/5 swing low at the noon decision: the trade's stop,
+    journaled with its reason, on E1's stop-limit and on a restart."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        dip = NOON - timedelta(minutes=40)
+        world.candles = [
+            replace(c, low=43_450.0) if c.start == dip + timedelta(minutes=2) else c
+            for c in world.candles
+        ]
+        world.write(NOON)
+        bot = await world.start(NOON - timedelta(seconds=10))
+        await world.tick(NOON + timedelta(milliseconds=200))
+        [opened] = world.events("trade")
+        assert opened["stop"] == 43_450.0
+        assert opened["stop_reason"] == "stop 43,450 = swing low 11:20 UTC"
+        [e1] = world.entry_calls()
+        assert bot.trade is not None and bot.trade.build.fixed_stop == 43_450.0
+        assert (e1["trigger_price"], e1["label"]) == (43_607.5, f"adl-{RUN}-{bot.trade.trade}-1")
+        await world.fill_entry(1, 43_608.0)
+        [stop] = world.fake.stops()
+        assert stop["trigger_price"] == 43_450.0
+
+        assert world.client is not None
+        await world.client.close()
+        after = await world.start(NOON + timedelta(seconds=40), run=RUN)
+        assert after.trade is not None and after.trade.build.fixed_stop == 43_450.0
         await world.client.close()
 
     run(scenario)

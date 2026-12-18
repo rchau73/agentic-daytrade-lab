@@ -26,9 +26,10 @@ from agentic_daytrade_lab.data.candles import (
 )
 from agentic_daytrade_lab.data.indicators import (
     EMA_PERIOD,
+    HIGHER_SWING_FRACTAL,
     RSI_PERIOD,
     SMA_PERIOD,
-    SWING_RIGHT,
+    SWING_FRACTAL,
     IndicatorSet,
     indicator_set,
     typical_price,
@@ -51,6 +52,14 @@ TIMEFRAMES: dict[Timeframe, timedelta] = {
     "15m": timedelta(minutes=15),
     "1h": timedelta(hours=1),
 }
+SWING_SIDES: dict[Timeframe, int] = {
+    "30s": HIGHER_SWING_FRACTAL,
+    "5m": SWING_FRACTAL,
+    "15m": HIGHER_SWING_FRACTAL,
+    "1h": HIGHER_SWING_FRACTAL,
+}
+"""Each timeframe's swing fractal: 5 candles on each side for the 5-minute swing (2026-12-18),
+the 2-candle fractal for the others."""
 KEEP = timedelta(days=5)
 """How much 30 s history is kept: the 1 h chart opens on the last 5 days."""
 CLOSE_GRACE = timedelta(seconds=1)
@@ -194,20 +203,21 @@ class Market:
         if candles and candles[-1].end > self._closed30[-1].end:
             candles = candles[:-1]  # its bucket is still forming
         self._closed[tf] = candles
-        self._indicators[tf] = indicator_set(candles)
+        self._indicators[tf] = indicator_set(candles, SWING_SIDES[tf])
         self._swings[tf] = _swings(self._indicators[tf])
 
     def _closed_messages(self, tf: Timeframe, since: datetime, now: datetime) -> list[MarketUpdate]:
         """The candles that closed (from `since`: a quiet gap closes several), and their
-        indicators from `SWING_RIGHT` candles before: a swing is known only that many candles
-        after it, so its candle's indicator is sent again with it."""
+        indicators from the timeframe's swing side (`SWING_SIDES`) candles before: a swing is
+        known only that many candles after it, so its candle's indicator is sent again with
+        it."""
         closed, ind = self._closed[tf], self._indicators[tf]
         first = bisect.bisect_left(closed, since, key=lambda c: c.start)
         out: list[MarketUpdate] = [
             self._envelope(_candle(tf, closed[i], closed=True), now)
             for i in range(first, len(closed))
         ]
-        for i in range(max(0, min(first, len(closed) - 1) - SWING_RIGHT), len(closed)):
+        for i in range(max(0, min(first, len(closed) - 1) - SWING_SIDES[tf]), len(closed)):
             out.append(self._envelope(_indicator(tf, ind, i, self._swings[tf]), now))
         self._latest.pop(tf, None)
         return out
@@ -229,7 +239,7 @@ class Market:
             bisect.bisect_left(closed, session, key=lambda c: c.start),
             max(0, len(closed) - WARM_UP),
         )
-        ind = indicator_set([*closed[first:], candle])
+        ind = indicator_set([*closed[first:], candle], SWING_SIDES[tf])
         last = _indicator(tf, ind, len(ind.candles) - 1, {})  # no swing is known while forming
         return _candle(tf, candle, closed=False), last
 

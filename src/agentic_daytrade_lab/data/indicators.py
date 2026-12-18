@@ -22,9 +22,12 @@ EMA_PERIOD = 9
 SMA_PERIOD = 20
 RSI_PERIOD = 14
 ATR_PERIOD = 14
-SWING_LEFT = 2
-SWING_RIGHT = 2
-"""Swing fractal sides: the starting definition (PRD E4 X4); E5 M5 calibrates it (tier 3)."""
+SWING_FRACTAL = 5
+"""The 5-minute swing: a fractal of this many candles on each side (the owner's decision of
+2026-12-18, `decisions/2026-12-18-dca-entries-and-swing-stop.md`; E5 M5 calibrates it). The
+bot reads it from `EntrySettings.swing_fractal`."""
+HIGHER_SWING_FRACTAL = 2
+"""The 15-minute and 1-hour swings keep the 2-candle fractal: they share `swings`, not its n."""
 
 TIMEFRAMES = (timedelta(minutes=5), timedelta(minutes=15), timedelta(hours=1))
 
@@ -197,13 +200,15 @@ class Swing:
 
 
 def swings(
-    candles: Sequence[Candle], left: int = SWING_LEFT, right: int = SWING_RIGHT
+    candles: Sequence[Candle], left: int = SWING_FRACTAL, right: int = SWING_FRACTAL
 ) -> list[Swing]:
-    """Fractal swings: a high strictly above the `left` candles before it and the `right` after.
+    """Fractal swings: a low strictly below the `left` candles before it and not above the
+    `right` after it (2026-12-18); a high mirrors it. Of two equal lows, the first is the swing.
 
-    Mirrored for lows. A candle can be both. A pivot whose window has a missing candle (a gap
-    in time) is skipped, because its neighbours would not be the candles next to it.
-    Every swing carries `known_at`; use `known_swings` to see only those known at a time.
+    A candle can be both. A pivot whose window has a missing candle (a gap in time) is skipped,
+    because its neighbours would not be the candles next to it. A swing is known only once its
+    `right` candles have closed: every swing carries `known_at`; use `known_swings` to see only
+    those known at a time.
     """
     if left < 1 or right < 1:
         raise ValueError("left and right must be at least 1")
@@ -213,11 +218,11 @@ def swings(
         if not _contiguous(window):
             continue
         pivot = candles[i]
-        others = [*window[:left], *window[left + 1 :]]
+        before, after = window[:left], window[left + 1 :]
         known_at = candles[i + right].end
-        if all(pivot.high > c.high for c in others):
+        if all(pivot.high > c.high for c in before) and all(pivot.high >= c.high for c in after):
             out.append(Swing(SwingKind.HIGH, pivot.start, pivot.high, known_at))
-        if all(pivot.low < c.low for c in others):
+        if all(pivot.low < c.low for c in before) and all(pivot.low <= c.low for c in after):
             out.append(Swing(SwingKind.LOW, pivot.start, pivot.low, known_at))
     return out
 
@@ -244,8 +249,9 @@ class IndicatorSet:
     swings: list[Swing]
 
 
-def indicator_set(candles: Sequence[Candle]) -> IndicatorSet:
-    """The playbook's indicators on one series of closed candles."""
+def indicator_set(candles: Sequence[Candle], swing_fractal: int = SWING_FRACTAL) -> IndicatorSet:
+    """The playbook's indicators on one series of closed candles; swings of `swing_fractal`
+    candles on each side."""
     closes = [c.close for c in candles]
     center = vwap(candles)
     sd = vwap_sd(candles)
@@ -259,20 +265,26 @@ def indicator_set(candles: Sequence[Candle]) -> IndicatorSet:
         vwap_p2=vwap_band(center, sd, 2),
         vwap_m2=vwap_band(center, sd, -2),
         rsi14=rsi(closes, RSI_PERIOD),
-        swings=swings(candles),
+        swings=swings(candles, swing_fractal, swing_fractal),
     )
 
 
-def by_timeframe(candles_5m: Sequence[Candle]) -> dict[timedelta, IndicatorSet]:
+def by_timeframe(
+    candles_5m: Sequence[Candle], swing_fractal: int = SWING_FRACTAL
+) -> dict[timedelta, IndicatorSet]:
     """Indicators on 5 minutes, 15 minutes and 1 hour, the bigger candles built by `aggregate`.
 
-    Built from the same 5-minute candles, so every timeframe comes from the same trades.
+    Built from the same 5-minute candles, so every timeframe comes from the same trades. The
+    5-minute swings are `swing_fractal` candles on each side; the 15-minute and 1-hour ones
+    `HIGHER_SWING_FRACTAL`.
     """
     if candles_5m and candles_5m[0].interval != TIMEFRAMES[0]:
         raise ValueError(f"expected 5-minute candles, got {candles_5m[0].interval}")
     return {
-        interval: indicator_set(
-            candles_5m if interval == TIMEFRAMES[0] else aggregate(candles_5m, interval)
+        interval: (
+            indicator_set(candles_5m, swing_fractal)
+            if interval == TIMEFRAMES[0]
+            else indicator_set(aggregate(candles_5m, interval), HIGHER_SWING_FRACTAL)
         )
         for interval in TIMEFRAMES
     }

@@ -42,6 +42,11 @@ and stands until its pullback; the pullback opens the trade, a stop at its close
 confirming candle's extreme as the stop. A restart takes the standing continuation back from
 the journal's last `continuation` line.
 
+**The stop (E4 §4, #149).** A trade's one stop is set when it is decided, from the 5-minute
+swings of `EntrySettings.swing_fractal` candles on each side (`entries.initial_stop`), and
+journaled on the `trade` line with its reason; X4, the continuation and the chart read the same
+swings.
+
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
@@ -53,6 +58,7 @@ import contextlib
 import json
 import logging
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -63,7 +69,7 @@ from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
 from agentic_daytrade_lab.bot.sizing import Sizing
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
-from agentic_daytrade_lab.data.indicators import by_timeframe, indicator_set
+from agentic_daytrade_lab.data.indicators import Swing, by_timeframe, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.execution.client import (
     ConnectionLost,
@@ -277,15 +283,16 @@ class Bot:
                 stop = entry.stop.trigger_price if entry.stop else js.stop
                 slices.append(
                     entries.Slice(
-                        number, js.trigger, js.limit, stop, js.amount, js.placed_at, entry.filled
+                        number,
+                        js.trigger,
+                        js.limit,
+                        stop,
+                        js.amount,
+                        js.placed_at,
+                        entry.filled,
+                        state.fill_price(entry.label),
                     )
                 )
-        since = self.stores.closed(THIRTY_S, journaled.decided_at, now)
-        extreme = None
-        if since:
-            lows = [c.low for c in since] if journaled.direction == "buy" else []
-            highs = [c.high for c in since] if journaled.direction == "sell" else []
-            extreme = min(lows) if lows else max(highs)
         build = Build(
             trade=journaled.trade,
             direction=journaled.direction,
@@ -295,14 +302,15 @@ class Bot:
             # with nothing working, the next close places the next slice: never twice at one
             last_close=None,
             rejection=journaled.rejection,
-            extreme=None if journaled.continuation_stop is not None else extreme,
             slices=tuple(slices),
             pending=pending,
             stop=journaled.trade_stop,
             orders=max(journaled.slices, default=0),
             ended=journaled.ended,
             continuation=journaled.continuation_stop is not None,
-            fixed_stop=journaled.continuation_stop,
+            # the trade's one stop (E4 §4): as journaled when it was decided, or where its
+            # filled slices' stops rest
+            fixed_stop=journaled.initial_stop or journaled.trade_stop,
         )
         self.trade = OpenTrade(
             trade=journaled.trade,
@@ -448,6 +456,7 @@ class Bot:
             context=self._context(now),
             now=now,
             pending_filled=self.entry_orders.pending_filled(trade.build),
+            pending_price=self.entry_orders.pending_price(trade.build),
         )
         await self._run_entries(step, now)
 
@@ -466,6 +475,7 @@ class Bot:
             context=self._context(now),
             now=now,
             pending_filled=self.entry_orders.pending_filled(trade.build),
+            pending_price=self.entry_orders.pending_price(trade.build),
         )
         if step.commands or step.events or step.build != trade.build:
             await self._run_entries(step, now)
@@ -488,14 +498,15 @@ class Bot:
     async def _on_5m(self, candle: Candle, now: datetime) -> None:
         history = self.stores.closed(FIVE_MIN, candle.end - HISTORY, now)
         position = self.position()
-        ind = indicator_set(history)
+        fractal = self.entry_settings.swing_fractal
+        ind = indicator_set(history, fractal)
         self.market = exits.market_5m(ind, now)  # a trade's exits rest there
         if self.trade is not None and position is not None and position.size > EPSILON:
             assert self.market is not None
             closed = exits.on_close_5m(position, self.market, self.exit_settings)
             await self._apply_exits(closed, now)
         walls = self.stores.walls_at(now)
-        levels = playbook.higher_timeframe_levels(by_timeframe(history), now)
+        levels = playbook.higher_timeframe_levels(by_timeframe(history, fractal), now)
         decision = playbook.decide(candle, walls, levels, now)
         step = continuation.on_close_5m(
             self.continuation,
@@ -527,9 +538,11 @@ class Bot:
                 notes=list(step.notes),
                 watch=continuation.watch_record(step.watch),
             )
-        await self._on_decision(decision, walls, now)
+        await self._on_decision(decision, ind.swings, now)
 
-    async def _on_decision(self, decision: Decision, walls: WallRow | None, now: datetime) -> None:
+    async def _on_decision(
+        self, decision: Decision, swings: Sequence[Swing], now: datetime
+    ) -> None:
         if decision.rule is Rule.CONTINUATION:
             await self._on_continuation(decision, now)
             return
@@ -558,7 +571,7 @@ class Bot:
         if decision.rule is Rule.PULLBACK and watch is not None:
             build = continuation.start_build(watch, decision, number)
         else:
-            build = entries.start_build(decision, number)
+            build = entries.start_build(decision, number, swings=swings)
         self.trade = OpenTrade(number, self.client.state.run, direction, build)
         self.journal.write(
             now,
@@ -572,6 +585,7 @@ class Bot:
             reason=decision.reason,
             rule=decision.rule,
             stop=build.fixed_stop,
+            stop_reason=build.stop_reason or None,
         )
         await self._on_flow(now, force=True)  # the gate now: go places a stop at this close
 
@@ -616,13 +630,7 @@ class Bot:
                 continue
             stopped = entry.stop.filled if entry.stop is not None else 0.0
             size = max(entry.filled - entry.exited - stopped, 0.0)
-            fills = [(f.amount, f.price) for f in state.fills if f.label == label]
-            usd = sum(a for a, _ in fills)
-            price = (
-                usd / sum(a / p for a, p in fills)  # USD-weighted harmonic: an inverse contract
-                if usd > EPSILON
-                else entry.request.trigger_price or entry.request.price
-            )
+            price = state.fill_price(label) or entry.request.trigger_price or entry.request.price
             stop = entry.stop.trigger_price if entry.stop else entry.request.stop_price
             out.append(exits.Slice(label, price, entry.filled, size, stop))
         return out
@@ -651,7 +659,7 @@ class Bot:
         """The last 5-minute close's levels from the stores (a restart), or None."""
         try:
             history = self.stores.closed(FIVE_MIN, now - HISTORY, now)
-            return exits.market_5m(indicator_set(history), now)
+            return exits.market_5m(indicator_set(history, self.entry_settings.swing_fractal), now)
         except ValueError:
             return None
 

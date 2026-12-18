@@ -40,6 +40,11 @@ from tests.test_entries import BUYERS, SELLERS, context, flow
 from tests.test_playbook import _replay_walls, _utc
 
 FIVE = timedelta(minutes=5)
+FRACTAL_143 = 2
+"""#143 was decided and replayed on the 2-candle 5-minute swing (the 14:35 BRT high 45,720). #149
+makes the 5-minute swing 5/5, under which the 15:00 BRT close is no breakout
+(`test_under_the_5_5_swing_the_15_00_close_is_no_breakout`); the continuation's own rules are
+tested on the swing they were decided with."""
 REPLAY = Path(__file__).parent / "fixtures" / "replay_2026-12-18_trend_continuation.json"
 CALL_RANGE = (45_770.0, 46_230.0)  # the second call range of the day (rank 1 from 17:45 UTC)
 PIVOT = 45_000.0  # the put-range mirror reflects every price around it
@@ -92,7 +97,7 @@ def at(
     """The continuation and the decision at the close of the candle starting at `hhmm` BRT."""
     seen = upto(hhmm, candles)
     now = seen[-1].end
-    ind = ind or indicator_set(seen)
+    ind = ind or indicator_set(seen, FRACTAL_143)
     step = ct.on_close_5m(watch, ind, walls, flow(now, **side), now, settings)
     return step, ct.apply(decide(seen[-1], walls, [], now), step)
 
@@ -153,7 +158,7 @@ def test_no_pullback_no_entry() -> None:
     """Given the candles after 15:00 BRT with lows above EMA 9 (15:05 low 45,655 vs EMA 9
     45,623): no continuation buy is placed."""
     watch = confirmed_at_1500()
-    ind = indicator_set(upto("15:10"))
+    ind = indicator_set(upto("15:10"), FRACTAL_143)
     assert (CANDLES[index("15:05")].low, round(ind.ema9[index("15:05")] or 0)) == (45_655, 45_623)
     assert (CANDLES[index("15:10")].low, round(ind.ema9[index("15:10")] or 0)) == (45_658, 45_642)
     for hhmm in ("15:05", "15:10", "15:15", "15:20", "15:25", "15:30"):
@@ -172,7 +177,7 @@ def test_a_touch_of_the_average_is_a_pullback() -> None:
     45,787; its RSI (60.9) is set to 34 here so the §7 filter (RSI <= 35) passes."""
     watch = confirmed_at_1500()
     i = index("15:35")
-    ind = indicator_set(upto("15:35"))
+    ind = indicator_set(upto("15:35"), FRACTAL_143)
     candle = ind.candles[i]
     assert (candle.low, candle.close) == (45_730.5, 45_787.0)
     assert candle.low < (ind.ema9[i] or 0) < candle.close  # a touch, not a close below
@@ -295,7 +300,7 @@ def test_the_put_range_mirrors_it() -> None:
 
     # a high touching EMA 9 with the RSI filter passing (>= 65 for a sell) is the pullback
     i = index("15:35")
-    ind = indicator_set(upto("15:35", candles))
+    ind = indicator_set(upto("15:35", candles), FRACTAL_143)
     rsi = list(ind.rsi14)
     rsi[i] = 66.0
     pulled, entry = at(
@@ -312,7 +317,7 @@ def test_a_touch_counts_and_a_close_below_is_not_needed() -> None:
     """A low exactly at the average is a touch; a tick above it is not. The close stays above."""
     watch = confirmed_at_1500()
     i = index("15:35")
-    ind = indicator_set(upto("15:35"))
+    ind = indicator_set(upto("15:35"), FRACTAL_143)
     low = ind.candles[i].low
     rsi = list(ind.rsi14)
     rsi[i] = 50.0  # inside the SMA 20 band (40-60)
@@ -335,7 +340,7 @@ def test_the_rsi_filter_applies_to_the_continuation_entry() -> None:
     assert step.notes == ("low 45,730.5 ≤ EMA 9 45,769.7, but RSI 60.9 (≤ 35 at EMA 9)",)
 
     i = index("15:35")
-    ind = indicator_set(upto("15:35"))
+    ind = indicator_set(upto("15:35"), FRACTAL_143)
     low = ind.candles[i].low
     sma = list(ind.sma20)
     sma[i] = low + 10
@@ -415,7 +420,7 @@ def test_the_continuation_ends_outside_the_range_or_when_the_trend_turns() -> No
     step, _ = at("15:05", old)
     assert step.watch is None and step.ended == "no pullback within 1 h"
     i = index("15:05")
-    ind = indicator_set(upto("15:05"))
+    ind = indicator_set(upto("15:05"), FRACTAL_143)
     ema = list(ind.ema9)
     ema[i] = ind.sma20[i]
     step, _ = at("15:05", watch, ind=replace(ind, ema9=ema))
@@ -523,8 +528,24 @@ class SellWorld(tb.World):
         tb.FlowStore(self.root).write_recent(tb.INSTRUMENT, rows)
 
 
+def test_under_the_5_5_swing_the_15_00_close_is_no_breakout() -> None:
+    """#149: the 5-minute swing is a 5/5 fractal, also for the breakout. At 15:00 BRT the last
+    confirmed 5/5 swing high is 45,908 (13:40 BRT, known at 14:10 BRT): the close 45,740 is no
+    breakout, so there is no continuation and the defence sell at the call range stands."""
+    seen = upto("15:00")
+    ind = indicator_set(seen)  # the default: 5 candles on each side
+    step, decision = at("15:00", ind=ind)
+    check = step.check
+    assert check is not None and check.swing == 45_908.0
+    [high] = [s for s in ind.swings if s.time == brt("13:40")]
+    assert (high.kind, high.known_at) == (SwingKind.HIGH, brt("14:10"))
+    assert not check.confirmed and not step.started
+    assert (decision.action, decision.rule) == (Action.LOOK_TO_SELL, Rule.REJECTION)
+    assert "close 45,740 ≤ swing 45,908" in check.reason
+
+
 def test_the_swings_of_the_replay_are_confirmed_before_they_are_used() -> None:
     """The 14:35 BRT swing high is known at 14:50 BRT, before the 15:00 decision."""
-    ind = indicator_set(upto("15:00"))
+    ind = indicator_set(upto("15:00"), FRACTAL_143)
     [swing] = [s for s in ind.swings if s.kind == SwingKind.HIGH and s.time == brt("14:35")]
     assert (swing.price, swing.known_at) == (45_720.0, brt("14:50"))
