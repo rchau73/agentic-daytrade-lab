@@ -7,7 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from agentic_daytrade_lab.orchestrator.poll import poll_once, read_last_poll
+from agentic_daytrade_lab.orchestrator.poll import (
+    give_up_comment,
+    owner_reply,
+    poll_once,
+    read_failed,
+    read_last_poll,
+)
 from agentic_daytrade_lab.orchestrator.state import Plan, Triage
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -41,15 +47,22 @@ class FakeShell:
 
 
 class FakeGraph:
-    def __init__(self, result: dict[str, Any], fail_on: int | None = None) -> None:
+    """Plans every issue; issue `fail_on` raises its first `failures` times (default: always)."""
+
+    def __init__(
+        self, result: dict[str, Any], fail_on: int | None = None, failures: int | None = None
+    ) -> None:
         self.result = result
         self.fail_on = fail_on
+        self.failures = failures
         self.threads: list[str] = []
 
     def invoke(self, payload: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         self.threads.append(config["configurable"]["thread_id"])
-        if payload["event"]["number"] == self.fail_on:
-            raise RuntimeError("model down")
+        if payload["event"]["number"] == self.fail_on and self.failures != 0:
+            if self.failures is not None:
+                self.failures -= 1
+            raise RuntimeError("rate limit\nretry after 30s")
         return self.result
 
 
@@ -170,3 +183,74 @@ def test_an_issue_with_no_paused_run_is_left_alone(tmp_path: Path):
     graph = ResumeGraph(PLANNED, paused=False)
     assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
     assert graph.resumed == [] and not shell.posted("comment")
+
+
+class OncePerIssueShell(FakeShell):
+    """Lists issue 90 only on the first pass, like `opened_since` after the poll time moves."""
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        out = super().__call__(cmd, cwd, env)
+        if cmd[2] == "list" and "--label" not in cmd:
+            self.numbers = []
+        return out
+
+
+def test_a_failed_issue_is_retried(tmp_path: Path):
+    state = tmp_path / "poll.json"
+    shell, graph = OncePerIssueShell([90]), FakeGraph(PLANNED, fail_on=90, failures=1)
+    assert poll_once(graph, shell, state, NOW) == 0
+    assert read_failed(state) == {90: 1}
+    assert not shell.posted("comment")
+    assert poll_once(graph, shell, state, NOW + timedelta(minutes=5)) == 1
+    assert [c[3] for c in shell.posted("comment")] == ["90"]
+    assert "write the test" in shell.posted("comment")[0][-1]
+    assert read_failed(state) == {}
+
+
+def test_give_up_after_3_attempts(tmp_path: Path):
+    state = tmp_path / "poll.json"
+    shell, graph = OncePerIssueShell([90]), FakeGraph(PLANNED, fail_on=90)
+    for n in range(4):
+        poll_once(graph, shell, state, NOW + timedelta(minutes=5 * n))
+    assert graph.threads == ["issue-90"] * 3
+    comments = shell.posted("comment")
+    assert len(comments) == 1 and comments[0][3] == "90"
+    body = comments[0][-1]
+    assert body.startswith("🤖 **Orchestrator** could not triage this issue after 3 attempts:")
+    assert "rate limit" in body and "retry after" not in body  # the error's first line only
+    assert read_failed(state) == {}
+
+
+def test_failed_issues_are_retried_before_the_new_ones(tmp_path: Path):
+    state = tmp_path / "poll.json"
+    state.write_text(
+        json.dumps({"last_poll": (NOW - timedelta(hours=1)).isoformat(), "failed": {"90": 1}})
+    )
+    graph = FakeGraph(PLANNED)
+    assert poll_once(graph, FakeShell([91, 90]), state, NOW) == 2
+    assert graph.threads == ["issue-90", "issue-91"]
+
+
+def test_an_old_poll_file_without_failed_still_loads(tmp_path: Path):
+    state = tmp_path / "poll.json"
+    state.write_text(json.dumps({"last_poll": (NOW - timedelta(hours=1)).isoformat()}))
+    assert read_failed(state) == {}
+    assert poll_once(FakeGraph(PLANNED), FakeShell([7]), state, NOW) == 1
+    assert json.loads(state.read_text()) == {"last_poll": NOW.isoformat(), "failed": {}}
+
+
+def test_the_give_up_comment_is_not_an_owner_answer():
+    body = give_up_comment(RuntimeError("rate limit"))
+    assert owner_reply([{"body": body, "author": {"login": OWNER}}], OWNER) is None
+    assert owner_reply([{"body": "Use 10 minutes", "author": {"login": OWNER}}], OWNER)
+
+
+def test_a_give_up_comment_on_a_paused_issue_does_not_resume_it(tmp_path: Path):
+    shell = ReplyShell(
+        [(BOT, "🤖 **Orchestrator**\nNeeds the owner"), (BOT, give_up_comment(RuntimeError("x")))]
+    )
+    graph = ResumeGraph(PLANNED)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
+    assert graph.resumed == []

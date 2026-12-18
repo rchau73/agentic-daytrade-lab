@@ -2,6 +2,7 @@
 
 One pass lists the issues opened since the last poll, runs the graph on each and comments.
 The last poll time lives in `.adl/poll.json` so a restart neither repeats nor skips issues.
+An issue whose run failed is kept there too (`failed`) and retried, up to `MAX_ATTEMPTS`.
 """
 
 import argparse
@@ -21,7 +22,7 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.llm import build_models
 from agentic_daytrade_lab.orchestrator.board import REPO, Shell, run
 from agentic_daytrade_lab.orchestrator.cli import SERDE
-from agentic_daytrade_lab.orchestrator.comment import comment_for
+from agentic_daytrade_lab.orchestrator.comment import HEADER, comment_for
 from agentic_daytrade_lab.orchestrator.github import event_from_issue
 from agentic_daytrade_lab.orchestrator.github_reader import opened_since, view, with_label
 from agentic_daytrade_lab.orchestrator.graph import build_graph
@@ -36,6 +37,8 @@ FIRST_RUN_LOOKBACK = timedelta(hours=1)
 AGENT_MARKS = ("🤖", "🧭")
 AGENT_TAG = "<!-- agent:"
 INTERVAL_SECONDS = 5 * 60
+MAX_ATTEMPTS = 3
+GIVE_UP_TAG = "<!-- agent:orchestrator -->"
 
 
 def read_last_poll(path: Path, now: datetime) -> datetime:
@@ -45,31 +48,71 @@ def read_last_poll(path: Path, now: datetime) -> datetime:
     return datetime.fromisoformat(json.loads(path.read_text())["last_poll"])
 
 
-def write_last_poll(path: Path, when: datetime) -> None:
+def read_failed(path: Path) -> dict[int, int]:
+    """Issue number -> failed attempts so far; empty on the first run or for an older file."""
+    if not path.exists():
+        return {}
+    failed = json.loads(path.read_text()).get("failed") or {}
+    return {int(number): int(attempts) for number, attempts in failed.items()}
+
+
+def write_state(path: Path, when: datetime, failed: dict[int, int]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"last_poll": when.isoformat()}))
+    state = {"last_poll": when.isoformat(), "failed": {str(n): a for n, a in failed.items()}}
+    path.write_text(json.dumps(state))
+
+
+def give_up_comment(error: Exception) -> str:
+    """The one comment posted when an issue failed `MAX_ATTEMPTS` times.
+
+    It starts with the agent mark and carries an agent tag, so `owner_reply` never reads it as
+    the owner's answer even though it is posted with the owner's account.
+    """
+    lines = str(error).strip().splitlines()
+    reason = lines[0] if lines else type(error).__name__
+    return (
+        f"{HEADER} could not triage this issue after {MAX_ATTEMPTS} attempts: {reason}"
+        f"\n\n{GIVE_UP_TAG}"
+    )
 
 
 def poll_once(graph: Any, shell: Shell, state_file: Path, now: datetime, repo: str = REPO) -> int:
     """One pass: returns how many issues were commented.
 
-    One failing issue is logged and skipped so the others still run. The poll time moves to
-    `now` (taken before listing) so an issue opened during the pass is seen by the next one.
+    The issues that failed before are retried first, then the new ones. A failing issue is
+    logged and counted in `failed` so the others still run; on success it leaves `failed`, and
+    after `MAX_ATTEMPTS` failures one comment says so and it is not retried again. The poll time
+    moves to `now` (taken before listing) so an issue opened during the pass is seen by the
+    next one.
     """
     since = read_last_poll(state_file, now)
+    failed = read_failed(state_file)
+    retries = list(failed)
+    new = [n for n in opened_since(shell, repo, since) if n not in failed]
     done = 0
-    for number in opened_since(shell, repo, since):
+    for number in retries + new:
         try:
             handle_issue(graph, shell, repo, number)
+            failed.pop(number, None)
             done += 1
-        except Exception:
-            log.exception("issue #%s failed; skipped", number)
+        except Exception as error:
+            attempts = failed.get(number, 0) + 1
+            log.exception("issue #%s failed (attempt %d of %d)", number, attempts, MAX_ATTEMPTS)
+            if attempts < MAX_ATTEMPTS:
+                failed[number] = attempts
+                continue
+            failed.pop(number, None)
+            try:
+                comment = give_up_comment(error)
+                shell(["gh", "issue", "comment", str(number), "--repo", repo, "--body", comment])
+            except Exception:
+                log.exception("issue #%s: the give-up comment could not be posted", number)
     for number in with_label(shell, repo, NEEDS_HUMAN):
         try:
             done += resume_if_answered(graph, shell, repo, number)
         except Exception:
             log.exception("issue #%s could not be resumed; skipped", number)
-    write_last_poll(state_file, now)
+    write_state(state_file, now, failed)
     return done
 
 
