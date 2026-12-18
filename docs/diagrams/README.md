@@ -16,7 +16,7 @@ Legend for the system design: green = built, dashed = planned, blue = external, 
 | [orchestrator-states.mmd](orchestrator-states.mmd) · [PNG](orchestrator-states.png) · [SVG](orchestrator-states.svg) | One orchestrator run: triage, gate, plan, review, retries, escalation and resume | `orchestrator/graph.py`, `nodes.py` |
 | [orchestrator-graph.mmd](orchestrator-graph.mmd) · [PNG](orchestrator-graph.png) · [SVG](orchestrator-graph.svg) | The LangGraph graph, **generated from the code** (`graph.draw_mermaid()`) | `orchestrator/graph.py` |
 | [order-constitution-states.mmd](order-constitution-states.mmd) · [PNG](order-constitution-states.png) · [SVG](order-constitution-states.svg) | An order through the constitution C1–C11, and the close-all check | `trading/constitution.py` |
-| [trade-lifecycle-states.mmd](trade-lifecycle-states.mmd) · [PNG](trade-lifecycle-states.png) · [SVG](trade-lifecycle-states.svg) | One trade: decision, building in slices, 5-step exits with re-entries and the runner, stops and close-all (decision #21 and building #107 built; exits planned, E4) | PRD §9 E4 |
+| [trade-lifecycle-states.mmd](trade-lifecycle-states.mmd) · [PNG](trade-lifecycle-states.png) · [SVG](trade-lifecycle-states.svg) | One trade: decision, building in slices, 5-step exits with re-entries and the runner, stops and close-all (decision #21, building #107, exits #108 on touch #130 and the live loop #109 built; re-entries planned, E4) | PRD §9 E4 |
 
 ## System design
 

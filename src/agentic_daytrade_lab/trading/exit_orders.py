@@ -1,22 +1,30 @@
-"""Exit decisions as order-client calls (#108): the step from `exits` to `execution`.
+"""Exit decisions as order-client calls (#108, #130): the step from `exits` to `execution`.
 
-`exits.py` decides; this module only turns an `ExitDecision` into the order client's calls,
-in the order the PRD gives (E4 §4: the stops move *after* the exit):
+`exits.py` decides; this module only turns its output into the order client's calls.
 
-1. each exit step with a size: one reduce-only market order for its slices' amounts
-   (`reduce_position`); as it fills, the execution state shrinks those slices' stops, or cancels
-   a stop whose slice is closed, so the resting stops cover exactly what stays open;
+**Resting exits (#130, steps 1-3 on touch).** `rest_calls` compares the plan
+(`exits.resting_exits`) with the exits resting on the exchange, by label
+(`adl-<run>-<trade>-x<step>`): a planned step with nothing resting is placed, one resting at
+another price or size is moved (`private/edit`), and one resting but no longer planned (its level
+went behind the entry, or X5 took the steps) is cancelled. An order that already rests as
+planned sends nothing, so a restart that finds its orders resting places none twice.
+
+**Decisions** (`calls`), in the order the PRD gives (E4 §4: the stops move *after* the exit):
+
+1. each exit step with a size and allocations: one reduce-only market order for its slices'
+   amounts (`reduce_position`: X5 and the runner); as it fills, the execution state shrinks
+   those slices' stops, or cancels a stop whose slice is closed. A step a resting exit's fill
+   took has no allocations here: the fill already happened;
 2. each stop move: `move_stop` (`private/edit` on the resting reduce-only stop).
 
-A step that rounded to no contract sends nothing. No loop and no clock: the live loop that feeds
-candles in and calls this is #109. The decision calls are pure (`calls`); `execute` sends them.
+A step that rounded to no contract sends nothing. The calls are pure; `execute` sends them.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentic_daytrade_lab.trading.exits import EPSILON, ExitDecision
+from agentic_daytrade_lab.trading.exits import EPSILON, ExitDecision, RestingExit
 
 
 class ExitClient(Protocol):
@@ -25,6 +33,68 @@ class ExitClient(Protocol):
     async def reduce_position(self, allocations: Mapping[str, float]) -> str: ...
 
     async def move_stop(self, label: str, trigger_price: float) -> None: ...
+
+    async def rest_exit(
+        self, label: str, allocations: Mapping[str, float], price: float
+    ) -> None: ...
+
+    async def cancel_exit(self, label: str) -> None: ...
+
+
+@dataclass(frozen=True)
+class Resting:
+    """An exit resting on the exchange, as the order client knows it."""
+
+    price: float
+    remaining: float  # USD still to fill
+
+
+@dataclass(frozen=True)
+class Rest:
+    """Place a resting exit, or move it: `action` says which, for the journal."""
+
+    label: str
+    action: str  # "place" or "move"
+    order: RestingExit
+
+    @property
+    def allocations(self) -> dict[str, float]:
+        return {label: usd for label, usd in self.order.allocations if usd > EPSILON}
+
+
+@dataclass(frozen=True)
+class Cancel:
+    label: str
+
+
+RestCall = Rest | Cancel
+
+
+def rest_calls(
+    plan: Sequence[RestingExit],
+    resting: Mapping[str, Resting],
+    label_of: Callable[[int], str],
+) -> list[RestCall]:
+    """What to send so that exactly the plan rests: cancels first, then places and moves."""
+    wanted = {label_of(order.step): order for order in plan if order.size > EPSILON}
+    out: list[RestCall] = [Cancel(label) for label in sorted(resting) if label not in wanted]
+    for label, order in wanted.items():
+        now = resting.get(label)
+        if now is None:
+            out.append(Rest(label, "place", order))
+        elif abs(now.price - order.price) > EPSILON or abs(now.remaining - order.size) > EPSILON:
+            out.append(Rest(label, "move", order))
+    return out
+
+
+async def execute_rests(client: ExitClient, rests: Sequence[RestCall]) -> None:
+    """Send the resting exits' calls in order. An error is raised as it is (the next plan
+    re-reads what rests and asks again)."""
+    for call in rests:
+        if isinstance(call, Cancel):
+            await client.cancel_exit(call.label)
+        else:
+            await client.rest_exit(call.label, call.allocations, call.order.price)
 
 
 @dataclass(frozen=True)

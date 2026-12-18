@@ -7,9 +7,12 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |----------------|--------------------------------------------------------------------------|
 | `bot`          | started, took over a trade, refused to start, stopped or started by the owner |
 | `trade`        | a look-to decision opens a trade: its number, the run, side and range    |
-| `exit order`   | just BEFORE an exit order is sent: its label and the slices it closes    |
+| `exit order`   | just BEFORE an exit order is sent: its label and the slices it closes; a |
+|                | resting exit (#130) also its `action` (place, move, cancel), levels,     |
+|                | level, limit price and amount                                            |
 | `exit state`   | the exits' ladder after a decision (steps taken, base, levels used)      |
-| `fill`         | a fill of the bot's orders, as the order client linked it                |
+| `fill`         | a fill of the bot's orders, as the order client linked it: the price it  |
+|                | touched and the exchange's time (`fill_time`)                            |
 | `mark`         | what the monitor draws: signal, entry, exit or stop (`trade_event`)      |
 | `open trade`   | the open-trade card: side, average entry, slices, stops, exits taken     |
 | `close all`    | the constitution's close-all (C3, C9, C11) and why                       |
@@ -146,6 +149,8 @@ class JournaledTrade:
     ended: str | None = None
     exits: dict[str, tuple[int, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
     """Exit label -> (step, the slices it closes)."""
+    exit_levels: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """Resting exit label (#130) -> the levels it rests at (its step's target)."""
     exit_state: dict[str, Any] | None = None
     fills: set[str] = field(default_factory=set)
     """Deribit trade ids already journaled as fills."""
@@ -210,8 +215,15 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
     elif event == "build ended":
         trade.ended = str(record["reason"])
     elif event == EXIT_ORDER:
+        label = str(record["label"])
+        if record.get("levels"):
+            trade.exit_levels[label] = tuple(str(n) for n in record["levels"])
+        if record.get("action") == "cancel":  # the label stays known: a fill may race it
+            if label not in trade.exits and isinstance(record.get("step"), int):
+                trade.exits[label] = (int(record["step"]), ())
+            return
         allocations = tuple((str(a), float(b)) for a, b in record["allocations"])
-        trade.exits[str(record["label"])] = (int(record["step"]), allocations)
+        trade.exits[label] = (int(record["step"]), allocations)
     elif event == EXIT_STATE:
         trade.exit_state = record
     elif event == FILL:

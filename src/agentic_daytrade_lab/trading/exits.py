@@ -1,16 +1,20 @@
 """The playbook's exits (PRD §9 E4 §4-§6, tier 2): X1-X5, the 5 steps, break-even stops, the runner.
 
-PRD v3.14, E4 §5, "Exit levels (5-minute closes, in the trade's favour)", quoted:
+PRD v3.16, E4 §5, "Exit levels (executed on touch, in the trade's favour)", as the owner
+corrected it on 2026-12-18 (#130: "the RSI filters do NOT apply to exits at all"):
 
-    | X1 | EMA 9, when RSI ≤ 35            | EMA 9, when RSI ≥ 65            |
-    | X2 | SMA 20, when 40 ≤ RSI ≤ 60      | the same                        |
-    | X3 | VWAP                            | VWAP                            |
-    | X4 | Previous swing high             | Previous swing low              |
+    | X1 | EMA 9                            | EMA 9                            |
+    | X2 | SMA 20                           | SMA 20                           |
+    | X3 | VWAP                             | VWAP                             |
+    | X4 | Previous swing high              | Previous swing low               |
     | X5 | The next wall range (call range). The one 30-second exception: inside that range,
            a 30-second sell signal triggers the exit. | (put range), mirrored          |
     - Close levels merge: when EMA 9, SMA 20 and VWAP are "close" to each other, they count as
       one target, and the next exit moves to the following level. [...] It starts as
       0.25 * the 5-minute ATR.
+    - Exits execute on touch: the exit order rests on the exchange at the level (a reduce-only
+      limit) and fills when the price reaches it; it never waits for the 5-minute close. The
+      levels are re-read at each 5-minute close, and the resting orders move with them.
 
 E4 §6, "Exit steps": 1 the first level reached, 15 %; 2 X2 or X3, 20 %; 3 X4, 20 %; 4 X5, 20 %;
 5 the runner, 25 %: "Target the next wall, trail the stop at the open of the last impulsive candle
@@ -23,41 +27,46 @@ break-even; the trade can no longer lose."
 The rules as implemented (a long; a short mirrors every comparison):
 
 - **Targets.** On each 5-minute close the levels are read from closed candles only. A level is a
-  target when it is above the average entry (it would lock in a profit) and its condition holds
-  (X1: RSI ≤ 35; X2: 40 ≤ RSI ≤ 60). X4 is the latest known swing high above the average entry.
-  EMA 9, SMA 20 and VWAP that sit within `merge_atr` * the 5-minute ATR of each other (a chain:
-  each within the distance of the next) are ONE target, a target if any of them is; using it
-  uses all of them, and a later group holding a used level is that target again, not a new one.
-  Its price is the member price meets first. A target is reached when the 5-minute close is at
-  or above it.
-- **Steps 1-3** are taken on 5-minute closes: each step takes one reached target not used
-  before, in the ladder's order X1, X2, X3, X4. A close past several targets takes several steps.
-  So step 1 is the first level reached, step 2 normally X2 or X3, step 3 X4; when merged or
-  missing levels leave none, the next step moves to the following level (PRD §5).
+  target when it is above the average entry (it would lock in a profit); no RSI condition (#130).
+  X4 is the latest known swing high above the average entry. EMA 9, SMA 20 and VWAP that sit
+  within `merge_atr` * the 5-minute ATR of each other (a chain: each within the distance of the
+  next) are ONE target; using it uses all of them, and a later group holding a used level is
+  that target again, not a new one. Its price is the member price meets first.
+- **Steps 1-3 rest on the exchange** (`resting_exits`, #130): one reduce-only limit per target,
+  the nearest target first (the first level price reaches is step 1), up to step 3. The limit is
+  the level on the instrument's tick, rounded toward the touch (up for a long's sell), so it
+  fills when the price reaches the level. A step partly filled keeps its remainder resting at
+  its level. At each 5-minute close the plan is made again and the orders move with the levels;
+  a target that is no longer one (behind the entry) loses its order.
+- **A fill, partial included** (`on_exit_fill`), takes its step: the step's levels are used, and
+  the first fill of exit 1 moves two slices' stops to break-even, of exit 2 all of them. A fill
+  of a later step before an earlier one (a gap through both) takes the steps in between too.
+- **A step too small to round to one contract** cannot rest: it is taken, with size 0, at the
+  first 5-minute close at or past its level (`on_close_5m`), so the ladder moves on.
 - **Step 4 (X5)** is taken only by the 30-second exception, inside the next wall range on the
   trade's side (the call walls for a long): the nearest one whose far edge price has not passed.
   The sell signal is the entries' trigger mirrored: a 30-second candle closed higher than the one
   before, inside the range, and the next 30-second candle traded below its low (where the
-  sell-stop would have filled). X5 takes every step not yet taken up to 4, so at the wall the
-  runner is what stays.
+  sell-stop would have filled). X5 takes every step not yet taken up to 4, at market, so at the
+  wall the runner is what stays.
 - **Step 5, the runner,** is what is left. Its target is the wall range after X5's: a 5-minute
   close inside or past it sells the rest. Until then, on each 5-minute close, every remaining
   stop trails to the open of the latest *impulsive* candle (`ImpulseRule`), when that is better.
 - **Sizes.** Shares of the position held when step 1 is taken (`base`). Rounded to the
   instrument's contract size on the cumulative share (15, 35, 55, 75, 100 %), to the nearest
   contract, halves up, so the five steps always add up to the whole position and no step is
-  more than half a contract off its share. Steps 1-4 leave at least one contract for the runner;
-  a step too small to round to one contract is still taken, with size 0, so the ladder moves on.
+  more than half a contract off its share. Steps 1-4 leave at least one contract for the runner.
 - **Which slices an exit closes:** the slices with the most risk per USD first (the stop
   farthest below the average entry), the latest slice first on a tie. Exits sell risk first.
 - **Break-even** is the trade's average entry, rounded to the tick on the trade's side (up for
   a long), so "break-even or better". After exit 1 the two open slices with the most USD at risk
   (size * distance to break-even; the earliest on a tie) move there; after exit 2, all of them.
 - **A stop never moves against the trade:** a move that would lower a long's stop is not made,
-  and neither is one at or above the close (the exchange would fill it at once).
+  and neither is one at or above the reference price (the close, or the exit's fill price).
 
 Every exit step and every stop move is in `ExitDecision`, with its reason, and journaled
-(`journal_lines`). Pure: no clock, no I/O; the caller passes the candles and `now`.
+(`journal_lines`). Pure: no clock, no I/O; the caller passes the candles, the fills and `now`.
+`on_touch` simulates a touch for research and tests: every resting exit the price reaches fills.
 """
 
 import json
@@ -154,6 +163,8 @@ class Position:
     """The levels already taken (a merged target uses all its levels)."""
     runner_target: tuple[float, float] | None = None
     """The wall range after X5's, once X5 is taken: the runner's target."""
+    current: tuple[str, ...] = ()
+    """The levels of the latest step a resting exit took: its remainder, if any, rests there."""
 
     @property
     def size(self) -> float:
@@ -199,6 +210,19 @@ class Market5m:
 class Target:
     levels: tuple[str, ...]  # one level, or the merged ones
     price: float
+
+
+@dataclass(frozen=True)
+class RestingExit:
+    """One reduce-only limit exit to keep resting on the exchange (#130)."""
+
+    step: int  # 1-3
+    levels: tuple[str, ...]  # the target ("X1", or merged ("X1", "X2"))
+    level: float  # the level's price, as the indicators read it
+    price: float  # the limit: the level on the tick, rounded toward the touch
+    size: float  # USD, rounded to the contract
+    allocations: tuple[tuple[str, float], ...]  # (slice label, USD) it closes when it fills
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -282,34 +306,205 @@ def on_close_5m(
     market: Market5m,
     settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
 ) -> ExitDecision:
-    """Exit steps 1-3, the runner's trail and its target, at a 5-minute close."""
+    """At a 5-minute close: the runner's trail and its target; steps 1-3 rest (`resting_exits`).
+
+    The one step 1-3 a close takes is a step too small to round to one contract (it cannot
+    rest): taken, with size 0, when the close is at or past its level, so the ladder moves on.
+    """
     side = position.side
     notes: list[str] = []
     if position.size <= EPSILON:
         return ExitDecision(market.time, side, (), (), position, ("nothing open",))
     if position.steps_taken >= LAST_LEVEL_STEP:
         return _runner(position, market, settings)
-    if not _beyond(side, market.close, position.average_entry):
-        notes.append("close not in the trade's favour: no exit")
-        return ExitDecision(market.time, side, (), (), position, tuple(notes))
-
     steps: list[ExitStep] = []
     moves: list[StopMove] = []
-    for target in _reached(position, market, settings, notes):
-        if position.steps_taken + 1 >= LAST_LEVEL_STEP:
-            notes.append("step 4 waits for X5, the next wall range")
+    for planned in resting_exits(position, market, settings):
+        if planned.size > EPSILON:
+            break  # it rests on the exchange: a touch fills it, not the close
+        if planned.step != position.steps_taken + 1:
             break
-        step = position.steps_taken + 1
-        reason = f"5-minute close {market.close:g} reached {_name(target.levels)} {target.price:g}"
-        position, taken = _take(position, step, step, target.levels, target.price, reason, settings)
+        if not _at_or_beyond(side, market.close, planned.level):
+            notes.append(f"{_name(planned.levels)} {planned.level:g} not reached")
+            break
+        reason = (
+            f"5-minute close {market.close:g} reached {_name(planned.levels)} {planned.level:g}"
+        )
+        step = planned.step
+        position, taken = _take(
+            position, step, step, planned.levels, planned.level, reason, settings
+        )
+        position = replace(position, current=planned.levels)
         steps.append(taken)
         position, moved = _after_step(position, step, step, market.close, settings, notes)
         moves += moved
+    if not steps:
+        notes.append("exits 1-3 rest on the exchange: a touch fills them")
     return ExitDecision(market.time, side, tuple(steps), tuple(moves), position, tuple(notes))
 
 
+def limit_price(side: Side, level: float, tick: float) -> float:
+    """The level on the tick, rounded toward the touch: up for a long's sell, down for a short's
+    buy, so the limit fills when the price reaches the level and not before."""
+    ticks = level / tick
+    rounded = math.ceil(ticks - EPSILON) if side == "long" else math.floor(ticks + EPSILON)
+    return rounded * tick
+
+
+def resting_exits(
+    position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
+) -> tuple[RestingExit, ...]:
+    """The reduce-only limits to keep resting for steps 1-3, nearest first (#130).
+
+    First the remainder of a step partly filled, at its levels; then one order per target not
+    used yet, beyond the average entry, the nearest target taking the next step, up to step 3.
+    The sizes are simulated in turn, as if each order before filled: the cumulative rounding.
+    """
+    side = position.side
+    if position.size <= EPSILON or position.steps_taken >= LAST_LEVEL_STEP:
+        return ()
+    tick = position.instrument.tick_size
+    entry = position.average_entry
+    sim = position if position.base is not None else replace(position, base=position.size)
+    out: list[RestingExit] = []
+    taken = position.steps_taken
+    if 1 <= taken < LAST_LEVEL_STEP and position.current:
+        found = _level_prices(position, market)
+        prices = [found[n] for n in position.current if n in found]
+        size = step_size(sim, taken, taken, settings)
+        if prices and size > EPSILON:
+            level = min(prices) if side == "long" else max(prices)
+            if _beyond(side, level, entry):
+                allocations, slices = _allocate(sim, size)
+                out.append(
+                    RestingExit(
+                        step=taken,
+                        levels=position.current,
+                        level=level,
+                        price=limit_price(side, level, tick),
+                        size=size,
+                        allocations=allocations,
+                        reason=f"the rest of step {taken} at {_name(position.current)} {level:g}",
+                    )
+                )
+                sim = replace(sim, slices=slices, exited=sim.exited + size)
+    nearest = sorted(
+        targets(position, market, settings),
+        key=lambda t: (t.price if side == "long" else -t.price, LADDER.index(t.levels[0])),
+    )
+    for target in nearest:
+        step = sim.steps_taken + 1
+        if step >= LAST_LEVEL_STEP:
+            break
+        reason = f"{_name(target.levels)} {target.price:g}"
+        sim, planned = _take(sim, step, step, target.levels, target.price, reason, settings)
+        out.append(
+            RestingExit(
+                step=step,
+                levels=target.levels,
+                level=target.price,
+                price=limit_price(side, target.price, tick),
+                size=planned.size,
+                allocations=planned.allocations,
+                reason=f"{planned.reason}: a reduce-only limit rests there",
+            )
+        )
+    return tuple(out)
+
+
+def on_exit_fill(
+    position: Position,
+    step: int,
+    levels: tuple[str, ...],
+    price: float,
+    amount: float,
+    time: datetime,
+    settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
+    allocations: tuple[tuple[str, float], ...] = (),
+) -> ExitDecision:
+    """A resting exit of step `step` filled `amount` USD at `price` (a touch, partial included).
+
+    `position` is the trade as the exchange left it: its slices already smaller by the fill
+    (the order client takes the fill off them). The step is taken at its first fill: its levels
+    are used, and the break-even moves of every step it reaches are made (exit 1: two slices,
+    exit 2: all). A later fill of the same step only counts what it sold.
+    """
+    side = position.side
+    notes: list[str] = []
+    old = position.steps_taken
+    base = position.base if position.base is not None else position.size + amount
+    after = replace(
+        position,
+        base=base,
+        exited=position.exited + amount,
+        used=position.used | set(levels),
+        steps_taken=max(old, step),
+        current=levels if step >= old else position.current,
+    )
+    share = settings.step_shares[step - 1]
+    exit_step = ExitStep(
+        step=step,
+        levels=levels,
+        price=price,
+        size=amount,
+        allocations=allocations,
+        reason=(
+            f"step {step} ({share:.0%}): the price touched {_name(levels)}, "
+            f"the resting limit filled {amount:g} USD at {price:g}"
+        ),
+    )
+    moves: list[StopMove] = []
+    if step > old:
+        after, moves = _after_step(after, old + 1, step, price, settings, notes)
+    return ExitDecision(time, side, (exit_step,), tuple(moves), after, tuple(notes))
+
+
+def on_touch(
+    position: Position,
+    market: Market5m,
+    price: float,
+    time: datetime,
+    settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
+) -> ExitDecision:
+    """Research and tests: the price trades at `price`; every resting exit it reaches fills
+    completely at its limit, nearest first (what the exchange does with `resting_exits`)."""
+    side = position.side
+    steps: list[ExitStep] = []
+    moves: list[StopMove] = []
+    notes: list[str] = []
+    for order in resting_exits(position, market, settings):
+        if order.size <= EPSILON or not _at_or_beyond(side, price, order.price):
+            continue
+        filled = _reduce(position, order.allocations)
+        d = on_exit_fill(
+            filled, order.step, order.levels, order.price, order.size, time, settings,
+            order.allocations,
+        )  # fmt: skip
+        position = d.position
+        steps += d.steps
+        moves += d.stop_moves
+        notes += d.notes
+    return ExitDecision(time, side, tuple(steps), tuple(moves), position, tuple(notes))
+
+
+def _reduce(position: Position, allocations: Sequence[tuple[str, float]]) -> Position:
+    taken = dict(allocations)
+    slices = tuple(replace(s, size=s.size - taken.get(s.label, 0.0)) for s in position.slices)
+    return replace(position, slices=slices)
+
+
+def _level_prices(position: Position, market: Market5m) -> dict[str, float]:
+    """X1-X3 where they exist, and X4: the latest known swing beyond the average entry."""
+    found = levels(market)
+    swings = market.swing_highs if position.side == "long" else market.swing_lows
+    beyond = [p for p in swings if _beyond(position.side, p, position.average_entry)]
+    if beyond:
+        found[X4] = beyond[0]
+    return found
+
+
 def levels(market: Market5m) -> dict[str, float]:
-    """X1-X3 where they exist (past the warm-up), whatever their conditions: the merge reads all."""
+    """X1-X3 where they exist (past the warm-up)."""
     found: dict[str, float] = {}
     for name, price in ((X1, market.ema9), (X2, market.sma20), (X3, market.vwap)):
         if price is not None:
@@ -317,52 +512,23 @@ def levels(market: Market5m) -> dict[str, float]:
     return found
 
 
-def condition(name: str, market: Market5m, side: Side) -> bool:
-    """X1 and X2's RSI rules (PRD §5); X3 and X4 have none. No RSI yet: no X1 or X2."""
-    rsi = market.rsi
-    if name == X1:
-        return rsi is not None and (rsi <= 35 if side == "long" else rsi >= 65)
-    if name == X2:
-        return rsi is not None and 40 <= rsi <= 60
-    return True
-
-
 def targets(
     position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> list[Target]:
-    """The close's targets, in the ladder's order: merged, conditioned, beyond the entry, unused."""
+    """The close's targets, in the ladder's order: merged, beyond the entry, unused."""
     side = position.side
     entry = position.average_entry
-    found = levels(market)
-    # X4: the latest known swing beyond the entry (the latest one may sit behind it).
-    swings = market.swing_highs if side == "long" else market.swing_lows
-    beyond = [p for p in swings if _beyond(side, p, entry)]
-    if beyond:
-        found[X4] = beyond[0]
+    found = _level_prices(position, market)
     groups = _merge({n: p for n, p in found.items() if n in MERGEABLE}, market.atr, settings)
     groups += [(n,) for n in found if n not in MERGEABLE]
     out = []
     for group in sorted(groups, key=lambda g: LADDER.index(g[0])):
         if any(n in position.used for n in group):
             continue
-        if not any(condition(n, market, side) for n in group):
-            continue
         prices = [found[n] for n in group]
         price = min(prices) if side == "long" else max(prices)  # the first one price meets
         if _beyond(side, price, entry):
             out.append(Target(group, price))
-    return out
-
-
-def _reached(
-    position: Position, market: Market5m, settings: ExitSettings, notes: list[str]
-) -> list[Target]:
-    out = []
-    for target in targets(position, market, settings):
-        if _at_or_beyond(position.side, market.close, target.price):
-            out.append(target)
-        else:
-            notes.append(f"{_name(target.levels)} {target.price:g} not reached")
     return out
 
 
