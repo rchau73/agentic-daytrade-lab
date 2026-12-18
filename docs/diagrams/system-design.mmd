@@ -68,7 +68,7 @@ flowchart LR
     journal --> monitor
     data -- stored walls and day σ, re-read each minute --> monitor
     flow -- flow age, C10 --> monitor
-    deribit -- trades, book: WebSocket --> monitor
+    deribit -- trades, book: WebSocket, raw with a mainnet read-only key, else 100 ms --> monitor
     deribit -- account summary: read-only key, testnet --> monitor
     const -- B, limits: day_budget, close_all_due --> monitor
     candles -- stored 30 s candles --> monitor

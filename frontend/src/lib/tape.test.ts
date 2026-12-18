@@ -39,9 +39,11 @@ describe("the tapes", () => {
     ];
     const s = summarize(trades, TAPE_MIN_BTC, NOW);
     expect(s).toEqual({ prints: 2, buy: 7.5, sell: 3, net: 4.5 });
-    expect(summaryLine(s)).toBe("Last 5 min: 2 prints · buy 7.50 · sell 3.00 · net +4.50 BTC");
-    expect(summaryLine(summarize([print(6, { side: "sell" })], 5, NOW))).toBe(
-      "Last 5 min: 1 print · buy 0.00 · sell 6.00 · net −6.00 BTC",
+    expect(summaryLine(s, TAPE_MIN_BTC)).toBe(
+      "Last 5 min ≥ 1 BTC: 2 prints · buy 7.50 · sell 3.00 · net +4.50 BTC",
+    );
+    expect(summaryLine(summarize([print(6, { side: "sell" })], 5, NOW), 5)).toBe(
+      "Last 5 min ≥ 5 BTC: 1 print · buy 0.00 · sell 6.00 · net −6.00 BTC",
     );
   });
 

@@ -94,7 +94,8 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
   return (
     ["candles_30s", "walls", "flow"].every((k) => numOrNull(d[k])) &&
     (d.stream === "live" || d.stream === "reconnecting" || d.stream === "closed") &&
-    typeof d.since === "string"
+    typeof d.since === "string" &&
+    (d.flow_feed === undefined || d.flow_feed === null || d.flow_feed === "raw" || d.flow_feed === "100ms")
   );
 }
 

@@ -9,10 +9,11 @@ import {
 } from "../schema";
 import type { BookSide, Level } from "./book";
 import type { ParsedAs } from "./connection";
-import { TAPE_MIN_BTC } from "./tape";
+import { MIN_BTC } from "./tapeFilters";
 
-/** Trades kept, newest first: more than 5 minutes of >= 1 BTC prints on a busy day. */
-export const KEEP_TRADES = 2000;
+/** Trades kept, newest first: 5 minutes of prints down to the smallest threshold (0.01 BTC) on
+ * most days. On a very busy day the lowest thresholds' 5-minute lines may cover less. */
+export const KEEP_TRADES = 10_000;
 /** How long an added or pulled flag shows (handoff: 1 s), by the server's clock. */
 export const FLAG_MS = 1000;
 
@@ -27,9 +28,13 @@ export interface Flag {
 }
 
 type Listener = () => void;
+/** Runs the listeners later: the page passes requestAnimationFrame, so however many messages
+ * come (on the raw channels, up to 20 a second each way), it redraws at most once a frame. */
+export type Schedule = (run: () => void) => void;
+const now: Schedule = (run) => run();
 
 export class FlowStore {
-  /** Newest first; only what a tape can show (>= 1 BTC). */
+  /** Newest first; only what a tape can show (>= 0.01 BTC, the lowest threshold). */
   trades: TapeTrade[] = [];
   bids = new Map<number, number>();
   asks = new Map<number, number>();
@@ -44,6 +49,9 @@ export class FlowStore {
   revision = 0;
   private seen = new Set<string>();
   private listeners = new Set<Listener>();
+  private scheduled = false;
+
+  constructor(private readonly schedule: Schedule = now) {}
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener);
@@ -56,7 +64,12 @@ export class FlowStore {
     if (message.type === "trade") this.addTrades(message.data);
     else this.applyBook(message.data);
     this.revision += 1;
-    for (const listener of this.listeners) listener();
+    if (this.scheduled) return;
+    this.scheduled = true;
+    this.schedule(() => {
+      this.scheduled = false;
+      for (const listener of this.listeners) listener();
+    });
   }
 
   /** The flags still showing, by the server's clock. */
@@ -70,7 +83,7 @@ export class FlowStore {
   }
 
   private addTrades(data: TradeData): void {
-    const fresh = data.trades.filter((t) => t.amount_btc >= TAPE_MIN_BTC && !this.seen.has(t.id));
+    const fresh = data.trades.filter((t) => t.amount_btc >= MIN_BTC && !this.seen.has(t.id));
     if (fresh.length === 0) return;
     // ISO times in one format sort as strings; the sort is stable, so a batch keeps its order.
     const all = [...fresh.reverse(), ...this.trades];

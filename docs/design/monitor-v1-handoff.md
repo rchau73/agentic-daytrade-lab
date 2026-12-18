@@ -47,13 +47,17 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 ## Flow column
 
-- **Aggression ≥ 1 BTC, last 5 min:** a buy/sell bar, with buy, sell and net in BTC.
+- **Aggression ≥ N BTC, last 5 min:** a buy/sell bar, with buy, sell and net in BTC. N is the lower of the two tapes' thresholds ("Aggression ≥ 1 BTC" by default; #102).
 - **Times & Trades, two tapes**, identical apart from the filter:
   - **Big players ≥ 5 BTC** on top;
-  - **≥ 1 BTC** below it (the small trades filtered out).
-  - Columns: Time UTC (to the second), Price, **BTC** (the trade's USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell, coloured).
-  - Prints of 20 BTC or more are bold with a tinted row.
-  - Each tape has a summary line: "Last 5 min: N prints · buy X · sell Y · net ±Z BTC".
+  - **Times & Trades ≥ 1 BTC** below it (the small trades filtered out).
+  - **Size filters (#102):** each tape has its own threshold, picked in its header: presets 0.1 · 0.5 · 1 · 2 · 5 · 10 · 20 BTC, or "Custom…" (0.01–1000 BTC, to the hundredth; anything else is refused with "0.01–1000"). The defaults stay 5 and 1 BTC. The choice is kept on the device (`localStorage`, `adl.monitor.tapes.v1`), like the Show switches, never sent to the server. On a phone the tapes' tabs show the thresholds too.
+  - The title shows the threshold ("Big players ≥ 2 BTC"), and so does the summary line.
+  - Columns: Time UTC (to the second), Price, **BTC** (the trade's USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell).
+  - **Row colours (#102):** buy rows get a green (`up`) background, sell rows a red (`down`) one. The alpha grows with size, linearly from 12 % at the tape's threshold to 40 % at 20 × the threshold (and stays at 40 % above). The text on a tinted row is `text` (≥ 4.5:1 on the 40 % tints of both colours), and the side keeps ▲ Buy / ▼ Sell, so colour is never the only signal.
+  - Prints of 20 BTC or more are bold.
+  - Each tape has a summary line: "Last 5 min ≥ 2 BTC: N prints · buy X · sell Y · net ±Z BTC".
+  - **Live (#102):** with a mainnet read-only key the server reads Deribit's raw channels, so every trade is its own row within 250 ms; without one, the 100 ms channels (the same trades, grouped by the exchange). The data-age card says which: "flow: raw" or "flow: 100 ms". The DOM redraws at most once per animation frame however fast the book changes.
 - **DOM (full height):**
   - 20 levels a side (14 on a phone), asks above the mid row, bids below.
   - Columns: Price, **BTC** with a size bar (one scale for both sides), USD.
@@ -69,7 +73,7 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 | **Gamma regime · 0DTE** | ▲ POSITIVE (cyan) or ▼ NEGATIVE (orange; the card border turns orange too); the flip level; "spot N above or below the flip (±x %)"; one line on what it means. Unknown when there are no walls yet. |
 | Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit") |
 | Week P&L | USD, B, a meter from −3 B to +3 B |
-| Data age | Candles, walls and flow against the C10 limits: ✓ / ! / × |
+| Data age | Candles, walls and flow against the C10 limits: ✓ / ! / ×; and which channels feed the tapes and the DOM, "flow: raw" or "flow: 100 ms" (#102) |
 
 The middle column also opens with **the day's range and the open trade**:
 - 1σ in USD, the 68 % and 95 % ranges, and where the price is now in σ;
@@ -101,7 +105,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionBar`, `TapeTable` (prop `minBtc`), `BookColumn` (prop `group`), `PhoneSwitch`.
+`TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionBar` (prop `minBtc`: the lower threshold), `TapeTable` (props `minBtc`, `name`, `onChange`: the threshold picker), `BookColumn` (prop `group`), `PhoneSwitch`.
 
 ## States
 
@@ -149,6 +153,19 @@ Scenario: switching off the ranges keeps the walls
 Scenario: the big-player tape
   Given trades of 0.4, 2.0 and 7.5 BTC
   Then the ≥ 5 BTC tape shows only the 7.5 BTC trade and the ≥ 1 BTC tape shows 2.0 and 7.5
+
+Scenario: the owner lowers the big-player filter (#102)
+  Given the big-player tape at 5 BTC
+  When the owner picks 2 BTC
+  Then trades of 2 BTC or more show, the title reads "Big players ≥ 2 BTC", and the choice survives a reload
+
+Scenario: the flow's direction at a glance (#102)
+  Given 3 buys then 2 sells above the threshold
+  Then the buy rows have green backgrounds, the sell rows red, and each keeps its ▲ Buy or ▼ Sell text
+
+Scenario: no key (#102)
+  Given no mainnet read-only key
+  Then the tapes use the 100 ms feed and the data-age card says "flow: 100 ms"
 
 Scenario: grouping the book
   Given bids of 3 BTC at 98,619.5 and 2 BTC at 98,611.0

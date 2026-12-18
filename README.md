@@ -75,6 +75,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/pip install -e ".[dev,monitor]"
 (cd frontend && npm ci && npm run build)   # the page, served by adl-monitor from frontend/dist
 # top bar (#30): a read-only testnet key in .env, DERIBIT_READ_CLIENT_ID/SECRET + DERIBIT_ENV=testnet
+# every trade live (#102): ADL_FLOW_RAW=true + a MAINNET read-only key, DERIBIT_MAINNET_READ_CLIENT_ID/SECRET (else 100 ms)
 .venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, GET /api/walls, WS /ws/market, WS /ws/flow, WS /ws/account
 (cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
 (cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
