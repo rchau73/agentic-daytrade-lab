@@ -4,7 +4,7 @@ import { toTime } from "../lib/messages";
 import { defaultSwitches, toggle } from "../lib/switches";
 import { tokens, withAlpha } from "../lib/tokens";
 import { ranked, sigma, sigmaMessage, T0, walls, wallsMessage } from "../lib/fixtures";
-import { buildLevels, mainRange, noWallsYet, WALL_ROW_S, wallLabel } from "./levels";
+import { buildLevels, edgeText, isNear, mainRange, NEAR_PCT, noWallsYet, WALL_ROW_S, wallLabel } from "./levels";
 
 const ALL = defaultSwitches();
 const NEXT = "2026-12-18T12:01:00.000Z";
@@ -33,7 +33,10 @@ describe("Scenario: a wall range on the chart", () => {
     const second = segment?.lines.find((l) => l.price === 39_000);
     expect(second).toMatchObject({ color: withAlpha(tokens.wall, 0.3), width: 1 });
     expect(segment?.bands.find((b) => b.low === 38_500)?.fill).toBe(withAlpha(tokens.wallBand, 0.05));
-    expect(segment?.main.sort()).toEqual([39_500, 40_000, 40_500, 43_500, 44_000, 44_500].sort());
+    expect(segment?.main).toEqual([
+      { wall: 44_000, prices: [43_500, 44_500, 44_000] },
+      { wall: 40_000, prices: [39_500, 40_500, 40_000] },
+    ]);
   });
 
   it("labels each wall on the axis: \"Call 1 · 2,140 BTC OI\"", () => {
@@ -130,7 +133,7 @@ describe("the day σ", () => {
     const store = new MarketStore();
     store.apply(sigmaMessage(null), 0);
     expect(store.levels.sigma).toBeNull();
-    expect(buildLevels([], store.levels.sigma ?? null, ALL)).toEqual({ segments: [], tags: [] });
+    expect(buildLevels([], store.levels.sigma ?? null, ALL)).toEqual({ segments: [], tags: [], edges: [] });
   });
 });
 
@@ -143,5 +146,51 @@ describe("State: no walls yet", () => {
     const model = buildLevels([empty], null, ALL);
     expect(model.segments[0]).toMatchObject({ bands: [], lines: [], main: [] });
     expect(model.tags).toEqual([]);
+  });
+});
+
+describe("Scenario: a far wall does not squash the candles", () => {
+  it("without σ, a main wall is near within 3 % of the last price; on the limit counts as near", () => {
+    expect(NEAR_PCT).toBe(0.03);
+    expect(isNear(103_000, 100_000, null)).toBe(true); // exactly +3 %
+    expect(isNear(97_000, 100_000, null)).toBe(true); // exactly −3 %
+    expect(isNear(103_001, 100_000, null)).toBe(false);
+    expect(isNear(60_000, 44_600, null)).toBe(false);
+    expect(isNear(40_000, 44_600, null)).toBe(false);
+    expect(isNear(60_000, null, null)).toBe(true); // no price yet: nothing to squash
+  });
+
+  it("with today's σ, a main wall is near within ±2σ; on the limit counts as near", () => {
+    const today = sigma(); // ±2σ: 96,000 – 104,000
+    expect(isNear(104_000, 100_000, today)).toBe(true);
+    expect(isNear(96_000, 100_000, today)).toBe(true);
+    expect(isNear(104_001, 100_000, today)).toBe(false);
+    expect(isNear(102_500, 100_000, today)).toBe(true); // past 3 %, inside 2σ: σ decides
+    expect(isNear(95_500, 99_000, today)).toBe(false);
+  });
+
+  it("only the near main walls widen the price scale", () => {
+    const far = walls({ call: [ranked(1, 60_000)], put: [ranked(1, 40_000)], flip: null });
+    const model = buildLevels([far], null, ALL);
+    expect(mainRange(model, 0, Infinity, (w) => isNear(w, 44_600, null))).toBeNull();
+    const near = walls({ call: [ranked(1, 45_000)], put: [ranked(1, 40_000)], flip: null });
+    expect(mainRange(buildLevels([near], null, ALL), 0, Infinity, (w) => isNear(w, 44_600, null))).toEqual({
+      low: 44_500,
+      high: 45_500,
+    });
+  });
+
+  it("the edge marker reads \"▲ Call 1 · 60,000 · +34.5 %\" and \"▼ Put 1 · 40,000 · −10.3 %\"", () => {
+    expect(edgeText({ side: "Call", wall: 60_000 }, 44_600)).toBe("▲ Call 1 · 60,000 · +34.5 %");
+    expect(edgeText({ side: "Put", wall: 40_000 }, 44_600)).toBe("▼ Put 1 · 40,000 · −10.3 %");
+  });
+
+  it("edge markers for the main walls only, in 55 % yellow, and only with \"Call/put walls\" on", () => {
+    const { edges } = buildLevels([walls()], null, ALL);
+    expect(edges).toEqual([
+      { side: "Call", wall: 44_000, color: tokens.bg, background: withAlpha(tokens.wall, 0.55) },
+      { side: "Put", wall: 40_000, color: tokens.bg, background: withAlpha(tokens.wall, 0.55) },
+    ]);
+    expect(buildLevels([walls()], null, toggle(ALL, "walls")).edges).toEqual([]);
   });
 });

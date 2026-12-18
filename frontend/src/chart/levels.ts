@@ -37,8 +37,23 @@ export interface Segment {
   to: number | null;
   bands: LevelBand[];
   lines: LevelLine[];
-  /** The prices that keep the price scale (the main walls); the others never widen it. */
-  main: number[];
+  /** The main walls (rank 1) and their drawn prices: these widen the price scale when the wall
+   * is near the price (`isNear`); ranks 2-3, the flip and σ never do. */
+  main: MainWall[];
+}
+
+export interface MainWall {
+  wall: number;
+  /** The wall line and/or its range edges, as the switches show them. */
+  prices: number[];
+}
+
+/** A main wall that may be off the screen: pinned to the pane's edge with `edgeText`. */
+export interface EdgeWall {
+  side: "Call" | "Put";
+  wall: number;
+  color: string;
+  background: string;
 }
 
 /** A label: the text in the pane by the price axis (translucent), the price on the axis (tinted
@@ -54,7 +69,12 @@ export interface LevelTag {
 export interface LevelsModel {
   segments: Segment[];
   tags: LevelTag[];
+  /** The newest row's main walls, for the edge markers (when "Call/put walls" is on). */
+  edges: EdgeWall[];
 }
+
+/** Without today's σ, a main wall is near when it is within this share of the last price. */
+export const NEAR_PCT = 0.03;
 
 type Shown = Pick<Switches, "walls" | "wallRanges" | "wallLabels" | "flip" | "daySigma">;
 
@@ -70,6 +90,7 @@ export function buildLevels(
 ): LevelsModel {
   const segments: Segment[] = [];
   const tags: LevelTag[] = [];
+  const edges: EdgeWall[] = [];
   walls.forEach((row, i) => {
     const from = toTime(row.computed_at);
     const next = walls[i + 1];
@@ -78,21 +99,35 @@ export function buildLevels(
   });
   const latest = walls.at(-1);
   if (latest) tags.push(...wallsTags(latest, shown));
+  if (latest && shown.walls) {
+    for (const [side, name] of SIDES) {
+      const main = latest[side].find((w) => w.rank === 1);
+      if (main) {
+        edges.push({
+          side: name,
+          wall: main.wall,
+          color: tokens.bg,
+          background: withAlpha(tokens.wall, 0.55),
+        });
+      }
+    }
+  }
   if (sigma && shown.daySigma) {
     const { segment, tags: sigmaTags } = sigmaDrawing(sigma);
     segments.push(segment);
     tags.push(...sigmaTags);
   }
-  return { segments, tags };
+  return { segments, tags, edges };
 }
 
 function wallsDrawing(row: WallsData, shown: Shown): Omit<Segment, "from" | "to"> {
   const bands: LevelBand[] = [];
   const lines: LevelLine[] = [];
-  const main: number[] = [];
+  const main: MainWall[] = [];
   for (const [side] of SIDES) {
     for (const wall of row[side]) {
       const first = wall.rank === 1;
+      const prices: number[] = [];
       if (shown.wallRanges) {
         bands.push({
           low: wall.low,
@@ -100,7 +135,7 @@ function wallsDrawing(row: WallsData, shown: Shown): Omit<Segment, "from" | "to"
           fill: withAlpha(tokens.wallBand, first ? 0.12 : 0.05),
           edge: withAlpha(tokens.wallBand, first ? 0.45 : 0.25),
         });
-        if (first) main.push(wall.low, wall.high);
+        prices.push(wall.low, wall.high);
       }
       if (shown.walls) {
         lines.push({
@@ -109,8 +144,9 @@ function wallsDrawing(row: WallsData, shown: Shown): Omit<Segment, "from" | "to"
           width: first ? 2 : 1,
           dash: "dotted",
         });
-        if (first) main.push(wall.wall);
+        prices.push(wall.wall);
       }
+      if (first && prices.length > 0) main.push({ wall: wall.wall, prices });
     }
   }
   if (shown.flip && row.flip !== null) {
@@ -166,22 +202,50 @@ function sigmaDrawing(sigma: SigmaData): { segment: Segment; tags: LevelTag[] } 
   return { segment: { from, to: null, bands: [], lines, main: [] }, tags };
 }
 
-/** The main walls' prices drawn in [from, to] (seconds): what the price scale keeps in view. */
+/** Whether a main wall may widen the price scale: within the day's ±2σ when today's σ exists,
+ * else within NEAR_PCT of the last price (on the limit counts as near). Without either, it is
+ * near: there is nothing to squash yet. */
+export function isNear(wall: number, price: number | null, sigma: SigmaData | null): boolean {
+  const low = sigma?.levels["-2"];
+  const high = sigma?.levels["2"];
+  if (low !== undefined && high !== undefined) return low <= wall && wall <= high;
+  if (price === null) return true;
+  return Math.abs(wall - price) <= NEAR_PCT * price;
+}
+
+/** The near main walls' prices drawn in [from, to] (seconds): what the price scale keeps. */
 export function mainRange(
   model: LevelsModel,
   from: number,
   to: number,
+  near: (wall: number) => boolean = () => true,
 ): { low: number; high: number } | null {
   let low = Infinity;
   let high = -Infinity;
   for (const s of model.segments) {
     if (s.from > to || (s.to !== null && s.to < from)) continue;
-    for (const price of s.main) {
-      low = Math.min(low, price);
-      high = Math.max(high, price);
+    for (const main of s.main) {
+      if (!near(main.wall)) continue;
+      for (const price of main.prices) {
+        low = Math.min(low, price);
+        high = Math.max(high, price);
+      }
     }
   }
   return low <= high ? { low, high } : null;
+}
+
+/** The edge marker of an off-screen main wall: "▲ Call 1 · 60,000 · +34.5 %" (the distance from
+ * the last price); ▲ when the wall is above the price, ▼ below. */
+export function edgeText(edge: Pick<EdgeWall, "side" | "wall">, price: number | null): string {
+  const arrow = price === null || edge.wall >= price ? "▲" : "▼";
+  const strike = edge.wall.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const parts = [`${arrow} ${edge.side} 1`, strike];
+  if (price !== null && price > 0) {
+    const pct = ((edge.wall - price) / price) * 100;
+    parts.push(`${pct < 0 ? "−" : "+"}${Math.abs(pct).toFixed(1)} %`);
+  }
+  return parts.join(" · ");
 }
 
 /** The latest walls row has no walls: the "No walls yet" state. */

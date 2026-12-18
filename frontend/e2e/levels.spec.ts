@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { ChartProbe } from "../src/chart/controller";
 import type { Timeframe } from "../src/schema";
 import { envelope, fakeServer, history, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
+import type { WallsData } from "../src/schema";
 
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
 const UP = [0x26, 0xa6, 0x9a]; // the candles' up colour: every made-up candle closes up
@@ -49,7 +50,7 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await onlyCandlesAndLevels(page);
   await fakeServer(page);
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   await loaded(page, "5m");
   // Given a wall range and the σ lines cross the visible candles
   const level = SIGMA.levels["1"]!; // +1σ, solid 2 px, inside the main put wall's range
@@ -81,7 +82,7 @@ test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await onlyCandlesAndLevels(page);
   await fakeServer(page, [], { ...LEVELS, sigma: null });
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   const charts: Timeframe[] = ["5m", "30s", "15m", "1h"];
   for (const tf of charts) await loaded(page, tf);
   // A point inside the main call wall's range, above every candle, away from its lines, halfway
@@ -115,7 +116,7 @@ test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
 test("Scenario: walls move", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   const sockets = await fakeServer(page);
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   await loaded(page, "5m");
   // When the walls are recomputed
   const sentAt = Date.now();
@@ -136,7 +137,7 @@ test("Scenario: walls move", async ({ page }) => {
 
 test("State: no walls yet", async ({ page }) => {
   await fakeServer(page, [], { walls: [], sigma: SIGMA });
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   await expect(page.getByTestId("no-walls-banner")).toHaveText(
     "No walls yet. The first walls are computed at the next full minute from today's 0DTE chain. " +
       "Until then the bot does not trade (no wall range).",
@@ -150,7 +151,7 @@ test("State: no walls yet", async ({ page }) => {
 test("State: no σ today", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], { ...LEVELS, sigma: null });
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   await loaded(page, "5m");
   await expect(page.getByTestId("day-range").locator("visible=true")).toContainText("No day σ: the 0DTE chain had no IV at 00:00");
   const model = await drawn(page, "5m");
@@ -161,10 +162,43 @@ test("State: no σ today", async ({ page }) => {
 test("the day's range card with σ", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page);
-  await page.goto("/");
+  await page.goto("/?test"); // ?test: the chart's test hook
   const card = page.getByTestId("day-range").locator("visible=true");
   await expect(card).toContainText("1σ20 USD");
   await expect(card).toContainText("68 %98,580.0 – 98,620.0");
   await expect(card).toContainText("95 %98,560.0 – 98,640.0");
   await expect(card).toContainText("from the open");
+});
+
+test("Scenario: a far wall does not squash the candles", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // Given the call wall is at 60,000, the put wall at 40,000 and the price 44,600 with no σ today
+  const far: WallsData = {
+    ...wallsRow(1),
+    flip: 44_500,
+    call: [{ rank: 1, wall: 60_000, dominance: 2_210, low: 59_250, high: 60_750 }],
+    put: [{ rank: 1, wall: 40_000, dominance: 1_046, low: 39_500, high: 40_500 }],
+  };
+  await fakeServer(page, [], { walls: [far], sigma: null }, 44_600);
+  await page.goto("/?test");
+  await expect(page.getByTestId("close-5m")).toHaveText("44,600.0");
+  // Then the price scale fits the candles (44,540 – 44,655), not the walls
+  await expect.poll(async () => {
+    const range = await page.evaluate(() => window.__adlCharts?.["5m"]?.priceRange() ?? null);
+    return range !== null && range.top < 45_000 && range.bottom > 44_200;
+  }).toBe(true);
+  // and the chart shows "▲ Call 1 · 60,000 · +34.5 %" at its top edge (and the put at the bottom)
+  await expect
+    .poll(() => page.evaluate(() => window.__adlCharts?.["5m"]?.edges() ?? []))
+    .toEqual(["▲ Call 1 · 60,000 · +34.5 %", "▼ Put 1 · 40,000 · −10.3 %"]);
+  // a far wall still draws when in view; with "Call/put walls" off, no edge marker
+  await page.getByRole("button", { name: "Call/put walls" }).click();
+  await expect.poll(() => page.evaluate(() => window.__adlCharts?.["5m"]?.edges() ?? [])).toEqual([]);
+});
+
+test("the chart's test hook is not on a normal page", async ({ page }) => {
+  await fakeServer(page);
+  await page.goto("/");
+  await expect(page.getByTestId("close-5m")).not.toHaveText("–");
+  expect(await page.evaluate(() => window.__adlCharts === undefined)).toBe(true);
 });

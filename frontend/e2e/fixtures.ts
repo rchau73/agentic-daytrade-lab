@@ -52,11 +52,14 @@ export function bar(tf: Timeframe, start: number, close: number, closed = true) 
   return { candle, indicator };
 }
 
-export function history(tf: Timeframe, count = 120): CandleHistory {
+/** Made-up candles around 98,600; with `last`, shifted so the last close is exactly `last`. */
+export function history(tf: Timeframe, count = 120, last?: number): CandleHistory {
   const step = SECONDS[tf];
   const first = Math.floor(NOW / step) * step - (count - 1) * step;
+  const wave = (i: number) => Math.round(40 * Math.sin(i / 5));
+  const base = last === undefined ? 98_600 : last - wave(count - 1);
   const bars = Array.from({ length: count }, (_, i) =>
-    bar(tf, first + i * step, 98_600 + Math.round(40 * Math.sin(i / 5)), i < count - 1),
+    bar(tf, first + i * step, base + wave(i), i < count - 1),
   );
   return {
     asset: "BTC",
@@ -167,6 +170,8 @@ export async function fakeServer(
   page: Page,
   flow: WebSocketRoute[] = [],
   levels: Levels = LEVELS,
+  /** The last price of every chart's history (default: the made-up 98,561). */
+  last?: number,
 ): Promise<WebSocketRoute[]> {
   await page.routeWebSocket("**/ws/flow", (ws) => {
     flow.push(ws);
@@ -179,7 +184,7 @@ export async function fakeServer(
   );
   await page.route("**/api/candles?*", (route) => {
     const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;
-    return route.fulfill({ json: history(tf) });
+    return route.fulfill({ json: history(tf, 120, last) });
   });
   await page.routeWebSocket("**/ws/market", (ws) => {
     sockets.push(ws);

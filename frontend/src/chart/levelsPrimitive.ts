@@ -5,7 +5,8 @@
 // the lines over them) are always drawn on top (handoff "Drawing order", layer 1). The labels
 // ("Call 1 · 2,140 BTC OI", "Gamma flip", "+1σ") are drawn with the candles so they stay
 // readable; with the prices on the axis, translucent. Only the main walls widen the price scale
-// (`autoscaleInfo`).
+// (`autoscaleInfo`), and only when near the price (`isNear`): a far wall never squashes the
+// candles. A main wall off the screen gets a pill pinned to the pane's top or bottom edge.
 import type {
   AutoscaleInfo,
   IChartApi,
@@ -21,7 +22,8 @@ import type {
   Time,
 } from "lightweight-charts";
 import { formatPrice } from "./chartData";
-import { mainRange, type Dash, type LevelsModel, type LevelTag } from "./levels";
+import type { SigmaData } from "../schema";
+import { edgeText, isNear, mainRange, type Dash, type LevelsModel, type LevelTag } from "./levels";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -32,7 +34,11 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApi | null = null;
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
-  private model: LevelsModel = { segments: [], tags: [] };
+  private model: LevelsModel = { segments: [], tags: [], edges: [] };
+  private price: number | null = null;
+  private sigma: SigmaData | null = null;
+  /** The edge markers drawn by the last frame (for the browser tests). */
+  private edgesDrawn: string[] = [];
   /** The bars' times (seconds), oldest first, and the bar interval: to place any time on x. */
   private times: readonly number[] = [];
   private readonly views: IPrimitivePaneView[];
@@ -40,9 +46,11 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
   constructor(private readonly step: number) {
     const levels: IPrimitivePaneRenderer = { draw: (target) => this.drawLevels(target) };
     const tags: IPrimitivePaneRenderer = { draw: (target) => this.drawTags(target) };
+    const edges: IPrimitivePaneRenderer = { draw: (target) => this.drawEdges(target) };
     this.views = [
       { zOrder: (): PrimitivePaneViewZOrder => "bottom", renderer: () => levels },
       { zOrder: (): PrimitivePaneViewZOrder => "normal", renderer: () => tags },
+      { zOrder: (): PrimitivePaneViewZOrder => "top", renderer: () => edges },
     ];
   }
 
@@ -63,6 +71,17 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
 
   setTimes(times: readonly number[]): void {
     this.times = times;
+  }
+
+  /** The last price and today's σ: what decides whether a main wall is near. */
+  setContext(price: number | null, sigma: SigmaData | null): void {
+    this.price = price;
+    this.sigma = sigma;
+  }
+
+  /** The edge markers the last frame drew (for the browser tests). */
+  edges(): string[] {
+    return this.edgesDrawn;
   }
 
   /** What is drawn now (for the browser tests, through the chart's test hook). */
@@ -89,7 +108,9 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
     const from = this.timeOf(start);
     const to = this.timeOf(end);
     if (from === null || to === null) return null;
-    const range = mainRange(this.model, from, to + this.step);
+    const range = mainRange(this.model, from, to + this.step, (wall) =>
+      isNear(wall, this.price, this.sigma),
+    );
     return range ? { priceRange: { minValue: range.low, maxValue: range.high } } : null;
   }
 
@@ -175,6 +196,36 @@ export class LevelsPrimitive implements ISeriesPrimitive<Time> {
         ctx.stroke(path);
       }
       ctx.setLineDash([]);
+    });
+  }
+
+  /** A main wall above or below the pane: a pill at that edge, on the left (the right side holds
+   * the levels' labels). */
+  private drawEdges(target: Target): void {
+    const series = this.series;
+    this.edgesDrawn = [];
+    if (!series) return;
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
+      ctx.font = TAG_FONT;
+      const h = 16;
+      for (const edge of this.model.edges) {
+        const at = series.priceToCoordinate(edge.wall);
+        if (at === null) continue;
+        const top = at < 0;
+        if (!top && at <= mediaSize.height) continue; // on the screen: its line and label show it
+        const text = edgeText(edge, this.price);
+        const w = ctx.measureText(text).width + 12;
+        const x = 6;
+        const y = top ? 3 : mediaSize.height - h - 3;
+        ctx.fillStyle = edge.background;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, h / 2);
+        ctx.fill();
+        ctx.fillStyle = edge.color;
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x + 6, y + h / 2 + 0.5);
+        this.edgesDrawn.push(text);
+      }
     });
   }
 

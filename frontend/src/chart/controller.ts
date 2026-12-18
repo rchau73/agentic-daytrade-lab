@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 // One Lightweight Charts chart: candles, indicators, swing markers, and on the 5 min and 30 s
 // charts the volume, RSI 14 and delta panes (handoff "Charts").
 //
@@ -26,7 +27,7 @@ import {
 import type { Levels, Series } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { tokens } from "../lib/tokens";
-import { LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
+import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 
@@ -50,7 +51,15 @@ export interface ChartProbe {
   pixel(x: number, y: number): number[];
   paneWidth(): number;
   levels(): LevelsModel;
+  /** The edge markers the last frame drew. */
+  edges(): string[];
+  /** The prices at the price pane's top and bottom edges. */
+  priceRange(): { top: number; bottom: number } | null;
 }
+
+/** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
+const PROBE =
+  import.meta.env.MODE !== "production" || new URLSearchParams(window.location.search).has("test");
 
 declare global {
   interface Window {
@@ -81,6 +90,11 @@ const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
   rsi14: null,
 };
 
+/** The price pane's format: "98,561.0" (BTC-PERPETUAL's tick is 0.5). The price scale takes the
+ * format of the pane's first series, which is a VWAP σ band (drawn behind the candles), so every
+ * series of the price pane carries the candles' format and the scale reads as the candles do. */
+const PRICE_FORMAT = { type: "custom", formatter: formatPrice, minMove: 0.1 } as const;
+
 const PRICE_PANE = 0;
 const VOLUME_PANE = 1;
 const RSI_PANE = 2;
@@ -95,6 +109,7 @@ export class ChartController {
   private readonly markers: ISeriesMarkersPluginApi<Time>;
   private readonly levels: LevelsPrimitive;
   private levelsData: Levels | null = null;
+  private price: number | null = null;
   private switches: Switches | null = null;
   private revision = -1;
   private framed = false;
@@ -137,7 +152,7 @@ export class ChartController {
         borderDownColor: tokens.down,
         wickUpColor: tokens.up,
         wickDownColor: tokens.down,
-        priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+        priceFormat: PRICE_FORMAT,
       },
       PRICE_PANE,
     );
@@ -174,7 +189,7 @@ export class ChartController {
       panes[PRICE_PANE]?.setStretchFactor(5);
       for (const i of [VOLUME_PANE, RSI_PANE, DELTA_PANE]) panes[i]?.setStretchFactor(1);
     }
-    window.__adlCharts = { ...window.__adlCharts, [setup.name]: this.probe() };
+    if (PROBE) window.__adlCharts = { ...window.__adlCharts, [setup.name]: this.probe() };
   }
 
   private probe(): ChartProbe {
@@ -192,6 +207,12 @@ export class ChartController {
       },
       paneWidth: () => this.chart.paneSize(PRICE_PANE).width,
       levels: () => this.levels.drawn(),
+      edges: () => this.levels.edges(),
+      priceRange: () => {
+        const top = this.candles.coordinateToPrice(0);
+        const bottom = this.candles.coordinateToPrice(this.chart.paneSize(PRICE_PANE).height);
+        return top === null || bottom === null ? null : { top, bottom };
+      },
     };
   }
 
@@ -207,6 +228,7 @@ export class ChartController {
         priceLineVisible: false,
         crosshairMarkerVisible: false,
         title: key === "rsi14" ? "RSI 14" : "",
+        ...(pane === PRICE_PANE ? { priceFormat: PRICE_FORMAT } : {}),
       },
       pane,
     );
@@ -221,6 +243,8 @@ export class ChartController {
     this.revision = series.revision;
     this.bars = series.bars;
     this.levels.setTimes(series.bars.map((b) => b.time));
+    this.price = series.bars.findLast((b) => b.candle)?.candle?.close ?? null;
+    this.levels.setContext(this.price, this.levelsData?.sigma ?? null);
     const last = series.bars.at(-1);
     if (!last) return;
     if (full) {
@@ -271,6 +295,7 @@ export class ChartController {
   private drawLevels(): void {
     const levels = this.levelsData;
     if (!levels || !this.switches) return;
+    this.levels.setContext(this.price, levels.sigma ?? null);
     this.levels.setModel(buildLevels(levels.walls, levels.sigma ?? null, this.switches));
   }
 
@@ -291,7 +316,7 @@ export class ChartController {
 
   destroy(): void {
     const name = this.setup.name;
-    window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
+    if (window.__adlCharts) window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
     this.chart.remove();
   }
 }
