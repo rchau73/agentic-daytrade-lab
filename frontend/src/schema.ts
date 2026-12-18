@@ -279,6 +279,8 @@ export interface AccountData {
   day_limit_reached: boolean | null;
   missing: string[];
   flags: string[];
+  book_late: boolean;
+  book_taken_at: string | null;
   as_of: string | null;
 }
 

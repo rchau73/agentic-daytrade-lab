@@ -35,6 +35,8 @@ function account(over: Partial<AccountData> = {}): AccountData {
     day_limit_reached: false,
     missing: [],
     flags: [],
+    book_late: false,
+    book_taken_at: null,
     as_of: "2026-12-18T14:00:00.000Z",
     ...over,
   };
@@ -170,6 +172,20 @@ describe("the balance card", () => {
     expect(view.b).toBe("B 200.00 USD");
     expect(view.band).toBe("20 % DVOL band");
     expect(balanceView(account({ band_pct: null })).band).toBe("DVOL band unavailable");
+    expect(balanceView(account()).late).toBeNull();
+  });
+
+  it("a late book (#123): B · late, 11:39 BRT, and why in the tooltip", () => {
+    const view = balanceView(account({ book_late: true, book_taken_at: "2026-12-18T14:39:02.000Z" }));
+    expect(view.b).toBe("B 200.00 USD");
+    expect(view.late?.text).toBe("B · late, 11:39 BRT");
+    expect(view.late?.note).toContain("the books service missed 21:00 BRT (00:00 UTC)");
+    expect(view.late?.note).toContain("count from the balance at 11:39 BRT");
+    expect(view.late?.note).toContain("not in the day's P&L");
+  });
+
+  it("a book from before #123 (no taken_at) reads as on time", () => {
+    expect(balanceView(account({ book_late: false, book_taken_at: null })).late).toBeNull();
   });
 });
 

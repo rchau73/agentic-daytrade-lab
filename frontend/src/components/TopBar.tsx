@@ -68,6 +68,11 @@ function Balance({ store }: { store: AccountStore }) {
       <div className="text-[12px]" data-testid="budget">
         {view.b} <span className="text-muted">· {view.band}</span>
       </div>
+      {view.late && (
+        <div className="text-[11px] text-warn" data-testid="book-late" title={view.late.note}>
+          {view.late.text}
+        </div>
+      )}
       <div className="text-[11px] text-muted" data-testid="books-reset">
         Books reset {BOOKS_RESET}
       </div>

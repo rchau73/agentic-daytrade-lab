@@ -81,7 +81,7 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
 | Card | Content |
 |---|---|
 | Instrument | Name, stream state with a dot (live, connecting, lost, closed) |
-| Margin balance | Balance, B and its DVOL band |
+| Margin balance | Balance, B and its DVOL band; a late book (#123) adds "B · late, 11:39 BRT" in amber, with why in its tooltip |
 | **Gamma regime · 0DTE** | ▲ POSITIVE (cyan) or ▼ NEGATIVE (orange; the card border turns orange too); the flip level; "spot N above or below the flip (±x %)"; one line on what it means. Unknown when there are no walls yet. |
 | Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit") |
 | Week P&L | USD, B, a meter from −3 B to +3 B |

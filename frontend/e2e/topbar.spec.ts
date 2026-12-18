@@ -48,6 +48,24 @@ test("a deposit seen in the balance is flagged on the bar, with the weekly goal"
   await expect(page.getByTestId("week-pnl")).toContainText("goal +3 B");
 });
 
+test("a late book (#123): B · late, 11:39 BRT, with why in the tooltip", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ ...DAY, book_late: true, book_taken_at: "2026-12-18T14:39:02.000Z" }), regime(NEGATIVE)],
+  });
+  await page.goto("/");
+  const late = page.getByTestId("book-late");
+  await expect(late).toHaveText("B · late, 11:39 BRT");
+  await expect(late).toHaveAttribute("title", /not in the day's P&L/);
+  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
+});
+
+test("an on-time book shows no late mark", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
+  await page.goto("/");
+  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
+  await expect(page.getByTestId("book-late")).toHaveCount(0);
+});
+
 test("Scenario: no key", async ({ page }) => {
   // Given no API key
   await fakeServer(page);

@@ -431,6 +431,9 @@ class AccountData(_Model):
     testnet, or Deribit refused); the rest of the page works without it.
     `day_limit_reached` is the constitution's own C3 test (`close_all_due`). `flags`: what the
     owner should check, one line each, e.g. a deposit seen in the balance and kept out of the P&L.
+    `book_late` (#123): the books service missed 00:00 UTC, so the day's book (B, the day-start
+    balance) was taken at `book_taken_at`, and the day P&L counts from then. `book_taken_at` is
+    null with no book, or for a book recorded before #123.
     """
 
     connected: bool
@@ -452,6 +455,8 @@ class AccountData(_Model):
     day_limit_reached: bool | None
     missing: list[str]
     flags: list[str]
+    book_late: bool
+    book_taken_at: UtcTime | None
     as_of: UtcTime | None
 
 

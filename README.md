@@ -114,7 +114,7 @@ scripts/deploy.sh stop-bot --flatten  # the kill switch (C11): cancel everything
 | `flow` | `adl-flow record` (flow features every second, raw trades and book) | the last row is at most 1 s old (C10); up to 30 min to start, while it reads the day's trades |
 | `retention` | `adl-candles retain`, at start and then every 24 h | (no check: it sleeps) |
 | `monitor` | `adl-monitor` (the live chart page, http://127.0.0.1:8000; `ADL_MONITOR_PORT` changes the port) | the server answers `/api/health` |
-| `books` | `adl-books` (#106): at 00:00 UTC the margin balance, the DVOL band and B under `books/<ASSET>/<day>.parquet`; deposits and withdrawals flagged | (no check: a book is written once a day) |
+| `books` | `adl-books` (#106): at 00:00 UTC the margin balance, the DVOL band and B under `books/<ASSET>/<day>.parquet` (missed 00:00, e.g. a restart: a late book at its first run that day, #123, its gap in `books/<ASSET>/log/<day>.jsonl`); deposits and withdrawals flagged | (no check: a book is written once a day) |
 | `bot` | `adl-bot run` (#109): the playbook on Deribit testnet. Not started by `up` (compose profile `bot`); the owner starts it with `start-bot` | (no check: it journals every tick's outcome under `journal/<ASSET>/<day>.jsonl` in the `bot` volume) |
 
 - [Dockerfile](Dockerfile): Python 3.13 slim, the package installed, a non-root user; [.dockerignore](.dockerignore) lets in only the package, so no `.env`, `data/` or `.git` can reach the image.
