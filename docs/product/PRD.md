@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.13 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.14 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -171,14 +171,17 @@ Win rate is reported for context only.
 
 **1. Wall ranges (where it trades)**
 - Each wall is a **range, not a line**, like a gamma flip's range but much narrower.
-  - Example: put wall 40,000 → put range 39,500–40,500.
-  - The width comes from the day's **expected volatility** (E5). It is wider during US/LATAM business hours, narrower in Asia and Europe, and **rebuilt at each session change**.
-- The bot trades only in a wall range or between the ranges.
+  - Example: put wall 40,000 → put range 39,900–40,100 on a normal day.
+  - The width is ± a percentage of the wall's price, set by the **type of day** (UTC): **0.10 %** on weekends and holidays, **0.25 %** on normal days, **0.50 %** on high-volatility days (Friday, the month's last business day, options expiry) (decided 2026-12-18).
+  - These are starting values. The volatility study (E5 M2) calibrates them, including by session and around outside events.
+- **New trades open only inside a wall range.** **Between the walls**, an open trade travels to its exits, and a pullback may re-enter slices already exited (§7 re-entries). It never opens a new 5-slice trade there (decided 2026-12-18).
 
 **2. Decision (5-minute candle close)**
 - **Positive gamma**, a 5-minute close inside the put range → **look to buy**.
 - **Positive gamma**, a close inside the call range → **look to sell**.
 - **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
+- **Neutral gamma** follows the positive rules (decided 2026-12-18).
+- A close exactly on a range edge is inside. When the put and call ranges overlap, the bot does nothing, and the volatility is still recorded (decided 2026-12-18).
 - **Later, confluence:** once the correlation and flow studies mature (E5 M10), a buy in negative gamma may be allowed when the playbook rules, the macro picture, money flow and price flow all converge and the measured probability supports it. That is a playbook change the owner approves, based on M10's evidence.
 - **Higher timeframes weigh the decision (E5 M11, a hypothesis to prove):** the 15-minute and 1-hour swing highs and lows and SMA 20 act as strong resistance and support for the 5-minute trade.
   - **Stronger:** a sell at the call range near a 15-minute or 1-hour swing high or SMA 20 (mirrored: a buy at the put range near a swing low or SMA 20).
