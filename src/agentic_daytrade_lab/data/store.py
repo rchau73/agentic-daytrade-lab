@@ -172,11 +172,14 @@ class WallStore:
         return path
 
     def read(self, asset: str, day: date) -> list[WallRow]:
-        """The day's rows, oldest first; empty when nothing was recorded that day."""
+        """The day's rows, oldest first; empty when nothing was recorded that day.
+
+        A file written before #84 has no ranked-wall columns: its rows read with empty lists.
+        """
         path = self.path(asset, day)
         if not path.exists():
             return []
-        return [WallRow(**raw) for raw in pq.read_table(path).to_pylist()]
+        return [WallRow.from_dict(raw) for raw in pq.read_table(path).to_pylist()]
 
 
 RAW_FLOW_SCHEMA = pa.schema(

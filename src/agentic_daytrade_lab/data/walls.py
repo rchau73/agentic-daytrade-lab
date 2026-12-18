@@ -1,22 +1,35 @@
 """One minute's 0DTE walls: the chain in, a `WallRow` out.
 
 Chain (#52) -> per-strike GEX (#50) -> call/put walls, flip, regime (#51) -> ranges around the
-walls (#53). Every step already exists on its own; this module only joins them, so the recorder
-and later the strategy see exactly the numbers the tested parts give.
+walls (#53), plus the 2nd and 3rd wall a side with their ranges (#84). Every step already exists
+on its own; this module only joins them, so the recorder and later the strategy see exactly the
+numbers the tested parts give.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 import pyarrow as pa
 
 from agentic_daytrade_lab.config import DEFAULT_WALL_HALF_WIDTH_PCT
 from agentic_daytrade_lab.data.gex import OptionRow, StrikeGEX, strike_gex
-from agentic_daytrade_lab.data.gexlevels import StrikeRow, levels
+from agentic_daytrade_lab.data.gexlevels import StrikeRow, Wall, levels, walls
 from agentic_daytrade_lab.data.wall_range import wall_range
 from agentic_daytrade_lab.data.zero_dte import ChainRow, Get, zero_dte_chain
 
 NO_CHAIN = "no 0DTE chain"
+
+
+@dataclass(frozen=True)
+class RankedWall:
+    """One of the top walls of a side, with its range. Rank 1 is the row's call_wall/put_wall."""
+
+    rank: int
+    strike: float
+    dominance: float
+    low: float
+    high: float
 
 
 @dataclass(frozen=True)
@@ -37,6 +50,31 @@ class WallRow:
     regime: str | None
     score: float | None
     reason: str | None = None  # why there are no walls; None for a normal row
+    # Ranked 1..3, strongest first; empty with no chain, and in files written before #84.
+    call_walls: list[RankedWall] = field(default_factory=list)
+    put_walls: list[RankedWall] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "WallRow":
+        """A row as read from Parquet: the ranked walls come back as dicts, or are missing."""
+        ranked = {
+            key: [RankedWall(**wall) for wall in raw.get(key) or []]
+            for key in ("call_walls", "put_walls")
+        }
+        return cls(**{**raw, **ranked})
+
+
+RANKED_WALL_TYPE = pa.list_(
+    pa.struct(
+        [
+            ("rank", pa.int64()),
+            ("strike", pa.float64()),
+            ("dominance", pa.float64()),
+            ("low", pa.float64()),
+            ("high", pa.float64()),
+        ]
+    )
+)
 
 
 WALL_SCHEMA = pa.schema(
@@ -55,6 +93,8 @@ WALL_SCHEMA = pa.schema(
         ("regime", pa.string()),
         ("score", pa.float64()),
         ("reason", pa.string()),
+        ("call_walls", RANKED_WALL_TYPE),
+        ("put_walls", RANKED_WALL_TYPE),
     ]
 )
 
@@ -77,6 +117,14 @@ def to_option_rows(chain: list[ChainRow]) -> list[OptionRow]:
 def to_strike_rows(strikes: list[StrikeGEX]) -> list[StrikeRow]:
     """`StrikeGEX` (the GEX maths' output) -> `StrikeRow` (the levels' input)."""
     return [StrikeRow(s.strike, s.call_oi, s.put_oi, s.gex_signed) for s in strikes]
+
+
+def with_ranges(ranked: list[Wall], half_width_pct: float) -> list[RankedWall]:
+    """Each ranked wall with its range, the same half-width as the main walls."""
+    return [
+        RankedWall(w.rank, w.strike, w.dominance, *wall_range(w.strike, half_width_pct))
+        for w in ranked
+    ]
 
 
 def snapshot(
@@ -110,7 +158,9 @@ def snapshot(
             score=None,
             reason=NO_CHAIN,
         )
-    found = levels(to_strike_rows(strike_gex(to_option_rows(chain), now)), spot)
+    strikes = to_strike_rows(strike_gex(to_option_rows(chain), now))
+    found = levels(strikes, spot)
+    ranked = walls(strikes, spot)
     call_low, call_high = wall_range(found.call_wall, half_width_pct)
     put_low, put_high = wall_range(found.put_wall, half_width_pct)
     return WallRow(
@@ -127,4 +177,6 @@ def snapshot(
         flip=found.flip,
         regime=found.regime,
         score=found.score,
+        call_walls=with_ranges(ranked.call, half_width_pct),
+        put_walls=with_ranges(ranked.put, half_width_pct),
     )
