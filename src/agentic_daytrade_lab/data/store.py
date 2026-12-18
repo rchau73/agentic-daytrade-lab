@@ -145,42 +145,84 @@ def _table(candles: Sequence[Candle]) -> pa.Table:
     )
 
 
-class WallStore:
-    """One wall row per minute, one Parquet file per asset and UTC day.
+ONE_MINUTE = timedelta(minutes=1)
 
-    Layout: `<root>/walls/BTC/2026-12-17.parquet`. The asset is part of the path so two bots (one
-    asset each) can never write into each other's files.
+
+class WallStore:
+    """Wall rows, one Parquet file per asset, interval and UTC day.
+
+    Layout: `<root>/walls/BTC/2026-12-17.parquet` for the recorder's 1-minute rows, and
+    `<root>/walls/BTC/5m/2026-12-17.parquet` (also `15m`, `60m`) for the coarser rows retention
+    rolls up. The asset is part of the path so two bots (one asset each) can never write into
+    each other's files.
     """
 
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def path(self, asset: str, day: date) -> Path:
-        return self.root / "walls" / asset / f"{day.isoformat()}.parquet"
+    def path(self, asset: str, day: date, interval: timedelta = ONE_MINUTE) -> Path:
+        base = self.root / "walls" / asset
+        if interval != ONE_MINUTE:
+            base = base / _label(interval)
+        return base / f"{day.isoformat()}.parquet"
 
     def append(self, row: WallRow) -> Path:
-        """Add a row to its day's file, in time order.
+        """Add a row to its day's 1-minute file, in time order.
 
         The whole (small) day is rewritten, as the candle store does, so a crash can never leave
         half a file. A row for a minute already stored replaces it, so a retry adds no duplicate.
         """
-        path = self.path(row.asset, row.time.date())
         by_time = {existing.time: existing for existing in self.read(row.asset, row.time.date())}
         by_time[row.time] = row
-        ordered = [by_time[time] for time in sorted(by_time)]
+        return self.write_day(row.asset, row.time.date(), [by_time[t] for t in sorted(by_time)])
+
+    def write_day(
+        self, asset: str, day: date, rows: Sequence[WallRow], interval: timedelta = ONE_MINUTE
+    ) -> Path:
+        """Replace one day's file at one interval with `rows` (written whole, then renamed)."""
+        path = self.path(asset, day, interval)
         path.parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(pa.Table.from_pylist([asdict(r) for r in ordered], schema=WALL_SCHEMA), path)
+        tmp = path.with_suffix(".tmp")
+        pq.write_table(pa.Table.from_pylist([asdict(r) for r in rows], schema=WALL_SCHEMA), tmp)
+        os.replace(tmp, path)
         return path
 
-    def read(self, asset: str, day: date) -> list[WallRow]:
+    def read(self, asset: str, day: date, interval: timedelta = ONE_MINUTE) -> list[WallRow]:
         """The day's rows, oldest first; empty when nothing was recorded that day.
 
         A file written before #84 has no ranked-wall columns: its rows read with empty lists.
         """
-        path = self.path(asset, day)
+        path = self.path(asset, day, interval)
         if not path.exists():
             return []
         return [WallRow.from_dict(raw) for raw in pq.read_table(path).to_pylist()]
+
+    def assets(self) -> list[str]:
+        """Every asset with a walls folder, sorted."""
+        return sorted(p.name for p in (self.root / "walls").glob("*") if p.is_dir())
+
+    def days(self, asset: str) -> dict[timedelta, list[date]]:
+        """The UTC days on disk per interval, oldest first: what retention plans from."""
+        base = self.root / "walls" / asset
+        out: dict[timedelta, list[date]] = {}
+        for path in base.glob("*.parquet"):
+            out.setdefault(ONE_MINUTE, []).append(date.fromisoformat(path.stem))
+        for folder in base.glob("*/"):
+            for path in folder.glob("*.parquet"):
+                interval = _parse_label(folder.name)
+                out.setdefault(interval, []).append(date.fromisoformat(path.stem))
+        return {interval: sorted(days) for interval, days in out.items()}
+
+    def delete_day(self, asset: str, interval: timedelta, day: date) -> None:
+        """Remove one day's file at one interval (a day that is not there is fine).
+
+        Refuses a path that resolves outside `<root>/walls`, as the candle store does.
+        """
+        target = self.path(asset, day, interval).resolve()
+        base = (self.root / "walls").resolve()
+        if not target.is_relative_to(base) or target.parent == base:
+            raise ValueError(f"{target} is outside the wall store")
+        target.unlink(missing_ok=True)
 
 
 class SigmaStore:

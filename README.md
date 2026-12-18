@@ -59,7 +59,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-candles backfill --start 2026-12-16 --end 2026-12-17   # Parquet under data/
 .venv/bin/adl-candles check --hours 6      # our 5 m (from 30 s) vs Deribit's own candles
 .venv/bin/adl-candles record               # live, from the trades WebSocket
-.venv/bin/adl-candles retain               # daily: roll old candles up, raw flow kept 5 days
+.venv/bin/adl-candles retain               # daily: roll old candles and walls up, raw flow kept 5 days
 .venv/bin/adl-flow record                  # flow every second for ADL_ASSET: trades + DOM, raw too
 .venv/bin/adl-flow age                     # age of the last flow row (C10 allows at most 1 s)
 
