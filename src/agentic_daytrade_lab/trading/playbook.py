@@ -20,10 +20,14 @@ The rules as implemented (the main walls, rank 1; a range includes its two edges
 |----------|------------------------------------|------------------------------------|
 | positive | look to buy                        | look to sell                       |
 | negative | nothing: no buys at the put range  | look to sell                       |
-| neutral  | nothing (no PRD rule: owner asked) | nothing (no PRD rule: owner asked) |
+| neutral  | look to buy (as positive)          | look to sell (as positive)         |
 
-Anything else is "nothing", with its reason: no walls yet, inside both ranges at once, between
-the ranges, outside every range. "Do nothing is the default" (PRD §2, principle 1).
+Neutral gamma follows the positive rules (owner's decision on PR #92, 2026-12-18).
+
+Anything else is "nothing", with its reason: no walls yet, inside both ranges at once (owner:
+do nothing), between the walls, outside every range. Between the walls no new trade opens; a
+re-entry of slices already exited is the entries story's rule, not this decision's (owner,
+2026-12-18). "Do nothing is the default" (PRD §2, principle 1).
 
 Recorded only, never used by the rule: the 2nd and 3rd walls a side (#84), the 15-minute and
 1-hour swings and SMA 20 with their distance to the close, and the volume (decided 2026-12-17).
@@ -60,8 +64,8 @@ BUY_POSITIVE = "close inside the put range, positive gamma"
 SELL_POSITIVE = "close inside the call range, positive gamma"
 SELL_NEGATIVE = "close inside the call range, negative gamma"
 NO_BUYS_NEGATIVE = "negative gamma: no buys at the put range"
-NEUTRAL_PUT = "neutral gamma: the playbook has no rule at the put range"
-NEUTRAL_CALL = "neutral gamma: the playbook has no rule at the call range"
+BUY_NEUTRAL = "close inside the put range, neutral gamma (follows the positive rules)"
+SELL_NEUTRAL = "close inside the call range, neutral gamma (follows the positive rules)"
 NO_WALLS = "no walls yet"
 BOTH_RANGES = "close inside both the put and the call range"
 BETWEEN = "close between the put and the call range"
@@ -166,21 +170,25 @@ def _rule(close: float, walls: WallRow | None) -> tuple[Action, str]:
             return Action.LOOK_TO_BUY, BUY_POSITIVE
         if regime == NEGATIVE:
             return Action.NOTHING, NO_BUYS_NEGATIVE
-        return Action.NOTHING, _no_rule(regime, NEUTRAL_PUT)
+        if regime == NEUTRAL:
+            return Action.LOOK_TO_BUY, BUY_NEUTRAL
+        return Action.NOTHING, _unknown(regime)
     if in_call:
         if regime == POSITIVE:
             return Action.LOOK_TO_SELL, SELL_POSITIVE
         if regime == NEGATIVE:
             return Action.LOOK_TO_SELL, SELL_NEGATIVE
-        return Action.NOTHING, _no_rule(regime, NEUTRAL_CALL)
+        if regime == NEUTRAL:
+            return Action.LOOK_TO_SELL, SELL_NEUTRAL
+        return Action.NOTHING, _unknown(regime)
     if _between(close, put_range, call_range):
         return Action.NOTHING, BETWEEN
     return Action.NOTHING, OUTSIDE
 
 
-def _no_rule(regime: str, neutral_reason: str) -> str:
-    """Neutral has its own reason; a regime the playbook does not know is named as it is."""
-    return neutral_reason if regime == NEUTRAL else f"unknown gamma regime {regime!r}"
+def _unknown(regime: str) -> str:
+    """A regime the playbook does not know is named as it is."""
+    return f"unknown gamma regime {regime!r}"
 
 
 def _inside(price: float, bounds: tuple[float, float]) -> bool:

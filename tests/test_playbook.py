@@ -15,10 +15,10 @@ from agentic_daytrade_lab.trading import journal
 from agentic_daytrade_lab.trading.playbook import (
     BETWEEN,
     BOTH_RANGES,
-    NEUTRAL_CALL,
-    NEUTRAL_PUT,
+    BUY_NEUTRAL,
     NO_WALLS,
     OUTSIDE,
+    SELL_NEUTRAL,
     SELL_POSITIVE,
     Action,
     TimeframeLevels,
@@ -120,11 +120,15 @@ def test_sell_at_the_call_range_in_positive_gamma() -> None:
 
 
 @pytest.mark.parametrize(
-    ("close", "reason"), [(40_100, NEUTRAL_PUT), (44_000, NEUTRAL_CALL)], ids=["put", "call"]
+    ("close", "action", "reason"),
+    [(40_100, Action.LOOK_TO_BUY, BUY_NEUTRAL), (44_000, Action.LOOK_TO_SELL, SELL_NEUTRAL)],
+    ids=["put", "call"],
 )
-def test_neutral_regime_is_nothing(close: float, reason: str) -> None:
+def test_neutral_gamma_follows_the_positive_rules(
+    close: float, action: Action, reason: str
+) -> None:
     decision = decide(candle(close), walls(NEUTRAL), [], NOW)
-    assert (decision.action, decision.reason) == (Action.NOTHING, reason)
+    assert (decision.action, decision.reason) == (action, reason)
 
 
 def test_an_unknown_regime_is_nothing_and_named() -> None:
