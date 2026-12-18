@@ -273,7 +273,8 @@ def test_help_exits_0(tmp_path: Path) -> None:
 def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
     code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
     assert code == 0, out
-    assert "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc up -d --build" in calls[0]
+    assert calls[0] == "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"
+    assert "up -d --no-build" in calls[1]
     assert "healthy: recorder walls" in out
 
 

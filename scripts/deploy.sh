@@ -128,7 +128,8 @@ case "$cmd" in
         else
             export ADL_IMAGE_TAG=local
             echo "building $IMAGE:local for stack $project"
-            compose up -d --build --remove-orphans
+            compose build recorder
+            compose up -d --no-build --remove-orphans
         fi
         status=0
         wait_healthy || status=1

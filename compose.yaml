@@ -11,8 +11,9 @@
 # last wrote (a light module, not the recorders' CLI, which is slow to start on a busy host).
 
 x-recorder: &recorder
+  # Every service runs the same image. Only `recorder` builds it (one build, not four);
+  # scripts/deploy.sh builds it first, then starts the stack.
   image: ${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}:${ADL_IMAGE_TAG:-local}
-  build: .
   restart: unless-stopped
   init: true                    # tini as PID 1: signals forwarded, no zombie processes
   environment:
@@ -31,6 +32,7 @@ services:
   # Closed 30-second candles from the trades of the bot's perpetual.
   recorder:
     <<: *recorder
+    build: .
     command: ["adl-candles", "record", "--instrument", "${ADL_ASSET:-BTC}-PERPETUAL"]
     stop_signal: SIGINT
     healthcheck:                # healthy: the last closed 30 s candle is under 2 minutes old
