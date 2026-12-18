@@ -5,8 +5,20 @@ import { FLAG_MS, FlowStore, parseFlowMessage } from "./flow";
 const T = Date.parse("2026-12-18T14:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 
-function trade(id: string, btc: number, at = T): TapeTrade {
-  return { id, time: iso(at), price: 100_000, amount: btc * 100_000, amount_btc: btc, side: "buy", large: false, block: false };
+function trade(id: string, btc: number, at = T, over: Partial<TapeTrade> = {}): TapeTrade {
+  const price = over.price ?? 100_000;
+  return {
+    id,
+    seq: 0,
+    time: iso(at),
+    price,
+    amount: btc * price,
+    amount_btc: btc,
+    side: "buy",
+    large: false,
+    block: false,
+    ...over,
+  };
 }
 
 function tradeMessage(trades: TapeTrade[], at = T): FlowMessage {
@@ -24,11 +36,34 @@ function bookMessage(data: Partial<BookData>, at = T): FlowMessage {
 }
 
 describe("the flow store", () => {
-  it("keeps the trades a tape can show, newest first, once each", () => {
+  it("keeps the prints, newest first, once each", () => {
     const store = new FlowStore();
     store.apply(tradeMessage([trade("a", 2, T), trade("b", 0.4, T + 1), trade("c", 7.5, T + 2)]));
     store.apply(tradeMessage([trade("c", 7.5, T + 2), trade("d", 1, T + 3)])); // a reconnect repeats c
-    expect(store.trades.map((t) => t.id)).toEqual(["d", "c", "b", "a"]);
+    expect(store.prints.map((t) => t.id)).toEqual(["d", "c", "b", "a"]);
+    expect(store.lastFill?.id).toBe("d");
+  });
+
+  it("joins a sweep's late fill, sent in the next message, to its print", () => {
+    const store = new FlowStore();
+    store.apply(tradeMessage([trade("a", 0.1, T, { seq: 1 }), trade("b", 0.2, T, { seq: 2, price: 100_001 })]));
+    store.apply(tradeMessage([trade("c", 0.3, T, { seq: 3, price: 100_002 }), trade("d", 1, T + 5, { seq: 4 })]));
+    expect(store.prints.map((p) => [p.id, p.fills.length, p.first, p.last])).toEqual([
+      ["d", 1, 100_000, 100_000],
+      ["a", 3, 100_000, 100_002],
+    ]);
+    expect(store.prints[1]?.btc).toBeCloseTo(0.6, 9);
+  });
+
+  it("counts the day's delta from the server's, then the prints that follow", () => {
+    const store = new FlowStore();
+    store.apply(tradeMessage([trade("a", 2, T)])); // the welcome's trades: in the server's count
+    store.apply({ v: 1, type: "day_delta", asset: "BTC", ts: iso(T), data: { day: "2026-12-18", since: "2026-12-18T00:00:00.000Z", net: [[200, 2], [10, -0.1]] } });
+    expect(store.day.cumulative(1)).toBe(2);
+    store.apply(tradeMessage([trade("b", 0.5, T + 10, { side: "sell" }), trade("c", 0.6, T + 10, { side: "sell", seq: 1 })]));
+    // one sell order of 1.1 BTC
+    expect(store.day.cumulative(1)).toBeCloseTo(0.9, 9);
+    expect(store.day.cumulative(0.05)).toBeCloseTo(0.8, 9);
   });
 
   it("applies a snapshot, then the changed levels; 0 removes a level", () => {
@@ -77,9 +112,30 @@ describe("the flow store's redraws (#102)", () => {
     expect(frames).toHaveLength(1);
   });
 
-  it("keeps trades down to the smallest threshold, 0.01 BTC", () => {
+  it("redraws once a frame at 50 trades a second, with every trade counted", () => {
+    const frames: (() => void)[] = [];
+    const store = new FlowStore((run) => frames.push(run));
+    let calls = 0;
+    store.subscribe(() => (calls += 1));
+    // one second of the raw feed: 20 messages of 2 or 3 trades each
+    for (let i = 0; i < 50; i += 1) store.apply(tradeMessage([trade(`r${i}`, 0.1, T + i * 20)], T + i * 20));
+    expect(frames).toHaveLength(1);
+    frames.shift()?.();
+    expect(calls).toBe(1);
+    expect(store.prints).toHaveLength(50);
+    expect(store.ladder.traded.get(100_000)?.buy).toBeCloseTo(5, 9);
+  });
+
+  it("keeps every fill, however small: they add up to an order's size (#113)", () => {
     const store = new FlowStore();
     store.apply(tradeMessage([trade("a", 0.005), trade("b", 0.01, T + 1), trade("c", 0.3, T + 2)]));
-    expect(store.trades.map((t) => t.id)).toEqual(["c", "b"]);
+    expect(store.prints.map((t) => t.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("reads the day delta message, and refuses a bad one", () => {
+    const day = { v: 1, type: "day_delta", asset: "BTC", ts: iso(T), data: { day: "2026-12-18", since: iso(T), net: [[100, 1.5]] } };
+    expect(parseFlowMessage(JSON.stringify(day)).ok).toBe(true);
+    const bad = { ...day, data: { ...day.data, net: [[1]] } };
+    expect(parseFlowMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
   });
 });

@@ -57,3 +57,21 @@ body {
     animation: none;
   }
 }
+
+/* A new tape row flashes once as it arrives (#113); not under reduced motion. */
+@keyframes row-flash {
+  from {
+    filter: brightness(1.9);
+  }
+  to {
+    filter: brightness(1);
+  }
+}
+.row-flash {
+  animation: row-flash 600ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .row-flash {
+    animation: none;
+  }
+}

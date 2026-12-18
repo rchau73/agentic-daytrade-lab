@@ -88,11 +88,16 @@ export function freshness(stream = "live", candles = 5) {
 
 export const MID = 98_620;
 
-/** A trade as `/ws/flow` sends it. */
-export function print(id: string, btc: number, side: "buy" | "sell" = "buy", price = MID): TapeTrade {
+let seq = 0;
+
+/** A trade as `/ws/flow` sends it: 30 s before NOW, each one a millisecond after the last, so
+ * each is its own print unless `at` (ms since the epoch) puts several in one millisecond. */
+export function print(id: string, btc: number, side: "buy" | "sell" = "buy", price = MID, at?: number): TapeTrade {
+  seq += 1;
   return {
     id,
-    time: iso(NOW - 30),
+    seq,
+    time: new Date(at ?? (NOW - 30) * 1000 + seq).toISOString(),
     price,
     amount: btc * price,
     amount_btc: btc,
@@ -101,6 +106,17 @@ export function print(id: string, btc: number, side: "buy" | "sell" = "buy", pri
     block: false,
   };
 }
+
+/** The server's day so far (#113): it counts the welcome's three trades and more. */
+export const DAY_DELTA = {
+  day: "2026-12-18",
+  since: "2026-12-18T00:00:00.000Z",
+  net: [
+    [40, 0.4],
+    [200, -2],
+    [750, 7.5],
+  ],
+};
 
 /** A book around MID: `count` levels a side, 0.5 apart, sizes 1 to 30 BTC. */
 export function book(count = 40, over: Partial<BookData> = {}): BookData {
@@ -217,7 +233,7 @@ export interface AccountServer {
 }
 
 /** Mock the API; returns the open market sockets, newest last, as the page connects. The flow
- * sockets go to `flow`: each opens with 3 trades and a book, as the server's welcome. The market
+ * sockets go to `flow`: each opens with 3 trades, the day's delta and a book, as the server's welcome. The market
  * socket opens with the age, the latest walls and the day's σ of `levels`; `GET /api/walls`
  * answers with the walls before it. `/ws/account` follows `accountServer`. */
 export async function fakeServer(
@@ -236,6 +252,7 @@ export async function fakeServer(
   await page.routeWebSocket("**/ws/flow", (ws) => {
     flow.push(ws);
     ws.send(envelope("trade", { trades: [print("w1", 0.4), print("w2", 2.0, "sell"), print("w3", 7.5)] }));
+    ws.send(envelope("day_delta", DAY_DELTA));
     ws.send(envelope("book", book()));
   });
   const sockets: WebSocketRoute[] = [];

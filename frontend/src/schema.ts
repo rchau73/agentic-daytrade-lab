@@ -144,6 +144,7 @@ export interface Health {
 /** One trade on Times & Trades. `amount` is in USD, as Deribit counts the perpetual. */
 export interface TapeTrade {
   id: string;
+  seq: number;
   time: string;
   price: number;
   amount: number;
@@ -168,6 +169,13 @@ export interface BookData {
   pulled: [number, number][];
 }
 
+/** The UTC day's net aggression by order size, for the cumulative delta since 00:00 (#113). */
+export interface DayDeltaData {
+  day: string;
+  since: string;
+  net: [number, number][];
+}
+
 export interface TradeMessage {
   v: 1;
   asset: string;
@@ -182,6 +190,14 @@ export interface BookMessage {
   ts: string;
   type: "book";
   data: BookData;
+}
+
+export interface DayDeltaMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "day_delta";
+  data: DayDeltaData;
 }
 
 /** The money, as the constitution computes it (`trading/constitution.py`), every 5 s. */
@@ -237,5 +253,5 @@ export interface RegimeMessage {
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage;
-export type FlowMessage = TradeMessage | BookMessage;
+export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

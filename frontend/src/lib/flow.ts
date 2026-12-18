@@ -1,19 +1,25 @@
 // One store for `WS /ws/flow` (ADR 0008: one store per stream, read with useSyncExternalStore):
-// the trades of the tapes, the book the DOM groups, and the added/pulled flags.
+// the prints of the tapes (#113: fills of one millisecond and side aggregated), the day's delta,
+// the book the DOM ladders, and the added/pulled flags.
 import {
   SCHEMA_VERSION,
   type BookData,
+  type DayDeltaData,
   type FlowMessage,
   type TapeTrade,
   type TradeData,
 } from "../schema";
+import { DayDelta } from "./aggression";
 import type { BookSide, Level } from "./book";
 import type { ParsedAs } from "./connection";
-import { MIN_BTC } from "./tapeFilters";
+import { Ladder } from "./ladder";
+import { byTimeAndSeq, joinFill, printKey, type Print } from "./prints";
 
-/** Trades kept, newest first: 5 minutes of prints down to the smallest threshold (0.01 BTC) on
- * most days. On a very busy day the lowest thresholds' 5-minute lines may cover less. */
-export const KEEP_TRADES = 10_000;
+/** Prints kept, newest first: 5 minutes of the busiest feed seen (about 54 trades a second,
+ * fewer prints once aggregated), so the 5-minute lines and the 60 s meter are whole. */
+export const KEEP_PRINTS = 20_000;
+/** A fill joins a print at most this long after the newest print (the same millisecond). */
+const OPEN_MS = 2000;
 /** How long an added or pulled flag shows (handoff: 1 s), by the server's clock. */
 export const FLAG_MS = 1000;
 
@@ -34,8 +40,15 @@ export type Schedule = (run: () => void) => void;
 const now: Schedule = (run) => run();
 
 export class FlowStore {
-  /** Newest first; only what a tape can show (>= 0.01 BTC, the lowest threshold). */
-  trades: TapeTrade[] = [];
+  /** Every print, newest first: small fills too, since they add up to an order's size. */
+  prints: Print[] = [];
+  /** The newest fill (the last traded price), or null before the first trade. */
+  lastFill: TapeTrade | null = null;
+  /** The UTC day's net delta by order size (#113). */
+  day = new DayDelta();
+  /** The DOM's price ladder (#113): fed every fill as it comes, drawn once a frame. */
+  ladder = new Ladder(40);
+  private ladderGroup = 1;
   bids = new Map<number, number>();
   asks = new Map<number, number>();
   tickSize = 0.5;
@@ -48,6 +61,8 @@ export class FlowStore {
   serverNow = 0;
   revision = 0;
   private seen = new Set<string>();
+  /** The recent prints by millisecond and side: where a late fill of a sweep joins. */
+  private open = new Map<string, Print>();
   private listeners = new Set<Listener>();
   private scheduled = false;
 
@@ -62,7 +77,13 @@ export class FlowStore {
     this.connected = true;
     this.serverNow = Math.max(this.serverNow, Date.parse(message.ts));
     if (message.type === "trade") this.addTrades(message.data);
-    else this.applyBook(message.data);
+    else if (message.type === "book") this.applyBook(message.data);
+    else this.loadDay(message.data);
+    this.changed();
+  }
+
+  /** Tell the page, at most once per scheduled run (an animation frame on the page). */
+  private changed(): void {
     this.revision += 1;
     if (this.scheduled) return;
     this.scheduled = true;
@@ -70,6 +91,33 @@ export class FlowStore {
       this.scheduled = false;
       for (const listener of this.listeners) listener();
     });
+  }
+
+  /** The ladder the DOM draws: `rows` tall, grouped by `group`, auto-centering or not. */
+  setLadder(rows: number, group: number, auto: boolean): void {
+    if (this.ladder.rows !== rows) {
+      const last = this.ladder.last;
+      this.ladder = new Ladder(rows);
+      this.ladder.last = last;
+    }
+    this.ladder.auto = auto;
+    this.ladderGroup = group;
+    this.ladder.configure(group, this.tickSize);
+    this.anchorLadder();
+    this.changed();
+  }
+
+  /** ⟳ Center: on the last traded price (the mid before any trade). */
+  centerLadder(): void {
+    const price = this.lastFill?.price ?? this.mid();
+    if (price !== null) this.ladder.recenter(price);
+    this.changed();
+  }
+
+  private anchorLadder(): void {
+    if (this.ladder.centred()) return;
+    const price = this.lastFill?.price ?? this.mid();
+    if (price !== null) this.ladder.recenter(price);
   }
 
   /** The flags still showing, by the server's clock. */
@@ -82,14 +130,70 @@ export class FlowStore {
     return [...book];
   }
 
+  /** The server's day delta: it counts every trade this page has had so far (#113). */
+  private loadDay(data: DayDeltaData): void {
+    this.day.load(data);
+  }
+
   private addTrades(data: TradeData): void {
-    const fresh = data.trades.filter((t) => t.amount_btc >= MIN_BTC && !this.seen.has(t.id));
+    // ISO times in one format sort as strings; within a millisecond, by Deribit's sequence.
+    const fresh = data.trades.filter((t) => !this.seen.has(t.id)).sort(byTimeAndSeq);
     if (fresh.length === 0) return;
-    // ISO times in one format sort as strings; the sort is stable, so a batch keeps its order.
-    const all = [...fresh.reverse(), ...this.trades];
-    all.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
-    this.trades = all.slice(0, KEEP_TRADES);
-    this.seen = new Set(this.trades.map((t) => t.id));
+    // This message's new prints, oldest first, then put on top in one go (not one splice each).
+    const added: Print[] = [];
+    const addedAt = new Map<string, number>();
+    for (const fill of fresh) {
+      this.seen.add(fill.id);
+      const key = printKey(fill);
+      const before = this.open.get(key);
+      const after = joinFill(before, fill);
+      this.open.set(key, after);
+      const inBatch = addedAt.get(key);
+      const inPrints = before === undefined || inBatch !== undefined ? -1 : this.prints.indexOf(before);
+      if (inBatch !== undefined && added[inBatch] === before) {
+        added[inBatch] = after;
+        this.day.move(before, after);
+      } else if (inPrints >= 0) {
+        this.prints[inPrints] = after;
+        this.day.move(before, after);
+      } else {
+        addedAt.set(key, added.length);
+        added.push(after);
+        this.day.move(undefined, after);
+      }
+    }
+    const head = this.prints[0];
+    if (head === undefined || added.every((p) => p.time >= head.time)) {
+      this.prints = [...added.reverse(), ...this.prints];
+    } else {
+      for (const p of added) this.insert(p);
+    }
+    const newest = fresh[fresh.length - 1];
+    if (newest !== undefined && (this.lastFill === null || newest.time >= this.lastFill.time)) {
+      this.lastFill = newest;
+    }
+    this.trim();
+    this.ladder.addFills(fresh);
+  }
+
+  /** A new print at its place by time, newest first (almost always the top). */
+  private insert(print: Print): void {
+    let i = 0;
+    while (i < this.prints.length && (this.prints[i]?.time ?? "") > print.time) i += 1;
+    this.prints.splice(i, 0, print);
+  }
+
+  private trim(): void {
+    if (this.prints.length > KEEP_PRINTS) {
+      for (const old of this.prints.splice(KEEP_PRINTS)) {
+        for (const f of old.fills) this.seen.delete(f.id);
+        if (this.open.get(old.key) === old) this.open.delete(old.key);
+      }
+    }
+    const newest = this.prints[0];
+    if (newest === undefined) return;
+    const cutoff = newest.at - OPEN_MS;
+    for (const [key, print] of this.open) if (print.at < cutoff) this.open.delete(key);
   }
 
   private applyBook(data: BookData): void {
@@ -111,6 +215,8 @@ export class FlowStore {
       }
     }
     this.hasBook = true;
+    this.ladder.configure(this.ladderGroup, this.tickSize);
+    this.anchorLadder();
     const sideOf = (price: number): BookSide => {
       if (before.bids.has(price) || this.bids.has(price)) return "bid";
       if (before.asks.has(price) || this.asks.has(price)) return "ask";
@@ -158,6 +264,7 @@ function isTrade(t: unknown): t is TapeTrade {
   return (
     isObject(t) &&
     typeof t.id === "string" &&
+    num(t.seq) &&
     typeof t.time === "string" &&
     ["price", "amount", "amount_btc"].every((k) => num(t[k])) &&
     (t.side === "buy" || t.side === "sell") &&
@@ -175,6 +282,10 @@ function isBook(d: Record<string, unknown>): d is Record<string, unknown> & Book
     isLevels(d.added) &&
     isLevels(d.pulled)
   );
+}
+
+function isDay(d: Record<string, unknown>): d is Record<string, unknown> & DayDeltaData {
+  return typeof d.day === "string" && typeof d.since === "string" && isLevels(d.net);
 }
 
 /** One `WS /ws/flow` message; another schema version is refused, as on `/ws/market`. */
@@ -203,6 +314,9 @@ export function parseFlowMessage(text: string): ParsedAs<FlowMessage> {
     case "book":
       if (!isBook(data)) return { ok: false, reason: "malformed", detail: "bad book data" };
       return { ok: true, message: { ...head, type: "book", data } };
+    case "day_delta":
+      if (!isDay(data)) return { ok: false, reason: "malformed", detail: "bad day delta" };
+      return { ok: true, message: { ...head, type: "day_delta", data } };
     default:
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
   }

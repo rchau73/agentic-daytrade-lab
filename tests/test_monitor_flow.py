@@ -18,9 +18,9 @@ from fastapi.testclient import TestClient
 from agentic_daytrade_lab.data.deribit import parse_trade
 from agentic_daytrade_lab.data.flow import parse_book
 from agentic_daytrade_lab.monitor.app import FlowService, MarketService, Settings, create_app
-from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.flow import Flow, size_bucket
 from agentic_daytrade_lab.monitor.market import Market
-from agentic_daytrade_lab.monitor.schema import BookMessage, TradeMessage
+from agentic_daytrade_lab.monitor.schema import BookMessage, DayDeltaMessage, TradeMessage
 
 T0 = datetime(2026, 12, 18, 14, 0, tzinfo=UTC)
 TRADES = "trades.BTC-PERPETUAL.100ms"
@@ -190,11 +190,63 @@ def test_a_new_page_gets_the_last_5_minutes_of_trades_and_the_book() -> None:
     flow.add_trade(parse_trade(raw_trade(T0 - timedelta(minutes=1), 3.0, seq=2)))
     flow.add_book(parse_book(snapshot()))
     flow.drain(T0)
-    trades, book = flow.welcome(T0)
+    trades, day, book = flow.welcome(T0)
     assert isinstance(trades, TradeMessage) and isinstance(book, BookMessage)
+    assert isinstance(day, DayDeltaMessage)
     assert [t.amount_btc for t in trades.data.trades] == [3.0]
+    assert [t.seq for t in trades.data.trades] == [2]
     assert book.data.snapshot is True
     assert book.data.asks == [(PRICE + 0.5, 50.0), (PRICE + 1.0, 2.0)]
+
+
+def test_trades_carry_the_millisecond_and_the_sequence_of_a_sweep() -> None:
+    """#113: the fills of one aggressive order share a millisecond; `seq` orders them."""
+    flow = Flow("BTC")
+    at = T0 + timedelta(milliseconds=250)
+    for seq, price in enumerate((44_250.0, 44_251.0, 44_253.5), start=10):
+        flow.add_trade(parse_trade(raw_trade(at, 0.1, seq=seq, price=price)))
+    (message,) = flow.drain(T0 + timedelta(seconds=1))
+    assert isinstance(message, TradeMessage)
+    assert [t.seq for t in message.data.trades] == [10, 11, 12]
+    text = message.model_dump_json()
+    assert text.count('"time":"2026-12-18T14:00:00.250Z"') == 3
+
+
+def test_the_day_delta_counts_one_sweep_as_one_order_by_its_size() -> None:
+    """#113: the cumulative delta since 00:00 UTC, by aggregated order size, for any filter."""
+    flow = Flow("BTC")
+    at = T0 + timedelta(milliseconds=5)
+    for seq in range(1, 8):  # 7 buy fills of one millisecond: 0.7 BTC
+        flow.add_trade(parse_trade(raw_trade(at, 0.1, seq=seq)))
+    flow.add_trade(parse_trade(raw_trade(at, 0.05, "sell", seq=8)))  # another order, same ms
+    flow.add_trade(parse_trade(raw_trade(T0 + timedelta(seconds=1), 2.0, "sell", seq=9)))
+    block = raw_trade(T0 + timedelta(seconds=2), 9.0, seq=10, block_trade_id="B")
+    flow.add_trade(parse_trade(block))
+    flow.drain(T0 + timedelta(seconds=3))
+    (day,) = [m for m in flow.welcome(T0 + timedelta(seconds=3)) if isinstance(m, DayDeltaMessage)]
+    assert day.data.day.isoformat() == "2026-12-18"
+    assert day.data.since == at  # the server started counting at its first trade
+    assert day.data.net == [(5, -0.05), (70, 0.7), (200, -2.0)]  # the block is not counted
+
+
+def test_the_day_delta_starts_again_at_midnight_and_counts_only_sent_trades() -> None:
+    flow = Flow("BTC")
+    flow.add_trade(parse_trade(raw_trade(T0, 3.0, seq=1)))
+    flow.drain(T0)
+    next_day = datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC)
+    (day,) = [m for m in flow.welcome(next_day) if isinstance(m, DayDeltaMessage)]
+    assert day.data.since == datetime(2026, 12, 19, tzinfo=UTC) and day.data.net == []
+    flow.add_trade(parse_trade(raw_trade(next_day, 1.0, seq=2)))
+    # not drained yet: the page gets it in the next `trade` message and adds it itself
+    (day,) = [m for m in flow.welcome(next_day) if isinstance(m, DayDeltaMessage)]
+    assert day.data.net == []
+    flow.drain(next_day)
+    (day,) = [m for m in flow.welcome(next_day) if isinstance(m, DayDeltaMessage)]
+    assert day.data.net == [(100, 1.0)]
+
+
+def test_size_buckets_are_hundredths_rounded_down() -> None:
+    assert [size_bucket(b) for b in (0.995, 1.0, 1.004, 0.3, 0.29999999)] == [99, 100, 100, 30, 29]
 
 
 # --- the server --------------------------------------------------------------------------------
