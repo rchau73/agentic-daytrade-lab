@@ -7,6 +7,7 @@ checks, and records every command with its working directory.
 import json
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from agentic_daytrade_lab.orchestrator.bench import (
     Row,
     Task,
     coder_for,
+    done_pairs,
     resolve,
     results_table,
 )
@@ -405,3 +407,52 @@ def test_the_benchmark_runs_claude_code_only_when_named(tmp_path, monkeypatch, c
 def test_the_results_table_escapes_notes():
     row = Row(1, "aider-groq", "aider x", False, None, 3, 0, 12.0, "a | b")
     assert "a \\| b" in results_table([row])
+
+
+def test_skip_done_leaves_out_the_pairs_already_in_runs_jsonl(tmp_path):
+    """#124: a benchmark stopped at 06:00 BRT resumes the next night from runs.jsonl."""
+    shell = BenchShell()
+    tasks = [resolve(shell, Path("/r"), n) for n in (20, 22)]
+    s = settings()
+    coders = {
+        o: coder_for(o, s, shell, Path("/aider"), Path("/bin/claude"))
+        for o in ("aider-gemini", "aider-ollama")
+    }
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    bench.run(tasks[:1], {"aider-gemini": coders["aider-gemini"]})
+    assert done_pairs(tmp_path / "runs.jsonl") == {(20, "aider-gemini")}
+
+    rows = bench.run(tasks, coders, done_pairs(tmp_path / "runs.jsonl"))
+    assert [(r.issue, r.option) for r in rows] == [
+        (20, "aider-ollama"),
+        (22, "aider-gemini"),
+        (22, "aider-ollama"),
+    ]
+    assert len((tmp_path / "runs.jsonl").read_text().splitlines()) == 4
+    assert done_pairs(tmp_path / "nothing.jsonl") == set()
+
+
+def test_skip_done_with_nothing_left_resolves_nothing(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / ".adl" / "bench"
+    out.mkdir(parents=True)
+    row = Row(20, "aider-gemini", "aider x", True, None, 1, 0, 1.0)
+    (out / "runs.jsonl").write_text(json.dumps(asdict(row)) + "\n")
+    shell = BenchShell()
+    argv = ["--issue", "20", "--option", "aider-gemini", "--skip-done", "--out", str(out)]
+    bench.main(argv, sh=shell)
+    assert "nothing left" in capsys.readouterr().out
+    assert shell.calls == []  # no fetch, no gh
+
+
+def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    repo = tmp_path / "main"
+    (tmp_path / "adl-bench-20-aider-gemini").mkdir(parents=True)
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    Bench(repo, Path("/py"), shell, tmp_path / "out").run([task], {"aider-gemini": coder})
+    worktree = [c[2] for c in shell.ran("git", "worktree")]
+    assert worktree == ["remove", "add", "remove"]  # the leftover first, then a clean run
