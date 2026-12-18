@@ -201,13 +201,20 @@ def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
     }
 
 
+MONITOR_KEY = ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET", "DERIBIT_ENV")
+
+
 def test_the_recorders_get_no_api_keys() -> None:
-    """The recorders read public data: .env is not passed whole, only ADL_ settings are."""
+    """The recorders read public data: .env is not passed whole, only ADL_ settings are. The
+    monitor alone also gets its read-only Deribit key (#30), never the trading key."""
     text = (ROOT / "compose.yaml").read_text()
     assert not any(name in text for name in SECRET_NAMES)
-    for service in compose()["services"].values():
+    assert "DERIBIT_CLIENT_ID=" not in text and "DERIBIT_CLIENT_SECRET=" not in text
+    for name, service in compose()["services"].items():
         assert "env_file" not in service
-        assert all(item.startswith("ADL_") for item in service["environment"])
+        names = [item.split("=", 1)[0] for item in service["environment"]]
+        extra = [n for n in names if not n.startswith("ADL_")]
+        assert extra == (list(MONITOR_KEY) if name == "monitor" else []), name
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")

@@ -8,10 +8,10 @@ At start it reads the stored 30 s candles of the last 5 days, then the trades si
 them from Deribit's history (at most `--backfill-hours`), then follows the live trades.
 Times & Trades and the DOM (`/ws/flow`, #29) come from a second subscription: the instrument's
 `trades.*.100ms` and `book.*.100ms` channels (raw ones need a key).
-The top bar (`/ws/account`, #30) reads the Deribit testnet account with the read-only key in
-DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET (DERIBIT_ENV=testnet); without one it says "account not
-connected" and the rest of the page works. The gamma card reads the walls recorder's latest row
-under `--root`.
+The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own read-only key,
+DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
+without one it says "account not connected" and the rest of the page works. The gamma card
+reads the walls recorder's latest row under `--root`.
 """
 
 import argparse

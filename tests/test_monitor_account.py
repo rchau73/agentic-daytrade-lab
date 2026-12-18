@@ -48,6 +48,8 @@ CFG = ConstitutionConfig()
 CLIENT_ID = "fake-client-id-7f3a"
 SECRET = "fake-client-secret-9c1e"
 TOKEN = "fake-access-token-5b2d"
+READ_KEY = ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET")
+TRADING_KEY = ("DERIBIT_CLIENT_ID", "DERIBIT_CLIENT_SECRET")
 ORDER_WORDS = ("buy", "sell", "edit", "cancel", "close_position", "withdraw", "transfer")
 
 
@@ -59,7 +61,7 @@ def settings(**env: str | None) -> Settings:
 
 @pytest.fixture(autouse=True)
 def no_deribit_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DERIBIT_CLIENT_ID", "DERIBIT_CLIENT_SECRET", "DERIBIT_ENV"):
+    for name in (*READ_KEY, *TRADING_KEY, "DERIBIT_ENV"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -244,25 +246,47 @@ def test_the_latest_wall_row_comes_from_the_wall_store(tmp_path: Any) -> None:
 def test_refuses_when_not_testnet(env: str | None) -> None:
     fake = FakeDeribit()
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
-    found = account_reader(
-        settings(DERIBIT_CLIENT_ID=CLIENT_ID, DERIBIT_CLIENT_SECRET=SECRET, DERIBIT_ENV=env), http
-    )
+    key = {"DERIBIT_READ_CLIENT_ID": CLIENT_ID, "DERIBIT_READ_CLIENT_SECRET": SECRET}
+    found = account_reader(settings(**key, DERIBIT_ENV=env), http)
     assert found == NOT_TESTNET
     with pytest.raises(NotTestnet):
         DeribitAccount(SecretStr(CLIENT_ID), SecretStr(SECRET), env or "", http)
     assert fake.requests == []
 
 
-def test_settings_read_exactly_the_deribit_names(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DERIBIT_CLIENT_ID", CLIENT_ID)
-    monkeypatch.setenv("DERIBIT_CLIENT_SECRET", SECRET)
+def test_settings_read_exactly_the_read_only_key_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DERIBIT_READ_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("DERIBIT_READ_CLIENT_SECRET", SECRET)
     monkeypatch.setenv("DERIBIT_ENV", "testnet")
     found = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert found.deribit_client_id is not None and found.deribit_client_secret is not None
-    assert found.deribit_client_secret.get_secret_value() == SECRET
+    assert found.deribit_read_client_id is not None
+    assert found.deribit_read_client_secret is not None
+    assert found.deribit_read_client_secret.get_secret_value() == SECRET
     assert found.deribit_env == "testnet"
     assert SECRET not in repr(found) and SECRET not in str(found.model_dump())
     assert isinstance(account_reader(found, httpx.AsyncClient()), DeribitAccount)
+
+
+def test_the_trading_key_alone_leaves_the_account_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only DERIBIT_CLIENT_ID/SECRET set (the trading key): the monitor never falls back to it."""
+    monkeypatch.setenv("DERIBIT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("DERIBIT_CLIENT_SECRET", SECRET)
+    monkeypatch.setenv("DERIBIT_ENV", "testnet")
+    fake = FakeDeribit()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    reader = account_reader(Settings(_env_file=None), http)  # type: ignore[call-arg]
+    assert reader == NO_KEY
+    service = AccountService("BTC", reader, clock=Clock())
+    asyncio.run(service.poll())
+    account = service.messages()[0].data
+    assert account.connected is False and account.status is not None
+    assert account.status.startswith("account not connected")
+    assert fake.requests == []
+    for name in ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "")
+    assert account_reader(Settings(_env_file=None), http) == NO_KEY  # type: ignore[call-arg]
 
 
 def test_reads_the_balance_with_credentials_in_the_body_not_the_url() -> None:
@@ -318,6 +342,8 @@ def test_a_key_that_can_trade_is_refused() -> None:
     asyncio.run(service.poll())
     account = service.messages()[0].data
     assert account.connected is False and account.status == CAN_TRADE
+    assert account.status.endswith("read-only key needed")
+    assert "read_write" not in service.messages()[0].model_dump_json()  # no scope list sent
     assert fake.methods == ["public/auth"]  # no account read with that token
     asyncio.run(service.poll())
     assert fake.methods == ["public/auth"]  # and no further attempt

@@ -155,6 +155,14 @@ describe("the balance card", () => {
     expect(view.b).toBe("B unavailable");
   });
 
+  it("a key that can trade: account not connected, read-only key needed", () => {
+    const view = balanceView(
+      account({ connected: false, status: "account not connected: read-only key needed", balance: null, b: null }),
+    );
+    expect(view.balance).toBe("account not connected");
+    expect(view.status).toBe("account not connected: read-only key needed");
+  });
+
   it("connected: the balance, B and its DVOL band", () => {
     const view = balanceView(account());
     expect(view.balance).toBe("1,000.00 USD");

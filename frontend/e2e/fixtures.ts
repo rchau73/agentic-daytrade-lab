@@ -168,7 +168,7 @@ export const LEVELS: Levels = {
 export function account(over: Partial<AccountData> = {}): string {
   const data: AccountData = {
     connected: false,
-    status: "account not connected: no Deribit API key (DERIBIT_CLIENT_ID and DERIBIT_CLIENT_SECRET)",
+    status: "account not connected: no read-only Deribit key (DERIBIT_READ_CLIENT_ID and DERIBIT_READ_CLIENT_SECRET)",
     environment: null,
     balance: null,
     balance_coin: null,

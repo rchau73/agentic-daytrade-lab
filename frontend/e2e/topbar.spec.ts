@@ -49,6 +49,16 @@ test("Scenario: no key", async ({ page }) => {
   await expect(page.getByTestId("stream-state")).toContainText("Live");
 });
 
+test("a key that can trade is refused: read-only key needed", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ status: "account not connected: read-only key needed" }), regime()],
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("balance")).toHaveText("account not connected");
+  await expect(page.getByTestId("balance-card")).toContainText("read-only key needed");
+  await expect(page.getByTestId("balance-card")).not.toContainText("read_write");
+});
+
 test("Scenario: the gamma regime", async ({ page }) => {
   // Given the flip is 99,100 and the price 98,620
   const accounts: NonNullable<Parameters<typeof fakeServer>[4]>["sockets"] = [];

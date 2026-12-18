@@ -55,14 +55,15 @@ ALLOWED_METHODS = frozenset({"public/auth", "private/get_account_summary"})
 """Every Deribit method this module may call: read only. No order endpoint, ever."""
 
 NOT_CONNECTED = "account not connected"
-NO_KEY = f"{NOT_CONNECTED}: no Deribit API key (DERIBIT_CLIENT_ID and DERIBIT_CLIENT_SECRET)"
+NO_KEY = (
+    f"{NOT_CONNECTED}: no read-only Deribit key "
+    "(DERIBIT_READ_CLIENT_ID and DERIBIT_READ_CLIENT_SECRET)"
+)
 NOT_TESTNET = (
     f"{NOT_CONNECTED}: DERIBIT_ENV is not testnet; this monitor reads the testnet account only"
 )
-CAN_TRADE = (
-    f"{NOT_CONNECTED}: the key can trade or withdraw (a read_write scope); "
-    "create a read-only key for the monitor"
-)
+CAN_TRADE = f"{NOT_CONNECTED}: read-only key needed"
+"""What the bar says when the key's token has a read_write scope; the scopes are not sent."""
 
 POLL_EVERY = 5.0  # seconds (ADR 0008)
 MAX_BACKOFF = 60.0
@@ -220,17 +221,17 @@ def account_reader(
     settings: Settings, http: httpx.AsyncClient, currency: str = "BTC"
 ) -> DeribitAccount | str:
     """The account client the settings allow, or why there is none (shown on the bar)."""
-    if settings.deribit_client_id is None or settings.deribit_client_secret is None:
+    """The monitor's own read-only key only: never the trading key (DERIBIT_CLIENT_ID/SECRET)."""
+    client_id, secret = settings.deribit_read_client_id, settings.deribit_read_client_secret
+    if client_id is None or secret is None:
         return NO_KEY
-    if not settings.deribit_client_id.get_secret_value():
-        return NO_KEY
-    if not settings.deribit_client_secret.get_secret_value():
+    if not client_id.get_secret_value() or not secret.get_secret_value():
         return NO_KEY
     if settings.deribit_env != TESTNET_ENV:
         return NOT_TESTNET
     return DeribitAccount(
-        settings.deribit_client_id,
-        settings.deribit_client_secret,
+        client_id,
+        secret,
         settings.deribit_env,
         http,
         currency=currency,

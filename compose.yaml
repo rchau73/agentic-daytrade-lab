@@ -87,10 +87,18 @@ services:
   # yet, so the port is published on this machine's loopback only; inside the container it listens
   # on all interfaces so Docker can forward to it. It reads the candle store, the walls and the
   # day's sigma (#28) and the flow's age from the shared volume, read-only, and follows Deribit's
-  # public trades itself.
+  # public trades itself. The top bar (#30) reads the Deribit testnet account with the monitor's
+  # own read-only key: only this service gets these three names, never the recorders, and never
+  # the trading key (DERIBIT_CLIENT_ID/SECRET).
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_WALL_HALF_WIDTH_PCT
+      - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
+      - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
+      - DERIBIT_ENV=${DERIBIT_ENV:-}
     stop_signal: SIGINT
     ports:
       - "127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"

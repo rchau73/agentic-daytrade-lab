@@ -72,4 +72,4 @@ The JSON schema lives in `src/agentic_daytrade_lab/monitor/schema.py` (Pydantic 
 - A version bump (`v`) is needed for any change that removes or renames a field; adding a field is not a bump.
 - The browser shows stale data as stale from `freshness` alone; it never computes an age from its own clock, which on a phone can be minutes off.
 - Lightweight Charts has no built-in band: wall ranges are a custom series primitive (about 100 lines), tested with a screenshot test in #28.
-- The account socket needs a Deribit testnet key with read-only scope (#30): the owner creates it.
+- The account socket needs a Deribit testnet key with read-only scope (#30): the owner creates it, separate from the trading key, as `DERIBIT_READ_CLIENT_ID` / `DERIBIT_READ_CLIENT_SECRET` with `DERIBIT_ENV=testnet`. Only the monitor's container gets them. A key with any `read_write` scope is refused and the bar says "read-only key needed".
