@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.11 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.12 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -14,7 +14,8 @@ Version 3.11 (draft) · 2026-12-17 · owner: PM · status: approved on merge
   1. A **constitution** of risk rules that never break.
   2. A **playbook**, the owner's strategy: wall ranges, 5-step entries on 30 seconds, 5-step exits on 5 minutes, break-even stops.
   3. **Parameters** that models calibrate from history and keep improving through an agentic loop. That loop proposes changes, proves them on data and asks the owner.
-- **Why now:** optionsBot already computes gamma walls, the flip and its range, a margin policy, a journal and a kill switch. A LangGraph orchestrator prototype exists.
+- **Why now:** the owner's experience running an options bot proved the methods: gamma walls, the flip and its range, a margin policy, a journal and a kill switch. A LangGraph orchestrator prototype exists.
+- **An independent system** (decided 2026-12-17): the Day Trade system shares no code, data or process with optionsBot. The methods it borrows (the GEX method, the DVOL bands) are its own implementations, tested here. It records its own history. Nothing reads optionsBot's files, imports its code or runs from its repository.
 - **Decision this version asks for:** approve the three tiers (§2), the constitution (E3), the playbook (E4) and the MVP epics E1–E4 and E7, and answer the questions left in §11.
 
 ## 2. Vision and the three tiers of rules
@@ -40,7 +41,7 @@ Version 3.11 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 | | |
 |---|---|
-| Persona 1: the trader | Experienced crypto options trader (optionsBot) who reads gamma walls and flow and wants that reading automated intraday |
+| Persona 1: the trader | Experienced crypto options trader who reads gamma walls and flow and wants that reading automated intraday |
 | Job | "When price reaches a wall range in the right regime, build my position inside the range with flow on my side, protect it fast, and let the big moves run." |
 | Persona 2: the recruiter / hiring manager | Looks for proof of agentic AI, ML in production, data pipelines and RAG, and finds it in the README, the ADRs and the commit history |
 | Base rate | In Brazil's mini-index futures, 97 % of individuals who day traded for more than 300 days lost money (Chague, De-Losso & Giovannetti, 2019). In Taiwan, fewer than 1 % of day traders were predictably profitable (Barber, Lee, Liu & Odean, 2014). The system's first duty is to find out, cheaply, whether this edge is real. |
@@ -111,14 +112,14 @@ Win rate is reported for context only.
 | 30-second and 5-minute candles of the bot's asset (one asset per bot; it must have a 0DTE chain) | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
 | 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
 | Higher timeframes: 15-minute and 1-hour candles with volume, SMA 20, swing highs and lows (the M5 definition) | 15 min, 1 h | Computed from the same trades |
-| 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the optionsBot GEX method |
+| 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the GEX method (gamma per strike from open interest, open-interest-dominance walls, the flip nearest spot) |
 | **Flow (the confirmation):** Times & Trades (who is aggressing, buyers or sellers, and whether the aggression is growing) read together with the DOM (where the book stops the move, where liquidity is created, when a player pulls orders and gives way to the other side); also CVD, large prints, OI change, funding and basis | Tick, features every second | Deribit trades and order-book streams (WebSocket) |
 | Cross-asset **inputs** (liquidity and the day's trend; read, never traded): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
 | Macro calendar: time, impact, forecast, actual | Event | Official calendars (BLS, BEA, Fed) + FRED for times; Forex Factory export for forecast and impact |
 | Sessions: Asia (Tokyo, HK/SG), Europe (London/Frankfurt), US/LATAM business hours, CME open and close, Deribit 08:00 UTC expiry | Clock | Computed, daylight saving handled |
 | The bot's journal: every decision, order, fill and "do nothing" with its snapshot | Event | The bot |
 
-**Stories (seed):** 30-second candles from trades · walls per minute (optionsBot port) · flow features · cross-asset daily set from FRED · macro calendar · recorder coverage report (how much wall history exists).
+**Stories (seed):** 30-second candles from trades · walls per minute (own GEX code) · flow features · cross-asset daily set from FRED · macro calendar · the walls recorder (the system's own history).
 
 ### E2 · Research and evaluation harness
 <!-- epic: {"id": "E2", "status": "approved", "rank": 2, "rule_areas": [], "ui": false} -->
@@ -139,7 +140,7 @@ Win rate is reported for context only.
 
 | # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
-| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (optionsBot's bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
+| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (the DVOL bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
 | C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
 | C3 | **Daily loss limit −1 B:** reached → flat, no entries until the next 00:00 UTC | decided |
 | C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
@@ -158,7 +159,7 @@ Win rate is reported for context only.
 **Outcome:** the bot runs this playbook on Deribit testnet, 24/7, journaling every decision with its reason, by 2027-03-31.
 
 **1. Wall ranges (where it trades)**
-- Each wall is a **range, not a line**, like the flip's range in optionsBot but much narrower.
+- Each wall is a **range, not a line**, like a gamma flip's range but much narrower.
   - Example: put wall 40,000 → put range 39,500–40,500.
   - The width comes from the day's **expected volatility** (E5). It is wider during US/LATAM business hours, narrower in Asia and Europe, and **rebuilt at each session change**.
 - The bot trades only in a wall range or between the ranges.
