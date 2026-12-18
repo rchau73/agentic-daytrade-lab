@@ -48,6 +48,7 @@ function Figure({ text, size, testId }: { text: string; size: string; testId?: s
 function Balance({ store }: { store: AccountStore }) {
   const view = balanceView(store.account);
   const missing = store.account?.missing ?? [];
+  const flags = store.account?.flags ?? [];
   return (
     <section className={`${CARD} border-line`} aria-label="Margin balance" data-testid="balance-card">
       <div className="text-[11px] text-muted">
@@ -73,6 +74,11 @@ function Balance({ store }: { store: AccountStore }) {
       {store.link.state === "lost" && (
         <div className="text-[11px] text-warn">Account stream lost: reconnecting…</div>
       )}
+      {flags.map((f) => (
+        <div key={f} className="text-[11px] text-warn" data-testid="account-flag">
+          ⚠ {f}
+        </div>
+      ))}
       {missing.length > 0 && (
         <details className="text-[11px] text-muted">
           <summary className="cursor-pointer">Why some figures are unavailable</summary>

@@ -362,16 +362,17 @@ def test_errors_back_off_and_recover() -> None:
 
 
 def test_the_balance_is_read_but_b_and_the_pnl_are_unavailable_without_their_inputs() -> None:
-    """What the constitution lacks today: the DVOL band, the balance at 00:00 UTC and the P&L
-    are inputs no code produces, so the bar shows them as unavailable, with why."""
+    """With no books wired in, the DVOL band, the balance at 00:00 UTC and the P&L are
+    unavailable, with why; the weekly goal is the constitution's own (C5, +3 B)."""
     fake = FakeDeribit()
     service = AccountService("BTC", client(fake), clock=Clock())
     asyncio.run(service.poll())
     account = service.messages()[0].data
     assert account.connected is True and account.environment == "testnet"
     assert account.balance == 1_034.5
-    assert account.b is None and account.day_pnl_b is None and account.week_goal is None
-    assert len(account.missing) == 5
+    assert account.b is None and account.day_pnl_b is None
+    assert account.week_goal == 3.0
+    assert len(account.missing) == 4 and account.flags == []
 
 
 def test_a_slow_page_never_blocks_the_others() -> None:

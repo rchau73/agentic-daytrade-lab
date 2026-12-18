@@ -12,7 +12,7 @@
 # seconds `up` waits for the recorders to be healthy (default 120).
 set -euo pipefail
 
-SERVICES="recorder walls flow retention monitor"
+SERVICES="recorder walls flow retention monitor books"
 # The ones `up` waits for: flow reads the day's trades history first and can take many minutes.
 MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"

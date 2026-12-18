@@ -26,7 +26,8 @@ flowchart LR
         flow[Flow - E1<br/>T&T aggression + DOM every second, raw kept 5 days<br/>Parquet + DuckDB, adl-flow]:::built
         data[Data platform - E1<br/>walls per minute, macro calendar]:::planned
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
-        const[Constitution - E3<br/>check_order, close_all_due]:::built
+        const[Constitution - E3<br/>check_order, close_all_due, DVOL band]:::built
+        books[(Books at 00:00 UTC - #106<br/>balance, DVOL band, B; Monday starts the week<br/>transfers flagged; Parquet, adl-books)]:::built
         exec[Execution - #100<br/>own Deribit order client, testnet only<br/>reduce-only stop on every fill, reconciliation<br/>execution/, ADR 0007]:::built
         journal[(Journal<br/>every decision and its snapshot)]:::planned
         deribit -- trades: WebSocket + history --> candles
@@ -37,6 +38,10 @@ flowchart LR
         ind --> play
         data -- features --> play
         flow -- flow features, age for C10 --> play
+        deribit -- DVOL daily closes: public --> books
+        deribit -- account summary: read-only key, testnet --> books
+        const -- confirmed band, B --> books
+        books -- day start, band, week start --> const
         play -- order --> const
         const -- allowed --> exec
         const -. refused, with rule .-> journal
@@ -71,6 +76,7 @@ flowchart LR
     deribit -- trades, book: WebSocket, raw with a mainnet read-only key, else 100 ms --> monitor
     deribit -- account summary: read-only key, testnet --> monitor
     const -- B, limits: day_budget, close_all_due --> monitor
+    books -- book of the day and Monday's, transfers --> monitor
     candles -- stored 30 s candles --> monitor
     ind --> monitor
     monitor --> owner

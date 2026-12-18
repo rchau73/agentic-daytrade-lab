@@ -204,6 +204,7 @@ export interface AccountData {
   week_goal: number | null;
   day_limit_reached: boolean | null;
   missing: string[];
+  flags: string[];
   as_of: string | null;
 }
 

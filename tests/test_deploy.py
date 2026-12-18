@@ -167,13 +167,14 @@ def compose() -> dict[str, Any]:
 
 def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
     services = compose()["services"]
-    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor"}
+    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor", "books"}
     commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
     assert commands == {
         "recorder": ["adl-candles", "record"],
         "walls": ["adl-walls", "record"],
         "flow": ["adl-flow", "record"],
         "monitor": ["adl-monitor", "--host"],
+        "books": ["adl-books"],
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
     for service in services.values():
@@ -213,7 +214,8 @@ MONITOR_KEY = (
 
 def test_the_recorders_get_no_api_keys() -> None:
     """The recorders read public data: .env is not passed whole, only ADL_ settings are. The
-    monitor alone also gets its read-only Deribit keys (#30, #102), never the trading key."""
+    monitor also gets its read-only Deribit keys (#30, #102), and the books (#106) the testnet one;
+    never the trading key."""
     text = (ROOT / "compose.yaml").read_text()
     assert not any(name in text for name in SECRET_NAMES)
     assert "DERIBIT_CLIENT_ID=" not in text and "DERIBIT_CLIENT_SECRET=" not in text
@@ -221,7 +223,8 @@ def test_the_recorders_get_no_api_keys() -> None:
         assert "env_file" not in service
         names = [item.split("=", 1)[0] for item in service["environment"]]
         extra = [n for n in names if not n.startswith("ADL_")]
-        assert extra == (list(MONITOR_KEY) if name == "monitor" else []), name
+        expected = {"monitor": list(MONITOR_KEY), "books": list(MONITOR_KEY[:3])}
+        assert extra == expected.get(name, []), name
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker is not installed")

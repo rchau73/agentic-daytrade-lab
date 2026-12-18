@@ -34,6 +34,7 @@ function account(over: Partial<AccountData> = {}): AccountData {
     week_goal: null,
     day_limit_reached: false,
     missing: [],
+    flags: [],
     as_of: "2026-12-18T14:00:00.000Z",
     ...over,
   };

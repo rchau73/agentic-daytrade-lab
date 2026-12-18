@@ -312,7 +312,8 @@ class AccountData(_Model):
     from `ConstitutionConfig`. A value the server cannot compute yet is None, and `missing` says
     why, one line each. `connected` false: no account was read (`status` says why: no key, not
     testnet, or Deribit refused); the rest of the page works without it.
-    `day_limit_reached` is the constitution's own C3 test (`close_all_due`).
+    `day_limit_reached` is the constitution's own C3 test (`close_all_due`). `flags`: what the
+    owner should check, one line each, e.g. a deposit seen in the balance and kept out of the P&L.
     """
 
     connected: bool
@@ -333,6 +334,7 @@ class AccountData(_Model):
     week_goal: float | None
     day_limit_reached: bool | None
     missing: list[str]
+    flags: list[str]
     as_of: UtcTime | None
 
 
