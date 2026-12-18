@@ -11,6 +11,10 @@ POSITIVE = "POSITIVE/PINNING"
 NEGATIVE = "NEGATIVE/ACCELERATION"
 NEUTRAL = "NEUTRAL"
 
+# Ranks 2 and 3 must have at least this share of the rank-1 dominance on their side, so a strike
+# with a few contracts is not called a wall. A default for #84: the owner may change it.
+MIN_NEXT_WALL_SHARE = 0.25
+
 
 @dataclass(frozen=True)
 class StrikeRow:
@@ -31,6 +35,23 @@ class Levels:
     flip: float | None  # None when there is no crossing; never invented
     regime: str  # POSITIVE | NEGATIVE | NEUTRAL
     score: float  # sum of gex_signed
+
+
+@dataclass(frozen=True)
+class Wall:
+    """One ranked wall: rank 1 is the strongest strike of its side."""
+
+    rank: int
+    strike: float
+    dominance: float  # call_oi - put_oi for a call wall, put_oi - call_oi for a put wall
+
+
+@dataclass(frozen=True)
+class Walls:
+    """The ranked call and put walls of one expiry, strongest first."""
+
+    call: list[Wall]
+    put: list[Wall]
 
 
 def regime_label(score: float) -> str:
@@ -101,3 +122,32 @@ def levels(strikes: list[StrikeRow], spot: float) -> Levels:
         if put_dominance > best_put:
             best_put, put_wall = put_dominance, row.strike
     return Levels(call_wall, put_wall, flip, regime, score)
+
+
+def _ranked(by_strike: list[tuple[float, float]], n: int) -> list[Wall]:
+    """The n strongest (strike, dominance) pairs with dominance > 0, ranked 1..n.
+
+    A tie goes to the lowest strike, as in `levels`. Ranks after the first need at least
+    `MIN_NEXT_WALL_SHARE` of the rank-1 dominance, so there can be fewer than n.
+    """
+    strong = sorted(
+        ((strike, dominance) for strike, dominance in by_strike if dominance > 0),
+        key=lambda pair: (-pair[1], pair[0]),
+    )
+    if not strong:
+        return []
+    floor = strong[0][1] * MIN_NEXT_WALL_SHARE
+    kept = [strong[0]] + [pair for pair in strong[1:] if pair[1] >= floor]
+    return [Wall(rank, strike, dominance) for rank, (strike, dominance) in enumerate(kept[:n], 1)]
+
+
+def walls(strikes: list[StrikeRow], spot: float, n: int = 3) -> Walls:
+    """The top n call walls (largest call_oi - put_oi) and put walls (largest put_oi - call_oi).
+
+    Unlike `levels`, a strike with no dominance (<= 0) is never a wall, so a side can have no
+    walls. Not filtered by spot yet: `spot` is taken for the side-of-spot rule decided in E4.
+    """
+    return Walls(
+        call=_ranked([(row.strike, row.call_oi - row.put_oi) for row in strikes], n),
+        put=_ranked([(row.strike, row.put_oi - row.call_oi) for row in strikes], n),
+    )
