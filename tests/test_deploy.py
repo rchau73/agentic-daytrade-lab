@@ -114,8 +114,11 @@ def test_the_build_context_excludes_secrets_and_local_state() -> None:
     patterns = {line.strip() for line in lines if line.strip() and not line.startswith("#")}
     assert "*" in patterns  # everything out first, then only the package let back in
     allowed = {p for p in patterns if p.startswith("!")}
-    assert allowed == {"!pyproject.toml", "!README.md", "!LICENSE", "!src/"}
+    assert allowed == {"!pyproject.toml", "!README.md", "!LICENSE", "!src/", "!frontend/"}
     for name in (".env", ".env.*", ".venv", "data/", ".git", ".claude/", ".adl/"):
+        assert name in patterns
+    # the page's sources only: a local build or node_modules never reaches the image
+    for name in ("frontend/node_modules/", "frontend/dist/"):
         assert name in patterns
 
 
@@ -164,17 +167,27 @@ def compose() -> dict[str, Any]:
 
 def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
     services = compose()["services"]
-    assert set(services) == {"recorder", "walls", "flow", "retention"}
+    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor"}
     commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
     assert commands == {
         "recorder": ["adl-candles", "record"],
         "walls": ["adl-walls", "record"],
         "flow": ["adl-flow", "record"],
+        "monitor": ["adl-monitor", "--host"],
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
     for service in services.values():
         assert service["restart"] == "unless-stopped"
-        assert any(v.endswith(":/app/data") for v in service["volumes"])
+        assert any(v.endswith((":/app/data", ":/app/data:ro")) for v in service["volumes"])
+
+
+def test_the_monitor_is_published_on_this_machine_only() -> None:
+    """No login yet (#27): the page's port is bound to the host's loopback, and it reads the
+    shared data without being able to change it."""
+    monitor = compose()["services"]["monitor"]
+    assert monitor["ports"] == ["127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"]
+    assert monitor["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro"]
+    assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
 
 
 def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
@@ -275,7 +288,7 @@ def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
     assert code == 0, out
     assert calls[0] == "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"
     assert "up -d --no-build" in calls[1]
-    assert "healthy: recorder walls" in out
+    assert "healthy: recorder walls monitor" in out
 
 
 def test_up_with_a_tag_pulls_that_image_and_does_not_build(tmp_path: Path) -> None:

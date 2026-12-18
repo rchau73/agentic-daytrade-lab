@@ -1,0 +1,97 @@
+"""`adl-monitor`: the live chart page and its API, for the bot's asset (`ADL_ASSET`).
+
+adl-monitor                          # http://127.0.0.1:8000, the page from frontend/dist
+adl-monitor --port 8080 --root data  # the candle store the recorder writes
+
+It listens on 127.0.0.1 only unless `--host` says otherwise: the page has no login yet.
+At start it reads the stored 30 s candles of the last 5 days, then the trades since the last of
+them from Deribit's history (at most `--backfill-hours`), then follows the live trades.
+"""
+
+import argparse
+import logging
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data import health
+from agentic_daytrade_lab.data.candles import Trade
+from agentic_daytrade_lab.data.cli import history_until_now
+from agentic_daytrade_lab.data.deribit import DeribitPublic, StreamState, live_trades
+from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
+
+log = logging.getLogger(__name__)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="adl-monitor", description="The live chart page and its API."
+    )
+    parser.add_argument("--host", default="127.0.0.1", help="no login yet: keep it local")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--root", default="data", help="the candle store (Parquet)")
+    parser.add_argument("--static", default="frontend/dist", help="the built page")
+    parser.add_argument(
+        "--backfill-hours",
+        type=float,
+        default=2.0,
+        help="read at most this many hours of trades history to fill the gap since the store",
+    )
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    import uvicorn  # the monitor extra; imported here so --help works without it
+
+    from agentic_daytrade_lab.monitor.app import MarketService, create_app
+
+    asset = Settings().asset
+    instrument = f"{asset}-PERPETUAL"
+    root = Path(args.root)
+    market = start_market(CandleStore(root), asset, instrument, args.backfill_hours)
+
+    def feed(on_state: StreamState) -> AsyncIterator[Trade]:
+        return live_trades(instrument, on_state=on_state)
+
+    def ages(now: datetime) -> tuple[float | None, float | None]:
+        walls = health.walls_last_time(root, asset, now)
+        flow = health.flow_last_end(root, instrument)
+        return (
+            None if walls is None else (now - walls).total_seconds(),
+            None if flow is None else (now - flow).total_seconds(),
+        )
+
+    app = create_app(MarketService(market, feed, ages), Path(args.static))
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def start_market(store: CandleStore, asset: str, instrument: str, backfill_hours: float) -> Market:
+    now = datetime.now(UTC)
+    stored = store.read(instrument, THIRTY_S, now - KEEP, now)
+    earliest = now - timedelta(hours=backfill_hours)
+    since = max(stored[-1].end, earliest) if stored else earliest
+    trades: list[Trade] = []
+    if backfill_hours > 0 and now - since > THIRTY_S:
+        try:
+            trades = list(history_until_now(DeribitPublic(), instrument, since))
+        except Exception:
+            log.exception("%s: no trades history since %s; starting live", instrument, since)
+    closed, forming, last_seq = seed(stored, trades, datetime.now(UTC))
+    log.info(
+        "%s: %d stored candles, %d trades read since %s",
+        instrument,
+        len(stored),
+        len(trades),
+        f"{since:%Y-%m-%d %H:%M:%S}",
+    )
+    market = Market(asset, closed, started=now, last_seq=last_seq)
+    for trade in forming:
+        market.add(trade)
+    return market
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

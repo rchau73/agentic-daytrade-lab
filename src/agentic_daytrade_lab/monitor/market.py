@@ -1,0 +1,311 @@
+"""The live market the chart page shows: candles and indicators on 30 s, 5 min, 15 min and 1 h.
+
+Pure: no clock, no I/O, so the tests drive it with made-up trades and times. The server feeds it
+trades from Deribit (`add`) and asks it a few times a second what changed (`drain`).
+
+- One series is kept: the closed 30-second candles (from the candle store, then live). The 5 min,
+  15 min and 1 h candles are built from it with `aggregate`, so every timeframe comes from the
+  same trades, as in `indicators.by_timeframe`.
+- The forming candle of each timeframe is sent with its indicators, so the chart moves with each
+  trade. The bot never reads these: it decides on closed candles only.
+- The indicators are `data/indicators.py`'s, never recomputed here or in the browser.
+"""
+
+import bisect
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from agentic_daytrade_lab.data.candles import (
+    Candle,
+    Trade,
+    aggregate,
+    bucket_start,
+    build_candles,
+    flat_gap,
+)
+from agentic_daytrade_lab.data.indicators import (
+    EMA_PERIOD,
+    RSI_PERIOD,
+    SMA_PERIOD,
+    SWING_RIGHT,
+    IndicatorSet,
+    indicator_set,
+    typical_price,
+)
+from agentic_daytrade_lab.data.indicators import SwingKind as SwingKindEnum
+from agentic_daytrade_lab.monitor.schema import (
+    CandleData,
+    CandleMessage,
+    IndicatorData,
+    IndicatorMessage,
+    StreamState,
+    SwingKind,
+    Timeframe,
+)
+
+THIRTY_S = timedelta(seconds=30)
+TIMEFRAMES: dict[Timeframe, timedelta] = {
+    "30s": THIRTY_S,
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "1h": timedelta(hours=1),
+}
+KEEP = timedelta(days=5)
+"""How much 30 s history is kept: the 1 h chart opens on the last 5 days."""
+CLOSE_GRACE = timedelta(seconds=1)
+"""A 30 s candle is closed by the clock this long after its end, if no later trade closed it
+first: Deribit's 100 ms batches can carry a trade a little after its time."""
+WARM_UP = 10 * max(EMA_PERIOD, SMA_PERIOD, RSI_PERIOD)
+"""Closed candles given to the forming candle's indicators besides its session (VWAP): enough
+for the EMA and RSI to forget where they started (a 1e-7 difference at most)."""
+
+MAX_FLAT_GAP = timedelta(minutes=5)
+"""At start, a gap between the stored candles and the trades read since is filled with no-trade
+candles only up to this long; a longer one (the history cap) is left as a gap."""
+
+MarketUpdate = CandleMessage | IndicatorMessage
+
+
+@dataclass(frozen=True)
+class Stream:
+    state: StreamState
+    since: datetime
+
+
+class Market:
+    """Closed 30 s candles, the forming one, and every timeframe built from them."""
+
+    def __init__(
+        self, asset: str, history: Sequence[Candle], started: datetime, last_seq: int = 0
+    ) -> None:
+        if history and history[0].interval != THIRTY_S:
+            raise ValueError(f"expected 30-second candles, got {history[0].interval}")
+        self.asset = asset
+        self._closed30: list[Candle] = sorted(history, key=lambda c: c.start)
+        self._forming: list[Trade] = []
+        self._forming_start: datetime | None = None
+        self._last_seq = last_seq
+        self._dirty = False
+        self._pending: list[MarketUpdate] = []
+        self._closed: dict[Timeframe, list[Candle]] = {}
+        self._indicators: dict[Timeframe, IndicatorSet] = {}
+        self._swings: dict[Timeframe, dict[datetime, SwingKind]] = {}
+        self._latest: dict[Timeframe, tuple[CandleData, IndicatorData]] = {}
+        self.stream = Stream("reconnecting", started)
+        for tf in TIMEFRAMES:
+            self._rebuild(tf)
+
+    # --- input -------------------------------------------------------------------------------
+
+    def add(self, trade: Trade) -> None:
+        """One trade from the stream. Repeats (by sequence) and trades for a closed candle are
+        dropped: a closed candle never changes."""
+        if trade.seq and trade.seq <= self._last_seq:
+            return
+        self._last_seq = max(self._last_seq, trade.seq)
+        start = bucket_start(trade.time, THIRTY_S)
+        if self._closed30 and start < self._closed30[-1].end:
+            return
+        if self._forming_start is not None and start != self._forming_start:
+            self._close()
+        self._forming_start = start
+        self._forming.append(trade)
+        self._dirty = True
+
+    def set_stream(self, live: bool, now: datetime) -> None:
+        state: StreamState = "live" if live else "reconnecting"
+        if state != self.stream.state:
+            self.stream = Stream(state, now)
+
+    def close_stream(self, now: datetime) -> None:
+        self.stream = Stream("closed", now)
+
+    # --- output ------------------------------------------------------------------------------
+
+    def drain(self, now: datetime) -> list[MarketUpdate]:
+        """What changed since the last call: closed candles first, then the forming ones.
+
+        Called a few times a second; this is what keeps the forming candle at most 4 updates a
+        second however fast the trades come (ADR 0008).
+        """
+        start = self._forming_start
+        if start is not None and now >= start + THIRTY_S + CLOSE_GRACE:
+            self._close()
+        out, self._pending = self._pending, []
+        if self._dirty:
+            self._dirty = False
+            for tf in TIMEFRAMES:
+                latest = self._forming_of(tf)
+                if latest:
+                    self._latest[tf] = latest
+                    out.extend(self._messages(*latest, now))
+        return out
+
+    def history(
+        self, tf: Timeframe, start: datetime, end: datetime
+    ) -> tuple[list[CandleData], list[IndicatorData]]:
+        """The candles starting in [start, end) and their indicators; the forming one last."""
+        closed = self._closed[tf]
+        first = bisect.bisect_left(closed, start, key=lambda c: c.start)
+        last = bisect.bisect_left(closed, end, key=lambda c: c.start)
+        ind = self._indicators[tf]
+        candles = [_candle(tf, closed[i], closed=True) for i in range(first, last)]
+        indicators = [_indicator(tf, ind, i, self._swings[tf]) for i in range(first, last)]
+        latest = self._latest.get(tf)
+        if latest and start <= latest[0].start < end:
+            candles.append(latest[0])
+            indicators.append(latest[1])
+        return candles, indicators
+
+    def last_closed_end(self) -> datetime | None:
+        """When the newest closed 30 s candle ended: its age is the `candles_30s` freshness."""
+        return self._closed30[-1].end if self._closed30 else None
+
+    # --- inside ------------------------------------------------------------------------------
+
+    def _close(self) -> None:
+        """Close the forming 30 s candle, and every bigger candle it was the last part of."""
+        start, trades = self._forming_start, self._forming
+        self._forming, self._forming_start = [], None
+        if start is None:
+            return
+        built = build_candles(trades, THIRTY_S, now=start + THIRTY_S)
+        if not built:  # only off-book trades: they set no price
+            return
+        new = flat_gap(self._closed30[-1], built[0].start) if self._closed30 else []
+        new.extend(built)
+        self._closed30.extend(new)
+        self._closed30 = _since(self._closed30, self._closed30[-1].end - KEEP)
+        self._dirty = True
+        for tf, interval in TIMEFRAMES.items():
+            if any(c.end == bucket_start(c.end, interval) for c in new):
+                self._rebuild(tf)
+                since = bucket_start(new[0].start, interval)
+                self._pending.extend(self._closed_messages(tf, since, new[-1].end))
+
+    def _rebuild(self, tf: Timeframe) -> None:
+        interval = TIMEFRAMES[tf]
+        candles = (
+            self._closed30
+            if interval == THIRTY_S
+            else aggregate(self._closed30, interval, partial=True)
+        )
+        if candles and candles[-1].end > self._closed30[-1].end:
+            candles = candles[:-1]  # its bucket is still forming
+        self._closed[tf] = candles
+        self._indicators[tf] = indicator_set(candles)
+        self._swings[tf] = _swings(self._indicators[tf])
+
+    def _closed_messages(self, tf: Timeframe, since: datetime, now: datetime) -> list[MarketUpdate]:
+        """The candles that closed (from `since`: a quiet gap closes several), and their
+        indicators from `SWING_RIGHT` candles before: a swing is known only that many candles
+        after it, so its candle's indicator is sent again with it."""
+        closed, ind = self._closed[tf], self._indicators[tf]
+        first = bisect.bisect_left(closed, since, key=lambda c: c.start)
+        out: list[MarketUpdate] = [
+            self._envelope(_candle(tf, closed[i], closed=True), now)
+            for i in range(first, len(closed))
+        ]
+        for i in range(max(0, min(first, len(closed) - 1) - SWING_RIGHT), len(closed)):
+            out.append(self._envelope(_indicator(tf, ind, i, self._swings[tf]), now))
+        self._latest.pop(tf, None)
+        return out
+
+    def _forming_of(self, tf: Timeframe) -> tuple[CandleData, IndicatorData] | None:
+        """The forming candle of `tf` and its indicators, or None without a forming 30 s one."""
+        if self._forming_start is None:
+            return None
+        forming = build_candles(self._forming, THIRTY_S, now=self._forming_start + THIRTY_S)
+        if not forming:
+            return None
+        interval = TIMEFRAMES[tf]
+        bucket = bucket_start(self._forming_start, interval)
+        parts = _since(self._closed30, bucket) + forming if interval != THIRTY_S else forming
+        candle = aggregate(parts, interval, partial=True)[-1]
+        closed = self._closed[tf]
+        session = bucket.replace(hour=0, minute=0, second=0, microsecond=0)
+        first = min(
+            bisect.bisect_left(closed, session, key=lambda c: c.start),
+            max(0, len(closed) - WARM_UP),
+        )
+        ind = indicator_set([*closed[first:], candle])
+        last = _indicator(tf, ind, len(ind.candles) - 1, {})  # no swing is known while forming
+        return _candle(tf, candle, closed=False), last
+
+    def _messages(
+        self, candle: CandleData, indicator: IndicatorData, now: datetime
+    ) -> list[MarketUpdate]:
+        return [self._envelope(candle, now), self._envelope(indicator, now)]
+
+    def _envelope(self, data: CandleData | IndicatorData, now: datetime) -> MarketUpdate:
+        if isinstance(data, CandleData):
+            return CandleMessage(asset=self.asset, ts=now, data=data)
+        return IndicatorMessage(asset=self.asset, ts=now, data=data)
+
+
+def _since(candles: list[Candle], start: datetime) -> list[Candle]:
+    return candles[bisect.bisect_left(candles, start, key=lambda c: c.start) :]
+
+
+def _candle(tf: Timeframe, c: Candle, closed: bool) -> CandleData:
+    return CandleData(
+        tf=tf,
+        start=c.start,
+        open=c.open,
+        high=c.high,
+        low=c.low,
+        close=c.close,
+        volume=c.volume,
+        buy_volume=c.buy_volume,
+        sell_volume=c.sell_volume,
+        volume_btc=c.volume / typical_price(c),
+        closed=closed,
+    )
+
+
+def _swings(ind: IndicatorSet) -> dict[datetime, SwingKind]:
+    """The swing of each candle that has one, by its start (a high wins over a low)."""
+    out: dict[datetime, SwingKind] = {}
+    for swing in ind.swings:
+        out.setdefault(swing.time, "high" if swing.kind is SwingKindEnum.HIGH else "low")
+    return out
+
+
+def _indicator(
+    tf: Timeframe, ind: IndicatorSet, i: int, swings: Mapping[datetime, SwingKind]
+) -> IndicatorData:
+    c = ind.candles[i]
+    return IndicatorData(
+        tf=tf,
+        start=c.start,
+        ema9=ind.ema9[i],
+        sma20=ind.sma20[i],
+        vwap=ind.vwap[i],
+        vwap_p1=ind.vwap_p1[i],
+        vwap_m1=ind.vwap_m1[i],
+        vwap_p2=ind.vwap_p2[i],
+        vwap_m2=ind.vwap_m2[i],
+        rsi14=ind.rsi14[i],
+        delta=c.delta / typical_price(c),
+        swing=swings.get(c.start),
+    )
+
+
+def seed(
+    stored: Iterable[Candle], trades: Sequence[Trade], now: datetime
+) -> tuple[list[Candle], list[Trade], int]:
+    """The history a `Market` starts from: stored 30 s candles, then the candles built from the
+    trades read since the last of them (the gap until now), and the trades of the bucket still
+    forming, which go through `Market.add`. Also the last trade sequence, so the live stream's
+    repeats are skipped."""
+    closed = sorted(stored, key=lambda c: c.start)
+    forming_start = bucket_start(now, THIRTY_S)
+    after = closed[-1].end if closed else None
+    gap = [t for t in trades if after is None or t.time >= after]
+    built = build_candles(gap, THIRTY_S, now=forming_start)
+    if closed and built and built[0].start - closed[-1].end <= MAX_FLAT_GAP:
+        closed.extend(flat_gap(closed[-1], built[0].start))
+    closed.extend(built)
+    forming = [t for t in gap if t.time >= forming_start]
+    return closed, forming, max((t.seq for t in trades), default=0)

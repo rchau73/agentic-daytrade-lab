@@ -15,7 +15,38 @@ jobs:
           python-version: "3.12"
       # rag: Qdrant (local mode) and FastAPI, a few MB. Not rag-embed (PyTorch) nor rag-eval
       # (Ragas): CI uses the hashing embedder and fake models (ADR 0009).
-      - run: pip install -e ".[dev,rag]"
+      # monitor: FastAPI and uvicorn for the monitor's server (#27).
+      - run: pip install -e ".[dev,rag,monitor]"
       - run: ruff check . && ruff format --check .
       - run: mypy src
-      - run: pytest -q   # no network, no keys: tests use fake models
+      - run: pytest -q   # no network, no keys: tests use fake models and a fake Deribit feed
+      # ADR 0008: frontend/src/schema.ts is generated from monitor/schema.py; fail on drift.
+      - name: The TypeScript schema matches the Pydantic one
+        run: python -m agentic_daytrade_lab.monitor.schema_ts --check
+  # The monitor's page (#27, ADR 0008): types, lint, unit tests, the build, and the browser tests
+  # on a phone and a desktop viewport (against a mocked API: no back end, no network).
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: frontend/test-results
+          retention-days: 7

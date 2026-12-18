@@ -42,6 +42,12 @@ rag = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
 ]
+# The monitor (E9, #27): the live chart page's server; the page itself is built by npm in
+# frontend/ and served as static files (ADR 0008).
+monitor = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
 rag-embed = [
     "sentence-transformers>=3.3",
 ]
@@ -58,6 +64,7 @@ adl-history = "agentic_daytrade_lab.data.chain_history:main"
 adl-develop = "agentic_daytrade_lab.orchestrator.develop:main"
 adl-poll = "agentic_daytrade_lab.orchestrator.poll:main"
 adl-rag = "agentic_daytrade_lab.rag.cli:main"
+adl-monitor = "agentic_daytrade_lab.monitor.cli:main"
 
 [build-system]
 requires = ["hatchling"]

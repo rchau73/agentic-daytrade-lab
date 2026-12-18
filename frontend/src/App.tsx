@@ -1,0 +1,148 @@
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { PriceChart } from "./chart/PriceChart";
+import { IndicatorSwitches } from "./components/IndicatorSwitches";
+import { PhoneSwitch } from "./components/PhoneSwitch";
+import { Placeholder } from "./components/Placeholder";
+import { InstrumentBar, StreamBanner } from "./components/StreamStatus";
+import { MarketConnection } from "./lib/connection";
+import { useMediaQuery, useNow } from "./lib/hooks";
+import { MarketStore, TIMEFRAMES } from "./lib/market";
+import { streamView } from "./lib/status";
+import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
+import type { CandleHistory, Timeframe } from "./schema";
+
+const HISTORY_RETRY_MS = 3000;
+
+async function loadHistory(store: MarketStore, tf: Timeframe): Promise<void> {
+  const response = await fetch(`/api/candles?tf=${tf}`);
+  if (!response.ok) throw new Error(`GET /api/candles?tf=${tf}: ${response.status}`);
+  const history = (await response.json()) as CandleHistory;
+  store.asset = history.asset;
+  store.loadHistory(history);
+}
+
+function socketUrl(): string {
+  const scheme = window.location.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${window.location.host}/ws/market`;
+}
+
+/** The live connection and the history it reloads each time it comes back. */
+function useMarket(): MarketStore {
+  const store = useMemo(() => new MarketStore(), []);
+  useEffect(() => {
+    let alive = true;
+    const reload = (tf: Timeframe) =>
+      loadHistory(store, tf).catch((error: unknown) => {
+        console.warn(error);
+        if (alive) setTimeout(() => alive && void reload(tf), HISTORY_RETRY_MS);
+      });
+    const connection = new MarketConnection(
+      socketUrl(),
+      (url) => new WebSocket(url),
+      {
+        onMessage: (message, receivedAt) => {
+          store.asset = message.asset;
+          store.apply(message, receivedAt);
+        },
+        onOpen: () => {
+          store.setLink({ state: "open", attempt: 0, retryAt: null, lostAt: null, refused: null });
+          for (const tf of TIMEFRAMES) void reload(tf);
+        },
+        onConnecting: (attempt) => {
+          if (attempt === 0) store.setLink({ state: "connecting" });
+        },
+        onLost: (info) => store.setLink({ state: "lost", ...info }),
+      },
+      {
+        now: () => performance.now(),
+        setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+        clearTimeout: (id) => window.clearTimeout(id as number),
+      },
+    );
+    connection.start();
+    return () => {
+      alive = false;
+      connection.stop();
+    };
+  }, [store]);
+  return store;
+}
+
+export function App() {
+  const store = useMarket();
+  const now = useNow();
+  useSyncExternalStore(store.subscribe, () => store.statusRevision);
+  const view = streamView(store.link, store.freshness, now);
+  const [switches, setSwitches] = useState(() => loadSwitches(window.localStorage));
+  const onToggle = useCallback((id: SwitchId) => {
+    setSwitches((current) => {
+      const next = toggle(current, id);
+      saveSwitches(window.localStorage, next);
+      return next;
+    });
+  }, []);
+  const phone = !useMediaQuery("(min-width: 768px)");
+  const stale = view.state === "lost" || view.state === "closed";
+
+  const chart = (tf: Timeframe, panes: boolean, height: string) => (
+    <PriceChart store={store} tf={tf} switches={switches} panes={panes} className={height} />
+  );
+  const higher = (
+    <>
+      {chart("15m", false, "h-[260px]")}
+      {chart("1h", false, "h-[260px]")}
+    </>
+  );
+  const flow = (
+    <>
+      <Placeholder title="Day's range and open trade" story="#28 and #30" />
+      <Placeholder title="Aggression ≥ 1 BTC, last 5 min" story="#29" />
+      <Placeholder title="Times & Trades ≥ 5 BTC" story="#29" />
+      <Placeholder title="Times & Trades ≥ 1 BTC" story="#29" />
+    </>
+  );
+  const dom = <Placeholder title="DOM" story="#29" className="h-full min-h-[240px]" />;
+
+  return (
+    <div className="mx-auto grid min-h-screen gap-2 p-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
+      <main className="flex min-w-0 flex-col gap-2">
+        <InstrumentBar asset={store.asset} view={view} />
+        <StreamBanner view={view} />
+        <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
+          <IndicatorSwitches switches={switches} onToggle={onToggle} />
+          <div className="grid min-w-0 gap-2 md:grid-cols-2">
+            {chart("5m", true, phone ? "h-[420px]" : "h-[480px]")}
+            {chart("30s", true, phone ? "h-[420px]" : "h-[480px]")}
+          </div>
+          {phone ? (
+            <>
+              <Placeholder title="Aggression ≥ 1 BTC, last 5 min" story="#29" />
+              <PhoneSwitch
+                panels={{
+                  big: <Placeholder title="Times & Trades ≥ 5 BTC" story="#29" />,
+                  one: <Placeholder title="Times & Trades ≥ 1 BTC" story="#29" />,
+                  book: <Placeholder title="DOM" story="#29" />,
+                  higher,
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <div className="grid min-w-0 gap-2 md:grid-cols-2">{higher}</div>
+              {/* under 1600 px the middle column drops under the charts */}
+              <div className="grid gap-2 md:grid-cols-2 3xl:hidden">{flow}</div>
+              {/* under 1200 px the DOM drops under everything */}
+              <div className="xl:hidden">{dom}</div>
+            </>
+          )}
+        </div>
+      </main>
+      {!phone && (
+        <>
+          <aside className={`hidden flex-col gap-2 3xl:flex ${stale ? "opacity-45" : ""}`}>{flow}</aside>
+          <aside className={`hidden xl:block ${stale ? "opacity-45" : ""}`}>{dom}</aside>
+        </>
+      )}
+    </div>
+  );
+}

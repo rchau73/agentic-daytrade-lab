@@ -1,5 +1,5 @@
 %% System design: the whole system, built and planned.
-%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, rag/); PRD §9 epics E1-E9.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
 %% Reviewed: 2026-12-18
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
@@ -54,7 +54,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>React + Tailwind, FastAPI WebSocket<br/>live chart, T&T, DOM]:::planned
+    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h built; walls, T&T, DOM, top bar to come]:::built
 
     journal -. later .-> rag
     data --> harness
@@ -67,6 +67,8 @@ flowchart LR
     journal --> monitor
     data -- live stream --> monitor
     flow -- live T&T, DOM --> monitor
+    deribit -- trades: WebSocket --> monitor
+    candles -- stored 30 s candles --> monitor
     ind --> monitor
     monitor --> owner
 
