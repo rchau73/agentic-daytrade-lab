@@ -17,7 +17,7 @@ Inside a wall range the default is that the market maker defends it: sell at the
    - **Flow:** the flow confirms the breakout. Buying dominates in the aggression accumulated since the price entered the range, over 5 to 15 minutes. The continuous flow gate (§3) must be go for a buy.
 2. **Then the bot does not sell at that call range.** It looks to buy.
 3. **The entry uses the re-entry mechanics, not a chase.**
-   - Wait for the price to pull back and **close below one of the averages (EMA 9, SMA 20) or VWAP**.
+   - Wait for the price to pull back and **touch or close below one of the averages (EMA 9, SMA 20) or VWAP** (point 8).
    - Then place a **buy-stop at that candle's close**, to catch the pullback's turn in the entry candle.
    - The stop moves as in §3.
 4. **The initial stop is the low of the buying candle**, the candle that confirmed the breakout.
@@ -29,12 +29,15 @@ Inside a wall range the default is that the market maker defends it: sell at the
 - The bot instead sold 5 slices between 45,676.5 and 45,914 (average 45,806.3) on a rejection at the call range.
 - The earlier case, at 13:25 BRT at the first call range, had the same pattern: the price ran to 45,908.
 
-## Open (asked 2026-12-18)
+## Answers (the owner, 2026-12-18)
 
-- **Gamma:** does continuation apply in positive gamma too, or only in negative? Positive gamma tends to pin the price.
-- **Target and exits** for a continuation buy: the next call wall range (X5), with the exits on touch?
-- **An open trade on the other side:** when continuation is confirmed while a defence sell is open, does the sell close? §4 says "flow against closes the tranches".
-- **The re-entry RSI filter** (§7: EMA 9 with RSI ≤ 35 for a long) would never pass in a 50–70 uptrend. Does it apply to continuation entries?
+5. **Gamma:** continuation applies in **positive gamma too**.
+6. **Targets and exits do not change:** the next wall range (X5) and the other exits, all on touch.
+7. **An open trade on the other side closes at once** when continuation is confirmed. The bot then looks for a re-entry in the new trend.
+8. **The re-entry RSI filter (§7) applies** to continuation entries.
+   - **A touch counts:** a 5-minute candle that **touches** EMA 9, SMA 20 or VWAP, with its low at or below the average for a buy, qualifies as the pullback. A close below it is not needed.
+   - What the bot looks for is the averages being **defended**.
+   - In a strong trend with no pullback, the bot stays out. On 2026-12-18 after 15:00 BRT, no 5-minute low reached EMA 9: at 15:05 the low was 45,655 with EMA 9 at 45,623, at 15:10 it was 45,658 with EMA 9 at 45,642, and the later lows stayed higher still. So the bot would only have avoided the sell, which is the intended behaviour.
 
 ## Reason
 
