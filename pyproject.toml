@@ -28,6 +28,11 @@ dev = [
     "mypy>=1.13",
     "pandas>=2.2",  # tests only: the reference the indicators are checked against
 ]
+# The NautilusTrader spike (#12, ADR 0007) only: never a runtime dependency of the package.
+# CI does not install it; its tests skip without it.
+spike = [
+    "nautilus_trader==1.231.0",
+]
 
 [project.scripts]
 adl-orchestrate = "agentic_daytrade_lab.orchestrator.cli:main"

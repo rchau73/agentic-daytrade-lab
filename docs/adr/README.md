@@ -11,3 +11,4 @@ A decision is never edited away: a later ADR supersedes it and both stay.
 | [0004](0004-llm-providers-ollama-groq-gemini.md) | Free LLMs: local Ollama, Groq and Gemini free tiers, routed by tier | Accepted |
 | [0005](0005-coding-agent.md) | Which agent writes the code | Proposed |
 | [0006](0006-rules-before-model-judgement.md) | Rules before model judgement: a policy gate and a plan review | Accepted |
+| [0007](0007-nautilustrader-as-engine.md) | NautilusTrader as the backtest and live engine | Proposed (testnet run pending) |
