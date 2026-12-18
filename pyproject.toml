@@ -32,6 +32,7 @@ dev = [
 [project.scripts]
 adl-orchestrate = "agentic_daytrade_lab.orchestrator.cli:main"
 adl-candles = "agentic_daytrade_lab.data.cli:main"
+adl-walls = "agentic_daytrade_lab.data.cli:walls_main"
 adl-develop = "agentic_daytrade_lab.orchestrator.develop:main"
 
 [build-system]

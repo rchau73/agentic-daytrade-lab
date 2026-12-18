@@ -8,9 +8,12 @@ adl-candles record --instrument BTC-PERPETUAL
 import argparse
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.candles import (
     Candle,
     Trade,
@@ -20,7 +23,9 @@ from agentic_daytrade_lab.data.candles import (
     ohlc_mismatches,
 )
 from agentic_daytrade_lab.data.deribit import DeribitPublic, live_trades
-from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.data.store import CandleStore, WallStore
+from agentic_daytrade_lab.data.walls import snapshot
+from agentic_daytrade_lab.data.zero_dte import Get, http_get
 
 THIRTY_S = timedelta(seconds=30)
 FIVE_MIN = timedelta(minutes=5)
@@ -91,6 +96,48 @@ def _flush(store: CandleStore, instrument: str, trades: list[Trade], now: dateti
     if candles:
         store.write(instrument, candles)
         store.write(instrument, aggregate(candles, FIVE_MIN))
+
+
+WALL_PERIOD_S = 60
+
+
+def walls_main(argv: list[str] | None = None) -> int:
+    """`adl-walls record`: the bot's asset (`ADL_ASSET`) and half-width come from the settings."""
+    parser = argparse.ArgumentParser(prog="adl-walls", description="Record the 0DTE walls.")
+    parser.add_argument("command", choices=["record"])
+    parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    settings = Settings()
+    record_walls(WallStore(Path(args.root)), settings.asset, settings.wall_half_width_pct)
+    return 0
+
+
+def record_walls(
+    store: WallStore,
+    asset: str,
+    half_width_pct: float,
+    get: Get = http_get,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+    ticks: int | None = None,
+) -> None:
+    """Once a minute, store one row; `ticks` limits the loop (tests), None runs until stopped.
+
+    A failed fetch is logged and the minute is skipped: a recorder that dies at 03:00 leaves a
+    day-long hole, one that skips a minute leaves a minute.
+    """
+    done = 0
+    while ticks is None or done < ticks:
+        now = clock().replace(second=0, microsecond=0)
+        try:
+            store.append(snapshot(asset, now, get, half_width_pct))
+        except Exception:
+            logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
+        done += 1
+        if ticks is None or done < ticks:
+            sleep(WALL_PERIOD_S - clock().second)
 
 
 def _day(text: str) -> datetime:

@@ -5,6 +5,7 @@ Writing a day again replaces it, so a backfill can be re-run safely.
 """
 
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.walls import WALL_SCHEMA, WallRow
 
 SCHEMA = pa.schema(
     [
@@ -93,3 +95,38 @@ def _table(candles: Sequence[Candle]) -> pa.Table:
         ],
         schema=SCHEMA,
     )
+
+
+class WallStore:
+    """One wall row per minute, one Parquet file per asset and UTC day.
+
+    Layout: `<root>/walls/BTC/2026-12-17.parquet`. The asset is part of the path so two bots (one
+    asset each) can never write into each other's files.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def path(self, asset: str, day: date) -> Path:
+        return self.root / "walls" / asset / f"{day.isoformat()}.parquet"
+
+    def append(self, row: WallRow) -> Path:
+        """Add a row to its day's file, in time order.
+
+        The whole (small) day is rewritten, as the candle store does, so a crash can never leave
+        half a file. A row for a minute already stored replaces it, so a retry adds no duplicate.
+        """
+        path = self.path(row.asset, row.time.date())
+        by_time = {existing.time: existing for existing in self.read(row.asset, row.time.date())}
+        by_time[row.time] = row
+        ordered = [by_time[time] for time in sorted(by_time)]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.Table.from_pylist([asdict(r) for r in ordered], schema=WALL_SCHEMA), path)
+        return path
+
+    def read(self, asset: str, day: date) -> list[WallRow]:
+        """The day's rows, oldest first; empty when nothing was recorded that day."""
+        path = self.path(asset, day)
+        if not path.exists():
+            return []
+        return [WallRow(**raw) for raw in pq.read_table(path).to_pylist()]
