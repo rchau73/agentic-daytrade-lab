@@ -4,13 +4,17 @@ adl-bot run                 # reconcile, then trade: the 5-minute decision, 30 s
 adl-bot stop                # the owner's stop: no new entries, the open position keeps its stops
 adl-bot stop --flatten      # the kill switch (C11): cancel, flatten, stay idle
 adl-bot start               # entries allowed again (the running bot sees it within a second)
-adl-bot status              # stopped or not, and the open trade the journal holds
+adl-bot status              # stopped or not, the journal read, and the open trade it holds
 
 `--root` is where the recorders' stores are (read only: candles, walls, flow, books);
 `--journal-root` is the bot's own: `<journal-root>/journal/<ASSET>/<day>.jsonl` and the owner's
-switch `<journal-root>/control/<ASSET>/stop`. The trading key is the bot's sub-account's,
-DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET with DERIBIT_ENV=testnet; the order client refuses
-anything else. Placing orders, even on testnet, is the owner's to start (docs/process.md).
+switch `<journal-root>/control/<ASSET>/stop`. Their defaults are `ADL_DATA_ROOT` and
+`ADL_JOURNAL_ROOT` when set (the stack sets them to `/app/data` and `/app/bot`, so `docker exec
+<bot> adl-bot status` reads the bot's own journal, #135), else `data` and `--root`.
+
+The trading key is the bot's sub-account's, DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET with
+DERIBIT_ENV=testnet; the order client refuses anything else. Placing orders, even on testnet, is
+the owner's to start (docs/process.md).
 
 Exit codes of `run`: 2 no usable key or not testnet, 3 the account holds what the journal does
 not name (refused, nothing sent).
@@ -24,7 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agentic_daytrade_lab.bot.control import Control, Mode
-from agentic_daytrade_lab.bot.journal import BOT, BotJournal
+from agentic_daytrade_lab.bot.journal import BOT, BotJournal, default_roots, read_open_trade
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.config import Settings
@@ -37,9 +41,14 @@ TICK = 0.25  # seconds between ticks: a fill reaches the journal, and the page, 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="adl-bot", description="The bot on Deribit testnet.")
-    parser.add_argument("--root", default="data", help="the recorders' stores (read only)")
+    data_root, journal_default = default_roots()
     parser.add_argument(
-        "--journal-root", default=None, help="the bot's journal and switch (default: --root)"
+        "--root", default=data_root, help="the recorders' stores, read only (ADL_DATA_ROOT, data)"
+    )
+    parser.add_argument(
+        "--journal-root",
+        default=journal_default,
+        help="the bot's journal and switch (ADL_JOURNAL_ROOT, else --root)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("run", help="reconcile with the exchange, then trade")
@@ -66,16 +75,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"bot {asset}: entries allowed")
         return 0
     if args.command == "status":
-        trade = journal.open_trade(datetime.now(UTC))
-        print(f"bot {asset}: {control.read() or 'trading'}")
-        print(
-            "open trade: none"
-            if trade is None
-            else f"open trade {trade.trade} ({trade.direction}, run {trade.run}), "
-            f"{len(trade.slices)} slice order(s), build {trade.ended or 'open'}"
-        )
-        return 0
+        return status(journal_root, asset, control, datetime.now(UTC))
     return asyncio.run(run(settings, root, journal, control))
+
+
+def status(journal_root: Path, asset: str, control: Control, now: datetime) -> int:
+    """The switch and the open trade, read as the guard reads it (#135). Exit 1 when there is
+    no journal where it looked: "none" would then be a guess, not the journal's answer."""
+    report = read_open_trade(journal_root, asset, now)
+    print(f"bot {asset}: {control.read() or 'trading'}")
+    print(f"journal: {report.journal}{'' if report.found else ' (missing: wrong --journal-root?)'}")
+    print(report.headline())
+    for line in report.details():
+        print(f"  {line}")
+    return 0 if report.found else 1
 
 
 async def run(settings: Settings, root: Path, journal: BotJournal, control: Control) -> int:

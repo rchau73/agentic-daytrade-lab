@@ -103,6 +103,8 @@ services:
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_DATA_ROOT=/app/data           # adl-guard / adl-bot status defaults here (#135)
+      - ADL_JOURNAL_ROOT=/app/bot
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
@@ -155,6 +157,9 @@ services:
     command: ["adl-bot", "--root", "/app/data", "--journal-root", "/app/bot", "run"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
+      # The defaults of `docker exec <bot> adl-bot status` (and adl-guard): its own journal (#135).
+      - ADL_DATA_ROOT=/app/data
+      - ADL_JOURNAL_ROOT=/app/bot
       - ADL_BOT_LEVERAGE
       - DERIBIT_CLIENT_ID=${DERIBIT_CLIENT_ID:-}
       - DERIBIT_CLIENT_SECRET=${DERIBIT_CLIENT_SECRET:-}
