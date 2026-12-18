@@ -83,8 +83,16 @@ class CandleStore:
         return {interval: sorted(days) for interval, days in out.items()}
 
     def delete_day(self, instrument: str, interval: timedelta, day: date) -> None:
-        """Remove one day's files at one interval (a day that is not there is fine)."""
-        shutil.rmtree(self._dir(instrument, interval, day), ignore_errors=True)
+        """Remove one day's files at one interval (a day that is not there is fine).
+
+        Refuses a path that resolves outside `<root>/candles`: `instrument` is a free string, and
+        a value like "x/../../.." must never make this delete something else.
+        """
+        target = self._dir(instrument, interval, day).resolve()
+        base = (self.root / "candles").resolve()
+        if target == base or not target.is_relative_to(base):
+            raise ValueError(f"{target} is outside the candle store")
+        shutil.rmtree(target, ignore_errors=True)
 
     def _glob(self, pattern: str) -> list[Path]:
         return sorted((self.root / "candles").glob(f"interval=*/{pattern}"))

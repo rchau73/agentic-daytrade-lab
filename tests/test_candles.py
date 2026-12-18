@@ -272,3 +272,16 @@ def test_store_round_trip_by_day_and_rewrite(tmp_path: Path) -> None:
 
 def test_store_read_with_no_files(tmp_path: Path) -> None:
     assert CandleStore(tmp_path).read("BTC-PERPETUAL", S30, at(0), at(60)) == []
+
+
+def test_aggregate_partial_keeps_a_short_bucket_and_the_default_drops_it():
+    from datetime import UTC, datetime, timedelta
+
+    from agentic_daytrade_lab.data.candles import Candle, aggregate
+
+    s30, m5 = timedelta(seconds=30), timedelta(minutes=5)
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    short = [Candle(t0 + i * s30, s30, 1, 2, 0.5, 1.5, 1.0, 1.0, 1) for i in range(4)]
+    assert aggregate(short, m5) == []
+    [one] = aggregate(short, m5, partial=True)
+    assert one.start == t0 and one.trades == 4

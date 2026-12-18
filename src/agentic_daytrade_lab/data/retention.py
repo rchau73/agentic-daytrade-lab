@@ -69,16 +69,16 @@ def apply(store: CandleStore, instrument: str, plan: list[Action]) -> None:
     """Roll up by reading, aggregating and writing the coarser day; then delete the finer day.
 
     The delete comes only after the write returned, so a failed write (it raises) leaves the
-    finer day in place. A roll-up that yields no complete bucket is skipped, not deleted:
-    dropping the day would lose data the coarser interval cannot hold.
+    finer day in place. The roll-up is partial: a bucket with only some of its finer candles (a
+    recorder gap) still becomes a coarser candle, so coarsening a day never loses data.
     """
     for action in plan:
         if action.kind == "roll_up" and action.into is not None:
             start = datetime.combine(action.day, time.min, tzinfo=UTC)
             fine = store.read(instrument, action.interval, start, start + timedelta(days=1))
-            coarse = aggregate(fine, action.into)
-            if fine and not coarse:
-                log.warning("%s %s: no complete bucket, kept", instrument, action.day)
-                continue
+            coarse = aggregate(fine, action.into, partial=True)
+            gaps = len(coarse) - len(aggregate(fine, action.into))
+            if gaps:
+                log.info("%s %s: %d partial bucket(s) rolled up", instrument, action.day, gaps)
             store.write(instrument, coarse)
         store.delete_day(instrument, action.interval, action.day)
