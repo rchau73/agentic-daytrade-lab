@@ -13,7 +13,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      # rag: Qdrant (local mode) and FastAPI, a few MB. Not rag-embed (PyTorch) nor rag-eval
+      # (Ragas): CI uses the hashing embedder and fake models (ADR 0009).
+      - run: pip install -e ".[dev,rag]"
       - run: ruff check . && ruff format --check .
       - run: mypy src
       - run: pytest -q   # no network, no keys: tests use fake models

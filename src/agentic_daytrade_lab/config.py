@@ -1,11 +1,13 @@
 """Settings, read from the environment and `.env` (pydantic-settings)."""
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Provider = Literal["ollama", "groq", "gemini"]
+Embedder = Literal["model", "hashing"]
 
 DEFAULT_WALL_HALF_WIDTH_PCT = 1.25
 """The owner's starting range around a wall, in percent (see `Settings.wall_half_width_pct`)."""
@@ -45,3 +47,15 @@ class Settings(BaseSettings):
     # The owner's starting rule (#11): a wall's range is the wall +/- 1.25 % (40,000 gives
     # 39,500-40,500), until study M1/M2 calibrates it. A percent, not a fraction.
     wall_half_width_pct: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT, gt=0)
+
+    # RAG corpus (E6, #22). "model" is the local sentence-transformers model below; "hashing" is
+    # the dependency-free bag of words the tests use, for a machine without PyTorch.
+    rag_embedder: Embedder = "model"
+    rag_embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    rag_index_path: Path = Path("data/rag/qdrant")  # Qdrant local mode; data/ is not committed
+    rag_top_k: int = Field(default=5, ge=1, le=50)
+    # Below this cosine similarity a chunk is not cited, and a question with no chunk above it is
+    # "not in the corpus". 0.3 for all-MiniLM-L6-v2: the golden questions' best chunks scored 0.35
+    # to 0.78, off-topic questions at most 0.29 (2026-12-18). A starting value, to recalibrate
+    # when the corpus or the model changes. The hashing embedder uses its own (rag.service).
+    rag_min_score: float = Field(default=0.3, ge=-1, le=1)
