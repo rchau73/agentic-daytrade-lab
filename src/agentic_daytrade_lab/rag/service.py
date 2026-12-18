@@ -19,7 +19,11 @@ from agentic_daytrade_lab.rag.chunks import SOURCES, corpus_files, load_corpus
 from agentic_daytrade_lab.rag.retriever import CorpusRetriever, index
 from agentic_daytrade_lab.rag.store import VectorStore
 
-HASHING_MIN_SCORE = 0.13
+# The hashing embedder's cutoff (CI only; production uses the sentence-transformer model and
+# ADL_RAG_MIN_SCORE). Raised from 0.13 to 0.14 on 2026-12-18: a word-hash collision scored the
+# off-topic "Kubernetes ingress TLS" question 0.134 against a new decision file, while the weakest
+# golden answer scores 0.137. The margin is thin by nature of hashing; the hit-rate guard decides.
+HASHING_MIN_SCORE = 0.14
 """The hashing embedder's cut-off: golden questions' best chunks scored 0.15 to 0.53, off-topic
 questions at most 0.11 (2026-12-18). Its scores are not comparable with the model's."""
 
