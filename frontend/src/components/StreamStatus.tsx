@@ -19,18 +19,25 @@ const CHIP: Record<string, string> = {
   stale: "border-down-text/60 text-down-text",
 };
 
-/** The instrument and stream state, and the data-age chips (the top bar's first and last
- * cards; #30 builds the rest of the top bar around them). */
-export function InstrumentBar({ asset, view }: { asset: string; view: StreamView }) {
+/** The top bar's first card: the instrument and the stream's state (handoff "Top bar"). */
+export function InstrumentCard({ asset, view }: { asset: string; view: StreamView }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-2">
-      <div>
-        <div className="text-[14px] font-semibold">{asset}-PERPETUAL</div>
-        <div className="flex items-center gap-1.5 text-muted" data-testid="stream-state">
-          <span className={`inline-block size-2 rounded-full ${DOT[view.state]}`} aria-hidden />
-          {WORD[view.state]}
-        </div>
+    <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-2" aria-label="Instrument">
+      <div className="text-[11px] text-muted">Instrument</div>
+      <div className="text-[14px] font-semibold">{asset}-PERPETUAL</div>
+      <div className="flex items-center gap-1.5 text-muted" data-testid="stream-state">
+        <span className={`inline-block size-2 shrink-0 rounded-full ${DOT[view.state]}`} aria-hidden />
+        {WORD[view.state]}
       </div>
+    </section>
+  );
+}
+
+/** The top bar's last card: candles, walls and flow against the C10 limits, ✓ / ! / ×. */
+export function FreshnessChips({ view }: { view: StreamView }) {
+  return (
+    <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-2" aria-label="Data age">
+      <div className="mb-1 text-[11px] text-muted">Data age (C10)</div>
       <div className="flex flex-wrap gap-1.5" aria-label="Data age against the C10 limits">
         {view.chips.map((c) => (
           <span
@@ -42,10 +49,7 @@ export function InstrumentBar({ asset, view }: { asset: string; view: StreamView
           </span>
         ))}
       </div>
-      <div className="ml-auto text-[12px] text-muted">
-        Balance, gamma regime and P&amp;L: top bar, #30
-      </div>
-    </div>
+    </section>
   );
 }
 

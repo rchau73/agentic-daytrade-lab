@@ -34,7 +34,7 @@ No state library for v1: one store per stream (`useSyncExternalStore`); revisit 
 |---|---|---|
 | `WS /ws/market` | `candle`, `indicator`, `walls`, `sigma`, `trade_event`, `freshness` | the forming candle at most 4 times a second (5 min, 30 s, 15 min, 1 h); indicators with it; walls each minute; σ once a day; trade events as they happen |
 | `WS /ws/flow` | `trade`, `book`, `flow` | trades batched every 100 ms; book snapshots at most 10 a second; flow features every second |
-| `WS /ws/account` | `account` | every 5 s |
+| `WS /ws/account` | `account`, `regime` (added in #30) | every 5 s |
 
 History for the visible window comes from REST: `GET /api/candles?tf=30s|5m|15m|1h&from=&to=`, `GET /api/walls?from=&to=`.
 
@@ -58,7 +58,8 @@ Prices are in USD as numbers; amounts on Deribit's inverse perpetuals are in USD
 | `book` | `snapshot` (bool), `tick_size` (added in #29), `bids` and `asks`: the levels within 3,000 USD of the mid, `[price, size_btc]`, best first, so the browser can group them by 0.01 to 1000 USD without another request. A page gets one snapshot when it connects, then only the levels that changed (size 0: gone). `added` and `pulled`: the levels where at least 5 BTC came or left without trading there since the last message (#29); the browser flags them for 1 s. An empty message at least once a second keeps the link alive |
 | `flow` | one flow row of #20: `time`, `buy_volume`, `sell_volume`, `delta`, `cvd`, `slope_5s`, `slope_15s`, `slope_30s`, `large_prints`, `book_ok`, `bid_absorption`, `ask_absorption` |
 | `freshness` | the age of each feed C10 reads, in seconds: `candles_30s`, `walls`, `flow`; and `stream` (`live`, `reconnecting`, `closed`) with `since` |
-| `account` | `balance`, `b`, `band_pct`, `day_pnl`, `week_pnl` (USD, open P&L included), `day_limit`, `day_target`, `week_limit`, `week_goal` (in B), and `as_of` |
+| `account` | `balance`, `b`, `band_pct`, `day_pnl`, `week_pnl` (USD, open P&L included), `day_limit`, `day_target`, `week_limit`, `week_goal` (in B), and `as_of`; added in #30: `connected`, `status` (why not, e.g. "account not connected"), `environment`, `balance_coin`, `currency`, `day_pnl_b`, `week_pnl_b`, `day_limit_reached` (the constitution's C3), and `missing` (one line per figure the server cannot compute yet; that figure is null) |
+| `regime` (#30) | the top bar's gamma card, from the latest 0DTE wall row: `regime` (null: unknown, no walls), `flip`, `spot`, `distance` (spot − flip, USD), `distance_pct` (of the flip), `computed_at`, `expiry`, `reason`. Separate from `walls` because the card needs the row's own spot (the one its regime was read from) and the distance computed on the server; `walls` carries no spot. The day's range card reads `sigma` on `/ws/market` |
 
 The browser does no trading arithmetic: B, P&L in B, the limits and the data ages come from the server, computed as the constitution computes them (E3), so the screen and the bot never disagree.
 
@@ -71,4 +72,4 @@ The JSON schema lives in `src/agentic_daytrade_lab/monitor/schema.py` (Pydantic 
 - A version bump (`v`) is needed for any change that removes or renames a field; adding a field is not a bump.
 - The browser shows stale data as stale from `freshness` alone; it never computes an age from its own clock, which on a phone can be minutes off.
 - Lightweight Charts has no built-in band: wall ranges are a custom series primitive (about 100 lines), tested with a screenshot test in #28.
-- The account socket needs a Deribit testnet key with read-only scope (#30): the owner creates it.
+- The account socket needs a Deribit testnet key with read-only scope (#30): the owner creates it, separate from the trading key, as `DERIBIT_READ_CLIENT_ID` / `DERIBIT_READ_CLIENT_SECRET` with `DERIBIT_ENV=testnet`. Only the monitor's container gets them. A key with any `read_write` scope is refused and the bar says "read-only key needed".

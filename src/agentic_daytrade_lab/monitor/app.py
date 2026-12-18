@@ -1,11 +1,12 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `WS /ws/market`,
-`WS /ws/flow`, and the page at `/`.
+`WS /ws/flow`, `WS /ws/account`, and the page at `/`.
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
 recorder writes new ones (`Levels`, read from the stores twice a second). Another (trades and
-the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`. No authentication yet:
-it listens on 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
+the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`. The top bar's account and
+gamma regime (#30) go out every 5 s on `/ws/account`. No authentication yet: it listens on
+127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
 
 import asyncio
@@ -27,6 +28,7 @@ from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
 from agentic_daytrade_lab.data.flow import parse_message
+from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
@@ -169,7 +171,10 @@ class MarketService:
 
 
 def create_app(
-    service: MarketService, static_dir: Path | None = None, flow: "FlowService | None" = None
+    service: MarketService,
+    static_dir: Path | None = None,
+    flow: "FlowService | None" = None,
+    account: AccountService | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -182,6 +187,8 @@ def create_app(
                 asyncio.create_task(flow.run_feed()),
                 asyncio.create_task(flow.run_publisher()),
             ]
+        if account is not None:
+            tasks.append(asyncio.create_task(account.run()))
         yield
         for task in tasks:
             task.cancel()
@@ -245,6 +252,8 @@ def create_app(
 
     if flow is not None:
         _flow_route(app, flow)
+    if account is not None:
+        _account_route(app, account)
 
     if static_dir is not None and static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="page")
@@ -345,3 +354,20 @@ def _flow_route(app: FastAPI, flow: FlowService) -> None:
             pass
         finally:
             flow.unsubscribe(queue)
+
+
+def _account_route(app: FastAPI, account: AccountService) -> None:
+    @app.websocket("/ws/account")
+    async def account_socket(ws: WebSocket) -> None:
+        await ws.accept()
+        queue, first = account.subscribe()
+        try:
+            for latest in first:
+                await ws.send_text(latest)
+            while (text := await queue.get()) is not CLOSED:
+                await ws.send_text(text)
+            await ws.close(code=1013)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            account.unsubscribe(queue)

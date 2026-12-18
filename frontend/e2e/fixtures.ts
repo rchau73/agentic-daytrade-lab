@@ -1,13 +1,15 @@
 // A fake back end for the page: `GET /api/candles` answers from made-up candles, and
-// `WS /ws/market` and `WS /ws/flow` are driven by the test (Playwright's routeWebSocket), so no
+// `WS /ws/market`, `WS /ws/flow` and `WS /ws/account` are driven by the test (Playwright's routeWebSocket), so no
 // server is needed.
 import type { Page, WebSocketRoute } from "@playwright/test";
 import type {
+  AccountData,
   BookData,
   CandleData,
   CandleHistory,
   IndicatorData,
   RankedWallData,
+  RegimeData,
   SigmaData,
   TapeTrade,
   Timeframe,
@@ -162,17 +164,73 @@ export const LEVELS: Levels = {
   sigma: SIGMA,
 };
 
+/** The `account` message with no key (the server's "no key" state). */
+export function account(over: Partial<AccountData> = {}): string {
+  const data: AccountData = {
+    connected: false,
+    status: "account not connected: no read-only Deribit key (DERIBIT_READ_CLIENT_ID and DERIBIT_READ_CLIENT_SECRET)",
+    environment: null,
+    balance: null,
+    balance_coin: null,
+    currency: "BTC",
+    b: null,
+    band_pct: null,
+    day_pnl: null,
+    week_pnl: null,
+    day_pnl_b: null,
+    week_pnl_b: null,
+    day_limit: 1,
+    day_target: 2,
+    week_limit: 3,
+    week_goal: null,
+    day_limit_reached: null,
+    missing: ["DVOL band: no code computes it yet"],
+    as_of: null,
+    ...over,
+  };
+  return envelope("account", data);
+}
+
+/** The `regime` message: unknown (no walls) unless given. */
+export function regime(over: Partial<RegimeData> = {}): string {
+  const data: RegimeData = {
+    regime: null,
+    flip: null,
+    spot: null,
+    distance: null,
+    distance_pct: null,
+    computed_at: null,
+    expiry: null,
+    reason: "No walls yet: the first walls are computed at the next full minute",
+    ...over,
+  };
+  return envelope("regime", data);
+}
+
+/** What the fake `/ws/account` does: its sockets go to `sockets` as the page connects, and each
+ * opens with `welcome` (no key and no walls by default). */
+export interface AccountServer {
+  sockets?: WebSocketRoute[];
+  welcome?: string[];
+}
+
 /** Mock the API; returns the open market sockets, newest last, as the page connects. The flow
  * sockets go to `flow`: each opens with 3 trades and a book, as the server's welcome. The market
  * socket opens with the age, the latest walls and the day's σ of `levels`; `GET /api/walls`
- * answers with the walls before it. */
+ * answers with the walls before it. `/ws/account` follows `accountServer`. */
 export async function fakeServer(
   page: Page,
   flow: WebSocketRoute[] = [],
   levels: Levels = LEVELS,
   /** The last price of every chart's history (default: the made-up 98,561). */
   last?: number,
+  accountServer: AccountServer = {},
 ): Promise<WebSocketRoute[]> {
+  const welcome = accountServer.welcome ?? [account(), regime()];
+  await page.routeWebSocket("**/ws/account", (ws) => {
+    accountServer.sockets?.push(ws);
+    for (const message of welcome) ws.send(message);
+  });
   await page.routeWebSocket("**/ws/flow", (ws) => {
     flow.push(ws);
     ws.send(envelope("trade", { trades: [print("w1", 0.4), print("w2", 2.0, "sell"), print("w3", 7.5)] }));

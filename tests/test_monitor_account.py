@@ -1,0 +1,404 @@
+"""The top bar (#30): the Deribit account (read only, testnet only), B and the P&L by the
+constitution, and the gamma regime, on `WS /ws/account`.
+
+No network: Deribit is an `httpx.MockTransport` that records every request. The credentials
+here are made up.
+"""
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data.candles import Trade
+from agentic_daytrade_lab.data.deribit import StreamState
+from agentic_daytrade_lab.data.store import WallStore
+from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.monitor.account import (
+    ALLOWED_METHODS,
+    CAN_TRADE,
+    NO_KEY,
+    NOT_TESTNET,
+    AccountInputs,
+    AccountService,
+    DeribitAccount,
+    MethodNotAllowed,
+    NotTestnet,
+    account_data,
+    account_reader,
+    regime_data,
+    wall_source,
+)
+from agentic_daytrade_lab.monitor.app import MarketService, create_app
+from agentic_daytrade_lab.monitor.market import Market
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
+
+T0 = datetime(2026, 12, 18, 14, 0, tzinfo=UTC)
+CFG = ConstitutionConfig()
+CLIENT_ID = "fake-client-id-7f3a"
+SECRET = "fake-client-secret-9c1e"
+TOKEN = "fake-access-token-5b2d"
+READ_KEY = ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET")
+TRADING_KEY = ("DERIBIT_CLIENT_ID", "DERIBIT_CLIENT_SECRET")
+ORDER_WORDS = ("buy", "sell", "edit", "cancel", "close_position", "withdraw", "transfer")
+
+
+def settings(**env: str | None) -> Settings:
+    """Settings from these variables only: never the developer's `.env`."""
+    values = {k: v for k, v in env.items() if v is not None}
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+@pytest.fixture(autouse=True)
+def no_deribit_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (*READ_KEY, *TRADING_KEY, "DERIBIT_ENV"):
+        monkeypatch.delenv(name, raising=False)
+
+
+class FakeDeribit:
+    """Deribit's JSON-RPC over HTTP, recording each request. `fail` errors that many reads."""
+
+    def __init__(
+        self, scope: str = "account:read trade:read wallet:read", fail: int = 0, usd: bool = True
+    ) -> None:
+        self.requests: list[httpx.Request] = []
+        self.scope = scope
+        self.fail = fail
+        self.usd = usd
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.loads(request.content)
+        method = request.url.path.removeprefix("/api/v2/")
+        assert body["method"] == method
+        if method == "public/auth":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "access_token": TOKEN,
+                        "expires_in": 900,
+                        "refresh_token": "fake-refresh",
+                        "scope": self.scope,
+                        "token_type": "bearer",
+                    },
+                },
+            )
+        if method == "private/get_account_summary":
+            assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+            if self.fail > 0:
+                self.fail -= 1
+                return httpx.Response(
+                    400,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": body["id"],
+                        "error": {"code": 13009, "message": "unauthorized"},
+                    },
+                )
+            result: dict[str, Any] = {"currency": "BTC", "margin_balance": 0.0105, "equity": 0.0105}
+            if self.usd:
+                result["total_margin_balance_usd"] = 1_034.5
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+        if method == "public/get_index_price":
+            assert "Authorization" not in request.headers  # a public price, no account access
+            assert body["params"] == {"index_name": "btc_usd"}
+            index = {"index_price": 98_000.0, "estimated_delivery_price": 98_000.0}
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": index})
+        return httpx.Response(400, json={"error": {"code": -32601, "message": "not found"}})
+
+    @property
+    def methods(self) -> list[str]:
+        return [r.url.path.removeprefix("/api/v2/") for r in self.requests]
+
+
+class Clock:
+    def __init__(self, at: datetime = T0) -> None:
+        self.at = at
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+def client(fake: FakeDeribit, clock: Clock | None = None) -> DeribitAccount:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    return DeribitAccount(
+        SecretStr(CLIENT_ID), SecretStr(SECRET), "testnet", http, clock=clock or Clock()
+    )
+
+
+def wall_row(flip: float | None, spot: float, regime: str | None = "NEGATIVE") -> WallRow:
+    return WallRow(
+        time=T0,
+        asset="BTC",
+        spot=spot,
+        expiry=T0.replace(hour=8) + timedelta(days=1),
+        call_wall=100_000.0,
+        put_wall=97_000.0,
+        call_low=98_750.0,
+        call_high=101_250.0,
+        put_low=95_787.5,
+        put_high=98_212.5,
+        flip=flip,
+        regime=regime,
+        score=-1.0,
+    )
+
+
+# --- the Gherkin scenarios ----------------------------------------------------------------------
+
+
+def test_the_day_against_its_limits() -> None:
+    """Scenario: the day against its limits. Given B = 200 USD and a day P&L of -150 USD, then
+    the bar shows -150.00 USD, -0.75 B, amber (75 % of the -1 B loss limit)."""
+    inputs = AccountInputs(
+        day_start_balance=1_000.0, band_pct=0.20, day_pnl=-150.0, week_pnl=-150.0
+    )
+    data = account_data(None, inputs, T0, CFG)
+    assert data.b == 200.0  # the constitution's day_budget: 20 % of 1,000
+    assert data.day_pnl == -150.0
+    assert data.day_pnl_b == -0.75
+    assert data.day_limit == 1.0  # C3, in B: "loss limit -1 B"
+    assert data.day_target == 2.0 and data.week_limit == 3.0
+    assert -data.day_pnl_b / data.day_limit >= 0.75  # the amber threshold the page applies
+    assert data.day_limit_reached is False
+    reached = account_data(None, AccountInputs(1_000.0, 0.20, -200.0, -200.0), T0, CFG)
+    assert reached.day_limit_reached is True  # the constitution's C3 (close_all_due)
+
+
+def test_no_key() -> None:
+    """Scenario: no key. Given no API key, then the bar says "account not connected" and the rest
+    of the page works."""
+    reader = account_reader(settings(), httpx.AsyncClient())
+    assert reader == NO_KEY and reader.startswith("account not connected")
+    clock = Clock()
+
+    async def quiet(on_state: StreamState) -> AsyncIterator[Trade]:
+        on_state(True)
+        await asyncio.sleep(3600)
+        yield  # type: ignore[misc]  # never reached
+
+    market = Market("BTC", [], started=T0)
+    account = AccountService("BTC", reader, clock=clock, poll_every=0.05)
+    app = create_app(MarketService(market, quiet, clock=clock), None, account=account)
+    with TestClient(app) as http:
+        with http.websocket_connect("/ws/account") as ws:
+            seen = {}
+            while len(seen) < 2:
+                message = ws.receive_json()
+                seen[message["type"]] = message["data"]
+        assert seen["account"]["connected"] is False
+        assert seen["account"]["status"].startswith("account not connected")
+        assert seen["account"]["balance"] is None and seen["account"]["b"] is None
+        assert seen["regime"]["regime"] is None  # unknown: no walls
+        with http.websocket_connect("/ws/market") as ws:  # the rest of the page works
+            assert ws.receive_json()["type"] == "freshness"
+        assert http.get("/api/candles?tf=5m").status_code == 200
+
+
+def test_the_gamma_regime() -> None:
+    """Scenario: the gamma regime (handoff). Given the flip is 99,100 and the price 98,620, then
+    the regime card shows "▼ NEGATIVE", "flip 99,100" and "spot 480 below the flip (-0.48 %)"."""
+    data = regime_data(wall_row(flip=99_100.0, spot=98_620.0))
+    assert data.regime == "negative"
+    assert data.flip == 99_100.0
+    assert data.distance == pytest.approx(-480.0)
+    assert round(data.distance_pct or 0, 2) == -0.48
+    above = regime_data(wall_row(flip=99_100.0, spot=99_600.0, regime="POSITIVE"))
+    assert above.regime == "positive" and above.distance == pytest.approx(500.0)
+
+
+# --- the gamma card and the range card ----------------------------------------------------------
+
+
+def test_the_regime_is_unknown_without_walls() -> None:
+    assert regime_data(None).regime is None
+    assert regime_data(None).reason is not None
+    empty = WallRow(
+        T0, "BTC", None, None, None, None, None, None, None, None, None, None, None, "no 0DTE chain"
+    )
+    unknown = regime_data(empty)
+    assert unknown.regime is None and unknown.reason == "No walls: no 0DTE chain"
+
+
+def test_the_latest_wall_row_comes_from_the_wall_store(tmp_path: Any) -> None:
+    store = WallStore(tmp_path)
+    store.append(wall_row(flip=99_000.0, spot=98_000.0))
+    later = wall_row(flip=99_100.0, spot=98_620.0)
+    store.append(WallRow(**{**later.__dict__, "time": T0 + timedelta(minutes=1)}))
+    walls = wall_source(tmp_path, "BTC")
+    row = walls(T0 + timedelta(minutes=2))
+    assert row is not None and row.flip == 99_100.0
+    assert walls(T0 + timedelta(days=2)) is None  # neither that day nor the day before
+
+
+# --- the key: testnet only, read only, never shown ------------------------------------------------
+
+
+@pytest.mark.parametrize("env", [None, "", "live", "mainnet", "prod", "TESTNET "])
+def test_refuses_when_not_testnet(env: str | None) -> None:
+    fake = FakeDeribit()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    key = {"DERIBIT_READ_CLIENT_ID": CLIENT_ID, "DERIBIT_READ_CLIENT_SECRET": SECRET}
+    found = account_reader(settings(**key, DERIBIT_ENV=env), http)
+    assert found == NOT_TESTNET
+    with pytest.raises(NotTestnet):
+        DeribitAccount(SecretStr(CLIENT_ID), SecretStr(SECRET), env or "", http)
+    assert fake.requests == []
+
+
+def test_settings_read_exactly_the_read_only_key_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DERIBIT_READ_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("DERIBIT_READ_CLIENT_SECRET", SECRET)
+    monkeypatch.setenv("DERIBIT_ENV", "testnet")
+    found = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert found.deribit_read_client_id is not None
+    assert found.deribit_read_client_secret is not None
+    assert found.deribit_read_client_secret.get_secret_value() == SECRET
+    assert found.deribit_env == "testnet"
+    assert SECRET not in repr(found) and SECRET not in str(found.model_dump())
+    assert isinstance(account_reader(found, httpx.AsyncClient()), DeribitAccount)
+
+
+def test_the_trading_key_alone_leaves_the_account_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only DERIBIT_CLIENT_ID/SECRET set (the trading key): the monitor never falls back to it."""
+    monkeypatch.setenv("DERIBIT_CLIENT_ID", CLIENT_ID)
+    monkeypatch.setenv("DERIBIT_CLIENT_SECRET", SECRET)
+    monkeypatch.setenv("DERIBIT_ENV", "testnet")
+    fake = FakeDeribit()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
+    reader = account_reader(Settings(_env_file=None), http)  # type: ignore[call-arg]
+    assert reader == NO_KEY
+    service = AccountService("BTC", reader, clock=Clock())
+    asyncio.run(service.poll())
+    account = service.messages()[0].data
+    assert account.connected is False and account.status is not None
+    assert account.status.startswith("account not connected")
+    assert fake.requests == []
+    for name in ("DERIBIT_READ_CLIENT_ID", "DERIBIT_READ_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "")
+    assert account_reader(Settings(_env_file=None), http) == NO_KEY  # type: ignore[call-arg]
+
+
+def test_reads_the_balance_with_credentials_in_the_body_not_the_url() -> None:
+    fake = FakeDeribit()
+    reading = asyncio.run(client(fake).read())
+    assert reading.balance_usd == 1_034.5 and reading.balance_coin == 0.0105
+    assert fake.methods == ["public/auth", "private/get_account_summary"]
+    for request in fake.requests:
+        assert request.method == "POST"
+        assert SECRET not in str(request.url) and TOKEN not in str(request.url)
+    assert json.loads(fake.requests[0].content)["params"]["grant_type"] == "client_credentials"
+
+
+def test_the_token_never_in_logs_or_messages(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    fake = FakeDeribit(fail=2)
+    clock = Clock()
+    reader = client(fake, clock)
+    service = AccountService("BTC", reader, clock=clock)
+    sent: list[str] = []
+    for _ in range(4):
+        asyncio.run(service.poll())
+        sent += [m.model_dump_json() for m in service.messages()]
+        clock.at += timedelta(minutes=20)  # past the token's expiry: authenticate again
+    assert any('"connected":true' in text for text in sent)
+    assert any("did not answer" in text for text in sent)  # the errors were shown
+    for secret in (TOKEN, SECRET, CLIENT_ID):
+        assert secret not in caplog.text
+        assert all(secret not in text for text in sent)
+        assert secret not in repr(reader)
+
+
+def test_no_order_endpoint_is_ever_called() -> None:
+    fake = FakeDeribit(fail=1)
+    clock = Clock()
+    reader = client(fake, clock)
+    service = AccountService("BTC", reader, clock=clock)
+    for _ in range(6):
+        asyncio.run(service.poll())
+        clock.at += timedelta(minutes=20)
+    assert set(fake.methods) <= ALLOWED_METHODS
+    assert not any(word in method for method in fake.methods for word in ORDER_WORDS)
+    before = len(fake.requests)
+    for method in ("private/buy", "private/sell", "private/cancel_all", "private/edit"):
+        with pytest.raises(MethodNotAllowed):
+            asyncio.run(reader._call(method, {}))
+    assert len(fake.requests) == before  # refused before the network
+
+
+def test_a_key_that_can_trade_is_refused() -> None:
+    fake = FakeDeribit(scope="account:read trade:read_write wallet:read")
+    service = AccountService("BTC", client(fake), clock=Clock())
+    asyncio.run(service.poll())
+    account = service.messages()[0].data
+    assert account.connected is False and account.status == CAN_TRADE
+    assert account.status.endswith("read-only key needed")
+    assert "read_write" not in service.messages()[0].model_dump_json()  # no scope list sent
+    assert fake.methods == ["public/auth"]  # no account read with that token
+    asyncio.run(service.poll())
+    assert fake.methods == ["public/auth"]  # and no further attempt
+
+
+def test_errors_back_off_and_recover() -> None:
+    fake = FakeDeribit(fail=5)
+    service = AccountService("BTC", client(fake), clock=Clock(), poll_every=5, max_backoff=60)
+    waits = [asyncio.run(service.poll()) for _ in range(6)]
+    assert waits == [10, 20, 40, 60, 60, 5]
+
+
+def test_the_balance_is_read_but_b_and_the_pnl_are_unavailable_without_their_inputs() -> None:
+    """What the constitution lacks today: the DVOL band, the balance at 00:00 UTC and the P&L
+    are inputs no code produces, so the bar shows them as unavailable, with why."""
+    fake = FakeDeribit()
+    service = AccountService("BTC", client(fake), clock=Clock())
+    asyncio.run(service.poll())
+    account = service.messages()[0].data
+    assert account.connected is True and account.environment == "testnet"
+    assert account.balance == 1_034.5
+    assert account.b is None and account.day_pnl_b is None and account.week_goal is None
+    assert len(account.missing) == 5
+
+
+def test_a_slow_page_never_blocks_the_others() -> None:
+    service = AccountService("BTC", NO_KEY, clock=Clock(), queue_size=3)
+    queue, first = service.subscribe()
+    assert first == []
+    service.publish()
+    _, welcome = service.subscribe()
+    assert [json.loads(t)["type"] for t in welcome] == ["account", "regime"]
+    service.publish()  # the first page never read: it is dropped, with a CLOSED at the end
+    items: list[str | None] = []
+    while not queue.empty():
+        items.append(queue.get_nowait())
+    assert items[-1] is None
+
+
+def test_every_account_message_carries_the_version() -> None:
+    service = AccountService("BTC", NO_KEY, clock=Clock())
+    for message in service.messages():
+        raw = json.loads(message.model_dump_json())
+        assert raw["v"] == 1 and raw["asset"] == "BTC" and raw["ts"] == "2026-12-18T14:00:00.000Z"
+
+
+def test_a_coin_account_is_valued_at_the_deribit_index() -> None:
+    """Deribit sends no USD figure for a BTC account: the balance is valued at the BTC index."""
+    fake = FakeDeribit(usd=False)
+    reading = asyncio.run(client(fake).read())
+    assert reading.balance_coin == 0.0105
+    assert reading.balance_usd == 0.0105 * 98_000.0
+    assert fake.methods == ["public/auth", "private/get_account_summary", "public/get_index_price"]

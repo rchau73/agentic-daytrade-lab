@@ -1,0 +1,122 @@
+import { expect, test } from "@playwright/test";
+import { account, fakeServer, LEVELS, regime } from "./fixtures";
+
+const DAY = {
+  connected: true,
+  status: null,
+  environment: "testnet",
+  balance: 1000,
+  balance_coin: 0.0105,
+  b: 200,
+  band_pct: 0.2,
+  day_pnl: -150,
+  week_pnl: -150,
+  day_pnl_b: -0.75,
+  week_pnl_b: -0.75,
+  day_limit_reached: false,
+  missing: [],
+  as_of: "2026-12-18T14:00:00.000Z",
+};
+const NEGATIVE = { regime: "negative" as const, flip: 99_100, spot: 98_620, distance: -480, distance_pct: -0.4844, reason: null };
+
+test("Scenario: the day against its limits", async ({ page }) => {
+  // Given B = 200 USD and a day P&L of −150 USD
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
+  await page.goto("/");
+  // Then the bar shows −150.00 USD, −0.75 B, amber, "loss limit −1 B"
+  const card = page.getByTestId("day-pnl");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
+  await expect(page.getByTestId("day-pnl-b")).toHaveText("−0.75 B");
+  await expect(card).toHaveAttribute("data-state", "warn");
+  await expect(page.getByTestId("day-pnl-text")).toHaveText("⚠ 75 % of the daily loss limit");
+  await expect(card).toContainText("loss limit −1 B");
+  // amber: the warn token, #FF9F43
+  await expect(page.getByTestId("day-pnl-text")).toHaveCSS("color", "rgb(255, 159, 67)");
+  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
+  await expect(page.getByRole("meter", { name: /Day P&L −150.00 USD/ })).toBeVisible();
+});
+
+test("Scenario: no key", async ({ page }) => {
+  // Given no API key
+  await fakeServer(page);
+  await page.goto("/");
+  // Then the bar says "account not connected" and the rest of the page works
+  await expect(page.getByTestId("balance")).toHaveText("account not connected");
+  await expect(page.getByTestId("day-pnl-text")).toContainText("Unavailable");
+  await expect(page.getByTestId("regime")).toHaveText("Unknown");
+  await expect(page.getByTestId("close-5m")).not.toHaveText("–");
+  await expect(page.getByTestId("stream-state")).toContainText("Live");
+});
+
+test("a key that can trade is refused: read-only key needed", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ status: "account not connected: read-only key needed" }), regime()],
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("balance")).toHaveText("account not connected");
+  await expect(page.getByTestId("balance-card")).toContainText("read-only key needed");
+  await expect(page.getByTestId("balance-card")).not.toContainText("read_write");
+});
+
+test("Scenario: the gamma regime", async ({ page }) => {
+  // Given the flip is 99,100 and the price 98,620
+  const accounts: NonNullable<Parameters<typeof fakeServer>[4]>["sockets"] = [];
+  await fakeServer(page, [], LEVELS, undefined, { sockets: accounts });
+  await page.goto("/");
+  await expect(page.getByTestId("regime")).toHaveText("Unknown");
+  accounts.at(-1)!.send(regime(NEGATIVE));
+  // Then the regime card shows "▼ NEGATIVE", "flip 99,100" and "spot 480 below the flip (−0.48 %)"
+  await expect(page.getByTestId("regime")).toHaveText("▼ NEGATIVE");
+  await expect(page.getByTestId("regime-flip")).toHaveText("flip 99,100");
+  await expect(page.getByTestId("regime-spot")).toHaveText("spot 480 below the flip (−0.48 %)");
+  // the card's border turns orange too
+  await expect(page.getByTestId("regime-card")).toHaveCSS("border-top-color", "rgb(255, 159, 67)");
+});
+
+test("bad day: at the limit, flat until 00:00 UTC", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ ...DAY, day_pnl: -200, day_pnl_b: -1, day_limit_reached: true }), regime()],
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily loss limit reached: flat until 00:00 UTC");
+  await expect(page.getByTestId("day-pnl")).toHaveAttribute("data-state", "limit");
+});
+
+test("desktop: the top bar's six cards in one row, the range and open-trade cards open the middle column", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
+  await page.goto("/");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
+  const tops = await page
+    .getByTestId("top-bar")
+    .locator(":scope > section")
+    .evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().top)));
+  expect(tops).toHaveLength(6);
+  expect(new Set(tops).size).toBe(1);
+  // one range card: #28's, from the `sigma` message; the open trade under it
+  await expect(page.getByTestId("day-range")).toHaveCount(1);
+  await expect(page.getByTestId("day-range")).toContainText("98,580");
+  await expect(page.getByTestId("open-trade")).toContainText("No open trade");
+  const range = await page.getByTestId("day-range").boundingBox();
+  const trade = await page.getByTestId("open-trade").boundingBox();
+  expect(trade!.y).toBeGreaterThan(range!.y);
+  // the whole top bar is in the first screen, no scrolling
+  const bar = await page.getByTestId("top-bar").boundingBox();
+  expect(bar!.y + bar!.height).toBeLessThan(1000);
+});
+
+test("phone: the top bar with the gamma card, no horizontal scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
+  await page.goto("/");
+  await expect(page.getByTestId("regime")).toHaveText("▼ NEGATIVE");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
+  const widths = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
+  const bar = await page.getByTestId("top-bar").boundingBox();
+  const chart = await page.getByTestId("chart-5m").boundingBox();
+  expect(chart!.y).toBeGreaterThan(bar!.y + bar!.height - 1); // the charts are under the top bar
+  const gamma = await page.getByTestId("regime-card").boundingBox();
+  expect(gamma!.width).toBeGreaterThan(300); // the gamma card spans the phone's width
+});

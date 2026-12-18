@@ -8,6 +8,10 @@ At start it reads the stored 30 s candles of the last 5 days, then the trades si
 them from Deribit's history (at most `--backfill-hours`), then follows the live trades.
 Times & Trades and the DOM (`/ws/flow`, #29) come from a second subscription: the instrument's
 `trades.*.100ms` and `book.*.100ms` channels (raw ones need a key).
+The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own read-only key,
+DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
+without one it says "account not connected" and the rest of the page works. The gamma card
+reads the walls recorder's latest row under `--root`.
 """
 
 import argparse
@@ -16,6 +20,8 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import httpx
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data import health
@@ -30,6 +36,7 @@ from agentic_daytrade_lab.data.deribit import (
     trades_channel,
 )
 from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
 
@@ -61,7 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
     from agentic_daytrade_lab.monitor.levels import Levels
 
-    asset = Settings().asset
+    settings = Settings()
+    asset = settings.asset
     instrument = f"{asset}-PERPETUAL"
     root = Path(args.root)
     market = start_market(CandleStore(root), asset, instrument, args.backfill_hours)
@@ -82,7 +90,11 @@ def main(argv: list[str] | None = None) -> int:
 
     flow = FlowService(Flow(asset), flow_feed)
     service = MarketService(market, feed, ages, levels=Levels(root, asset))
-    app = create_app(service, Path(args.static), flow)
+    reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
+    if isinstance(reader, str):
+        log.warning("top bar: %s", reader)
+    account = AccountService(asset, reader, walls=wall_source(root, asset))
+    app = create_app(service, Path(args.static), flow, account)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

@@ -1,0 +1,516 @@
+"""The top bar's data (#30): the Deribit account, read only, and the cards beside it.
+
+`WS /ws/account` sends two messages every 5 s (ADR 0008):
+
+- `account`: the balance from Deribit (`private/get_account_summary`), and B, the P&L in B and
+  the limits computed ONLY by `trading/constitution.py` (`AccountState`, `day_budget`,
+  `close_all_due`, `ConstitutionConfig`). What the constitution takes as an input but no code
+  produces yet (the DVOL band, the balance at 00:00 UTC, the day and week P&L) is sent as None,
+  with the reason in `missing`: nothing here makes one up.
+- `regime`: the gamma regime and flip of the latest 0DTE wall row (the walls recorder's), with
+  the distance from the row's own spot to the flip, computed here so the browser does none.
+  The day's sigma range is #28's `sigma` message on `/ws/market`.
+
+The Deribit key is read only, testnet only for now: any other `DERIBIT_ENV` is refused. Only
+`public/auth` and `private/get_account_summary` can be called (`ALLOWED_METHODS`); the client
+refuses any other method before it reaches the network, so it can never place, edit or cancel
+an order. The access token stays in this process: never logged, never sent to the browser.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from itertools import count
+from pathlib import Path
+from typing import Any
+
+import httpx
+from pydantic import SecretStr
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data.store import WallStore
+from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.monitor.schema import (
+    AccountData,
+    AccountMessage,
+    Regime,
+    RegimeData,
+    RegimeMessage,
+)
+from agentic_daytrade_lab.trading.constitution import (
+    AccountState,
+    ConstitutionConfig,
+    close_all_due,
+    day_budget,
+)
+
+log = logging.getLogger(__name__)
+
+TESTNET = "https://test.deribit.com/api/v2"
+TESTNET_ENV = "testnet"
+ALLOWED_METHODS = frozenset(
+    {"public/auth", "private/get_account_summary", "public/get_index_price"}
+)
+"""Every Deribit method this module may call: read only. No order endpoint, ever."""
+
+NOT_CONNECTED = "account not connected"
+NO_KEY = (
+    f"{NOT_CONNECTED}: no read-only Deribit key "
+    "(DERIBIT_READ_CLIENT_ID and DERIBIT_READ_CLIENT_SECRET)"
+)
+NOT_TESTNET = (
+    f"{NOT_CONNECTED}: DERIBIT_ENV is not testnet; this monitor reads the testnet account only"
+)
+CAN_TRADE = f"{NOT_CONNECTED}: read-only key needed"
+"""What the bar says when the key's token has a read_write scope; the scopes are not sent."""
+
+POLL_EVERY = 5.0  # seconds (ADR 0008)
+MAX_BACKOFF = 60.0
+REAUTH_BEFORE = timedelta(seconds=60)  # get a new token this long before the old one expires
+
+# What the constitution takes as an input and no code produces yet: sent as None, with why.
+MISSING_BAND = (
+    "DVOL band: the constitution takes it as an input (AccountState.band_pct) and no code "
+    "computes the confirmed DVOL band yet (C1), so B is unavailable"
+)
+MISSING_DAY_START = (
+    "Balance at 00:00 UTC: AccountState.day_start_balance is an input that no code records yet "
+    "(C1, C8), so B is unavailable"
+)
+MISSING_DAY_PNL = (
+    "Day P&L: AccountState.day_pnl is an input that no code computes from the account yet "
+    "(the bot's journal, E4)"
+)
+MISSING_WEEK_PNL = (
+    "Week P&L: AccountState.week_pnl is an input that no code computes from the account yet "
+    "(the bot's journal, E4)"
+)
+MISSING_WEEK_GOAL = "Weekly goal: not in ConstitutionConfig (C5 names +3 B as a goal)"
+
+NO_WALLS = "No walls yet: the first walls are computed at the next full minute"
+
+Clock = Callable[[], datetime]
+
+
+class DeribitError(Exception):
+    """Deribit answered with an error, or not with JSON. The text never holds a credential."""
+
+    def __init__(self, method: str, detail: str, code: int | None = None) -> None:
+        super().__init__(f"{method}: {detail}" + ("" if code is None else f" (code {code})"))
+        self.method = method
+        self.code = code
+
+
+class MethodNotAllowed(Exception):
+    """A method outside `ALLOWED_METHODS`: refused before any request is made."""
+
+
+class NotTestnet(ValueError):
+    """The account client was asked for an environment other than testnet."""
+
+
+class KeyCanTrade(Exception):
+    """The key's token has a read_write scope: the monitor refuses it."""
+
+
+@dataclass(frozen=True)
+class AccountReading:
+    """What Deribit's account summary says, at `as_of`."""
+
+    as_of: datetime
+    currency: str
+    balance_coin: float  # margin balance in the coin, open P&L included
+    balance_usd: float | None  # the account's total margin balance in USD, when Deribit sends it
+
+
+class DeribitAccount:
+    """The testnet account, read only, over Deribit's JSON-RPC HTTP API."""
+
+    def __init__(
+        self,
+        client_id: SecretStr,
+        client_secret: SecretStr,
+        environment: str,
+        http: httpx.AsyncClient,
+        currency: str = "BTC",
+        clock: Clock = lambda: datetime.now(UTC),
+        base_url: str = TESTNET,
+    ) -> None:
+        if environment != TESTNET_ENV:
+            raise NotTestnet(NOT_TESTNET)
+        self.environment = environment
+        self._id = client_id
+        self._secret = client_secret
+        self._http = http
+        self._currency = currency
+        self._clock = clock
+        self._base = base_url
+        self._token: SecretStr | None = None
+        self._expires: datetime | None = None
+        self._ids = count(1)
+
+    def __repr__(self) -> str:
+        return f"DeribitAccount(environment={self.environment!r}, currency={self._currency!r})"
+
+    async def read(self) -> AccountReading:
+        token = await self._valid_token()
+        try:
+            result = await self._call(
+                "private/get_account_summary",
+                {"currency": self._currency, "extended": True},
+                token=token,
+            )
+        except DeribitError:
+            self._token = None  # an expired or revoked token: authenticate again next time
+            raise
+        currency = str(result.get("currency", self._currency))
+        coin = float(result["margin_balance"])
+        usd = result.get("total_margin_balance_usd")
+        if usd is None:
+            # Deribit's account summary carries no USD figure for a coin account (checked on
+            # testnet, 2026-12-18): value the margin balance at the coin's Deribit index.
+            index = await self._call(
+                "public/get_index_price", {"index_name": f"{currency.lower()}_usd"}
+            )
+            usd = coin * float(index["index_price"])
+        return AccountReading(
+            as_of=self._clock(),
+            currency=currency,
+            balance_coin=coin,
+            balance_usd=float(usd),
+        )
+
+    async def _valid_token(self) -> SecretStr:
+        now = self._clock()
+        if self._token is None or self._expires is None or now >= self._expires - REAUTH_BEFORE:
+            result = await self._call(
+                "public/auth",
+                {
+                    "grant_type": "client_credentials",
+                    "client_id": self._id.get_secret_value(),
+                    "client_secret": self._secret.get_secret_value(),
+                },
+            )
+            scopes = str(result.get("scope", "")).split()
+            if any(scope.endswith(":read_write") for scope in scopes):
+                raise KeyCanTrade(CAN_TRADE)
+            self._token = SecretStr(str(result["access_token"]))
+            self._expires = now + timedelta(seconds=float(result.get("expires_in", 0)))
+        return self._token
+
+    async def _call(
+        self, method: str, params: dict[str, Any], token: SecretStr | None = None
+    ) -> dict[str, Any]:
+        """One JSON-RPC call, POSTed so no credential is ever in a URL (which servers and
+        proxies log). Only `ALLOWED_METHODS` pass."""
+        if method not in ALLOWED_METHODS:
+            raise MethodNotAllowed(f"{method} is not a read-only method this monitor may call")
+        headers = {} if token is None else {"Authorization": f"Bearer {token.get_secret_value()}"}
+        body = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
+        response = await self._http.post(f"{self._base}/{method}", json=body, headers=headers)
+        try:
+            payload = response.json()
+        except ValueError:
+            raise DeribitError(method, f"HTTP {response.status_code}, not JSON") from None
+        if not isinstance(payload, dict):
+            raise DeribitError(method, f"HTTP {response.status_code}, not a JSON-RPC answer")
+        error = payload.get("error")
+        if error is not None:
+            code = error.get("code") if isinstance(error, dict) else None
+            text = error.get("message", "error") if isinstance(error, dict) else "error"
+            raise DeribitError(method, str(text), code if isinstance(code, int) else None)
+        result = payload.get("result")
+        if not isinstance(result, dict):
+            raise DeribitError(method, f"HTTP {response.status_code}, no result")
+        return result
+
+
+def account_reader(
+    settings: Settings, http: httpx.AsyncClient, currency: str = "BTC"
+) -> DeribitAccount | str:
+    """The account client the settings allow, or why there is none (shown on the bar)."""
+    """The monitor's own read-only key only: never the trading key (DERIBIT_CLIENT_ID/SECRET)."""
+    client_id, secret = settings.deribit_read_client_id, settings.deribit_read_client_secret
+    if client_id is None or secret is None:
+        return NO_KEY
+    if not client_id.get_secret_value() or not secret.get_secret_value():
+        return NO_KEY
+    if settings.deribit_env != TESTNET_ENV:
+        return NOT_TESTNET
+    return DeribitAccount(
+        client_id,
+        secret,
+        settings.deribit_env,
+        http,
+        currency=currency,
+    )
+
+
+# --- the money, by the constitution ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AccountInputs:
+    """The constitution's `AccountState` inputs that no code produces from the account yet.
+
+    None: not available. When E3/E4 produce them (the DVOL band, the balance at 00:00 UTC, the
+    journal's P&L), the monitor passes them here and the bar fills in, computed as before.
+    """
+
+    day_start_balance: float | None = None
+    band_pct: float | None = None
+    day_pnl: float | None = None
+    week_pnl: float | None = None
+
+
+def no_inputs(now: datetime) -> AccountInputs:
+    return AccountInputs()
+
+
+def account_data(
+    reading: AccountReading | None,
+    inputs: AccountInputs,
+    now: datetime,
+    config: ConstitutionConfig,
+    status: str | None = None,
+    environment: str | None = None,
+    currency: str = "BTC",
+) -> AccountData:
+    """The `account` message: B, the P&L in B and the limits, only through the constitution."""
+    missing = []
+    if inputs.band_pct is None:
+        missing.append(MISSING_BAND)
+    if inputs.day_start_balance is None:
+        missing.append(MISSING_DAY_START)
+    if inputs.day_pnl is None:
+        missing.append(MISSING_DAY_PNL)
+    if inputs.week_pnl is None:
+        missing.append(MISSING_WEEK_PNL)
+    missing.append(MISSING_WEEK_GOAL)
+
+    b = day_pnl_b = week_pnl_b = None
+    limit_reached = None
+    if inputs.day_start_balance is not None and inputs.band_pct is not None:
+        state = AccountState(
+            day_start_balance=inputs.day_start_balance,
+            band_pct=inputs.band_pct,
+            day_pnl=inputs.day_pnl or 0.0,
+            week_pnl=inputs.week_pnl or 0.0,
+            open_slices=0,
+            data_age={},
+        )
+        b = day_budget(state, config)
+        if b > 0:
+            day_pnl_b = None if inputs.day_pnl is None else inputs.day_pnl / b
+            week_pnl_b = None if inputs.week_pnl is None else inputs.week_pnl / b
+        if inputs.day_pnl is not None:
+            limit_reached = close_all_due(state, now, config) == "C3: daily loss limit"
+
+    return AccountData(
+        connected=reading is not None,
+        status=status,
+        environment=environment,
+        balance=None if reading is None else reading.balance_usd,
+        balance_coin=None if reading is None else reading.balance_coin,
+        currency=currency if reading is None else reading.currency,
+        b=b,
+        band_pct=inputs.band_pct,
+        day_pnl=inputs.day_pnl,
+        week_pnl=inputs.week_pnl,
+        day_pnl_b=day_pnl_b,
+        week_pnl_b=week_pnl_b,
+        day_limit=config.daily_loss_b,
+        day_target=config.daily_target_b,
+        week_limit=config.weekly_loss_b,
+        week_goal=None,
+        day_limit_reached=limit_reached,
+        missing=missing,
+        as_of=None if reading is None else reading.as_of,
+    )
+
+
+# --- the gamma regime -------------------------------------------------------
+
+_REGIMES: dict[str, Regime] = {
+    "POSITIVE": "positive",
+    "NEGATIVE": "negative",
+    "NEUTRAL": "neutral",
+}
+
+
+def regime_data(row: WallRow | None) -> RegimeData:
+    """The gamma card from the latest wall row; unknown when there are no walls."""
+    regime = None if row is None or row.regime is None else _REGIMES.get(row.regime.upper())
+    if row is None or regime is None or (row.call_wall is None and row.put_wall is None):
+        reason = NO_WALLS if row is None or row.reason is None else f"No walls: {row.reason}"
+        return RegimeData(
+            regime=None,
+            flip=None,
+            spot=None,
+            distance=None,
+            distance_pct=None,
+            computed_at=None if row is None else row.time,
+            expiry=None if row is None else row.expiry,
+            reason=reason,
+        )
+    distance = pct = None
+    if row.flip is not None and row.spot is not None and row.flip > 0:
+        distance = row.spot - row.flip
+        pct = distance / row.flip * 100
+    return RegimeData(
+        regime=regime,
+        flip=row.flip,
+        spot=row.spot,
+        distance=distance,
+        distance_pct=pct,
+        computed_at=row.time,
+        expiry=row.expiry,
+        reason=None,
+    )
+
+
+def latest_wall_row(store: WallStore, asset: str, now: datetime) -> WallRow | None:
+    """The newest wall row of today, else of yesterday (just after 00:00 UTC)."""
+    for day in (now.date(), now.date() - timedelta(days=1)):
+        rows = store.read(asset, day)
+        if rows:
+            return rows[-1]
+    return None
+
+
+# --- the service --------------------------------------------------------------------------------
+
+Inputs = Callable[[datetime], AccountInputs]
+Walls = Callable[[datetime], WallRow | None]
+CLOSED = None
+
+
+def no_walls(now: datetime) -> WallRow | None:
+    return None
+
+
+def wall_source(root: Path, asset: str) -> Walls:
+    """The latest wall row the walls recorder writes under `root`."""
+    walls = WallStore(root)
+    return lambda now: latest_wall_row(walls, asset, now)
+
+
+class AccountService:
+    """Polls the account every 5 s (backing off on errors) and sends the top bar's messages."""
+
+    def __init__(
+        self,
+        asset: str,
+        reader: DeribitAccount | str,
+        inputs: Inputs = no_inputs,
+        walls: Walls = no_walls,
+        clock: Clock = lambda: datetime.now(UTC),
+        config: ConstitutionConfig | None = None,
+        poll_every: float = POLL_EVERY,
+        max_backoff: float = MAX_BACKOFF,
+        queue_size: int = 100,
+    ) -> None:
+        self.asset = asset
+        self._reader = reader
+        self._inputs = inputs
+        self._walls = walls
+        self.clock = clock
+        self.config = config or ConstitutionConfig()
+        self.poll_every = poll_every
+        self.max_backoff = max_backoff
+        self.queue_size = queue_size
+        self._reading: AccountReading | None = None
+        self._errors = 0
+        self._status: str | None = reader if isinstance(reader, str) else "connecting to Deribit"
+        self._latest: list[str] = []
+        self._pages: set[asyncio.Queue[str | None]] = set()
+
+    async def poll(self) -> float:
+        """Read the account once; the seconds to wait before the next read (backoff on errors)."""
+        if isinstance(self._reader, str):
+            return self.poll_every
+        try:
+            self._reading = await self._reader.read()
+        except KeyCanTrade as refused:
+            self._reader = str(refused)
+            self._reading = None
+            self._status = str(refused)
+            log.error("Deribit account: %s", refused)
+            return self.poll_every
+        except (httpx.HTTPError, DeribitError, KeyError, ValueError, TypeError) as error:
+            self._errors += 1
+            wait = min(self.max_backoff, self.poll_every * 2**self._errors)
+            # The class and Deribit's message only: never the request, which holds the token.
+            log.warning(
+                "Deribit account read failed (%s: %s); retrying in %.0f s",
+                type(error).__name__,
+                error,
+                wait,
+            )
+            shown = (
+                ""
+                if self._reading is None
+                else f" Showing the balance read at {self._reading.as_of:%H:%M:%S} UTC."
+            )
+            self._status = (
+                f"Deribit did not answer the account read; retrying in {wait:.0f} s.{shown}"
+            )
+            return wait
+        self._errors = 0
+        self._status = None
+        return self.poll_every
+
+    def messages(self) -> list[AccountMessage | RegimeMessage]:
+        now = self.clock()
+        environment = None if isinstance(self._reader, str) else self._reader.environment
+        account = account_data(
+            self._reading,
+            self._inputs(now),
+            now,
+            self.config,
+            status=self._status,
+            environment=environment,
+            currency=self.asset,
+        )
+        return [
+            AccountMessage(asset=self.asset, ts=now, data=account),
+            RegimeMessage(asset=self.asset, ts=now, data=regime_data(self._walls(now))),
+        ]
+
+    def subscribe(self) -> tuple[asyncio.Queue[str | None], list[str]]:
+        queue: asyncio.Queue[str | None] = asyncio.Queue(self.queue_size)
+        self._pages.add(queue)
+        return queue, list(self._latest)
+
+    def unsubscribe(self, queue: asyncio.Queue[str | None]) -> None:
+        self._pages.discard(queue)
+
+    def publish(self) -> None:
+        self._latest = [m.model_dump_json() for m in self.messages()]
+        for queue in list(self._pages):
+            for text in self._latest:
+                try:
+                    queue.put_nowait(text)
+                except asyncio.QueueFull:
+                    log.warning("an account page fell behind; dropping it")
+                    self._pages.discard(queue)
+                    with contextlib.suppress(asyncio.QueueEmpty):
+                        queue.get_nowait()
+                    queue.put_nowait(CLOSED)
+                    break
+
+    async def run(self) -> None:
+        """Every `poll_every` seconds: read the account when due, then send both messages."""
+        loop = asyncio.get_running_loop()
+        next_read = loop.time()
+        while True:
+            if loop.time() >= next_read:
+                next_read = loop.time() + await self.poll()
+            try:
+                self.publish()
+            except Exception:  # a bad wall file must not stop the account stream
+                log.exception("the top bar's messages failed; trying again")
+            await asyncio.sleep(self.poll_every)
