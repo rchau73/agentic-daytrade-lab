@@ -33,11 +33,14 @@ The owner is needed only for policy: rule changes, secrets and legal questions.
 
 1. A card moves to In progress with `agent:free`; the orchestrator triages, gates, plans and reviews it on the free tiers.
 2. An escalation is posted on the issue and the card goes to **Blocked**.
-3. Aider writes the change in its own worktree and environment, trying Groq, then Gemini, then local Ollama, until ruff, mypy and pytest pass. No model passing → **Blocked** with the reason.
-4. A change to `src/agentic_daytrade_lab/trading/` or `docs/product/` (tier 1/2 rules, the PRD) → the pull request opens and the card goes to **Blocked** for the owner.
-5. Otherwise the pull request opens (`agent:free`) and the card moves to **In review**. A reviewer reads every free-model change before it is merged.
+3. Aider writes the change in its own worktree and environment, trying Gemini, then Groq, then local Ollama. Each model gets up to `ADL_MAX_ATTEMPTS` (3) rounds: after a round whose change fails ruff, mypy or pytest, the next round gets the test output as feedback on the same tree; out of rounds, the tree is reset and the next model starts.
+4. **Premium step** (off unless the owner sets `ADL_PREMIUM_ENABLED=true`). No free model passing → Claude Code headless (`claude -p`) gets one run: a smaller model (`ADL_PREMIUM_MODEL`, `sonnet`), at most `ADL_PREMIUM_MAX_TURNS` (30) turns, files only inside the worktree, shell only the repo's checks and `git status`/`git diff`, no web. At most `ADL_PREMIUM_RUNS_PER_DAY` (2) runs a UTC day, counted in `.adl/checkpoints.sqlite` (`adl_premium_runs`); at the cap the card goes to **Blocked** with the reason and Claude is not called. Premium off, at the cap or failing too → **Blocked** with the reason.
+5. The pull request records the tier in its body (`**Tier:** free — aider gemini/…` or `**Tier:** premium — claude-code sonnet`), with the rounds and the tokens the tool reported.
+6. A change to `src/agentic_daytrade_lab/trading/` or `docs/product/` (tier 1/2 rules, the PRD) → the pull request opens and the card goes to **Blocked** for the owner.
+7. Otherwise the pull request opens (`agent:free`, whatever the tier) and the card moves to **In review**. A reviewer reads every free-model change before it is merged.
 
 API keys reach Aider through the process environment, never the command line or a log.
+Claude Code uses the owner's own sign-in on the machine; no key is passed.
 
 ## Run controls (#32)
 
@@ -49,10 +52,11 @@ The agents run unattended within these limits, all settings (`.env.example`):
 | Run budget | `ADL_RUN_TOKEN_BUDGET` (50,000) | Tokens of one run (one LangGraph thread), from each reply's usage metadata. At the budget the run stops **before** its next model call, the card goes to **Blocked** with the spend, and no further call is made. |
 | Day budget | `ADL_DAY_TOKEN_BUDGET` (1,000,000) | All runs in one UTC day. Spent: runs stop the same way and the scheduler starts nothing until 00:00 UTC. |
 | Provider quota | `ADL_PROVIDER_DAY_TOKENS` (`{"groq": 200000}`) | A provider at its own daily quota is skipped in its tier and the next one answers; Ollama, local, has none (ADR 0004). |
+| Premium runs | `ADL_PREMIUM_ENABLED` (false), `ADL_PREMIUM_RUNS_PER_DAY` (2) | Claude Code runs a UTC day, after the free models fail (#31). Off by default. At the cap the card goes to **Blocked** with the reason and no Claude call is made. |
 | Traces | `ADL_LANGFUSE_PUBLIC_KEY`, `ADL_LANGFUSE_SECRET_KEY`, `ADL_LANGFUSE_BASE_URL` | Optional Langfuse traces of every node and model call (extra `langfuse`). Unset: nothing is sent. |
 
 The spend lives in the checkpoint database (`.adl/checkpoints.sqlite`, tables `adl_token_usage` and `adl_budget_stops`).
-Aider's own calls (the coding step) are not metered: only the orchestrator's.
+Aider's and Claude Code's own calls (the coding step) are not metered: only the orchestrator's. The premium step is capped by runs, not tokens.
 
 **Scheduler.** GitHub events (`adl-poll`) are the main trigger; `adl-schedule once` is the safety net: it starts the top Ready card when a slot is free and today's budget is not spent.
 Run it every 30 minutes from the clone with cron (the owner installs it; nothing in the repository does):

@@ -31,3 +31,29 @@ A hybrid, routed by difficulty:
 - Most tokens of the SDLC (triage, reading, summarising, reviewing) move off the subscription.
 - Local 7–14B models on 16 GB will not match a frontier model on multi-file changes; the retry-then-escalate graph is what makes them usable, and the traces will show the success rate per tier.
 - To decide: run the same ten real issues through each option and record pass rate, attempts and cost before accepting this ADR.
+
+## How to run the benchmark
+
+`adl-bench` (#31) replays closed issues through each option with the same coding step `adl-develop` uses (`orchestrator/coding.py`).
+For each issue it finds the pull request that closed it and starts every option, in its own worktree, from the commit `main` was at just before that merge.
+The coder gets the issue's title and body (no orchestrator plan: the benchmark measures the coder alone), with `ADL_MAX_ATTEMPTS` rounds for Aider and one run of at most `ADL_PREMIUM_MAX_TURNS` turns for Claude Code.
+
+It records per run: **passed** (a non-empty change, and ruff, mypy and pytest pass), **reference tests** (the merged PR's own test files put over the change and checked again: stricter, since an agent may name things differently and still be right), attempts (rounds), tokens as each tool reports them, and wall time.
+
+The owner runs it from the clone, with Aider installed, the free keys in `.env`, Ollama running, and `claude` signed in:
+
+```sh
+# 1. Pick ten closed stories, small to medium, each closed by one merged PR with tests.
+# 2. Check what it found (nothing is run):
+.venv/bin/adl-bench --issue 20 --issue 22 ... --dry-run
+# 3. The free options (Aider on Groq, Gemini and Ollama):
+.venv/bin/adl-bench --issue 20 --issue 22 ...
+# 4. Claude Code, only when named (it uses the subscription; not counted in ADL_PREMIUM_RUNS_PER_DAY):
+.venv/bin/adl-bench --issue 20 --issue 22 ... --option claude-code
+```
+
+Options: `aider-groq`, `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--option`; default: the three Aider ones).
+Results go to `.adl/bench/` (`--out`): `runs.jsonl`, one line per run as it ends, and `results.md`, the table per option (pass rate, reference tests, mean attempts, tokens, mean time) and every run, rebuilt from all the runs in the folder after each invocation, so options run on different days add up (start a new folder for a fresh benchmark).
+Ten issues × three free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
+
+To accept this ADR: paste the table from `results.md` under a "Results" heading here, choose the routing it supports, and change the status to Accepted.

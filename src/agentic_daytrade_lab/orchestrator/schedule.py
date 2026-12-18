@@ -118,8 +118,9 @@ def main(argv: list[str] | None = None) -> None:
 
 
 def run_once(settings: Settings, conn: sqlite3.Connection, dry_run: bool) -> None:
-    from agentic_daytrade_lab.orchestrator.board import Board
+    from agentic_daytrade_lab.orchestrator.board import Board, run
     from agentic_daytrade_lab.orchestrator.cli import budget_of, open_graph
+    from agentic_daytrade_lab.orchestrator.coding import premium_for
     from agentic_daytrade_lab.orchestrator.develop import DEFAULT_AIDER, Developer, setup_for
 
     board = Board()
@@ -129,7 +130,8 @@ def run_once(settings: Settings, conn: sqlite3.Connection, dry_run: bool) -> Non
         print(("would start " if decision.card else "dry run: ") + decision.reason)
         return
     graph, meter, trace = open_graph(settings, conn)
-    developer = Developer(setup_for(settings, DEFAULT_AIDER), board, graph)
+    premium = premium_for(settings, meter.ledger, run)
+    developer = Developer(setup_for(settings, DEFAULT_AIDER), board, graph, run, premium)
     try:
         decision = schedule_once(board, developer.build, settings.wip_limit, meter.day_left())
     finally:

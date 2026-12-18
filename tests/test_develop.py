@@ -10,8 +10,8 @@ from pydantic import SecretStr
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.board import FREE_AGENT, Board, Card, busy, next_cards
+from agentic_daytrade_lab.orchestrator.coding import CHECKS, AiderCoder
 from agentic_daytrade_lab.orchestrator.develop import (
-    CHECKS,
     Developer,
     Setup,
     aider_env,
@@ -147,8 +147,10 @@ PLANNED = {"plan": Plan(steps=["add the function", "add a test"], confidence=0.9
 MODELS = ("groq/openai/gpt-oss-120b", "ollama_chat/qwen2.5-coder:7b")
 
 
-def developer(shell: FakeShell, result: dict[str, Any] = PLANNED) -> Developer:
-    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {"GROQ_API_KEY": "s3"})
+def developer(shell: FakeShell, result: dict[str, Any] = PLANNED, rounds: int = 1) -> Developer:
+    setup = Setup(
+        Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {"GROQ_API_KEY": "s3"}, rounds
+    )
     return Developer(setup, Board(shell), FakeGraph(result), shell)
 
 
@@ -247,8 +249,8 @@ def test_aider_files_alone_are_no_change_and_the_next_model_tries():
 
 
 def test_groq_gets_a_smaller_repo_map():
-    d = developer(FakeShell())
-    groq = d.aider("groq/openai/gpt-oss-120b", "m")
+    shell = FakeShell()
+    groq = AiderCoder(Path("/aider"), "groq/openai/gpt-oss-120b", {}, shell).command("m")
     assert groq[groq.index("--map-tokens") + 1] == "1024"
-    gemini = d.aider("gemini/gemini-flash-latest", "m")
+    gemini = AiderCoder(Path("/aider"), "gemini/gemini-flash-latest", {}, shell).command("m")
     assert gemini[gemini.index("--map-tokens") + 1] == "4096"

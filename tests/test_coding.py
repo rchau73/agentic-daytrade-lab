@@ -1,0 +1,403 @@
+"""Story #31: the coding step, the capped premium step (Claude Code) and the ADR 0005 benchmark.
+
+No network, no real Aider or Claude: a fake shell answers git, gh, Aider, `claude` and the
+checks, and records every command with its working directory.
+"""
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.orchestrator.bench import (
+    FREE_OPTIONS,
+    Bench,
+    Row,
+    Task,
+    coder_for,
+    resolve,
+    results_table,
+)
+from agentic_daytrade_lab.orchestrator.board import Board, Card
+from agentic_daytrade_lab.orchestrator.budget import Ledger
+from agentic_daytrade_lab.orchestrator.coding import (
+    CHECKS,
+    AiderCoder,
+    ClaudeCoder,
+    Premium,
+    aider_tokens,
+    allowed_tools,
+    claude_report,
+    premium_for,
+)
+from agentic_daytrade_lab.orchestrator.develop import Developer, Setup
+from agentic_daytrade_lab.orchestrator.state import Plan
+
+NOON = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+PR_URL = "https://github.com/rchau73/agentic-daytrade-lab/pull/99"
+CLAUDE_OK = json.dumps(
+    {"is_error": False, "result": "done", "usage": {"input_tokens": 900, "output_tokens": 100}}
+)
+
+
+class FakeShell:
+    """Answers the commands the agents run; `checks` says how each run of the checks ends.
+
+    `checks`: one entry per run of the checks, in order: None passes, a string fails with it
+    as the output. When the list runs out, the checks pass.
+    """
+
+    def __init__(
+        self,
+        checks: Sequence[str | None] = (),
+        changed: str = "src/x.py\n",
+        claude_changed: str | None = None,
+        claude_out: str = CLAUDE_OK,
+    ) -> None:
+        self.calls: list[tuple[list[str], Path | None, dict[str, str] | None]] = []
+        self.checks = list(checks)
+        self.changed = changed
+        self.claude_changed = claude_changed
+        self.claude_out = claude_out
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        cmd = list(cmd)
+        self.calls.append((cmd, cwd, env))
+        if cmd[:2] == ["bash", "-c"]:
+            result = self.checks.pop(0) if self.checks else None
+            if result is not None:
+                raise RuntimeError(f"bash -c failed: {result}")
+            return ""
+        if cmd[0].endswith("claude"):
+            if self.claude_changed is not None:
+                self.changed = self.claude_changed
+            return self.claude_out
+        if cmd[0].endswith("aider"):
+            return "Tokens: 4.2k sent, 300 received. Cost: $0.00 message\n"
+        if cmd[:3] == ["git", "diff", "--name-only"]:
+            return self.changed
+        if cmd[:3] == ["gh", "pr", "create"]:
+            return PR_URL + "\n"
+        if cmd[:3] == ["gh", "issue", "view"]:
+            return "the story body"
+        return ""
+
+    def ran(self, *words: str) -> list[list[str]]:
+        return [c for c, _, _ in self.calls if all(w in " ".join(c) for w in words)]
+
+    def claude_calls(self) -> list[tuple[list[str], Path | None]]:
+        return [(c, cwd) for c, cwd, _ in self.calls if c[0].endswith("claude")]
+
+
+class FakeGraph:
+    def invoke(self, payload: Any, config: Any) -> dict[str, Any]:
+        return {"plan": Plan(steps=["add the function", "add a test"], confidence=0.9)}
+
+
+MODELS = ("gemini/gemini-flash-latest", "ollama_chat/qwen2.5-coder:7b")
+FAIL = "E   assert 1 == 2\nFAILED tests/test_x.py::test_x"
+
+
+def settings(**values: Any) -> Settings:
+    return Settings(_env_file=None, **values)
+
+
+def ledger() -> Ledger:
+    return Ledger(sqlite3.connect(":memory:"))
+
+
+def premium(shell: FakeShell, store: Ledger, cap: int = 2, now: datetime = NOON) -> Premium:
+    coder = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell)
+    return Premium(coder, store, cap, clock=lambda: now)
+
+
+def developer(shell: FakeShell, premium: Premium | None = None, rounds: int = 2) -> Developer:
+    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {}, rounds)
+    return Developer(setup, Board(shell), FakeGraph(), shell, premium)
+
+
+def statuses(shell: FakeShell) -> list[str]:
+    return [c[-1] for c in shell.ran("item-edit", "Status")]
+
+
+def pr_body(shell: FakeShell) -> str:
+    (create,) = shell.ran("gh", "pr", "create")
+    return create[create.index("--body") + 1]
+
+
+def story(n: int = 31) -> Card:
+    return Card(n, "[E7] Coding node", "Ready", "P1", ("story",))
+
+
+def all_fail() -> list[str | None]:
+    """Every free round fails the checks (2 models x 2 rounds)."""
+    return [FAIL] * 4
+
+
+# --- the issue's scenarios ---------------------------------------------------------------------
+
+
+def test_a_free_model_builds_a_story():
+    # Given a Ready story with a plan
+    shell = FakeShell()
+    # When the code node runs on the free tier
+    result = developer(shell).build(story())
+    # Then a PR is opened with the tests passing and the tier recorded in its body
+    assert result.status == "In review" and result.detail == PR_URL
+    assert shell.ran("bash", "-c", CHECKS)
+    body = pr_body(shell)
+    assert "**Tier:** free" in body and "`aider gemini/gemini-flash-latest`" in body
+    assert not shell.claude_calls()
+
+
+def test_the_premium_cap():
+    # Given the day's premium runs are used up
+    store = ledger()
+    store.record_premium("dev-1", NOON - timedelta(hours=3))
+    store.record_premium("dev-2", NOON - timedelta(hours=1))
+    shell = FakeShell(checks=all_fail())
+    # When the free attempts fail
+    result = developer(shell, premium(shell, store, cap=2)).build(story())
+    # Then the card moves to Blocked with the reason, and no Claude call is made
+    assert result.status == "Blocked"
+    assert statuses(shell) == ["In progress", "Blocked"]
+    assert "premium cap is reached: 2 of 2" in result.detail
+    assert "No Claude call was made" in result.detail
+    assert not shell.claude_calls()
+    assert not shell.ran("gh", "pr", "create")
+    assert store.premium_runs(NOON.date()) == 2  # a refused run is not counted
+
+
+# --- the premium step --------------------------------------------------------------------------
+
+
+def test_premium_is_off_by_default_and_never_calls_claude(monkeypatch):
+    monkeypatch.delenv("ADL_PREMIUM_ENABLED", raising=False)
+    s = settings()
+    assert s.premium_enabled is False and s.premium_runs_per_day == 2
+    shell = FakeShell(checks=all_fail())
+    off = premium_for(s, ledger(), shell)
+    assert off is None
+    result = developer(shell, off).build(story())
+    assert result.status == "Blocked"
+    assert "premium step is off" in result.detail and "ADL_PREMIUM_ENABLED" in result.detail
+    assert not shell.claude_calls()
+
+
+def test_the_owner_turns_premium_on_with_a_setting():
+    shell = FakeShell()
+    on = premium_for(
+        settings(premium_enabled=True, premium_runs_per_day=5), ledger(), shell, Path("/c")
+    )
+    assert on is not None and on.runs_per_day == 5
+    assert on.coder.name == "claude-code sonnet"  # a smaller model than the default
+
+
+def test_premium_builds_the_story_when_the_free_models_fail():
+    store = ledger()
+    shell = FakeShell(checks=all_fail())
+    result = developer(shell, premium(shell, store)).build(story())
+    assert result.status == "In review"
+    assert len(shell.claude_calls()) == 1
+    body = pr_body(shell)
+    assert "**Tier:** premium" in body and "`claude-code sonnet`" in body
+    assert "1,000 tokens" in body
+    assert store.premium_runs(NOON.date()) == 1
+
+
+def test_premium_failing_too_blocks_with_both_reasons():
+    shell = FakeShell(checks=[*all_fail(), "mypy: error"])
+    result = developer(shell, premium(shell, ledger())).build(story())
+    assert result.status == "Blocked"
+    assert "No free model" in result.detail and "did not pass either" in result.detail
+    assert "mypy: error" in result.detail
+
+
+def test_the_cap_counts_by_utc_day():
+    store = ledger()
+    shell = FakeShell()
+    late = datetime(2026, 12, 18, 23, 50, tzinfo=UTC)
+    assert premium(shell, store, cap=1, now=late).take("dev-1") is None
+    assert premium(shell, store, cap=1, now=late).take("dev-2") is not None  # same UTC day
+    # 21:30 in São Paulo (UTC-3) on the 18th is 00:30 UTC on the 19th: a new day, a new slot.
+    brt = datetime(2026, 12, 18, 21, 30, tzinfo=timezone(timedelta(hours=-3)))
+    assert premium(shell, store, cap=1, now=brt).take("dev-3") is None
+    assert store.premium_runs(late.date()) == 1
+    assert store.premium_runs(late.date() + timedelta(days=1)) == 1
+
+
+def test_claude_tools_are_limited_to_the_worktree(tmp_path):
+    shell = FakeShell()
+    tree = tmp_path / "adl-dev-31"
+    tree.mkdir()
+    attempt = ClaudeCoder(Path("/bin/claude"), "sonnet", 25, shell).attempt(tree, "the brief")
+    assert attempt.passed and attempt.tier == "premium" and attempt.tokens == 1_000
+    ((cmd, cwd),) = shell.claude_calls()
+    assert cwd == tree  # runs inside the worktree
+    root = "/" + str(tree.resolve())
+    allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
+    assert f"Read({root}/**)" in allowed and f"Edit({root}/**)" in allowed
+    # No tool is allowed everywhere: files only under the worktree, shell only the checks.
+    assert not {"Read", "Edit", "Write", "Bash", "Bash(*)"} & set(allowed)
+    for rule in allowed:
+        if rule.startswith(("Read(", "Edit(")):
+            assert rule.startswith(f"{rule[:5]}{root}/")
+        if rule.startswith("Bash("):
+            assert rule.startswith(("Bash(.venv/bin/", "Bash(git status", "Bash(git diff"))
+    assert allowed == allowed_tools(tree)
+    denied = cmd[cmd.index("--disallowedTools") + 1].split(",")
+    assert {"WebFetch", "WebSearch"} <= set(denied)
+    assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
+    assert cmd[cmd.index("--max-turns") + 1] == "25"
+    assert cmd[cmd.index("--model") + 1] == "sonnet"
+    assert cmd[1:3] == ["-p", "the brief"]
+
+
+def test_a_premium_change_to_owner_only_files_still_goes_to_the_owner():
+    shell = FakeShell(
+        checks=all_fail(),
+        claude_changed="src/agentic_daytrade_lab/trading/constitution.py\ntests/test_c.py\n",
+    )
+    result = developer(shell, premium(shell, ledger())).build(story())
+    assert result.status == "Blocked"
+    assert statuses(shell) == ["In progress", "Blocked"]
+    assert "constitution.py" in result.detail and "Review and merge it yourself" in result.detail
+    assert shell.ran("gh", "pr", "create")  # the PR exists for the owner to review
+
+
+def test_claude_reporting_an_error_fails_the_attempt():
+    shell = FakeShell(claude_out=json.dumps({"is_error": True, "result": "max turns reached"}))
+    attempt = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell).attempt(Path("/t"), "m")
+    assert not attempt.passed and "max turns reached" in attempt.feedback
+    assert not shell.ran("bash", "-c")  # the checks are not run on a broken run
+    assert shell.ran("git", "reset", "--hard")
+    assert claude_report("not json") == (0, None)
+
+
+# --- the free tier: rounds with feedback ---------------------------------------------------------
+
+
+def test_the_test_output_is_fed_back_to_the_next_round():
+    shell = FakeShell(checks=[FAIL])
+    coder = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3)
+    attempt = coder.attempt(Path("/t"), "the brief")
+    assert attempt.passed and attempt.rounds == 2
+    first, second = (c[c.index("--message") + 1] for c in shell.ran("/aider"))
+    assert first == "the brief"
+    assert second.startswith("the brief") and FAIL in second
+    assert not shell.ran("git", "reset")  # the second round fixes the same tree
+    assert attempt.tokens == 2 * 4_500
+
+
+def test_each_model_gets_max_attempts_rounds_then_the_tree_is_reset():
+    shell = FakeShell(checks=[FAIL, FAIL])
+    result = developer(shell, rounds=2).build(story())
+    assert result.status == "In review"  # the second model's first round passes
+    models = [c[2] for c in shell.ran("/aider", "--model")]
+    assert models == [MODELS[0], MODELS[0], MODELS[1]]
+    assert len(shell.ran("git", "reset", "--hard")) == 1
+    assert f"`aider {MODELS[1]}`, 1 round(s)" in pr_body(shell)
+
+
+def test_aider_token_report():
+    assert aider_tokens("Tokens: 4.2k sent, 312 received.\nTokens: 1,024 sent, 1.5k received.") == (
+        4_200 + 312 + 1_024 + 1_500
+    )
+    assert aider_tokens("no report") == 0
+
+
+# --- the benchmark -----------------------------------------------------------------------------
+
+
+class BenchShell(FakeShell):
+    """Adds the closed issue and its merged pull request to the fake shell."""
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        cmd = list(cmd)
+        if cmd[:3] == ["gh", "issue", "view"]:
+            self.calls.append((cmd, cwd, env))
+            return json.dumps(
+                {
+                    "title": "[E1] Walls",
+                    "body": "build walls",
+                    "closedByPullRequestsReferences": [{"number": 81}],
+                }
+            )
+        if cmd[:3] == ["gh", "pr", "view"]:
+            self.calls.append((cmd, cwd, env))
+            files = [{"path": "src/w.py"}, {"path": "tests/test_w.py"}]
+            return json.dumps({"mergeCommit": {"oid": "m3rge"}, "files": files})
+        if cmd[:2] == ["git", "rev-parse"]:
+            self.calls.append((cmd, cwd, env))
+            return "ba5e\n"
+        return super().__call__(cmd, cwd, env)
+
+
+def test_the_benchmark_resolves_a_closed_issue_to_its_pr_and_base():
+    task = resolve(BenchShell(), Path("/r"), 20)
+    assert task == Task(20, "[E1] Walls", "build walls", 81, "ba5e", "m3rge", ("tests/test_w.py",))
+
+
+def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
+    shell = BenchShell(checks=[None, None, None, FAIL, FAIL, FAIL, FAIL])
+    tasks = [resolve(shell, Path("/r"), n) for n in (20, 22)]
+    s = settings()
+    coders = {
+        o: coder_for(o, s, shell, Path("/aider"), Path("/bin/claude")) for o in FREE_OPTIONS[:1]
+    }
+    coders["claude-code"] = coder_for("claude-code", s, shell, Path("/aider"), Path("/bin/claude"))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    rows = bench.run(tasks, coders)
+
+    assert [(r.issue, r.option) for r in rows] == [
+        (20, "aider-groq"),
+        (20, "claude-code"),
+        (22, "aider-groq"),
+        (22, "claude-code"),
+    ]
+    # #20 with Aider: the change passes, then the PR's own tests over it pass too.
+    assert rows[0].passed and rows[0].reference_passed is True and rows[0].tokens == 4_500
+    assert shell.ran("git", "checkout", "m3rge", "--", "tests/test_w.py")
+    # #20 with Claude: passes, but fails the reference tests.
+    assert rows[1].passed and rows[1].reference_passed is False and rows[1].tokens == 1_000
+    # #22 with Aider: three rounds (ADL_MAX_ATTEMPTS) all fail; the reference tests never run.
+    assert not rows[2].passed and rows[2].rounds == 3 and rows[2].reference_passed is None
+    # Every run starts at the base commit and its worktree is removed.
+    assert len(shell.ran("git", "worktree", "add", "--detach", "ba5e")) == 4
+    assert len(shell.ran("git", "worktree", "remove")) == 4
+
+    table = (tmp_path / "results.md").read_text()
+    assert "| aider-groq | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
+    assert "| claude-code | 2 | 2/2 (100%) | 1/2 | 1.0 | 2,000 |" in table
+    lines = (tmp_path / "runs.jsonl").read_text().splitlines()
+    assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-groq"
+
+    # Another option on another day: the table adds it to the runs already in the folder.
+    more = {"aider-ollama": coder_for("aider-ollama", s, shell, Path("/aider"), Path("/c"))}
+    bench.run(tasks[:1], more)
+    table = (tmp_path / "results.md").read_text()
+    assert "| aider-groq | 2 |" in table and "| aider-ollama | 1 | 1/1 (100%) |" in table
+
+
+def test_the_benchmark_runs_claude_code_only_when_named(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    shell = BenchShell()
+    bench.main(["--issue", "20", "--dry-run"], sh=shell)
+    out = capsys.readouterr().out
+    assert "#20 ← PR #81" in out and "claude-code" not in out
+    assert not shell.claude_calls() and not shell.ran("/aider")
+    assert "claude-code" not in FREE_OPTIONS
+
+
+def test_the_results_table_escapes_notes():
+    row = Row(1, "aider-groq", "aider x", False, None, 3, 0, 12.0, "a | b")
+    assert "a \\| b" in results_table([row])

@@ -85,6 +85,11 @@ class Ledger:
                 "CREATE TABLE IF NOT EXISTS adl_budget_stops ("
                 " at TEXT NOT NULL, run_id TEXT NOT NULL, reason TEXT NOT NULL)"
             )
+            # Claude Code runs (#31): the premium step's daily cap counts these rows.
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS adl_premium_runs ("
+                " at TEXT NOT NULL, day TEXT NOT NULL, run_id TEXT NOT NULL)"
+            )
 
     def record(self, run_id: str, provider: str, tokens: int, when: datetime) -> None:
         with self.lock, self.conn:
@@ -98,6 +103,21 @@ class Ledger:
             self.conn.execute(
                 "INSERT INTO adl_budget_stops VALUES (?, ?, ?)", (when.isoformat(), run_id, reason)
             )
+
+    def record_premium(self, run_id: str, when: datetime) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO adl_premium_runs VALUES (?, ?, ?)",
+                (when.isoformat(), utc_day(when).isoformat(), run_id),
+            )
+
+    def premium_runs(self, day: date) -> int:
+        """Claude Code runs started on one UTC day."""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT COUNT(*) FROM adl_premium_runs WHERE day = ?", (day.isoformat(),)
+            ).fetchone()
+        return int(row[0])
 
     def run_spend(self, run_id: str) -> dict[str, int]:
         """Tokens per provider spent by one run, on any day."""

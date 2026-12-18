@@ -67,6 +67,15 @@ class Settings(BaseSettings):
     )
     deribit_env: str | None = Field(default=None, validation_alias="DERIBIT_ENV")
 
+    # The premium coding step (#31, ADR 0005): Claude Code headless after the free models fail.
+    # Off until the owner turns it on: it spends the Claude subscription. At most this many runs
+    # a UTC day (counted in .adl/checkpoints.sqlite); above it the card goes to Blocked and no
+    # Claude call is made. A smaller model than the default, and a turn cap per run.
+    premium_enabled: bool = False
+    premium_runs_per_day: int = Field(default=2, ge=0)
+    premium_model: str = "sonnet"
+    premium_max_turns: int = Field(default=30, ge=1, le=200)
+
     # Langfuse traces (#32), off unless both keys are set; needs the `langfuse` extra.
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
