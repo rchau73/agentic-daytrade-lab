@@ -62,6 +62,15 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-candles retain               # daily: roll old candles up, raw flow kept 5 days
 .venv/bin/adl-flow record                  # flow every second for ADL_ASSET: trades + DOM, raw too
 .venv/bin/adl-flow age                     # age of the last flow row (C10 allows at most 1 s)
+
+# RAG corpus (E6, #22): the PRD, ADRs and decisions, answered with citations (ADR 0009)
+.venv/bin/pip install -e ".[dev,rag,rag-embed]"   # + rag-eval for Ragas
+.venv/bin/adl-rag index                    # local embeddings into Qdrant under data/rag/
+.venv/bin/adl-rag ask "what happens at 00:00 UTC to open positions?"
+.venv/bin/adl-rag serve                    # POST /ask, POST /reindex on 127.0.0.1:8000
+.venv/bin/adl-rag eval [--ragas]           # golden-set hit rate (+ Ragas, judged by the light tier)
+.venv/bin/pytest -m embeddings             # opt-in: hit rate on the real model (cached, offline)
+.venv/bin/pytest -m ragas                  # opt-in: Ragas, needs Ollama or a key; never in CI
 ```
 
 ## Agent skills
@@ -83,7 +92,7 @@ The repository ships its own [Claude Code skills](.claude/skills/), so any agent
 
 ## Tech stack
 
-Python 3.12 · LangGraph · LangChain · Ollama · Groq · Gemini · Pydantic · pytest · ruff · mypy · GitHub Actions — planned: NautilusTrader · PyTorch · MLflow · Evidently · Prefect · DuckDB · Qdrant · Ragas · Langfuse · MCP · FastAPI
+Python 3.12 · LangGraph · LangChain · Ollama · Groq · Gemini · Pydantic · DuckDB · sentence-transformers · Qdrant · Ragas · FastAPI · pytest · ruff · mypy · GitHub Actions — planned: NautilusTrader · PyTorch models · MLflow · Evidently · Prefect · Langfuse · MCP
 
 ## License
 

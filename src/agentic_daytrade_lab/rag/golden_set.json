@@ -1,0 +1,77 @@
+[
+  {
+    "question": "What happens at 00:00 UTC to open positions?",
+    "expected_file": "docs/product/decisions/2026-12-17-day-boundary.md",
+    "reference": "00:00 UTC closes the books, not the positions: the day's metrics are recorded and the limits reset, and an open trade carries over with its exchange stops."
+  },
+  {
+    "question": "How old can the flow data be before the bot must not enter?",
+    "expected_file": "docs/product/decisions/2026-12-17-flow-and-trade-build.md",
+    "reference": "Flow at most 1 second old; 30-second candles at most 45 s and walls at most 2 minutes."
+  },
+  {
+    "question": "Do the 15-minute and 1-hour swing highs and SMA 20 change the 5-minute decision?",
+    "expected_file": "docs/product/decisions/2026-12-17-higher-timeframe-levels.md",
+    "reference": "They are a hypothesis (M11): recorded with every decision, and nothing changes in the playbook until M11 shows the effect out of sample and the owner approves."
+  },
+  {
+    "question": "Does the Day Trade system reuse optionsBot's code or read its data?",
+    "expected_file": "docs/product/decisions/2026-12-17-independent-system.md",
+    "reference": "No: the Day Trade system shares no code, data or process with optionsBot."
+  },
+  {
+    "question": "What does the first version of the monitor show, and which front-end stack does it use?",
+    "expected_file": "docs/product/decisions/2026-12-17-monitor-v1.md",
+    "reference": "A live 5-minute chart with EMA 9, SMA 20, VWAP, the wall ranges and swing levels, Times & Trades and the DOM, streamed by the FastAPI back end; React and Tailwind, mobile-first."
+  },
+  {
+    "question": "Can a single bot trade BTC and ETH at the same time?",
+    "expected_file": "docs/product/decisions/2026-12-17-one-asset-per-bot.md",
+    "reference": "No: one asset per bot; a second asset is a second bot with its own setting, account and budget."
+  },
+  {
+    "question": "When is a pullback to the EMA 9, the SMA 20 or VWAP a re-entry?",
+    "expected_file": "docs/product/decisions/2026-12-17-reentries.md",
+    "reference": "After exits 1-3 the target is the next wall range; a pullback to EMA 9, SMA 20 or VWAP re-enters one slice, decided on a 5-minute close with flow confirmation."
+  },
+  {
+    "question": "How long are 30-second candles kept before they are rolled up?",
+    "expected_file": "docs/product/decisions/2026-12-17-retention-and-history-copy.md",
+    "reference": "30-second candles are kept 90 days, then rolled up into 5-minute candles."
+  },
+  {
+    "question": "What does the analyst agent do in the improvement loop?",
+    "expected_file": "docs/product/PRD.md",
+    "reference": "The analyst agent reads the week's journal, metrics and drift reports, asks the RAG corpus why trades failed, and proposes a hypothesis."
+  },
+  {
+    "question": "Why are architecture decisions recorded as ADRs?",
+    "expected_file": "docs/adr/0001-record-architecture-decisions.md",
+    "reference": "Code shows what was built but rarely why; an ADR records each decision that is expensive to reverse, with its alternatives, and the agents read the ADRs as context."
+  },
+  {
+    "question": "Why was the SDLC orchestrator built before the trading bot?",
+    "expected_file": "docs/adr/0002-orchestrator-first.md",
+    "reference": "Build the orchestrator first and let it build the bot, so every feature starts as an issue the orchestrator triages, plans and implements, and the bot's history is the orchestrator's track record."
+  },
+  {
+    "question": "Why was LangGraph chosen to orchestrate the agents?",
+    "expected_file": "docs/adr/0003-langgraph-for-orchestration.md",
+    "reference": "LangGraph gives an explicit state machine, per-node retry policies, interrupt() for human-in-the-loop pauses and durable checkpointers, and is model-agnostic."
+  },
+  {
+    "question": "Which LLM providers serve the light tier and the heavy tier?",
+    "expected_file": "docs/adr/0004-llm-providers-ollama-groq-gemini.md",
+    "reference": "Light: ollama then groq. Heavy: groq, gemini, then ollama."
+  },
+  {
+    "question": "Which coding agent writes the code for the stories?",
+    "expected_file": "docs/adr/0005-coding-agent.md",
+    "reference": "A hybrid routed by difficulty: Aider on the heavy tier (Groq, Gemini, Ollama) writes code changes, with escalation to a person and optionally Claude Code after max_attempts failures."
+  },
+  {
+    "question": "Why does a change to a trading parameter go to a person even when the model is confident?",
+    "expected_file": "docs/adr/0006-rules-before-model-judgement.md",
+    "reference": "Rules before model judgement: a policy gate sends any trading parameter change to a person, whatever the model's confidence."
+  }
+]

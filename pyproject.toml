@@ -33,6 +33,21 @@ dev = [
 spike = [
     "nautilus_trader==1.231.0",
 ]
+# RAG corpus (E6, #22), split by weight so CI installs only the light part:
+# rag: the Qdrant store (local mode) and the HTTP API, a few MB, installed in CI;
+# rag-embed: the local embedding model (sentence-transformers, PyTorch), hundreds of MB;
+# rag-eval: Ragas, for the opt-in eval with an LLM judge.
+rag = [
+    "qdrant-client>=1.12",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
+rag-embed = [
+    "sentence-transformers>=3.3",
+]
+rag-eval = [
+    "ragas>=0.4",
+]
 
 [project.scripts]
 adl-orchestrate = "agentic_daytrade_lab.orchestrator.cli:main"
@@ -42,6 +57,7 @@ adl-flow = "agentic_daytrade_lab.data.cli:flow_main"
 adl-history = "agentic_daytrade_lab.data.chain_history:main"
 adl-develop = "agentic_daytrade_lab.orchestrator.develop:main"
 adl-poll = "agentic_daytrade_lab.orchestrator.poll:main"
+adl-rag = "agentic_daytrade_lab.rag.cli:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -64,3 +80,10 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Opt-in tests are left out by default; `pytest -m embeddings` (or `-m ragas`) runs them,
+# because a later -m replaces this one.
+addopts = "-m 'not embeddings and not ragas'"
+markers = [
+    "embeddings: needs the rag-embed extra and the model in the local Hugging Face cache",
+    "ragas: needs the rag-eval extra and a reachable judge model (the light tier); never in CI",
+]

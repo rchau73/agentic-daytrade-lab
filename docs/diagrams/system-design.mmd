@@ -1,5 +1,5 @@
 %% System design: the whole system, built and planned.
-%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/); PRD §9 epics E1-E9.
+%% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, rag/); PRD §9 epics E1-E9.
 %% Reviewed: 2026-12-18
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
@@ -49,14 +49,14 @@ flowchart LR
         harness[Research harness - E2<br/>backtests, walk-forward]:::planned
         models[Models - E5<br/>M1-M11, MLflow]:::planned
         loop[Improvement loop - E6<br/>analyst, research, risk agents]:::planned
-        rag[(RAG corpus<br/>journal, research, ADRs, PRD)]:::planned
+        rag[(RAG corpus v0 - E6<br/>PRD, ADRs, decisions: cited answers<br/>MiniLM + Qdrant, adl-rag, POST /ask)]:::built
         harness --> models --> loop
         rag --> loop
     end
 
     monitor[Monitor - E9<br/>React + Tailwind, FastAPI WebSocket<br/>live chart, T&T, DOM]:::planned
 
-    journal --> rag
+    journal -. later .-> rag
     data --> harness
     flow --> harness
     ind --> harness
