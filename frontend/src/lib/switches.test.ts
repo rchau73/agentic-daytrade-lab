@@ -20,9 +20,6 @@ function memoryStorage(initial: Record<string, string> = {}) {
 describe("the Show switches", () => {
   it("shows only the overlays this page draws, in the handoff's order", () => {
     expect(shownSwitches().map((s) => s.label)).toEqual([
-      "EMA 9",
-      "SMA 20",
-      "VWAP",
       "VWAP σ bands",
       "Day σ (implied)",
       "Call/put walls",
@@ -30,7 +27,8 @@ describe("the Show switches", () => {
       "Wall labels",
       "Gamma flip",
       "Swings",
-      "Signals & trades",
+      "Look-to signals",
+      "Trades",
     ]);
   });
 
@@ -40,18 +38,25 @@ describe("the Show switches", () => {
 
   it("remembers the choice on the device", () => {
     const storage = memoryStorage();
-    const off = toggle(toggle(defaultSwitches(), "ema9"), "vwapBands");
+    const off = toggle(toggle(defaultSwitches(), "swings"), "vwapBands");
     saveSwitches(storage, off);
     const loaded = loadSwitches(storage);
-    expect(loaded.ema9).toBe(false);
+    expect(loaded.swings).toBe(false);
     expect(loaded.vwapBands).toBe(false);
-    expect(loaded.sma20).toBe(true);
-    expect(JSON.parse(storage.data.get(STORAGE_KEY)!)).toMatchObject({ ema9: false });
+    expect(loaded.walls).toBe(true);
+    expect(JSON.parse(storage.data.get(STORAGE_KEY)!)).toMatchObject({ swings: false });
+  });
+
+  it("has no switch for EMA 9, SMA 20 or VWAP, and ignores one saved before (owner, 2026-12-18)", () => {
+    const labels = shownSwitches().map((s) => s.label);
+    for (const always of ["EMA 9", "SMA 20", "VWAP"]) expect(labels).not.toContain(always);
+    const old = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ema9: false, sma20: false, vwap: false }) });
+    expect(loadSwitches(old)).toEqual(defaultSwitches());
   });
 
   it("falls back to the defaults on anything unreadable", () => {
     expect(loadSwitches(memoryStorage({ [STORAGE_KEY]: "{oops" }))).toEqual(defaultSwitches());
-    const odd = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ema9: "no", nope: false }) });
+    const odd = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ swings: "no", nope: false }) });
     expect(loadSwitches(odd)).toEqual(defaultSwitches());
     expect(loadSwitches(undefined)).toEqual(defaultSwitches());
   });

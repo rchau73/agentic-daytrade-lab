@@ -70,9 +70,9 @@ export function PriceChart({ store, tf, switches, panes, signals, className }: P
   const late = sigmaShown ? lateIv(sigmaShown) : null;
   const name = NAMES[tf];
   const drawn = [
-    switches.ema9 && "EMA 9",
-    switches.sma20 && "SMA 20",
-    switches.vwap && "VWAP",
+    "EMA 9",
+    "SMA 20",
+    "VWAP",
     switches.vwapBands && "VWAP σ bands",
     sigmaShown && (late ? `the day σ lines (${late})` : "the day σ lines"),
     hasWalls && switches.walls && "the call and put walls",
@@ -120,9 +120,9 @@ export function PriceChart({ store, tf, switches, panes, signals, className }: P
         )}
         {last?.indicator && (
           <span className="flex gap-2">
-            {switches.ema9 && <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>}
-            {switches.sma20 && <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>}
-            {switches.vwap && <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>}
+            <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>
+            <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>
+            <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
           </span>
         )}
       </header>

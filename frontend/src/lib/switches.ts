@@ -2,9 +2,6 @@
 // device (localStorage), never sent to the server.
 
 export type SwitchId =
-  | "ema9"
-  | "sma20"
-  | "vwap"
   | "vwapBands"
   | "daySigma"
   | "walls"
@@ -12,6 +9,7 @@ export type SwitchId =
   | "wallLabels"
   | "flip"
   | "swings"
+  | "signals"
   | "trades";
 
 export interface SwitchDef {
@@ -23,10 +21,9 @@ export interface SwitchDef {
 
 // The handoff's order. Day σ, walls, ranges, labels and the flip are drawn since #28; trade
 // markers and the stop since the bot's journal (#109).
+// EMA 9, SMA 20 and VWAP have no switch: they are always on, every timeframe (owner, 2026-12-18).
+// A choice saved for them before is ignored.
 export const SWITCHES: readonly SwitchDef[] = [
-  { id: "ema9", label: "EMA 9", built: true },
-  { id: "sma20", label: "SMA 20", built: true },
-  { id: "vwap", label: "VWAP", built: true },
   { id: "vwapBands", label: "VWAP σ bands", built: true },
   { id: "daySigma", label: "Day σ (implied)", built: true },
   { id: "walls", label: "Call/put walls", built: true },
@@ -34,7 +31,9 @@ export const SWITCHES: readonly SwitchDef[] = [
   { id: "wallLabels", label: "Wall labels", built: true },
   { id: "flip", label: "Gamma flip", built: true },
   { id: "swings", label: "Swings", built: true },
-  { id: "trades", label: "Signals & trades", built: true },
+  // The owner, 2026-12-18: the "Look to buy/sell" squares crowd the chart; they get their own switch.
+  { id: "signals", label: "Look-to signals", built: true },
+  { id: "trades", label: "Trades", built: true },
 ];
 
 export type Switches = Record<SwitchId, boolean>;
