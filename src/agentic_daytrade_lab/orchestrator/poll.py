@@ -15,6 +15,7 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.llm import build_models
@@ -22,13 +23,18 @@ from agentic_daytrade_lab.orchestrator.board import REPO, Shell, run
 from agentic_daytrade_lab.orchestrator.cli import SERDE
 from agentic_daytrade_lab.orchestrator.comment import comment_for
 from agentic_daytrade_lab.orchestrator.github import event_from_issue
-from agentic_daytrade_lab.orchestrator.github_reader import opened_since, view
+from agentic_daytrade_lab.orchestrator.github_reader import opened_since, view, with_label
 from agentic_daytrade_lab.orchestrator.graph import build_graph
 
 log = logging.getLogger(__name__)
 
 NEEDS_HUMAN = "needs-human"
 FIRST_RUN_LOOKBACK = timedelta(hours=1)
+# Agents post with the owner's account, so a comment of the owner is an answer only when no
+# agent wrote it: the orchestrator's start with 🤖 (comment.HEADER), the PM's with 🧭 and
+# carry an `<!-- agent:... -->` mark.
+AGENT_MARKS = ("🤖", "🧭")
+AGENT_TAG = "<!-- agent:"
 INTERVAL_SECONDS = 5 * 60
 
 
@@ -58,8 +64,59 @@ def poll_once(graph: Any, shell: Shell, state_file: Path, now: datetime, repo: s
             done += 1
         except Exception:
             log.exception("issue #%s failed; skipped", number)
+    for number in with_label(shell, repo, NEEDS_HUMAN):
+        try:
+            done += resume_if_answered(graph, shell, repo, number)
+        except Exception:
+            log.exception("issue #%s could not be resumed; skipped", number)
     write_last_poll(state_file, now)
     return done
+
+
+def owner_reply(comments: list[dict[str, Any]], owner: str) -> str | None:
+    """The owner's answer: the newest comment, when the owner wrote it and no agent did.
+
+    The repo is public: anyone can comment, so only the owner's comment resumes a paused
+    decision. Comments come oldest first, so if the newest one is the owner's, it came after
+    the orchestrator's question.
+    """
+    if not comments:
+        return None
+    newest = comments[-1]
+    body: str = newest.get("body") or ""
+    author = (newest.get("author") or {}).get("login")
+    if author != owner or body.startswith(AGENT_MARKS) or AGENT_TAG in body:
+        return None
+    return body
+
+
+def is_paused(graph: Any, config: RunnableConfig) -> bool:
+    """True when the issue's run is waiting at an interrupt for the owner.
+
+    A `needs-human` issue the orchestrator never paused (a PM question, say) has nothing to
+    resume, so it is left alone instead of failing on every poll.
+    """
+    return bool(graph.get_state(config).next)
+
+
+def resume_if_answered(graph: Any, shell: Shell, repo: str, number: int) -> int:
+    """Resume a paused run when the owner has replied; returns 1 if it did, else 0.
+
+    The reply goes back into the paused graph, the result is commented and `needs-human` is
+    removed. If the run pauses again, the new question is posted and the label stays.
+    """
+    config: RunnableConfig = {"configurable": {"thread_id": f"issue-{number}"}}
+    if not is_paused(graph, config):
+        return 0
+    owner = repo.split("/")[0]
+    reply = owner_reply(view(shell, repo, number).get("comments") or [], owner)
+    if reply is None:
+        return 0
+    result = graph.invoke(Command(resume=reply), config)
+    shell(["gh", "issue", "comment", str(number), "--repo", repo, "--body", comment_for(result)])
+    if not result.get("__interrupt__"):
+        shell(["gh", "issue", "edit", str(number), "--repo", repo, "--remove-label", NEEDS_HUMAN])
+    return 1
 
 
 def handle_issue(graph: Any, shell: Shell, repo: str, number: int) -> None:

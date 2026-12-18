@@ -31,6 +31,28 @@ def opened_since(shell: Shell, repo: str, since: datetime) -> list[int]:
     return [number for when, number in sorted(created) if when >= since]
 
 
+def with_label(shell: Shell, repo: str, label: str) -> list[int]:
+    """Numbers of open issues carrying `label`, oldest first."""
+    out = shell(
+        [
+            "gh",
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--label",
+            label,
+            "--limit",
+            "50",
+            "--json",
+            "number",
+        ]
+    )
+    return sorted(i["number"] for i in json.loads(out))
+
+
 def view(shell: Shell, repo: str, number: int) -> dict[str, Any]:
     """One issue with its comments, as `gh issue view --json` prints it."""
     out = shell(
