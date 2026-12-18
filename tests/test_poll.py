@@ -11,6 +11,8 @@ from agentic_daytrade_lab.orchestrator.poll import poll_once, read_last_poll
 from agentic_daytrade_lab.orchestrator.state import Plan, Triage
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+OWNER = "rchau73"  # the repo owner, who answers
+BOT = OWNER  # agents post with the owner's account too
 REPO = "rchau73/agentic-daytrade-lab"
 
 
@@ -93,7 +95,7 @@ def test_the_poll_time_is_kept_and_first_run_looks_back_an_hour(tmp_path: Path):
 class ReplyShell(FakeShell):
     """A `needs-human` issue #9 whose comments are given; no new issues."""
 
-    def __init__(self, comments: list[str]) -> None:
+    def __init__(self, comments: list[tuple[str, str]]) -> None:
         super().__init__([])
         self.comments = comments
 
@@ -105,14 +107,20 @@ class ReplyShell(FakeShell):
             return json.dumps([{"number": 9}])
         if cmd[2] == "view":
             self.calls.append(list(cmd))
-            return json.dumps({"comments": [{"body": b} for b in self.comments]})
+            return json.dumps(
+                {"comments": [{"body": b, "author": {"login": who}} for who, b in self.comments]}
+            )
         return super().__call__(cmd, cwd, env)
 
 
 class ResumeGraph:
-    def __init__(self, result: dict[str, Any]) -> None:
+    def __init__(self, result: dict[str, Any], paused: bool = True) -> None:
         self.result = result
+        self.paused = paused
         self.resumed: list[tuple[Any, str]] = []
+
+    def get_state(self, config: dict[str, Any]) -> Any:
+        return SimpleNamespace(next=("plan",) if self.paused else ())
 
     def invoke(self, payload: Any, config: dict[str, Any]) -> dict[str, Any]:
         self.resumed.append((payload.resume, config["configurable"]["thread_id"]))
@@ -120,7 +128,7 @@ class ResumeGraph:
 
 
 def test_the_owner_answers(tmp_path: Path):
-    shell = ReplyShell(["🤖 **Orchestrator**\nNeeds the owner", "Use 10 minutes"])
+    shell = ReplyShell([(BOT, "🤖 **Orchestrator**\nNeeds the owner"), (OWNER, "Use 10 minutes")])
     graph = ResumeGraph(PLANNED)
     assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 1
     assert graph.resumed == [("Use 10 minutes", "issue-9")]
@@ -129,14 +137,36 @@ def test_the_owner_answers(tmp_path: Path):
 
 
 def test_no_reply_yet_runs_nothing(tmp_path: Path):
-    shell = ReplyShell(["Earlier note", "🤖 **Orchestrator**\nNeeds the owner"])
+    shell = ReplyShell([(OWNER, "Earlier note"), (BOT, "🤖 **Orchestrator**\nNeeds the owner")])
     graph = ResumeGraph(PLANNED)
     assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
     assert graph.resumed == [] and not shell.posted("comment") and not shell.posted("edit")
 
 
 def test_a_run_that_pauses_again_keeps_the_label(tmp_path: Path):
-    shell = ReplyShell(["🤖 first", "maybe"])
+    shell = ReplyShell([(BOT, "🤖 first"), (OWNER, "maybe")])
     poll_once(ResumeGraph(PAUSED), shell, tmp_path / "poll.json", NOW)
     assert "Needs the owner" in shell.posted("comment")[0][-1]
     assert not shell.posted("edit")
+
+
+def test_a_stranger_cannot_answer(tmp_path: Path):
+    shell = ReplyShell([(BOT, "🤖 **Orchestrator**\nNeeds the owner"), ("someone", "keep 2.0")])
+    graph = ResumeGraph(PLANNED)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
+    assert graph.resumed == [] and not shell.posted("comment")
+
+
+def test_an_agent_comment_is_not_an_answer(tmp_path: Path):
+    pm = "🧭 **PM** — which option?\n\n<!-- agent:pm -->"
+    shell = ReplyShell([(OWNER, pm)])
+    graph = ResumeGraph(PLANNED)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
+    assert graph.resumed == []
+
+
+def test_an_issue_with_no_paused_run_is_left_alone(tmp_path: Path):
+    shell = ReplyShell([(OWNER, "Option (a) is fine.")])
+    graph = ResumeGraph(PLANNED, paused=False)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
+    assert graph.resumed == [] and not shell.posted("comment")
