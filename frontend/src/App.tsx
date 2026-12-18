@@ -29,6 +29,10 @@ import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
 const HISTORY_RETRY_MS = 3000;
 
+/** The charts that draw the bot's signals, entries, exits and stop lines (#136): the 15 min and
+ * 1 h charts keep candles, indicators, swings and levels only. */
+const SIGNAL_TIMEFRAMES: readonly Timeframe[] = ["5m", "30s"];
+
 async function loadHistory(store: MarketStore, tf: Timeframe): Promise<void> {
   const response = await fetch(`/api/candles?tf=${tf}`);
   if (!response.ok) throw new Error(`GET /api/candles?tf=${tf}: ${response.status}`);
@@ -134,7 +138,14 @@ export function App() {
   const stale = view.state === "lost" || view.state === "closed";
 
   const chart = (tf: Timeframe, panes: boolean, height: string) => (
-    <PriceChart store={store} tf={tf} switches={switches} panes={panes} className={height} />
+    <PriceChart
+      store={store}
+      tf={tf}
+      switches={switches}
+      panes={panes}
+      signals={SIGNAL_TIMEFRAMES.includes(tf)}
+      className={height}
+    />
   );
   const higher = (
     <>

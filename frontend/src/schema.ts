@@ -272,6 +272,10 @@ export interface AccountData {
   week_pnl: number | null;
   day_pnl_b: number | null;
   week_pnl_b: number | null;
+  open_pnl_usd: number | null;
+  realized_pnl_usd: number | null;
+  open_pnl_b: number | null;
+  realized_pnl_b: number | null;
   day_limit: number;
   day_target: number;
   week_limit: number;

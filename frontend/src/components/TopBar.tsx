@@ -2,11 +2,13 @@ import { useSyncExternalStore } from "react";
 import {
   balanceView,
   dayMeter,
+  pnlSplit,
   regimeView,
   weekMeter,
   type AccountStore,
   type MeterState,
   type MeterView,
+  type PnlSplitView,
   type RegimeTone,
 } from "../lib/account";
 import type { StreamView } from "../lib/status";
@@ -147,7 +149,18 @@ function GammaRegime({ store }: { store: AccountStore }) {
   );
 }
 
-function PnlMeter({ title, view, testId }: { title: string; view: MeterView; testId: string }) {
+function PnlMeter({
+  title,
+  view,
+  testId,
+  split = null,
+}: {
+  title: string;
+  view: MeterView;
+  testId: string;
+  /** The day's realized and open parts (#136), under the total. */
+  split?: PnlSplitView | null;
+}) {
   const left = Math.min(view.zero, view.position) * 100;
   const width = Math.abs(view.position - view.zero) * 100;
   return (
@@ -164,6 +177,17 @@ function PnlMeter({ title, view, testId }: { title: string; view: MeterView; tes
           {view.b ?? ""}
         </span>
       </div>
+      {split && (
+        <div
+          className="flex flex-wrap gap-x-1 text-[12px] text-muted"
+          data-testid={`${testId}-split`}
+          title={split.note}
+          aria-label={split.note}
+        >
+          <span className="whitespace-nowrap">{split.realized} ·</span>{" "}
+          <span className="whitespace-nowrap">{split.open}</span>
+        </div>
+      )}
       <div
         role="meter"
         aria-label={view.ariaLabel}
@@ -197,7 +221,7 @@ export function TopBar({ asset, view, account }: { asset: string; view: StreamVi
       <InstrumentCard asset={asset} view={view} />
       <Balance store={account} />
       <GammaRegime store={account} />
-      <PnlMeter title="Day P&L" view={dayMeter(account.account)} testId="day-pnl" />
+      <PnlMeter title="Day P&L" view={dayMeter(account.account)} testId="day-pnl" split={pnlSplit(account.account)} />
       <PnlMeter title="Week P&L" view={weekMeter(account.account)} testId="week-pnl" />
       <FreshnessChips view={view} />
     </header>

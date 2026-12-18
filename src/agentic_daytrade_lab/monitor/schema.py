@@ -434,6 +434,11 @@ class AccountData(_Model):
     `book_late` (#123): the books service missed 00:00 UTC, so the day's book (B, the day-start
     balance) was taken at `book_taken_at`, and the day P&L counts from then. `book_taken_at` is
     null with no book, or for a book recorded before #123.
+    `open_pnl_usd` (#136): the open position's floating P&L (Deribit's `floating_profit_loss`,
+    in BTC for the inverse perpetual, valued at the index), 0.0 with no position, null when the
+    position was not read. `realized_pnl_usd` = `day_pnl` - `open_pnl_usd`: the closed trades'
+    P&L plus the BTC price move on the balance; null when either is. `open_pnl_b` and
+    `realized_pnl_b` are their shares of B.
     """
 
     connected: bool
@@ -448,6 +453,10 @@ class AccountData(_Model):
     week_pnl: float | None
     day_pnl_b: float | None
     week_pnl_b: float | None
+    open_pnl_usd: float | None
+    realized_pnl_usd: float | None
+    open_pnl_b: float | None
+    realized_pnl_b: float | None
     day_limit: float
     day_target: float
     week_limit: float

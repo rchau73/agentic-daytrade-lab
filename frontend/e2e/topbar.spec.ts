@@ -38,6 +38,36 @@ test("Scenario: the day against its limits", async ({ page }) => {
   await expect(page.getByRole("meter", { name: /Day P&L −150.00 USD/ })).toBeVisible();
 });
 
+test("Scenario: the split", async ({ page }) => {
+  // Given Day P&L +20.70 USD and an open short with +33.10 USD unrealized
+  const split = {
+    ...DAY,
+    day_pnl: 20.7,
+    day_pnl_b: 0.1035,
+    open_pnl_usd: 33.1,
+    realized_pnl_usd: -12.4,
+    open_pnl_b: 0.1655,
+    realized_pnl_b: -0.062,
+  };
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(split), regime(NEGATIVE)] });
+  await page.goto("/");
+  // Then the top bar shows Realized −12.40 USD · Open +33.10 USD under the total
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("+20.70 USD");
+  const line = page.getByTestId("day-pnl-split");
+  await expect(line).toHaveText("Realized −12.40 USD · Open +33.10 USD");
+  await expect(line).toHaveAttribute("title", /Realized −12\.40 USD \(−0\.06 B\) · Open \+33\.10 USD \(\+0\.17 B\)/);
+  await expect(line).toHaveAttribute("title", /BTC price move on the balance/);
+});
+
+test("Scenario: flat", async ({ page }) => {
+  // Given no open position
+  const flat = { ...DAY, open_pnl_usd: 0, realized_pnl_usd: -150, open_pnl_b: 0, realized_pnl_b: -0.75 };
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(flat), regime(NEGATIVE)] });
+  await page.goto("/");
+  // Then Open shows 0.00 USD and Realized equals Day P&L
+  await expect(page.getByTestId("day-pnl-split")).toHaveText("Realized −150.00 USD · Open 0.00 USD");
+});
+
 test("a deposit seen in the balance is flagged on the bar, with the weekly goal", async ({ page }) => {
   const flag = "Deposit of +0.010000 BTC (+980.00 USD) at 2026-12-18 13:05 UTC with no position open: kept out of the P&L";
   await fakeServer(page, [], LEVELS, undefined, {

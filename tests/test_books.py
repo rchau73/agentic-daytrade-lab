@@ -109,6 +109,8 @@ class FakeAccount:
                 "total_margin_balance_usd": self.coin * PRICE,
                 "initial_margin": self.margin,
             }
+        elif method == "private/get_position":  # #136: flat, no floating P&L
+            result = {"instrument_name": "BTC-PERPETUAL", "size": 0.0, "floating_profit_loss": 0.0}
         else:
             return httpx.Response(400, json={"error": {"code": -32601, "message": "not found"}})
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})

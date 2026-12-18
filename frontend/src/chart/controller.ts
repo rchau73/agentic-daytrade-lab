@@ -7,7 +7,7 @@
 //      in the "bottom" layer, under every series), the VWAP σ bands
 //   2. the candles
 //   3. VWAP, SMA 20, EMA 9
-//   4. markers (swings; #30: signals, trades and the stop)
+//   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
 import {
   CandlestickSeries,
   createChart,
@@ -42,6 +42,9 @@ export interface ChartSetup {
   panes: boolean;
   /** Seconds on the time axis (the 30 s chart). */
   seconds: boolean;
+  /** The bot's signals, entries, exits and stop lines (#136: the 5 min and 30 s charts only;
+   * the 15 min and 1 h charts keep candles, indicators, swings and levels). */
+  signals: boolean;
   /** How much the chart opens on, in seconds (handoff: 6 h, 1 h, 1 day, 5 days). */
   openSpan: number;
   /** The bar interval, in seconds. */
@@ -376,9 +379,14 @@ export class ChartController {
     return this.bars.at(-1)?.time ?? null;
   }
 
+  /** Trade markers and stop lines: only on a chart that draws signals, with the switch on. */
+  private showsTrades(): boolean {
+    return this.setup.signals && (this.switches?.trades ?? true) && this.tradesData !== null && this.bars.length > 0;
+  }
+
   private drawMarkers(): void {
     const swings = this.switches?.swings ?? true;
-    const trades = (this.switches?.trades ?? true) && this.tradesData && this.bars.length > 0;
+    const trades = this.showsTrades();
     const markers = [
       ...(swings ? swingMarkers(this.bars) : []),
       ...(trades && this.tradesData ? tradeMarkers(this.tradesData.events, this.setup.step, this.lastBar()) : []),
@@ -389,7 +397,7 @@ export class ChartController {
   }
 
   private drawStops(): void {
-    const show = (this.switches?.trades ?? true) && this.tradesData && this.bars.length > 0;
+    const show = this.showsTrades();
     const lines = show && this.tradesData ? stopLines(this.tradesData.events, this.setup.step, this.lastBar()) : [];
     while (this.stopSeries.length < lines.length) {
       this.stopSeries.push(

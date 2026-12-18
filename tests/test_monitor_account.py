@@ -27,9 +27,11 @@ from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.monitor.account import (
     ALLOWED_METHODS,
     CAN_TRADE,
+    MISSING_OPEN_PNL,
     NO_KEY,
     NOT_TESTNET,
     AccountInputs,
+    AccountReading,
     AccountService,
     DeribitAccount,
     MethodNotAllowed,
@@ -69,12 +71,21 @@ class FakeDeribit:
     """Deribit's JSON-RPC over HTTP, recording each request. `fail` errors that many reads."""
 
     def __init__(
-        self, scope: str = "account:read trade:read wallet:read", fail: int = 0, usd: bool = True
+        self,
+        scope: str = "account:read trade:read wallet:read",
+        fail: int = 0,
+        usd: bool = True,
+        size: float = 0.0,
+        floating: float = 0.0,
+        position_fails: bool = False,
     ) -> None:
         self.requests: list[httpx.Request] = []
         self.scope = scope
         self.fail = fail
         self.usd = usd
+        self.size = size  # the perpetual's position in USD, negative short (#136)
+        self.floating = floating  # its floating P&L in BTC
+        self.position_fails = position_fails
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -112,6 +123,25 @@ class FakeDeribit:
             if self.usd:
                 result["total_margin_balance_usd"] = 1_034.5
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+        if method == "private/get_position":
+            assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+            assert body["params"] == {"instrument_name": "BTC-PERPETUAL"}
+            if self.position_fails:
+                error = {"code": 10000, "message": "internal error"}
+                return httpx.Response(
+                    400, json={"jsonrpc": "2.0", "id": body["id"], "error": error}
+                )
+            direction = "zero" if self.size == 0 else "buy" if self.size > 0 else "sell"
+            position = {
+                "instrument_name": "BTC-PERPETUAL",
+                "size": self.size,
+                "direction": direction,
+                "floating_profit_loss": self.floating,
+                "total_profit_loss": self.floating,
+            }
+            return httpx.Response(
+                200, json={"jsonrpc": "2.0", "id": body["id"], "result": position}
+            )
         if method == "public/get_index_price":
             assert "Authorization" not in request.headers  # a public price, no account access
             assert body["params"] == {"index_name": "btc_usd"}
@@ -298,7 +328,12 @@ def test_reads_the_balance_with_credentials_in_the_body_not_the_url() -> None:
     fake = FakeDeribit()
     reading = asyncio.run(client(fake).read())
     assert reading.balance_usd == 1_034.5 and reading.balance_coin == 0.0105
-    assert fake.methods == ["public/auth", "private/get_account_summary"]
+    assert fake.methods == [
+        "public/auth",
+        "private/get_account_summary",
+        "private/get_position",
+    ]
+    assert reading.open_pnl_usd == 0.0  # flat: no index needed
     for request in fake.requests:
         assert request.method == "POST"
         assert SECRET not in str(request.url) and TOKEN not in str(request.url)
@@ -402,4 +437,76 @@ def test_a_coin_account_is_valued_at_the_deribit_index() -> None:
     reading = asyncio.run(client(fake).read())
     assert reading.balance_coin == 0.0105
     assert reading.balance_usd == 0.0105 * 98_000.0
-    assert fake.methods == ["public/auth", "private/get_account_summary", "public/get_index_price"]
+    assert fake.methods == [
+        "public/auth",
+        "private/get_account_summary",
+        "private/get_position",
+        "public/get_index_price",
+    ]
+
+
+# --- #136: the day P&L split into realized and open ---------------------------------------------
+
+SPLIT_INPUTS = AccountInputs(
+    day_start_balance=1_000.0, band_pct=0.20, day_pnl=20.70, week_pnl=20.70
+)
+
+
+def reading_with(open_pnl: float | None) -> AccountReading:
+    return AccountReading(T0, "BTC", 0.0105, 1_020.70, 0.001, open_pnl_usd=open_pnl)
+
+
+def test_the_split() -> None:
+    """Scenario: the split. Given Day P&L +20.70 USD and an open short with +33.10 USD
+    unrealized, then the top bar shows Realized -12.40 USD · Open +33.10 USD."""
+    data = account_data(reading_with(33.10), SPLIT_INPUTS, T0, CFG)
+    assert data.day_pnl == 20.70
+    assert data.open_pnl_usd == 33.10
+    assert data.realized_pnl_usd == -12.40
+    assert data.b == 200.0
+    assert data.open_pnl_b == pytest.approx(0.1655)
+    assert data.realized_pnl_b == pytest.approx(-0.062)
+
+
+def test_flat() -> None:
+    """Scenario: flat. Given no open position, then Open shows 0.00 USD and Realized equals
+    Day P&L."""
+    data = account_data(reading_with(0.0), SPLIT_INPUTS, T0, CFG)
+    assert data.open_pnl_usd == 0.0
+    assert data.realized_pnl_usd == data.day_pnl == 20.70
+
+
+def test_the_open_pnl_is_the_floating_pnl_valued_at_the_index() -> None:
+    """An open short on the inverse perpetual: Deribit's floating P&L in BTC, at the BTC index."""
+    fake = FakeDeribit(size=-500.0, floating=33.10 / 98_000.0)
+    reading = asyncio.run(client(fake).read())
+    assert reading.open_pnl_usd == pytest.approx(33.10)
+    assert reading.balance_usd == 1_034.5  # Deribit's own USD figure: kept
+    assert fake.methods == [
+        "public/auth",
+        "private/get_account_summary",
+        "private/get_position",
+        "public/get_index_price",
+    ]
+    data = account_data(reading, SPLIT_INPUTS, T0, CFG)
+    assert data.open_pnl_usd == 33.10 and data.realized_pnl_usd == -12.40
+
+
+def test_the_position_read_is_allowed_and_still_read_only() -> None:
+    assert "private/get_position" in ALLOWED_METHODS
+    assert not any(word in m for m in ALLOWED_METHODS for word in ORDER_WORDS)
+    fake = FakeDeribit(scope="account:read trade:read_write wallet:read", size=-500.0)
+    service = AccountService("BTC", client(fake), clock=Clock())
+    asyncio.run(service.poll())
+    assert service.messages()[0].data.status == CAN_TRADE
+    assert fake.methods == ["public/auth"]  # a read_write key never reaches the position
+
+
+def test_without_the_position_the_balance_shows_and_the_split_is_unknown() -> None:
+    fake = FakeDeribit(position_fails=True)
+    service = AccountService("BTC", client(fake), clock=Clock())
+    asyncio.run(service.poll())
+    account = service.messages()[0].data
+    assert account.connected is True and account.balance == 1_034.5
+    assert account.open_pnl_usd is None and account.realized_pnl_usd is None
+    assert MISSING_OPEN_PNL in account.missing
