@@ -7,6 +7,9 @@ import {
   type FreshnessData,
   type IndicatorData,
   type MarketMessage,
+  type RankedWallData,
+  type SigmaData,
+  type WallsData,
 } from "../schema";
 
 export type Parsed =
@@ -26,10 +29,12 @@ export function parseMessage(text: string): Parsed {
   if (raw.v !== SCHEMA_VERSION) {
     return { ok: false, reason: "version", detail: `schema version ${String(raw.v)}` };
   }
-  if (typeof raw.asset !== "string" || typeof raw.ts !== "string" || !isObject(raw.data)) {
+  // `sigma` alone may carry `data: null` (a day with no IV).
+  const nullData = raw.type === "sigma" && raw.data === null;
+  if (typeof raw.asset !== "string" || typeof raw.ts !== "string" || !(isObject(raw.data) || nullData)) {
     return { ok: false, reason: "malformed", detail: "no asset, ts or data" };
   }
-  const data = raw.data;
+  const data = (raw.data ?? {}) as Record<string, unknown>;
   switch (raw.type) {
     case "candle":
       if (!isCandle(data)) return bad("candle");
@@ -40,8 +45,15 @@ export function parseMessage(text: string): Parsed {
     case "freshness":
       if (!isFreshness(data)) return bad("freshness");
       return { ok: true, message: { v: 1, type: "freshness", asset: raw.asset, ts: raw.ts, data } };
+    case "walls":
+      if (!isWalls(data)) return bad("walls");
+      return { ok: true, message: { v: 1, type: "walls", asset: raw.asset, ts: raw.ts, data } };
+    case "sigma":
+      if (nullData) return { ok: true, message: { v: 1, type: "sigma", asset: raw.asset, ts: raw.ts, data: null } };
+      if (!isSigma(data)) return bad("sigma");
+      return { ok: true, message: { v: 1, type: "sigma", asset: raw.asset, ts: raw.ts, data } };
     default:
-      // A type this page does not draw yet (walls, sigma... in later stories): ignored.
+      // A type this page does not draw yet (trade events... in later stories): ignored.
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
   }
 }
@@ -83,6 +95,32 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
     ["candles_30s", "walls", "flow"].every((k) => numOrNull(d[k])) &&
     (d.stream === "live" || d.stream === "reconnecting" || d.stream === "closed") &&
     typeof d.since === "string"
+  );
+}
+
+function isRankedWall(w: unknown): w is RankedWallData {
+  return isObject(w) && ["rank", "wall", "dominance", "low", "high"].every((k) => num(w[k]));
+}
+
+function isWalls(d: Record<string, unknown>): d is Record<string, unknown> & WallsData {
+  return (
+    typeof d.computed_at === "string" &&
+    (d.expiry === null || typeof d.expiry === "string") &&
+    (d.regime === null || d.regime === "positive" || d.regime === "negative" || d.regime === "neutral") &&
+    numOrNull(d.flip) &&
+    Array.isArray(d.put) &&
+    d.put.every(isRankedWall) &&
+    Array.isArray(d.call) &&
+    d.call.every(isRankedWall)
+  );
+}
+
+function isSigma(d: Record<string, unknown>): d is Record<string, unknown> & SigmaData {
+  return (
+    typeof d.day === "string" &&
+    ["open", "iv", "sd"].every((k) => num(d[k])) &&
+    isObject(d.levels) &&
+    Object.values(d.levels).every(num)
   );
 }
 

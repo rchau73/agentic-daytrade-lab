@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { candle, freshness, indicator, message } from "./fixtures";
+import { candle, freshness, indicator, message, sigma, sigmaMessage, walls, wallsMessage } from "./fixtures";
 import { parseMessage, toTime } from "./messages";
 
 describe("parseMessage", () => {
@@ -23,9 +23,20 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(badTf))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
+  it("reads the walls and the day's σ, and a day with no σ", () => {
+    const noWalls = walls({ put: [], call: [], regime: null, flip: null, expiry: null });
+    for (const m of [wallsMessage(walls()), wallsMessage(noWalls), sigmaMessage(sigma()), sigmaMessage(null)]) {
+      expect(parseMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+    }
+    const badWall = { ...wallsMessage(walls()), data: { ...walls(), put: [{ rank: 1 }] } };
+    expect(parseMessage(JSON.stringify(badWall))).toMatchObject({ ok: false, reason: "malformed" });
+    const nullWalls = { ...wallsMessage(walls()), data: null };
+    expect(parseMessage(JSON.stringify(nullWalls))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
   it("ignores the types later stories add", () => {
-    const walls = { v: 1, type: "walls", asset: "BTC", ts: "x", data: {} };
-    expect(parseMessage(JSON.stringify(walls))).toMatchObject({ ok: false, reason: "unknown-type" });
+    const event = { v: 1, type: "trade_event", asset: "BTC", ts: "x", data: {} };
+    expect(parseMessage(JSON.stringify(event))).toMatchObject({ ok: false, reason: "unknown-type" });
   });
 });
 

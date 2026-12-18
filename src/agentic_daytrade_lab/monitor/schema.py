@@ -6,11 +6,11 @@ These Pydantic models are the source of truth; `frontend/src/schema.ts` is gener
 (`python -m agentic_daytrade_lab.monitor.schema_ts`) and CI fails when the two drift apart.
 Adding a field is not a version bump; removing or renaming one is.
 
-#27 has `candle`, `indicator` and `freshness`; #29 adds `trade` and `book` (`WS /ws/flow`);
-#28 and #30 add the others.
+#27 has `candle`, `indicator` and `freshness`; #28 adds `walls` and `sigma`; #29 adds `trade` and
+`book` (`WS /ws/flow`); #30 adds the others.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
@@ -21,6 +21,7 @@ Timeframe = Literal["30s", "5m", "15m", "1h"]
 StreamState = Literal["live", "reconnecting", "closed"]
 SwingKind = Literal["high", "low"]
 TradeSide = Literal["buy", "sell"]
+Regime = Literal["positive", "negative", "neutral"]
 
 
 def iso_ms(time: datetime) -> str:
@@ -94,6 +95,45 @@ class FreshnessData(_Model):
     since: UtcTime
 
 
+class RankedWallData(_Model):
+    """One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high].
+
+    `dominance` is the strike's net open interest in BTC (call - put for a call wall, put - call
+    for a put wall): the "2,140 BTC OI" of the chart's label.
+    """
+
+    rank: int
+    wall: float
+    dominance: float
+    low: float
+    high: float
+
+
+class WallsData(_Model):
+    """The 0DTE walls computed at `computed_at` (the walls recorder's minute row).
+
+    Empty `put` and `call` mean "no walls yet" (no 0DTE chain); `expiry` and `regime` are then
+    None. `flip` is None when the gamma profile never crosses zero.
+    """
+
+    computed_at: UtcTime
+    expiry: UtcTime | None
+    regime: Regime | None
+    flip: float | None
+    put: list[RankedWallData]
+    call: list[RankedWallData]
+
+
+class SigmaData(_Model):
+    """The day's implied range (#85): `levels` maps "-2"..."2" to a price, "0" being the open."""
+
+    day: date
+    open: float
+    iv: float
+    sd: float
+    levels: dict[str, float]
+
+
 class _Envelope(_Model):
     v: Literal[1] = VERSION
     asset: str
@@ -115,8 +155,21 @@ class FreshnessMessage(_Envelope):
     data: FreshnessData
 
 
+class WallsMessage(_Envelope):
+    type: Literal["walls"] = "walls"
+    data: WallsData
+
+
+class SigmaMessage(_Envelope):
+    """The day's sigma; `data` is null for a day with no IV (no sigma lines that day)."""
+
+    type: Literal["sigma"] = "sigma"
+    data: SigmaData | None
+
+
 MarketMessage = Annotated[
-    CandleMessage | IndicatorMessage | FreshnessMessage, Field(discriminator="type")
+    CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage,
+    Field(discriminator="type"),
 ]
 """What `WS /ws/market` sends."""
 
@@ -131,6 +184,13 @@ class CandleHistory(_Model):
     tf: Timeframe
     candles: list[CandleData]
     indicators: list[IndicatorData]
+
+
+class WallsHistory(_Model):
+    """`GET /api/walls`: the wall rows computed in the window, oldest first."""
+
+    asset: str
+    walls: list[WallsData]
 
 
 class Health(_Model):
@@ -219,9 +279,15 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     CandleData,
     IndicatorData,
     FreshnessData,
+    RankedWallData,
+    WallsData,
+    SigmaData,
     CandleMessage,
     IndicatorMessage,
     FreshnessMessage,
+    WallsMessage,
+    SigmaMessage,
     CandleHistory,
+    WallsHistory,
     Health,
 )

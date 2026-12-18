@@ -18,10 +18,27 @@ export const tokens = {
   swing: "#B48CFF",
   info: "#7AB8FF",
   warn: "#FF9F43",
+  // #28: the levels behind the candles (handoff "Design tokens": wall, wall-band, flip, sigma)
+  wall: "#F2C94C",
+  wallBand: "#8B95A3",
+  flip: "#22D3EE",
+  sigma: "#B48CFF",
 } as const;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */
 export function withAlpha(hex: string, alpha: number): string {
   const n = Number.parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** `#RRGGBB` at an opacity over `base`, as one opaque colour: a translucent look that hides what
+ * is under it (the price scale's own tick labels, under an axis label). */
+export function blend(hex: string, alpha: number, base: string = tokens.chart): string {
+  const rgb = (h: string) => {
+    const n = Number.parseInt(h.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const [top, under] = [rgb(hex), rgb(base)];
+  const mixed = top.map((v, i) => Math.round(v * alpha + (under[i] ?? 0) * (1 - alpha)));
+  return `rgb(${mixed.join(", ")})`;
 }

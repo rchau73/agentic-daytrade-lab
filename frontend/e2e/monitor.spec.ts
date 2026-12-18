@@ -84,5 +84,5 @@ test("desktop: the 5 min and 30 s charts side by side, the switches remembered",
   await ema.click();
   await page.reload();
   await expect(page.getByRole("button", { name: "EMA 9" })).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByRole("button", { name: "Wall ranges" })).toHaveCount(0); // #28's
+  await expect(page.getByRole("button", { name: "Wall ranges" })).toBeVisible(); // #28's
 });

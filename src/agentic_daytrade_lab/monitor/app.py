@@ -1,10 +1,11 @@
-"""The monitor's server (ADR 0008): `GET /api/candles`, `WS /ws/market`, `WS /ws/flow`, and the
-page at `/`.
+"""The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `WS /ws/market`,
+`WS /ws/flow`, and the page at `/`.
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
-4 times a second, and the data's age once a second. Another (trades and the book, #29) feeds
-one `Flow`, published every 100 ms on `/ws/flow`. No authentication yet: it listens on
-127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
+4 times a second, the data's age once a second, and the walls and the day's sigma when the
+recorder writes new ones (`Levels`, read from the stores twice a second). Another (trades and
+the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`. No authentication yet:
+it listens on 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
 
 import asyncio
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -26,6 +28,7 @@ from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
 from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.schema import (
     CandleHistory,
@@ -33,6 +36,7 @@ from agentic_daytrade_lab.monitor.schema import (
     FreshnessMessage,
     Health,
     Timeframe,
+    WallsHistory,
 )
 
 log = logging.getLogger(__name__)
@@ -53,6 +57,8 @@ DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
     "15m": timedelta(days=5),
     "1h": timedelta(days=5),
 }
+WALLS_WINDOW = timedelta(days=1)
+"""`GET /api/walls` without `from`: the last day (the 15 min chart opens on it)."""
 CLOSED = None  # put in a page's queue when the server drops it
 
 
@@ -64,6 +70,7 @@ def no_ages(now: datetime) -> tuple[float | None, float | None]:
 class Settings:
     publish_every: float = 0.25  # forming candles at most 4 times a second (ADR 0008)
     freshness_every: float = 1.0
+    levels_every: float = 0.5  # new walls reach the page within a second of being written
     queue_size: int = 2000  # a page this far behind is dropped; it reconnects and reloads
 
 
@@ -77,10 +84,12 @@ class MarketService:
         ages: Ages = no_ages,
         clock: Clock = lambda: datetime.now(UTC),
         settings: Settings | None = None,
+        levels: Levels | None = None,
     ) -> None:
         self.market = market
         self._feed = feed
         self._ages = ages
+        self.levels = levels
         self.clock = clock
         self.settings = settings or Settings()
         self._pages: set[asyncio.Queue[str | None]] = set()
@@ -121,14 +130,29 @@ class MarketService:
             log.exception("Deribit refused the subscription; the stream is closed")
         self.market.close_stream(self.clock())
 
+    def on_connect(self) -> list[str]:
+        """What a page gets first: the data's age, then the current walls and sigma."""
+        out = [self.freshness().model_dump_json()]
+        if self.levels is not None:
+            out.extend(m.model_dump_json() for m in self.levels.snapshot(self.clock()))
+        return out
+
     async def run_publisher(self) -> None:
-        last_freshness = 0.0
+        last_freshness = last_levels = 0.0
         loop = asyncio.get_running_loop()
         while True:
             messages = [m.model_dump_json() for m in self.market.drain(self.clock())]
             if loop.time() - last_freshness >= self.settings.freshness_every:
                 last_freshness = loop.time()
                 messages.append(self.freshness().model_dump_json())
+            if self.levels is not None and loop.time() - last_levels >= self.settings.levels_every:
+                last_levels = loop.time()
+                try:
+                    changed = self.levels.refresh(self.clock())
+                except Exception:  # a file caught half-written: read it again next time
+                    log.exception("could not read the walls or the sigma")
+                    changed = []
+                messages.extend(m.model_dump_json() for m in changed)
             for text in messages:
                 self._send(text)
             await asyncio.sleep(self.settings.publish_every)
@@ -166,6 +190,7 @@ def create_app(
                 await task
 
     app = FastAPI(title="Agentic Day-Trade Lab: monitor", version="1", lifespan=lifespan)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)  # a day of walls is ~1 MB of JSON
 
     @app.get("/api/health")
     async def health() -> Health:
@@ -188,12 +213,28 @@ def create_app(
             asset=service.market.asset, tf=tf, candles=candles, indicators=indicators
         )
 
+    @app.get("/api/walls")
+    def walls(
+        start: Annotated[datetime | None, Query(alias="from")] = None,
+        end: Annotated[datetime | None, Query(alias="to")] = None,
+    ) -> WallsHistory:
+        """The wall rows computed in [from, to), oldest first; without `from`, the last day.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        now = service.clock()
+        until = _utc(end) if end else now + timedelta(minutes=1)
+        since = _utc(start) if start else now - WALLS_WINDOW
+        rows = service.levels.history(since, until) if service.levels else []
+        return WallsHistory(asset=service.market.asset, walls=rows)
+
     @app.websocket("/ws/market")
     async def market(ws: WebSocket) -> None:
         await ws.accept()
         queue = service.subscribe()
         try:
-            await ws.send_text(service.freshness().model_dump_json())
+            for first in service.on_connect():
+                await ws.send_text(first)
             while (text := await queue.get()) is not CLOSED:
                 await ws.send_text(text)
             await ws.close(code=1013)  # try again later: the page reconnects and reloads
@@ -213,7 +254,8 @@ def create_app(
         async def no_page() -> str:
             return (
                 "The page is not built: run `npm ci && npm run build` in frontend/, "
-                "or use `npm run dev` there. The API is at /api/candles and /ws/market.\n"
+                "or use `npm run dev` there. "
+                "The API is at /api/candles, /api/walls, /ws/market and /ws/flow.\n"
             )
 
     return app

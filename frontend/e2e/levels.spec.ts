@@ -1,0 +1,170 @@
+// #28: the walls, their ranges, the gamma flip and the day σ on the charts, against the mocked
+// API (e2e/fixtures.ts). Pixels are read from the chart itself (`window.__adlCharts`, the
+// chart's screenshot), so the test sees what the canvas drew, not only what was asked for.
+import { expect, test, type Page } from "@playwright/test";
+// The chart's test hook, `window.__adlCharts` (its type comes with the module).
+import type { ChartProbe } from "../src/chart/controller";
+import type { Timeframe } from "../src/schema";
+import { envelope, fakeServer, history, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
+
+const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
+const UP = [0x26, 0xa6, 0x9a]; // the candles' up colour: every made-up candle closes up
+const BG = [0x0e, 0x12, 0x1b]; // the chart's background
+
+/** Only the candles and the levels: the lines drawn over the candles are switched off. */
+async function onlyCandlesAndLevels(page: Page) {
+  await page.addInitScript(() => {
+    const off = { ema9: false, sma20: false, vwap: false, vwapBands: false, swings: false };
+    localStorage.setItem("adl.monitor.switches.v1", JSON.stringify(off));
+  });
+}
+
+async function point(page: Page, tf: Timeframe, time: number, price: number) {
+  const p = await page.evaluate(
+    ([tf, time, price]) => window.__adlCharts?.[tf]?.point(time, price) ?? null,
+    [tf, time, price] as const,
+  );
+  expect(p).not.toBeNull();
+  return p!;
+}
+
+async function pixel(page: Page, tf: Timeframe, x: number, y: number): Promise<number[]> {
+  return page.evaluate(([tf, x, y]) => window.__adlCharts?.[tf]?.pixel(x, y) ?? [], [tf, x, y] as const);
+}
+
+async function drawn(page: Page, tf: Timeframe): Promise<ReturnType<ChartProbe["levels"]> | null> {
+  return page.evaluate((tf) => window.__adlCharts?.[tf]?.levels() ?? null, tf);
+}
+
+function near(actual: number[], expected: number[], tolerance = 3): boolean {
+  return expected.every((v, i) => Math.abs((actual[i] ?? -999) - v) <= tolerance);
+}
+
+async function loaded(page: Page, tf: Timeframe) {
+  await expect(page.getByTestId(`close-${tf}`)).not.toHaveText("–");
+  await expect.poll(async () => (await drawn(page, tf))?.segments.length ?? 0).toBeGreaterThan(0);
+}
+
+test("Scenario: candles in front of the bands", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await onlyCandlesAndLevels(page);
+  await fakeServer(page);
+  await page.goto("/");
+  await loaded(page, "5m");
+  // Given a wall range and the σ lines cross the visible candles
+  const level = SIGMA.levels["1"]!; // +1σ, solid 2 px, inside the main put wall's range
+  const band = LEVELS.walls.at(-1)!.put[0]!;
+  expect(band.low < level && level < band.high).toBe(true);
+  const bars = history("5m").candles.filter(
+    (c) => c.open + 2 <= level && level <= c.close - 2 && Date.parse(c.start) / 1000 > NOW - 6 * 3600,
+  );
+  expect(bars.length).toBeGreaterThan(3);
+  // Then the candles are drawn over them: where a candle's body crosses the σ line and the band,
+  // the pixel is the candle's own colour, not a blend
+  for (const c of bars) {
+    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
+    expect(near(await pixel(page, "5m", p.x, p.y), UP), `the candle of ${c.start}`).toBe(true);
+  }
+  // and where no candle reaches the line, the σ line is drawn there (purple over the band)
+  const below = history("5m").candles.filter(
+    (c) => c.high < level - 3 && Date.parse(c.start) / 1000 > NOW - 6 * 3600,
+  );
+  expect(below.length).toBeGreaterThan(3);
+  for (const c of below) {
+    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
+    const [r, g, b] = await pixel(page, "5m", p.x + 2, p.y); // beside the time axis' grid lines
+    expect(r! > 50 && b! > g!, `the σ line over ${c.start}: ${[r, g, b]}`).toBe(true);
+  }
+});
+
+test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await onlyCandlesAndLevels(page);
+  await fakeServer(page, [], { ...LEVELS, sigma: null });
+  await page.goto("/");
+  const charts: Timeframe[] = ["5m", "30s", "15m", "1h"];
+  for (const tf of charts) await loaded(page, tf);
+  // A point inside the main call wall's range, above every candle, away from its lines, halfway
+  // between two bars (off the vertical grid lines), in the newest walls row
+  const band = LEVELS.walls.at(-1)!.call[0]!;
+  const price = band.high - 20;
+  const sample = async (tf: Timeframe) => {
+    const last = Date.parse(history(tf).candles.at(-1)!.start) / 1000;
+    const p = await point(page, tf, last - STEP[tf] / 2, price);
+    return pixel(page, tf, p.x, p.y);
+  };
+  const before: Record<string, number[]> = {};
+  for (const tf of charts) {
+    before[tf] = await sample(tf);
+    expect(near(before[tf], BG), `${tf}: the band is drawn (${before[tf]})`).toBe(false);
+  }
+  // When the owner turns off "Wall ranges"
+  await page.getByRole("button", { name: "Wall ranges" }).click();
+  await expect(page.getByRole("button", { name: "Wall ranges" })).toHaveAttribute("aria-pressed", "false");
+  // Then the gray bands and their edges disappear on every chart and the wall lines stay
+  for (const tf of charts) {
+    await expect.poll(async () => near(await sample(tf), BG), `${tf}: no band`).toBe(true);
+    const latest = (await drawn(page, tf))!.segments.at(-1)!;
+    expect(latest.bands).toEqual([]);
+    expect(latest.lines.filter((l) => l.dash === "dotted").map((l) => l.price)).toEqual([
+      98_800, 99_000, 99_100, 98_560, 98_300, 98_200,
+    ]);
+  }
+});
+
+test("Scenario: walls move", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const sockets = await fakeServer(page);
+  await page.goto("/");
+  await loaded(page, "5m");
+  // When the walls are recomputed
+  const sentAt = Date.now();
+  sockets.at(-1)!.send(envelope("walls", { ...wallsRow(0, 98_450), computed_at: new Date(NOW * 1000).toISOString() }));
+  // Then the band moves within 1 second and the old one stays in the history at its time
+  const newest = async () => (await drawn(page, "5m"))!.segments.filter((s) => s.bands.length > 0).at(-1)!;
+  await expect.poll(async () => (await newest()).bands.map((b) => b.low), { timeout: 1000 }).toContain(98_370);
+  expect(Date.now() - sentAt).toBeLessThan(1000);
+  const segments = (await drawn(page, "5m"))!.segments.filter((s) => s.bands.length > 0);
+  expect(segments).toHaveLength(361);
+  expect(segments.slice(-2).map((s) => [s.from, s.to])).toEqual([
+    [NOW - 60, NOW],
+    [NOW, null],
+  ]);
+  expect(segments.at(-2)!.bands.map((b) => b.low)).toContain(98_480); // the old band, at its time
+  expect(segments.at(0)!.bands.map((b) => b.low)).toContain(98_460); // and the older ones
+});
+
+test("State: no walls yet", async ({ page }) => {
+  await fakeServer(page, [], { walls: [], sigma: SIGMA });
+  await page.goto("/");
+  await expect(page.getByTestId("no-walls-banner")).toHaveText(
+    "No walls yet. The first walls are computed at the next full minute from today's 0DTE chain. " +
+      "Until then the bot does not trade (no wall range).",
+  );
+  await expect(page.getByTestId("close-5m")).not.toHaveText("–");
+  const model = await drawn(page, "5m");
+  expect(model!.segments.flatMap((s) => s.bands)).toEqual([]);
+  expect(model!.tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open", "−1σ", "−2σ"]); // σ only
+});
+
+test("State: no σ today", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page, [], { ...LEVELS, sigma: null });
+  await page.goto("/");
+  await loaded(page, "5m");
+  await expect(page.getByTestId("day-range").locator("visible=true")).toContainText("No day σ: the 0DTE chain had no IV at 00:00");
+  const model = await drawn(page, "5m");
+  expect(model!.tags.some((t) => t.text.includes("σ"))).toBe(false);
+  await expect(page.getByTestId("no-walls-banner")).toHaveCount(0);
+});
+
+test("the day's range card with σ", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.goto("/");
+  const card = page.getByTestId("day-range").locator("visible=true");
+  await expect(card).toContainText("1σ20 USD");
+  await expect(card).toContainText("68 %98,580.0 – 98,620.0");
+  await expect(card).toContainText("95 %98,560.0 – 98,640.0");
+  await expect(card).toContainText("from the open");
+});

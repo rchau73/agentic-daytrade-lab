@@ -24,6 +24,11 @@ describe("the Show switches", () => {
       "SMA 20",
       "VWAP",
       "VWAP σ bands",
+      "Day σ (implied)",
+      "Call/put walls",
+      "Wall ranges",
+      "Wall labels",
+      "Gamma flip",
       "Swings",
     ]);
   });

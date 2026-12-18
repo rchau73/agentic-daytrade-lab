@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { PriceChart } from "./chart/PriceChart";
+import { DayRangeCard } from "./components/DayRangeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
+import { LevelsBanner } from "./components/LevelsBanner";
 import { PhoneSwitch } from "./components/PhoneSwitch";
 import { AggressionBar, TapeTable } from "./components/Tape";
 import { Placeholder } from "./components/Placeholder";
@@ -13,7 +15,7 @@ import { streamView } from "./lib/status";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
 import { BIG_PLAYERS_BTC, TAPE_MIN_BTC } from "./lib/tape";
 import { useFlow } from "./lib/useFlow";
-import type { CandleHistory, Timeframe } from "./schema";
+import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
 const HISTORY_RETRY_MS = 3000;
 
@@ -23,6 +25,12 @@ async function loadHistory(store: MarketStore, tf: Timeframe): Promise<void> {
   const history = (await response.json()) as CandleHistory;
   store.asset = history.asset;
   store.loadHistory(history);
+}
+
+async function loadWalls(store: MarketStore): Promise<void> {
+  const response = await fetch("/api/walls");
+  if (!response.ok) throw new Error(`GET /api/walls: ${response.status}`);
+  store.loadWalls((await response.json()) as WallsHistory);
 }
 
 function socketUrl(): string {
@@ -40,6 +48,11 @@ function useMarket(): MarketStore {
         console.warn(error);
         if (alive) setTimeout(() => alive && void reload(tf), HISTORY_RETRY_MS);
       });
+    const reloadWalls = () =>
+      loadWalls(store).catch((error: unknown) => {
+        console.warn(error);
+        if (alive) setTimeout(() => alive && void reloadWalls(), HISTORY_RETRY_MS);
+      });
     const connection = new MarketConnection(
       socketUrl(),
       (url) => new WebSocket(url),
@@ -51,6 +64,7 @@ function useMarket(): MarketStore {
         onOpen: () => {
           store.setLink({ state: "open", attempt: 0, retryAt: null, lostAt: null, refused: null });
           for (const tf of TIMEFRAMES) void reload(tf);
+          void reloadWalls();
         },
         onConnecting: (attempt) => {
           if (attempt === 0) store.setLink({ state: "connecting" });
@@ -106,7 +120,8 @@ export function App() {
   const oneTape = <TapeTable store={flowStore} minBtc={TAPE_MIN_BTC} title="Times & Trades ≥ 1 BTC" />;
   const flow = (
     <>
-      <Placeholder title="Day's range and open trade" story="#28 and #30" />
+      <DayRangeCard store={store} />
+      <Placeholder title="Open trade" story="#30" />
       {aggression}
       {bigTape}
       {oneTape}
@@ -119,6 +134,7 @@ export function App() {
       <main className="flex min-w-0 flex-col gap-2">
         <InstrumentBar asset={store.asset} view={view} />
         <StreamBanner view={view} />
+        <LevelsBanner store={store} />
         <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
           <IndicatorSwitches switches={switches} onToggle={onToggle} />
           <div className="grid min-w-0 gap-2 md:grid-cols-2">
