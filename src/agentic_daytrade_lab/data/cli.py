@@ -3,9 +3,11 @@
 adl-candles backfill --instrument BTC-PERPETUAL --start 2026-12-16 --end 2026-12-17
 adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
+adl-candles age --instrument BTC-PERPETUAL   # health: exit 0 when the last candle is < 2 min old
 adl-candles retain [--dry-run]   # once a day: roll old candles up, delete past 2 years
                                  # and delete raw flow past 5 days
 adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
+adl-walls age                    # health: exit 0 when the last wall row is < 3 min old
 adl-flow record                  # the bot's asset: flow features every second
 adl-flow age                     # how old the last flow row is (C10: at most 1 s)
 """
@@ -16,12 +18,13 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import (
     Candle,
     Trade,
@@ -59,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
         return check(args.instrument, args.hours)
     if args.command == "retain":
         return retain(store, datetime.now(UTC).date(), args.dry_run)
+    if args.command == "age":
+        return health.check("candles", store.root, args.instrument, datetime.now(UTC), args.max_age)
     asyncio.run(record(store, args.instrument))
     return 0
 
@@ -114,23 +119,69 @@ def check(instrument: str, hours: int) -> int:
     return 1 if mismatches or not compared else 0
 
 
-async def record(store: CandleStore, instrument: str) -> None:
-    """Live: closed 30 s candles of the current UTC day, rewritten after each close."""
+TradeStream = Callable[[], AsyncIterator[Trade]]
+History = Callable[[datetime], Iterable[Trade]]
+
+
+async def record(
+    store: CandleStore,
+    instrument: str,
+    live: TradeStream | None = None,
+    history: History | None = None,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> None:
+    """Live: closed 30 s candles of the current UTC day, rewritten after each close.
+
+    A restart (a crash, a deploy) keeps the day so far (#35): the day's candles already on disk
+    are kept, and the trades since the last of them are read from the trades history before the
+    stream starts, so the day has no gap; trades the stream repeats are skipped by trade
+    sequence. With nothing on disk for the day (a first start) it records live at once, so a
+    candle is on disk within a minute; `backfill` fills the hours before. A history that cannot
+    be read is logged and skipped: recording live matters more than the gap.
+    """
+    live = live or (lambda: live_trades(instrument))
+    history = history or (lambda since: history_until_now(DeribitPublic(), instrument, since))
+    now = clock()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    kept = store.read(instrument, THIRTY_S, midnight, now)
     day_trades: list[Trade] = []
+    if kept:
+        resume = kept[-1].start + THIRTY_S
+        try:
+            day_trades = [t for t in history(resume) if t.time.date() == resume.date()]
+        except Exception:
+            logging.exception("%s: no trades history since %s; recording live", instrument, resume)
+        logging.info(
+            "%s: kept %d candles of the day, read %d trades since %s",
+            instrument,
+            len(kept),
+            len(day_trades),
+            f"{resume:%H:%M:%S}",
+        )
+    last_seq = max((t.seq for t in day_trades), default=0)
     written_until: datetime | None = None
-    async for trade in live_trades(instrument):
+    async for trade in live():
+        if trade.seq and trade.seq <= last_seq:
+            continue
+        last_seq = max(last_seq, trade.seq)
         if day_trades and trade.time.date() != day_trades[-1].time.date():
-            _flush(store, instrument, day_trades, trade.time)
-            day_trades = []
+            _flush(store, instrument, kept, day_trades, trade.time)
+            day_trades, kept = [], []
+        if kept and trade.time.date() != kept[-1].start.date():
+            kept = []
         day_trades.append(trade)
         closed = bucket_start(trade.time, THIRTY_S)
         if written_until is None or closed > written_until:
-            _flush(store, instrument, day_trades, closed)
+            _flush(store, instrument, kept, day_trades, closed)
             written_until = closed
 
 
-def _flush(store: CandleStore, instrument: str, trades: list[Trade], now: datetime) -> None:
-    candles: list[Candle] = build_candles(trades, THIRTY_S, now)
+def _flush(
+    store: CandleStore, instrument: str, kept: list[Candle], trades: list[Trade], now: datetime
+) -> None:
+    new: list[Candle] = build_candles(trades, THIRTY_S, now)
+    first = new[0].start if new else None
+    candles = [c for c in kept if first is None or c.start < first] + new
     if candles:
         store.write(instrument, candles)
         store.write(instrument, aggregate(candles, FIVE_MIN))
@@ -142,12 +193,17 @@ WALL_PERIOD_S = 60
 def walls_main(argv: list[str] | None = None) -> int:
     """`adl-walls record`: the bot's asset (`ADL_ASSET`) and half-width come from the settings."""
     parser = argparse.ArgumentParser(prog="adl-walls", description="Record the 0DTE walls.")
-    parser.add_argument("command", choices=["record"])
+    parser.add_argument("command", choices=["record", "age"])
     parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
+    parser.add_argument("--max-age", type=float, help="age: seconds still healthy (180)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings()
+    if args.command == "age":
+        return health.check(
+            "walls", Path(args.root), settings.asset, datetime.now(UTC), args.max_age
+        )
     record_walls(WallStore(Path(args.root)), settings.asset, settings.wall_half_width_pct)
     return 0
 
@@ -324,9 +380,11 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     retain_cmd = sub.add_parser("retain", help="roll candles up by age and delete past 2 years")
     retain_cmd.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
-    for name in ("backfill", "check", "record"):
+    for name in ("backfill", "check", "record", "age"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--instrument", default="BTC-PERPETUAL")
+        if name == "age":
+            cmd.add_argument("--max-age", type=float, help="seconds still healthy (120)")
         if name == "backfill":
             cmd.add_argument("--start", required=True, help="UTC day, e.g. 2026-12-16")
             cmd.add_argument("--end", required=True, help="UTC day, exclusive")

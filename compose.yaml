@@ -1,0 +1,92 @@
+# One bot's long-running processes (#35). One asset per bot (PRD v3.11): ADL_ASSET picks it, and
+# a second asset is a second stack (scripts/deploy.sh names the stack after the asset).
+#
+# Start it with scripts/deploy.sh up; see README "Deploy".
+#
+# Settings come from the environment at run time: compose reads ADL_* from the shell or from
+# .env next to this file and passes only those. The recorders read public market data, so the API
+# keys in .env never enter their containers, and nothing from .env is baked into the image.
+
+# Health checks: python -m agentic_daytrade_lab.data.health reads the age of what each recorder
+# last wrote (a light module, not the recorders' CLI, which is slow to start on a busy host).
+
+x-recorder: &recorder
+  # Every service runs the same image. Only `recorder` builds it (one build, not four);
+  # scripts/deploy.sh builds it first, then starts the stack.
+  image: ${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}:${ADL_IMAGE_TAG:-local}
+  restart: unless-stopped
+  init: true                    # tini as PID 1: signals forwarded, no zombie processes
+  environment:
+    - ADL_ASSET=${ADL_ASSET:-BTC}
+    - ADL_WALL_HALF_WIDTH_PCT     # passed only when set; else the default in config.py
+  volumes:
+    # A named volume by default; set ADL_DATA_DIR=./data to keep the Parquet files on the host.
+    - ${ADL_DATA_DIR:-data}:/app/data
+  logging:                      # running 24/7: keep at most 3 x 10 MB of logs per service
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # Closed 30-second candles from the trades of the bot's perpetual.
+  recorder:
+    <<: *recorder
+    build: .
+    command: ["adl-candles", "record", "--instrument", "${ADL_ASSET:-BTC}-PERPETUAL"]
+    stop_signal: SIGINT
+    healthcheck:                # healthy: the last closed 30 s candle is under 2 minutes old
+      test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "candles", "${ADL_ASSET:-BTC}-PERPETUAL"]
+      interval: 30s
+      timeout: 30s              # generous: on a loaded host even Python's start is slow
+      retries: 3
+      start_period: 90s
+      start_interval: 5s
+
+  # The 0DTE walls of the bot's asset, one row a minute.
+  walls:
+    <<: *recorder
+    command: ["adl-walls", "record"]
+    stop_signal: SIGINT
+    healthcheck:                # healthy: the last wall row is under 3 minutes old
+      test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "walls", "${ADL_ASSET:-BTC}"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
+
+  # Flow features every second plus the raw trades and book. At start it reads the day's trades
+  # history so the CVD starts at midnight UTC: late in the day that takes minutes, hence the long
+  # start period. SIGINT lets it write its last minute of rows before it stops.
+  flow:
+    <<: *recorder
+    command: ["adl-flow", "record"]
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    healthcheck:                # healthy: the last flow row is at most 1 s old (C10)
+      test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "flow", "${ADL_ASSET:-BTC}-PERPETUAL"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 30m
+      start_interval: 5s
+
+  # Retention, once a day: roll old candles up, delete raw flow past 5 days. A sleep loop rather
+  # than cron: the slim image has no cron daemon (and cron wants root); the job is idempotent, so
+  # running it at every start and then every 24 h is enough, and Docker restarts the loop if it
+  # dies. The trap makes `down` stop it at once instead of waiting out the sleep.
+  retention:
+    <<: *recorder
+    command:
+      - sh
+      - -c
+      - trap 'exit 0' TERM INT; while true; do adl-candles retain; sleep 86400 & wait $$!; done
+
+  # Later, as they land (not built yet, so not here):
+  # api:           the monitor's FastAPI backend (E9)
+  # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
+  #                will be the one service given env_file: .env
+
+volumes:
+  data:

@@ -17,6 +17,7 @@ The owner is needed only for policy: rule changes, secrets and legal questions.
 - **Tier 1 and tier 2 rules** (the constitution, E3, and the playbook, E4) and the PRD decisions behind them: the owner merges those pull requests. The policy gate (ADR 0006) sends them to the owner.
 - **Secrets only the owner can create**, such as GitHub repository secrets or API keys.
 - **Legal questions.**
+- **Deploying anything that places orders** (see [Deploying](#deploying)).
 
 ## The board
 
@@ -52,3 +53,18 @@ Each result of a run moves the card:
 | Pull request merged | Done |
 
 Story #14 connects the orchestrator to GitHub events, so these moves happen without a person.
+
+## Deploying
+
+The long-running processes run in Docker, one stack per bot, started with `scripts/deploy.sh` (README, "Deploy").
+CI builds the image on every pull request and pushes `ghcr.io/rchau73/agentic-daytrade-lab:<sha>` on every merge to main.
+
+| What | Who may deploy it |
+|---|---|
+| The recorders (`recorder`, `walls`, `flow`, `retention`): public market data, no keys | Any agent: `scripts/deploy.sh up`, or `up --tag <sha>` to roll back |
+| The monitor (E9), read-only | Any agent, once it exists |
+| Anything that places orders (the bot trading, even on testnet; the orchestrator once it can act on an exchange) | **The owner only.** An agent prepares the pull request and the commands; the owner runs them |
+| Exchange API keys and other secrets | The owner, in `.env` on the host; never in the image, `compose.yaml`, a log or the repository |
+
+An agent that deploys checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
+Rollback is `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script.

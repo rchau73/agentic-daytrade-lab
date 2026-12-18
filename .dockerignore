@@ -1,0 +1,19 @@
+# The image gets the package and nothing else (#35). Everything is excluded, then the few paths
+# the Dockerfile copies are let back in, so a new file is never shipped by accident.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src/
+
+# Named too, so a reader (and tests/test_deploy.py) can see they can never reach the image.
+.env
+.env.*
+**/.env
+**/.env.*
+.venv
+data/
+.git
+.claude/
+.adl/
+**/__pycache__

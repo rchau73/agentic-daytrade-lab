@@ -73,6 +73,34 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/pytest -m ragas                  # opt-in: Ragas, needs Ollama or a key; never in CI
 ```
 
+## Deploy
+
+The recorders run 24/7 in Docker, because order-book and flow history cannot be backfilled: a day not recorded is lost ([#35](https://github.com/rchau73/agentic-daytrade-lab/issues/35)).
+One stack per bot, and one asset per bot (`ADL_ASSET`, default BTC); a second asset is a second stack with its own data.
+
+```bash
+scripts/deploy.sh up                  # build the image here, start the stack, wait until it is healthy
+scripts/deploy.sh status              # containers, health, and how old each recorder's data is
+scripts/deploy.sh logs walls --follow # one service's logs (all of them without a name)
+scripts/deploy.sh up --tag <sha>      # run the image CI pushed for that commit; an older sha = rollback
+scripts/deploy.sh down                # stop the stack; the data volume is kept
+```
+
+| Service | Process | Healthy when |
+|---|---|---|
+| `recorder` | `adl-candles record` (30 s candles of `<ADL_ASSET>-PERPETUAL`) | the last closed candle is under 2 min old |
+| `walls` | `adl-walls record` (0DTE walls, one row a minute) | the last row is under 3 min old |
+| `flow` | `adl-flow record` (flow features every second, raw trades and book) | the last row is at most 1 s old (C10); up to 30 min to start, while it reads the day's trades |
+| `retention` | `adl-candles retain`, at start and then every 24 h | (no check: it sleeps) |
+
+- [Dockerfile](Dockerfile): Python 3.13 slim, the package installed, a non-root user; [.dockerignore](.dockerignore) lets in only the package, so no `.env`, `data/` or `.git` can reach the image.
+- [compose.yaml](compose.yaml): `restart: unless-stopped`, logs capped at 30 MB a service, data in the named volume `adl-<asset>_data` (set `ADL_DATA_DIR=./data` to use a host folder instead; on Linux, `chown 10001 data` first, the image's user).
+  The recorders get only the `ADL_*` settings, read from the shell or `.env` at start: they use public data, so the API keys never enter their containers.
+- The health checks (`python -m agentic_daytrade_lab.data.health`) read what each recorder last wrote; `adl-candles age`, `adl-walls age` and `adl-flow age` print the same.
+- CI ([image workflow](.github/workflows/image.yml)) builds the image on every pull request and, on a merge to main, pushes `ghcr.io/rchau73/agentic-daytrade-lab:<sha>` and `:main` (amd64 and arm64).
+- To copy the data out of the volume: `docker run --rm -v adl-btc_data:/data -v "$PWD":/out alpine cp -r /data /out/data-copy`.
+- Later services (not built yet): the monitor's API (E9) and the orchestrator, which will be the only one given the API keys.
+
 ## Agent skills
 
 The repository ships its own [Claude Code skills](.claude/skills/), so any agent session opened here works with the same roles and rules:
@@ -85,7 +113,7 @@ The repository ships its own [Claude Code skills](.claude/skills/), so any agent
 
 ## Documentation
 
-- [How the agents work](docs/process.md): who does what, what waits for the owner, the board.
+- [How the agents work](docs/process.md): who does what, what waits for the owner, the board, what the agents may deploy.
 - [Product requirements](docs/product/PRD.md) and [decisions](docs/product/decisions/)
 - [Architecture decision records](docs/adr/README.md)
 - [Diagrams](docs/diagrams/README.md): the system design and a state diagram per main workflow, as Mermaid with high-resolution PNG and SVG, checked in CI against their sources and the code
