@@ -10,6 +10,8 @@ limit; past it, the day is rolled up into a coarser interval and the finer files
 | 15 min   | 365 days          | rolled up, finer deleted   |
 | 1 h      | 730 days          | deleted                    |
 
+Raw flow (the DOM and Times & Trades messages) is kept 5 days, then deleted (`clean_flow`).
+
 Age is `today - day` in whole UTC days. `retention_plan` is pure (it takes `today`);
 `apply` does the file work and never deletes a day before its coarser replacement is written.
 """
@@ -20,7 +22,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from agentic_daytrade_lab.data.candles import aggregate
-from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.data.store import CandleStore, FlowStore
 
 log = logging.getLogger(__name__)
 
@@ -82,3 +84,30 @@ def apply(store: CandleStore, instrument: str, plan: list[Action]) -> None:
                 log.info("%s %s: %d partial bucket(s) rolled up", instrument, action.day, gaps)
             store.write(instrument, coarse)
         store.delete_day(instrument, action.interval, action.day)
+
+
+RAW_FLOW_DAYS = 5
+"""Raw DOM and Times & Trades (millisecond book updates and aggressions): the last 5 days only
+(PRD v3.13). They are big and only needed to recompute or study recent flow."""
+
+
+def expired(days: list[date], today: date, keep: int) -> list[date]:
+    """Pure: the days older than `keep` whole days, oldest first; a day aged `keep` stays."""
+    return [day for day in sorted(days) if (today - day).days > keep]
+
+
+def clean_flow(store: FlowStore, today: date, dry_run: bool = False) -> list[tuple[str, str, date]]:
+    """Delete raw flow days past 5 days and per-second feature days past 2 years.
+
+    Returns what was (or, with `dry_run`, would be) deleted as (kind, instrument, day).
+    Per-second features follow the candles' two-year limit; rolling them up to a coarser grain
+    is not defined yet (which columns sum, which keep the last value), so they stay at 1 s.
+    """
+    deleted = []
+    for kind, keep in (("raw", RAW_FLOW_DAYS), ("features", MAX_AGE_DAYS)):
+        for instrument in store.instruments(kind):
+            for day in expired(store.days(instrument, kind), today, keep):
+                if not dry_run:
+                    store.delete_day(instrument, kind, day)
+                deleted.append((kind, instrument, day))
+    return deleted

@@ -4,15 +4,22 @@ adl-candles backfill --instrument BTC-PERPETUAL --start 2026-12-16 --end 2026-12
 adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
 adl-candles retain [--dry-run]   # once a day: roll old candles up, delete past 2 years
+                                 # and delete raw flow past 5 days
+adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
+adl-flow record                  # the bot's asset: flow features every second
+adl-flow age                     # how old the last flow row is (C10: at most 1 s)
 """
 
 import argparse
 import asyncio
+import contextlib
+import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.candles import (
@@ -23,9 +30,16 @@ from agentic_daytrade_lab.data.candles import (
     build_candles,
     ohlc_mismatches,
 )
-from agentic_daytrade_lab.data.deribit import DeribitPublic, live_trades
-from agentic_daytrade_lab.data.retention import apply, retention_plan
-from agentic_daytrade_lab.data.store import CandleStore, WallStore
+from agentic_daytrade_lab.data.deribit import (
+    DeribitPublic,
+    book_channel,
+    live_messages,
+    live_trades,
+    trades_channel,
+)
+from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
+from agentic_daytrade_lab.data.retention import apply, clean_flow, retention_plan
+from agentic_daytrade_lab.data.store import CandleStore, FlowStore, RawMessage, WallStore
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
 
@@ -66,8 +80,14 @@ def backfill(store: CandleStore, instrument: str, start: datetime, end: datetime
     return 0
 
 
-def retain(store: CandleStore, today: date, dry_run: bool) -> int:
-    """Apply the retention ladder to every instrument in the store (or only print the plan)."""
+def retain(store: CandleStore, today: date, dry_run: bool, flow: FlowStore | None = None) -> int:
+    """Apply the retention ladder to every instrument in the store (or only print the plan).
+
+    The same daily run deletes raw flow past 5 days, so one scheduled job keeps the disk bounded.
+    """
+    flow = flow or FlowStore(store.root)
+    for kind, instrument, day in clean_flow(flow, today, dry_run):
+        logging.info("%s flow %s %s delete", instrument, kind, day)
     for instrument in store.instruments():
         plan = retention_plan(store.days(instrument), today)
         for action in plan:
@@ -156,6 +176,142 @@ def record_walls(
         done += 1
         if ticks is None or done < ticks:
             sleep(WALL_PERIOD_S - clock().second)
+
+
+FLUSH_EVERY = timedelta(minutes=1)
+Stream = Callable[[], AsyncGenerator[tuple[str, Any], None]]
+
+
+def flow_main(argv: list[str] | None = None) -> int:
+    """`adl-flow`: the flow of the bot's asset (`ADL_ASSET`), on its perpetual."""
+    parser = argparse.ArgumentParser(prog="adl-flow", description="Record the flow features.")
+    parser.add_argument("command", choices=["record", "age"])
+    parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
+    parser.add_argument(
+        "--no-warm-up",
+        action="store_true",
+        help="skip reading today's trades history first (the CVD then starts at launch)",
+    )
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    instrument = f"{Settings().asset}-PERPETUAL"
+    store = FlowStore(Path(args.root))
+    if args.command == "age":
+        age = store.age(instrument, datetime.now(UTC))
+        print(f"{instrument} flow: " + ("never recorded" if age is None else f"{age} old"))
+        return 0 if age is not None and age <= timedelta(seconds=1) else 1
+    warm: Iterable[Trade] = ()
+    if not args.no_warm_up:
+        midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        warm = history_until_now(DeribitPublic(), instrument, midnight)
+    channels = [trades_channel(instrument), book_channel(instrument)]
+    with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C: the last rows are flushed first
+        asyncio.run(record_flow(store, instrument, lambda: live_messages(channels), warm_up=warm))
+    return 0
+
+
+def history_until_now(
+    api: DeribitPublic,
+    instrument: str,
+    start: datetime,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    close_enough: timedelta = timedelta(seconds=5),
+) -> Iterator[Trade]:
+    """Trades from `start` until the history has caught up with the clock.
+
+    Reading a late day takes minutes, and trades keep happening meanwhile: each pass reads from
+    where the last one ended, until a pass covers less than `close_enough`. What the stream then
+    repeats is skipped by trade sequence; what falls between (about a second) is missing from
+    the CVD.
+    """
+    since = start
+    while True:
+        until = clock()
+        yield from api.trades(instrument, since, until)
+        if until - since < close_enough:
+            return
+        since = until
+
+
+async def record_flow(
+    store: FlowStore,
+    instrument: str,
+    stream: Stream,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    warm_up: Iterable[Trade] = (),
+    flush_every: timedelta = FLUSH_EVERY,
+) -> FlowEngine:
+    """Live: raw messages and a feature row every second, for one instrument.
+
+    - Every message is kept raw, so the features can be recomputed later (`flow.replay`).
+    - A row is closed every second by the clock, even with no message, and `latest.json` is
+      rewritten with its end: that is the age C10 reads.
+    - Rows and raw messages are written to Parquet once a minute; a crash loses at most that.
+    - A book sequence gap (a missed change) drops the connection and subscribes again, since
+      only a new snapshot can repair the book; the seconds in between are marked `book_ok` False.
+    Returns the engine when the stream ends (tests; live, it never does).
+    """
+    engine = FlowEngine()
+    for count, trade in enumerate(warm_up, 1):
+        engine.warm_up(trade)
+        if count % 100_000 == 0:
+            logging.info("%s warm-up: %d trades", instrument, count)
+    raw: list[RawMessage] = []
+    rows: list[FlowRow] = []
+    last_flush = clock()
+
+    def flush() -> None:
+        if raw:
+            store.write_raw(instrument, raw)
+            raw.clear()
+        if rows:
+            store.write_features(instrument, rows)
+            rows.clear()
+
+    def tick() -> None:
+        nonlocal last_flush
+        now = clock()
+        closed = engine.close(now)
+        if closed:
+            rows.extend(closed)
+            store.write_latest(instrument, closed[-1].end)
+        if now - last_flush >= flush_every:
+            flush()
+            last_flush = now
+
+    async def every_second() -> None:
+        while True:
+            await asyncio.sleep(1 - clock().microsecond / 1_000_000)
+            tick()
+
+    ticker = asyncio.create_task(every_second())
+    try:
+        while await _consume(stream, engine, raw, clock):
+            logging.warning("%s: book sequence gap; subscribing again for a snapshot", instrument)
+    finally:
+        ticker.cancel()
+        tick()
+        flush()
+    return engine
+
+
+async def _consume(
+    stream: Stream, engine: FlowEngine, raw: list[RawMessage], clock: Callable[[], datetime]
+) -> bool:
+    """Feed the stream to the engine; True when it stopped on a book gap (reconnect)."""
+    async with contextlib.aclosing(stream()) as messages:
+        async for channel, data in messages:
+            raw.append(RawMessage(clock(), channel, json.dumps(data, separators=(",", ":"))))
+            for event in parse_message(channel, data):
+                if isinstance(event, Trade):
+                    engine.add_trade(event)
+                    continue
+                was_ok = engine.book_ok
+                engine.add_book(event)
+                if was_ok and not engine.book_ok:
+                    return True
+    return False
 
 
 def _day(text: str) -> datetime:

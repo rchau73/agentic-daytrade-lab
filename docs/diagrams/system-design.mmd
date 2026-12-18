@@ -1,6 +1,6 @@
 %% System design: the whole system, built and planned.
 %% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/); PRD §9 epics E1-E9.
-%% Reviewed: 2026-12-17
+%% Reviewed: 2026-12-18
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
 
@@ -23,17 +23,20 @@ flowchart LR
         deribit[(Deribit<br/>trades, order book, options OI, DVOL)]:::ext
         candles[Candles - E1<br/>30 s and 5 m from trades, off-book excluded<br/>Parquet + DuckDB, adl-candles]:::built
         ind[Indicators - E1<br/>EMA 9, SMA 20, VWAP, RSI 14, swings<br/>on 5 m, 15 m, 1 h]:::built
-        data[Data platform - E1<br/>walls per minute, flow every second,<br/>macro calendar]:::planned
+        flow[Flow - E1<br/>T&T aggression + DOM every second, raw kept 5 days<br/>Parquet + DuckDB, adl-flow]:::built
+        data[Data platform - E1<br/>walls per minute, macro calendar]:::planned
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits, re-entries]:::planned
         const[Constitution - E3<br/>check_order, close_all_due]:::built
         exec[Execution<br/>orders with exchange stops]:::planned
         journal[(Journal<br/>every decision and its snapshot)]:::planned
         deribit -- trades: WebSocket + history --> candles
-        deribit -- book, options OI --> data
+        deribit -- trades + book: one WebSocket --> flow
+        deribit -- options OI --> data
         candles --> ind
         candles --> data
         ind --> play
         data -- features --> play
+        flow -- flow features, age for C10 --> play
         play -- order --> const
         const -- allowed --> exec
         const -. refused, with rule .-> journal
@@ -55,6 +58,7 @@ flowchart LR
 
     journal --> rag
     data --> harness
+    flow --> harness
     ind --> harness
     loop -- proposal PR --> gh
     gh -- merged --> owner
@@ -62,6 +66,7 @@ flowchart LR
     orch -. escalation .-> owner
     journal --> monitor
     data -- live stream --> monitor
+    flow -- live T&T, DOM --> monitor
     ind --> monitor
     monitor --> owner
 
