@@ -46,6 +46,10 @@ do nothing), between the walls, outside every range. Between the walls no new tr
 re-entry of slices already exited is the entries story's rule, not this decision's (owner,
 2026-12-18). "Do nothing is the default" (PRD §2, principle 1).
 
+**Trend continuation** (#143, `continuation.py`) is applied after this decision by the caller:
+a confirmed continuation turns the side (rule "trend continuation"), its pullback is the entry
+(rule "continuation pullback"), and while it stands the opposite look-to decision is not taken.
+
 Recorded only, never used by the rule: the 2nd and 3rd walls a side (#84), the 15-minute and
 1-hour swings and SMA 20 with their distance to the close, and the volume (decided 2026-12-17).
 
@@ -81,6 +85,10 @@ class Rule(StrEnum):
 
     CLOSE_INSIDE = "close inside"
     REJECTION = "rejection"
+    CONTINUATION = "trend continuation"
+    """#143: a confirmed trend continuation turns the side (`continuation.apply`)."""
+    PULLBACK = "continuation pullback"
+    """#143: the continuation's pullback to an average: its entry (`continuation.start_build`)."""
 
 
 # The reasons, in plain words: the journal and the monitor show them as they are.
@@ -150,6 +158,8 @@ class Snapshot:
     call_walls: list[RankedWall] = field(default_factory=list)
     higher_timeframes: list[TimeframeLevels] = field(default_factory=list)  # recorded only
     levels: list[RecordedLevel] = field(default_factory=list)  # recorded only
+    continuation: dict[str, Any] | None = None
+    """The trend-continuation check at this close, every condition with its value (#143)."""
 
 
 @dataclass(frozen=True)
@@ -366,8 +376,8 @@ def higher_timeframe_levels(
 def journal_line(decision: Decision) -> str:
     """One JSON line for the journal: time, asset, decision, reason, rule and the snapshot.
 
-    `rule` is the rule that fired a look-to decision, "close inside" or "rejection" (#122);
-    null for nothing.
+    `rule` is the rule that fired a look-to decision, "close inside" or "rejection" (#122),
+    "trend continuation" or "continuation pullback" (#143); null for nothing.
 
     Times are ISO 8601 UTC strings; a missing value is null. No trailing newline.
     """

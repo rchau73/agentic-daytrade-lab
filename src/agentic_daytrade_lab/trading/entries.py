@@ -216,6 +216,11 @@ class Build:
     orders: int = 0  # entry orders sent in this trade
     gate: bool | None = None  # the gate's last reading (None: not read yet)
     ended: str | None = None
+    continuation: bool = False
+    """A trend continuation's pullback entry (#143): its zone is the range and both edges."""
+    fixed_stop: float | None = None
+    """The continuation's initial stop, the confirming candle's extreme (#143): it does not
+    follow the 30 s extreme."""
 
     @property
     def filled(self) -> float:
@@ -227,7 +232,10 @@ class Build:
 
     @property
     def zone(self) -> tuple[float, float]:
-        """The range and its edge, one half-width beyond the border the price leaves toward."""
+        """The range and its edge, one half-width beyond the border the price leaves toward.
+        A continuation's (#143): the range and both its edges."""
+        if self.continuation:
+            return self.range_low - self.half_width, self.range_high + self.half_width
         if self.direction == "buy":
             return self.range_low, self.range_high + self.half_width
         return self.range_low - self.half_width, self.range_high
@@ -617,7 +625,12 @@ def refused(build: Build) -> Build:
 
 def _stop(build: Build, extreme: float | None, tick: float) -> float:
     """E4 §4: the lower of the lowest 30 s low and the range's bottom (a buy), on the tick grid,
-    rounded away from the price so rounding never brings the stop closer."""
+    rounded away from the price so rounding never brings the stop closer. A continuation's
+    build keeps its fixed stop, the confirming candle's extreme (#143)."""
+    if build.fixed_stop is not None:
+        if build.direction == "buy":
+            return math.floor(build.fixed_stop / tick + EPSILON) * tick
+        return math.ceil(build.fixed_stop / tick - EPSILON) * tick
     if build.direction == "buy":
         low = build.range_low if extreme is None else min(extreme, build.range_low)
         return math.floor(low / tick + EPSILON) * tick

@@ -16,6 +16,9 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `mark`         | what the monitor draws: signal, entry, exit or stop (`trade_event`)      |
 | `open trade`   | the open-trade card: side, average entry, slices, stops, exits taken     |
 | `close all`    | the constitution's close-all (C3, C9, C11) and why                       |
+| `close`        | a playbook rule closes the trade at once: "trend continuation" (#143)    |
+| `continuation` | a trend continuation confirmed, its pullback, or its end (#143), and the |
+|                | continuation standing after it (`watch`): what a restart takes back      |
 | `trade closed` | the trade is flat: its last line                                         |
 | `error`        | an order the client refused or could not send                            |
 
@@ -54,6 +57,8 @@ FILL = "fill"
 MARK = "mark"
 OPEN_TRADE = "open trade"
 CLOSE_ALL = "close all"
+CLOSE = "close"
+CONTINUATION = "continuation"
 BOT = "bot"
 ERROR = "error"
 STOP_SUFFIX = "-stop"
@@ -133,6 +138,18 @@ class BotJournal:
         open_ = [t for t in trades.values() if not t.closed]
         return max(open_, key=lambda t: t.opened_at) if open_ else None
 
+    def continuation(self, now: datetime) -> dict[str, Any] | None:
+        """The trend continuation standing after the last `continuation` line of today or
+        yesterday (#143), as `continuation.watch_record` wrote it, or None."""
+        today = now.astimezone(UTC).date()
+        last: dict[str, Any] | None = None
+        for day in (today - timedelta(days=1), today):
+            for record in self.lines(day):
+                if record.get("event") == CONTINUATION:
+                    last = record
+        watch = last.get("watch") if last is not None else None
+        return watch if isinstance(watch, dict) else None
+
 
 @dataclass
 class JournaledSlice:
@@ -159,6 +176,8 @@ class JournaledTrade:
     opened_at: datetime
     rejection: bool = False
     """The decision was a rejection at the range (#122): journaled, the same zone (#129)."""
+    continuation_stop: float | None = None
+    """A trend continuation's pullback entry (#143): its fixed initial stop."""
     slices: dict[int, JournaledSlice] = field(default_factory=dict)
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
@@ -199,6 +218,11 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             last_close=float(record.get("last_close") or record["previous_close"]),
             opened_at=parse_time(record["time"]),
             rejection=record.get("rule") == Rule.REJECTION,
+            continuation_stop=(
+                float(record["stop"])
+                if record.get("rule") == Rule.PULLBACK and record.get("stop") is not None
+                else None
+            ),
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None
