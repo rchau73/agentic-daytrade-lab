@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The night benchmark (#124), a launchd user agent. Installed by `scripts/bench-night.sh install`,
+  which fills in __REPO__ (this repository's path) and __PATH__ (the installer's PATH: docker, gh,
+  git, aider, ollama) and copies it to ~/Library/LaunchAgents. It starts `bench-night.sh run` at
+  every hour's :00; the script itself does nothing outside 01:00-06:00 BRT and runs one at a time,
+  so the Mac's time zone does not matter and a run that died is picked up an hour later.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.github.rchau73.adl-bench-night</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__REPO__/scripts/bench-night.sh</string>
+        <string>run</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>__PATH__</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>Nice</key>
+    <integer>19</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>__REPO__/.adl/bench/night.log</string>
+    <key>StandardErrorPath</key>
+    <string>__REPO__/.adl/bench/night.log</string>
+</dict>
+</plist>

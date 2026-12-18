@@ -1,0 +1,174 @@
+"""`adl-guard` (#124): busy at a wall range, during a trade, on stale data; otherwise quiet.
+
+Synthetic stores (candles, a wall row) and a fake bot journal, written with the same classes the
+recorders and the bot use, so the guard reads exactly what they write.
+"""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from agentic_daytrade_lab import guard
+from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.store import CandleStore, WallStore
+from agentic_daytrade_lab.data.walls import WallRow
+
+NOW = datetime(2026, 12, 18, 5, 0, 10, tzinfo=UTC)  # 02:00 BRT
+THIRTY_S = timedelta(seconds=30)
+# Call wall 45,500 and put wall 43,000, half-width 0.5 %: the call range is 45,272.5-45,727.5.
+CALL = (45_272.5, 45_727.5)
+PUT = (42_785.0, 43_215.0)
+
+
+MINUTE = NOW.replace(second=0)
+
+
+def write_price(root: Path, price: float, closed: datetime = MINUTE) -> None:
+    start = closed - THIRTY_S
+    candle = Candle(start, THIRTY_S, price, price, price, price, 1.0, 1.0, 2)
+    CandleStore(root).write("BTC-PERPETUAL", [candle])
+
+
+def write_walls(root: Path, time: datetime = MINUTE, reason: str | None = None) -> None:
+    WallStore(root).append(
+        WallRow(
+            time=time,
+            asset="BTC",
+            spot=44_000.0,
+            expiry=None,
+            call_wall=None if reason else 45_500.0,
+            put_wall=None if reason else 43_000.0,
+            call_low=None if reason else CALL[0],
+            call_high=None if reason else CALL[1],
+            put_low=None if reason else PUT[0],
+            put_high=None if reason else PUT[1],
+            flip=None,
+            regime=None,
+            score=None,
+            reason=reason,
+            half_width_pct=0.5,
+        )
+    )
+
+
+def write_journal(root: Path, *records: dict[str, object]) -> None:
+    path = root / "journal" / "BTC" / f"{NOW.date().isoformat()}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def trade_line(number: int = 1) -> dict[str, object]:
+    return {
+        "time": (NOW - timedelta(minutes=20)).isoformat(),
+        "asset": "BTC",
+        "event": "trade",
+        "trade": number,
+        "run": "r1",
+        "direction": "short",
+        "decided_at": (NOW - timedelta(minutes=20)).isoformat(),
+        "range": list(CALL),
+        "previous_close": 45_400.0,
+    }
+
+
+def market(tmp_path: Path, price: float) -> Path:
+    write_price(tmp_path, price)
+    write_walls(tmp_path)
+    return tmp_path
+
+
+def run(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = guard.main(["--root", str(root), "--asset", "BTC"], now=NOW)
+    return code, capsys.readouterr().out
+
+
+def test_no_deploy_at_the_wall(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Given the last price 45,300 and the call range 45,272.5-45,727.5, then the guard says
+    "busy: price inside the call range" and exits 1 (deploy.sh refuses: tests/test_deploy.py)."""
+    code, out = run(market(tmp_path, 45_300.0), capsys)
+    assert code == 1
+    assert "busy: price 45,300.0 inside the call range 45,272.5-45,727.5" in out
+
+
+def test_the_benchmark_pauses_at_a_wall(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Given 02:00 BRT and the price within one range width of the put range (its low 42,785
+    minus the half-width 215 is 42,570), then the guard is busy: the night job pauses on it
+    (tests/test_bench_night.py)."""
+    code, out = run(market(tmp_path, 42_600.0), capsys)
+    assert code == 1
+    assert "busy: price 42,600.0 within one range width of the put range" in out
+    # just past the band: quiet
+    code, out = run(market(tmp_path, 42_560.0), capsys)
+    assert code == 0 and out.startswith("quiet:")
+
+
+def test_the_band_reaches_one_half_width_beyond_each_side_of_the_call_range() -> None:
+    row = WallRow(NOW, "BTC", 0.0, None, 45_500.0, None, *CALL, None, None, None, None, None)
+    assert guard.wall_reasons(45_955.0, row)[0]  # 45,727.5 + 227.5
+    assert guard.wall_reasons(45_045.0, row)[0]  # 45,272.5 - 227.5
+    busy, quiet = guard.wall_reasons(45_956.0, row)
+    assert busy == [] and "no put wall" in quiet
+
+
+def test_quiet_between_the_walls_with_no_trade(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = run(market(tmp_path, 44_000.0), capsys)
+    assert code == 0
+    assert out.startswith("quiet:") and "no open trade" in out
+
+
+def test_no_deploy_during_a_trade(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Given the bot has an open trade in its journal (entries still working), then busy."""
+    root = market(tmp_path, 44_000.0)
+    write_journal(root, trade_line())
+    code, out = run(root, capsys)
+    assert code == 1
+    assert "busy: the bot has trade 1 open (short, entries working)" in out
+
+
+def test_a_closed_trade_is_quiet(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = market(tmp_path, 44_000.0)
+    closed = {"time": NOW.isoformat(), "asset": "BTC", "event": "trade closed", "trade": 1}
+    write_journal(root, trade_line(), closed)
+    assert run(root, capsys)[0] == 0
+
+
+def test_the_journal_is_read_from_its_own_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In the stack the journal is the bot's volume (/app/bot), not the data volume."""
+    data = market(tmp_path / "data", 44_000.0)
+    write_journal(tmp_path / "bot", trade_line(7))
+    argv = ["--root", str(data), "--journal-root", str(tmp_path / "bot"), "--asset", "BTC"]
+    assert guard.main(argv, now=NOW) == 1
+    assert "trade 7 open" in capsys.readouterr().out
+
+
+def test_stale_candles_are_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_price(tmp_path, 44_000.0, closed=NOW.replace(second=0) - timedelta(minutes=5))
+    write_walls(tmp_path)
+    code, out = run(tmp_path, capsys)
+    assert code == 1 and "busy: data stale: the last BTC-PERPETUAL candle is" in out
+
+
+def test_no_data_at_all_is_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run(tmp_path, capsys)
+    assert code == 1
+    assert "no BTC-PERPETUAL candles" in out and "no BTC wall row" in out
+
+
+def test_stale_walls_are_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_price(tmp_path, 44_000.0)
+    write_walls(tmp_path, time=NOW.replace(second=0) - timedelta(minutes=10))
+    code, out = run(tmp_path, capsys)
+    assert code == 1 and "the last BTC wall row is 610 s old" in out
+
+
+def test_a_row_without_walls_is_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_price(tmp_path, 44_000.0)
+    write_walls(tmp_path, reason="no 0DTE chain")
+    code, out = run(tmp_path, capsys)
+    assert code == 1 and "no walls: no 0DTE chain" in out

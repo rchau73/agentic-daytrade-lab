@@ -96,5 +96,6 @@ CI builds the image on every pull request and pushes `ghcr.io/rchau73/agentic-da
 | Anything that places orders (the bot trading, even on testnet; the orchestrator once it can act on an exchange) | **The owner only.** An agent prepares the pull request and the commands; the owner runs them |
 | Exchange API keys and other secrets | The owner, in `.env` on the host; never in the image, `compose.yaml`, a log or the repository |
 
+No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of a main wall range, the bot has a trade open or the data is stale. An agent waits (`up --wait`) or reports; only the owner uses `--force`. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
 An agent that deploys checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
 Rollback is `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script.

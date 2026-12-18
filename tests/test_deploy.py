@@ -271,6 +271,17 @@ def test_docker_compose_accepts_the_file() -> None:
 FAKE_DOCKER = """#!/usr/bin/env bash
 echo "ADL_IMAGE_TAG=${ADL_IMAGE_TAG:-} ADL_ASSET=${ADL_ASSET:-} docker $*" >> "$DOCKER_CALLS"
 case "$*" in
+  *adl-guard*)
+    # The guard's answers in turn, one a line of $FAKE_GUARD ("0" quiet, "1" busy, "127" absent);
+    # the last one repeats.
+    code="$(head -n 1 "$FAKE_GUARD")"
+    [ "$(wc -l < "$FAKE_GUARD")" -gt 1 ] && sed -i.bak 1d "$FAKE_GUARD"
+    case "$code" in
+      0) echo "quiet: no open trade" ;;
+      1) echo "busy: price 45,300.0 inside the call range 45,272.5-45,727.5" ;;
+    esac
+    exit "$code" ;;
+  *"--status running"*) [ -n "${FAKE_DOWN:-}" ] || echo "c0ffee" ;;
   *" ps -q "*) echo "c0ffee" ;;
   inspect*) echo "${FAKE_STATE:-running healthy}" ;;
 esac
@@ -279,8 +290,14 @@ exit 0
 
 
 def run_deploy(
-    tmp_path: Path, *args: str, state: str = "running healthy", **env: str
+    tmp_path: Path,
+    *args: str,
+    state: str = "running healthy",
+    guard: tuple[int, ...] = (0,),
+    **env: str,
 ) -> tuple[int, str, list[str]]:
+    answers = tmp_path / "guard"
+    answers.write_text("".join(f"{code}\n" for code in guard))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     docker = bin_dir / "docker"
@@ -298,12 +315,23 @@ def run_deploy(
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "DOCKER_CALLS": str(calls),
             "FAKE_STATE": state,
+            "FAKE_GUARD": str(answers),
             "ADL_DEPLOY_WAIT": "0",
+            "ADL_GUARD_EVERY": "1",
             **env,
         },
         timeout=60,
     )
     return result.returncode, result.stdout + result.stderr, calls.read_text().splitlines()
+
+
+def restarts(calls: list[str]) -> list[str]:
+    """The calls that start or restart services."""
+    return [c for c in calls if " up -d " in c]
+
+
+def guard_calls(calls: list[str]) -> list[str]:
+    return [c for c in calls if "adl-guard" in c]
 
 
 def test_the_script_is_valid_bash_and_executable() -> None:
@@ -313,7 +341,7 @@ def test_the_script_is_valid_bash_and_executable() -> None:
 
 @pytest.mark.parametrize(
     "args",
-    [(), ("restart",), ("logs", "nope"), ("up", "--tag"), ("up", "--force"), ("down", "now")],
+    [(), ("restart",), ("logs", "nope"), ("up", "--tag"), ("up", "--forced"), ("down", "now")],
 )
 def test_bad_arguments_print_usage_and_exit_2(tmp_path: Path, args: tuple[str, ...]) -> None:
     code, _, calls = run_deploy(tmp_path, *args, ADL_ASSET="BTC")
@@ -330,7 +358,7 @@ def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
     code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
     assert code == 0, out
     assert calls[0] == "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"
-    assert "up -d --no-build" in calls[1]
+    assert "up -d --no-build" in restarts(calls)[0]
     assert "healthy: recorder walls monitor" in out
 
 
@@ -338,8 +366,103 @@ def test_up_with_a_tag_pulls_that_image_and_does_not_build(tmp_path: Path) -> No
     code, out, calls = run_deploy(tmp_path, "up", "--tag", "abc1234", ADL_ASSET="BTC")
     assert code == 0, out
     assert calls[0].endswith("docker compose -p adl-btc pull")
-    assert calls[1].startswith("ADL_IMAGE_TAG=abc1234 ")
-    assert "up -d --no-build" in calls[1]
+    assert restarts(calls)[0].startswith("ADL_IMAGE_TAG=abc1234 ")
+    assert "up -d --no-build" in restarts(calls)[0]
+
+
+# --- the guard before a restart (#124) --------------------------------------------------------
+
+
+def test_no_deploy_at_the_wall(tmp_path: Path) -> None:
+    """Given the last price 45,300 and the call range 45,272.5-45,727.5, when the owner runs
+    deploy.sh up, then nothing restarts and it says "busy: price inside the call range"."""
+    code, out, calls = run_deploy(tmp_path, "up", guard=(1,), ADL_ASSET="BTC")
+    assert code == 1
+    assert "busy: price 45,300.0 inside the call range" in out
+    assert "nothing restarted" in out
+    assert calls[0].endswith("build recorder")  # the build is allowed while busy
+    assert restarts(calls) == []
+
+
+def test_no_deploy_during_a_trade(tmp_path: Path) -> None:
+    """Given the bot has an open trade (the guard is busy), then deploy.sh up refuses, unless
+    --force, which restarts with a warning."""
+    code, _, calls = run_deploy(tmp_path, "up", guard=(1,), ADL_ASSET="BTC")
+    assert code == 1 and restarts(calls) == []
+    code, out, calls = run_deploy(tmp_path, "up", "--force", guard=(1,), ADL_ASSET="BTC")
+    assert code == 0, out
+    assert "WARNING: --force" in out
+    assert len(restarts(calls)) == 1
+
+
+def test_the_guard_runs_in_the_running_monitor_on_its_read_only_mounts(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert guard_calls(calls) == [
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc exec -T monitor "
+        "adl-guard --root /app/data --journal-root /app/bot"
+    ]
+    # the guard is asked after the build and before the restart
+    assert calls.index(guard_calls(calls)[0]) < calls.index(restarts(calls)[0])
+    assert "quiet: no open trade" in out
+
+
+def test_an_image_without_the_guard_asks_it_in_the_image_just_built(tmp_path: Path) -> None:
+    """The first deploy of #124: the running monitor's image has no adl-guard (exit 127), so the
+    guard runs once in a one-off container of the new image, with the monitor's mounts."""
+    code, out, calls = run_deploy(tmp_path, "up", guard=(127, 0), ADL_ASSET="BTC")
+    assert code == 0, out
+    assert "run --rm --no-deps -T monitor adl-guard" in guard_calls(calls)[1]
+
+
+def test_a_stack_that_is_down_is_quiet(tmp_path: Path) -> None:
+    """Nothing runs, so nothing is at risk: up starts it without asking the guard."""
+    code, out, calls = run_deploy(tmp_path, "up", guard=(1,), FAKE_DOWN="1", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert "quiet: stack adl-btc is down, nothing at risk" in out
+    assert guard_calls(calls) == [] and len(restarts(calls)) == 1
+    code, out, _ = run_deploy(tmp_path, "guard", guard=(1,), FAKE_DOWN="1", ADL_ASSET="BTC")
+    assert code == 0 and "is down" in out
+
+
+def test_up_wait_restarts_once_the_guard_is_quiet(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "up", "--wait", guard=(1, 1, 0), ADL_ASSET="BTC")
+    assert code == 0, out
+    assert len(guard_calls(calls)) == 3 and len(restarts(calls)) == 1
+    assert out.count("waiting 1s for the guard") == 2
+
+
+def test_up_wait_times_out_and_restarts_nothing(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(
+        tmp_path, "up", "--wait", guard=(1,), ADL_GUARD_MAX_WAIT="2", ADL_ASSET="BTC"
+    )
+    assert code == 1
+    assert "still busy after 2s; nothing restarted" in out
+    assert len(guard_calls(calls)) == 3 and restarts(calls) == []
+
+
+def test_a_guard_that_cannot_run_counts_as_busy(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "up", guard=(2,), ADL_ASSET="BTC")
+    assert code == 1 and "could not run (exit 2)" in out and restarts(calls) == []
+
+
+def test_build_only_builds_even_while_busy(tmp_path: Path) -> None:
+    code, _, calls = run_deploy(tmp_path, "build", guard=(1,), ADL_ASSET="BTC")
+    assert code == 0
+    assert calls == ["ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"]
+
+
+def test_the_guard_command_passes_the_answer_on(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "guard", guard=(1,), ADL_ASSET="BTC")
+    assert code == 1 and "busy: price" in out
+    code, out, _ = run_deploy(tmp_path, "guard", guard=(0,), ADL_ASSET="BTC")
+    assert code == 0 and "quiet" in out
+
+
+def test_start_and_stop_bot_never_ask_the_guard(tmp_path: Path) -> None:
+    for command in ("start-bot", "stop-bot"):
+        code, _, calls = run_deploy(tmp_path, command, guard=(1,), ADL_ASSET="BTC")
+        assert code == 0 and guard_calls(calls) == []
 
 
 def test_up_fails_when_a_recorder_is_unhealthy(tmp_path: Path) -> None:
@@ -361,7 +484,8 @@ def test_down_keeps_the_data_volume(tmp_path: Path) -> None:
 def test_up_never_starts_the_bot(tmp_path: Path) -> None:
     code, _, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
     assert code == 0
-    assert not any("--profile bot" in c for c in calls)
+    # only the read-only `ps` (is anything running, the bot included?) names the bot's profile
+    assert not any("--profile bot" in c for c in calls if " ps -q " not in c)
     assert not any(" up " in c and c.endswith(" bot") for c in calls)
 
 

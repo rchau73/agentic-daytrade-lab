@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # One bot's recorders and monitor in Docker (#35, #27): build or pull, start, health-check, print the state.
 #
-#   scripts/deploy.sh up                 build the image here and start (or update) the stack
+#   scripts/deploy.sh up                 build the image here, then (guard quiet) start or update the stack
 #   scripts/deploy.sh up --tag <sha>     run an image CI pushed to GHCR instead (rollback: an older sha)
+#   scripts/deploy.sh up --wait          when the guard says busy, retry every 30 s for up to 30 min
+#   scripts/deploy.sh up --force         restart even when busy (a warning is printed)
+#   scripts/deploy.sh build              build the image only (allowed while busy: nothing restarts)
+#   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, a trade)
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
 #   scripts/deploy.sh status             containers, health, and the age of each recorder's data
 #   scripts/deploy.sh logs [service] [--follow]
@@ -13,6 +17,10 @@
 # The bot's asset is ADL_ASSET (from the shell, else .env, else BTC); the stack is named after it
 # (adl-btc), so a second asset is a second stack with its own data. ADL_DEPLOY_WAIT sets how many
 # seconds `up` waits for the recorders to be healthy (default 120). `up` never starts the bot.
+# Before `up` restarts a running stack it asks adl-guard (#124): busy when the price is within one
+# range width of a main wall range, the bot has a trade open or the data is stale; then it refuses.
+# A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
+# 30 / 1800) set the --wait loop.
 set -euo pipefail
 
 SERVICES="recorder walls flow retention monitor books bot"
@@ -21,7 +29,7 @@ MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
 
 usage() {
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -113,6 +121,63 @@ wait_healthy() {
     done
 }
 
+# Is any container of the stack running (the bot's too)? None: nothing is at risk.
+stack_running() {
+    [ -n "$(compose --profile bot ps -q --status running 2>/dev/null)" ]
+}
+
+# adl-guard on the stack's own data, read only: in the running monitor (its data and journal
+# mounts are read only), else, or when the running image predates the guard, in a one-off
+# container of the image just built or pulled, with the monitor's mounts. Prints the reasons;
+# returns 0 quiet, 1 busy (anything else the guard cannot run: busy, it cannot tell).
+GUARD_ARGS=(adl-guard --root /app/data --journal-root /app/bot)
+guard_once() {
+    local rc=0
+    if ! stack_running; then
+        echo "quiet: stack $project is down, nothing at risk"
+        return 0
+    fi
+    if [[ "$(state_of monitor)" == running* ]]; then
+        compose exec -T monitor "${GUARD_ARGS[@]}" || rc=$?
+    else
+        rc=127
+    fi
+    if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
+        rc=0
+        compose run --rm --no-deps -T monitor "${GUARD_ARGS[@]}" || rc=$?
+    fi
+    case "$rc" in
+        0 | 1) return "$rc" ;;
+        *) echo "busy: the guard could not run (exit $rc), cannot tell"; return 1 ;;
+    esac
+}
+
+# Before a restart: quiet, or --wait until quiet, or --force past it.
+guard_before_restart() {
+    local wait="$1" force="$2" every="${ADL_GUARD_EVERY:-30}" max="${ADL_GUARD_MAX_WAIT:-1800}"
+    local waited=0 out
+    while :; do
+        if out="$(guard_once)"; then
+            echo "$out"
+            return 0
+        fi
+        echo "$out"
+        if [ "$force" = 1 ]; then
+            echo "deploy.sh: WARNING: --force: restarting while busy (the guard's reasons above)" >&2
+            return 0
+        fi
+        if [ "$wait" != 1 ]; then
+            die "refused, nothing restarted: rerun with --wait, or --force to override" 1
+        fi
+        if [ "$waited" -ge "$max" ]; then
+            die "still busy after ${waited}s; nothing restarted" 1
+        fi
+        echo "waiting ${every}s for the guard to be quiet (${waited}s of ${max}s)"
+        sleep "$every"
+        waited=$((waited + every))
+    done
+}
+
 command -v docker >/dev/null 2>&1 || die "docker is not installed or not on PATH"
 
 cmd="${1:-}"
@@ -121,6 +186,8 @@ cmd="${1:-}"
 case "$cmd" in
     up)
         tag="${ADL_IMAGE_TAG:-}"
+        wait_quiet=0
+        force=0
         while [ $# -gt 0 ]; do
             case "$1" in
                 --tag)
@@ -128,6 +195,8 @@ case "$cmd" in
                     tag="$2"
                     shift 2
                     ;;
+                --wait) wait_quiet=1; shift ;;
+                --force) force=1; shift ;;
                 *) usage >&2; die "unknown option for up: $1" 2 ;;
             esac
         done
@@ -135,18 +204,30 @@ case "$cmd" in
             export ADL_IMAGE_TAG="$tag"
             echo "pulling $IMAGE:$tag for stack $project"
             compose pull
-            compose up -d --no-build --remove-orphans
         else
             export ADL_IMAGE_TAG=local
             echo "building $IMAGE:local for stack $project"
             compose build recorder
-            compose up -d --no-build --remove-orphans
         fi
+        # The build or pull may run while busy; the restart may not (#124).
+        guard_before_restart "$wait_quiet" "$force"
+        compose up -d --no-build --remove-orphans
         status=0
         wait_healthy || status=1
         echo
         print_status
         exit "$status"
+        ;;
+    build)
+        [ $# -eq 0 ] || die "build takes no arguments" 2
+        export ADL_IMAGE_TAG=local
+        echo "building $IMAGE:local for stack $project (nothing restarts)"
+        compose build recorder
+        ;;
+    guard)
+        [ $# -eq 0 ] || die "guard takes no arguments" 2
+        export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
+        guard_once
         ;;
     down)
         [ $# -eq 0 ] || die "down takes no arguments" 2

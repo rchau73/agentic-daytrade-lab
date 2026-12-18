@@ -3,6 +3,7 @@
     adl-bench --issue 20 --issue 22 ... --dry-run          # the tasks it found, nothing run
     adl-bench --issue 20 --issue 22 ...                    # Aider on Groq, Gemini and Ollama
     adl-bench --issue 20 ... --option claude-code          # Claude Code too (the subscription)
+    adl-bench --issue 20 ... --skip-done                   # only the pairs not in runs.jsonl yet
 
 For each closed issue: the pull request that closed it, and the commit `main` was at just before
 that merge. For each option, in a fresh worktree at that commit, the coder gets the issue (no
@@ -14,7 +15,9 @@ orchestrator plan: this measures the coder alone) and the same coding step as `a
 
 Each run is appended to `runs.jsonl` as it ends, so a long benchmark can be stopped and read;
 `results.md` holds the summary per option (pass rate, attempts, tokens, time) and every run, for
-all the runs in the folder: options run on different days add up.
+all the runs in the folder: options run on different days add up. `--skip-done` leaves out the
+(issue, option) pairs `runs.jsonl` already holds, so a benchmark stopped at dawn
+(`scripts/bench-night.sh`, #124) resumes the next night where it stopped.
 The Claude Code option runs only when named, and is not counted in the premium daily cap.
 """
 
@@ -22,7 +25,7 @@ import argparse
 import json
 import logging
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -125,6 +128,8 @@ class Bench:
 
     def run_one(self, task: Task, option: str, coder: Coder) -> Row:
         tree = self.repo.parent / f"adl-bench-{task.number}-{option}"
+        if tree.exists():  # left by a run that was stopped (the night ended): start it clean
+            self.sh(["git", "worktree", "remove", "--force", str(tree)], cwd=self.repo)
         self.sh(["git", "worktree", "add", "-q", "--detach", str(tree), task.base], cwd=self.repo)
         try:
             self.sh([str(self.python), "-m", "venv", ".venv"], cwd=tree)
@@ -148,11 +153,20 @@ class Bench:
         finally:
             self.sh(["git", "worktree", "remove", "--force", str(tree)], cwd=self.repo)
 
-    def run(self, tasks: Sequence[Task], coders: dict[str, Coder]) -> list[Row]:
+    def run(
+        self,
+        tasks: Sequence[Task],
+        coders: dict[str, Coder],
+        done: Collection[tuple[int, str]] = (),
+    ) -> list[Row]:
+        """Each task with each coder, except the (issue, option) pairs in `done`."""
         self.out.mkdir(parents=True, exist_ok=True)
         rows = []
         for task in tasks:
             for option, coder in coders.items():
+                if (task.number, option) in done:
+                    log.info("#%d with %s: already in runs.jsonl", task.number, option)
+                    continue
                 log.info("#%d with %s", task.number, option)
                 try:
                     row = self.run_one(task, option, coder)
@@ -164,6 +178,11 @@ class Bench:
         # The table covers every run in this folder, so options run on different days add up.
         (self.out / "results.md").write_text(results_table(load_rows(self.out / "runs.jsonl")))
         return rows
+
+
+def done_pairs(path: Path) -> set[tuple[int, str]]:
+    """The (issue, option) pairs already recorded; none when there is no runs.jsonl yet."""
+    return {(r.issue, r.option) for r in load_rows(path)} if path.exists() else set()
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -237,21 +256,31 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     parser.add_argument("--aider", type=Path, default=DEFAULT_AIDER)
     parser.add_argument("--claude", type=Path, default=DEFAULT_CLAUDE)
     parser.add_argument("--dry-run", action="store_true", help="resolve the tasks, run nothing")
+    parser.add_argument(
+        "--skip-done",
+        action="store_true",
+        help="leave out the (issue, option) pairs runs.jsonl already holds (resume)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
     settings = Settings()
     repo = Path.cwd()
-    sh(["git", "fetch", "-q", "origin"], cwd=repo)
-    tasks = [resolve(sh, repo, n) for n in args.issue]
     options = args.option or list(FREE_OPTIONS)
+    done = done_pairs(args.out / "runs.jsonl") if args.skip_done else set()
+    issues = [n for n in args.issue if any((n, o) not in done for o in options)]
+    if not issues:
+        print("nothing left: every (issue, option) pair is in runs.jsonl")
+        return
+    sh(["git", "fetch", "-q", "origin"], cwd=repo)
+    tasks = [resolve(sh, repo, n) for n in issues]
     for t in tasks:
         print(f"#{t.number} ← PR #{t.pr}, base {t.base[:9]}, {len(t.tests)} test file(s)")
     if args.dry_run:
         print(f"options: {', '.join(options)}; nothing run")
         return
     coders = {o: coder_for(o, settings, sh, args.aider, args.claude) for o in options}
-    Bench(repo, Path(sys.executable), sh, args.out).run(tasks, coders)
+    Bench(repo, Path(sys.executable), sh, args.out).run(tasks, coders, done)
     print(f"results: {args.out / 'results.md'}")
 
 

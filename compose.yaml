@@ -97,6 +97,7 @@ services:
   # channels only with ADL_FLOW_RAW=true and a separate MAINNET read-only key (a testnet key does
   # not work on mainnet); otherwise the public 100 ms channels.
   # The bot's trades (#109) come from the bot's journal: its volume, mounted read only.
+  # `deploy.sh guard` runs adl-guard (#124) here, on these same read-only mounts.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot"]
