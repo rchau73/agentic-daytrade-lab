@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     # tier allowed openai/gpt-oss-120b 200,000 tokens a day (2026-12); recheck before relying.
     provider_day_tokens: dict[Provider, int] = {"groq": 200_000}
 
+    # The monitor's top bar (#30): the Deribit account, read only, under these exact names (no
+    # ADL_ prefix). Only DERIBIT_ENV=testnet connects for now: live is a later decision.
+    deribit_client_id: SecretStr | None = Field(default=None, validation_alias="DERIBIT_CLIENT_ID")
+    deribit_client_secret: SecretStr | None = Field(
+        default=None, validation_alias="DERIBIT_CLIENT_SECRET"
+    )
+    deribit_env: str | None = Field(default=None, validation_alias="DERIBIT_ENV")
+
     # Langfuse traces (#32), off unless both keys are set; needs the `langfuse` extra.
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None

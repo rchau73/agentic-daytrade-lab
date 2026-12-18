@@ -55,6 +55,9 @@ export class StreamConnection<M> {
     private readonly events: ConnectionEvents<M>,
     private readonly clock: Clock,
     private readonly parse: (text: string) => ParsedAs<M>,
+    /** No message for this long: the link is dead. `/ws/account` sends every 5 s, so it waits
+     * longer than the other streams. */
+    private readonly silenceMs: number = SILENCE_MS,
   ) {}
 
   start(): void {
@@ -120,7 +123,7 @@ export class StreamConnection<M> {
     const socket = this.socket;
     this.silence = this.clock.setTimeout(() => {
       if (socket) this.drop(socket, 4001, "silent");
-    }, SILENCE_MS);
+    }, this.silenceMs);
   }
 }
 

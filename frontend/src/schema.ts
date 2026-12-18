@@ -181,5 +181,57 @@ export interface BookMessage {
   data: BookData;
 }
 
+/** The money, as the constitution computes it (`trading/constitution.py`), every 5 s. */
+export interface AccountData {
+  connected: boolean;
+  status: string | null;
+  environment: string | null;
+  balance: number | null;
+  balance_coin: number | null;
+  currency: string;
+  b: number | null;
+  band_pct: number | null;
+  day_pnl: number | null;
+  week_pnl: number | null;
+  day_pnl_b: number | null;
+  week_pnl_b: number | null;
+  day_limit: number;
+  day_target: number;
+  week_limit: number;
+  week_goal: number | null;
+  day_limit_reached: boolean | null;
+  missing: string[];
+  as_of: string | null;
+}
+
+/** The gamma regime of the latest 0DTE wall row (the walls recorder's, each minute). */
+export interface RegimeData {
+  regime: Regime | null;
+  flip: number | null;
+  spot: number | null;
+  distance: number | null;
+  distance_pct: number | null;
+  computed_at: string | null;
+  expiry: string | null;
+  reason: string | null;
+}
+
+export interface AccountMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "account";
+  data: AccountData;
+}
+
+export interface RegimeMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "regime";
+  data: RegimeData;
+}
+
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage;
 export type FlowMessage = TradeMessage | BookMessage;
+export type AccountStreamMessage = AccountMessage | RegimeMessage;

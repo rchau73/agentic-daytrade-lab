@@ -29,7 +29,11 @@ ALIASES: dict[str, Any] = {
     "Regime": schema.Regime,
 }
 # Discriminated unions of messages, one per stream.
-UNIONS: dict[str, Any] = {"MarketMessage": schema.MarketMessage, "FlowMessage": schema.FlowMessage}
+UNIONS: dict[str, Any] = {
+    "MarketMessage": schema.MarketMessage,
+    "FlowMessage": schema.FlowMessage,
+    "AccountStreamMessage": schema.AccountStreamMessage,
+}
 
 HEADER = """\
 // Generated from src/agentic_daytrade_lab/monitor/schema.py: do not edit.
@@ -45,7 +49,7 @@ def render() -> str:
         alias_of[values] = name
         lines.append(f"export type {name} = {' | '.join(_quote(v) for v in values)};")
     lines.append("")
-    for model in (*schema.EXPORTED, *schema.FLOW_EXPORTED):
+    for model in (*schema.EXPORTED, *schema.FLOW_EXPORTED, *schema.ACCOUNT_EXPORTED):
         lines.extend(_interface(model, alias_of))
         lines.append("")
     for name, annotated in UNIONS.items():

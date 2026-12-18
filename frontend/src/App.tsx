@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { DayRangeCard } from "./components/DayRangeCard";
+import { OpenTradeCard } from "./components/OpenTradeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
 import { LevelsBanner } from "./components/LevelsBanner";
 import { PhoneSwitch } from "./components/PhoneSwitch";
 import { AggressionBar, TapeTable } from "./components/Tape";
-import { Placeholder } from "./components/Placeholder";
-import { InstrumentBar, StreamBanner } from "./components/StreamStatus";
+import { StreamBanner } from "./components/StreamStatus";
+import { TopBar } from "./components/TopBar";
 import { MarketConnection } from "./lib/connection";
 import { useMediaQuery, useNow } from "./lib/hooks";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { streamView } from "./lib/status";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
 import { BIG_PLAYERS_BTC, TAPE_MIN_BTC } from "./lib/tape";
+import { useAccount } from "./lib/useAccount";
 import { useFlow } from "./lib/useFlow";
 import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
@@ -89,6 +91,7 @@ function useMarket(): MarketStore {
 export function App() {
   const store = useMarket();
   const flowStore = useFlow();
+  const accountStore = useAccount();
   const now = useNow();
   useSyncExternalStore(store.subscribe, () => store.statusRevision);
   const view = streamView(store.link, store.freshness, now);
@@ -121,7 +124,7 @@ export function App() {
   const flow = (
     <>
       <DayRangeCard store={store} />
-      <Placeholder title="Open trade" story="#30" />
+      <OpenTradeCard />
       {aggression}
       {bigTape}
       {oneTape}
@@ -132,7 +135,7 @@ export function App() {
   return (
     <div className="mx-auto grid min-h-screen gap-2 p-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
       <main className="flex min-w-0 flex-col gap-2">
-        <InstrumentBar asset={store.asset} view={view} />
+        <TopBar asset={store.asset} view={view} account={accountStore} />
         <StreamBanner view={view} />
         <LevelsBanner store={store} />
         <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">

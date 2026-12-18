@@ -291,3 +291,79 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     WallsHistory,
     Health,
 )
+
+
+# --- WS /ws/account (#30): the top bar ---------------------------------
+
+
+class AccountData(_Model):
+    """The money, as the constitution computes it (`trading/constitution.py`), every 5 s.
+
+    Money in USD; `b` is the day's budget B (`day_budget`), `band_pct` its DVOL band; the P&L in
+    B is the P&L divided by B. `day_limit`, `day_target`, `week_limit` and `week_goal` are in B,
+    from `ConstitutionConfig`. A value the server cannot compute yet is None, and `missing` says
+    why, one line each. `connected` false: no account was read (`status` says why: no key, not
+    testnet, or Deribit refused); the rest of the page works without it.
+    `day_limit_reached` is the constitution's own C3 test (`close_all_due`).
+    """
+
+    connected: bool
+    status: str | None
+    environment: str | None
+    balance: float | None
+    balance_coin: float | None
+    currency: str
+    b: float | None
+    band_pct: float | None
+    day_pnl: float | None
+    week_pnl: float | None
+    day_pnl_b: float | None
+    week_pnl_b: float | None
+    day_limit: float
+    day_target: float
+    week_limit: float
+    week_goal: float | None
+    day_limit_reached: bool | None
+    missing: list[str]
+    as_of: UtcTime | None
+
+
+class RegimeData(_Model):
+    """The gamma regime of the latest 0DTE wall row (the walls recorder's, each minute).
+
+    `regime` None: unknown (no walls yet; `reason` says why). `spot` is the wall row's spot, the
+    one its regime was read from (the `walls` message has no spot, so this card has its own);
+    `distance` = spot - flip (USD) and `distance_pct` its percent of the flip, so "spot 480 below
+    the flip (-0.48 %)" needs no arithmetic in the browser.
+    """
+
+    regime: Regime | None
+    flip: float | None
+    spot: float | None
+    distance: float | None
+    distance_pct: float | None
+    computed_at: UtcTime | None
+    expiry: UtcTime | None
+    reason: str | None
+
+
+class AccountMessage(_Envelope):
+    type: Literal["account"] = "account"
+    data: AccountData
+
+
+class RegimeMessage(_Envelope):
+    type: Literal["regime"] = "regime"
+    data: RegimeData
+
+
+AccountStreamMessage = Annotated[AccountMessage | RegimeMessage, Field(discriminator="type")]
+"""What `WS /ws/account` sends."""
+
+ACCOUNT_EXPORTED: tuple[type[BaseModel], ...] = (
+    AccountData,
+    RegimeData,
+    AccountMessage,
+    RegimeMessage,
+)
+"""The account stream's models, declared after `FLOW_EXPORTED`."""

@@ -1,0 +1,181 @@
+import { useSyncExternalStore } from "react";
+import {
+  balanceView,
+  dayMeter,
+  regimeView,
+  weekMeter,
+  type AccountStore,
+  type MeterState,
+  type MeterView,
+  type RegimeTone,
+} from "../lib/account";
+import type { StreamView } from "../lib/status";
+import { FreshnessChips, InstrumentCard } from "./StreamStatus";
+
+const CARD = "min-w-0 rounded-[var(--radius-card)] border bg-surface px-3 py-2";
+
+/** Losses are as visible as gains (PRD §10): the same size and weight, only the colour and the
+ * text state differ. */
+const FIGURE: Record<MeterState, string> = {
+  unavailable: "text-muted",
+  gain: "text-up-text",
+  target: "text-up-text",
+  loss: "text-down-text",
+  warn: "text-warn",
+  limit: "text-down-text",
+};
+const FILL: Record<MeterState, string> = {
+  unavailable: "bg-muted",
+  gain: "bg-up",
+  target: "bg-up",
+  loss: "bg-down",
+  warn: "bg-warn",
+  limit: "bg-down",
+};
+
+/** "−150.00 USD" → the figure large and its unit small, on one line. */
+function Figure({ text, size, testId }: { text: string; size: string; testId?: string }) {
+  const cut = text.lastIndexOf(" ");
+  const [value, unit] = cut < 0 ? [text, ""] : [text.slice(0, cut), text.slice(cut)];
+  return (
+    <span className="whitespace-nowrap font-semibold" data-testid={testId}>
+      <span className={size}>{value}</span>
+      <span className="text-[12px]">{unit}</span>
+    </span>
+  );
+}
+
+function Balance({ store }: { store: AccountStore }) {
+  const view = balanceView(store.account);
+  const missing = store.account?.missing ?? [];
+  return (
+    <section className={`${CARD} border-line`} aria-label="Margin balance" data-testid="balance-card">
+      <div className="text-[11px] text-muted">
+        Margin balance{store.account?.environment ? ` · ${store.account.environment}` : ""}
+      </div>
+      {view.connected ? (
+        <div>
+          <Figure text={view.balance} size="text-[20px]" testId="balance" />
+        </div>
+      ) : (
+        <div className="text-[14px] font-semibold text-warn" data-testid="balance">
+          {view.balance}
+        </div>
+      )}
+      {view.coin && <div className="text-[12px] text-muted">{view.coin}</div>}
+      <div className="text-[12px]" data-testid="budget">
+        {view.b} <span className="text-muted">· {view.band}</span>
+      </div>
+      {view.status && view.connected && <div className="text-[11px] text-warn">{view.status}</div>}
+      {!view.connected && view.status && view.status !== view.balance && (
+        <div className="text-[11px] text-muted">{view.status.replace(/^account not connected: /, "")}</div>
+      )}
+      {store.link.state === "lost" && (
+        <div className="text-[11px] text-warn">Account stream lost: reconnecting…</div>
+      )}
+      {missing.length > 0 && (
+        <details className="text-[11px] text-muted">
+          <summary className="cursor-pointer">Why some figures are unavailable</summary>
+          <ul className="mt-1 list-disc pl-4">
+            {missing.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+const TONE: Record<RegimeTone, { border: string; text: string }> = {
+  positive: { border: "border-line", text: "text-flip" },
+  negative: { border: "border-warn", text: "text-warn" },
+  neutral: { border: "border-line", text: "text-muted" },
+  unknown: { border: "border-line", text: "text-muted" },
+};
+
+function GammaRegime({ store }: { store: AccountStore }) {
+  const view = regimeView(store.regime);
+  const tone = TONE[view.tone];
+  return (
+    <section
+      className={`${CARD} ${tone.border} col-span-2 md:col-span-1`}
+      aria-label="Gamma regime, 0DTE"
+      data-testid="regime-card"
+      data-tone={view.tone}
+    >
+      <div className="text-[11px] text-muted">Gamma regime · 0DTE</div>
+      <div className={`text-[20px] font-semibold ${tone.text}`} data-testid="regime">
+        {view.label}
+      </div>
+      {view.flip && (
+        <div className="text-[12px]" data-testid="regime-flip">
+          {view.flip}
+        </div>
+      )}
+      {view.spot && (
+        <div className="text-[12px]" data-testid="regime-spot">
+          {view.spot}
+        </div>
+      )}
+      <div className="text-[11px] text-muted">{view.meaning}</div>
+    </section>
+  );
+}
+
+function PnlMeter({ title, view, testId }: { title: string; view: MeterView; testId: string }) {
+  const left = Math.min(view.zero, view.position) * 100;
+  const width = Math.abs(view.position - view.zero) * 100;
+  return (
+    <section
+      className={`${CARD} ${view.state === "warn" ? "border-warn/60" : view.state === "limit" ? "border-down-text/60" : "border-line"}`}
+      aria-label={title}
+      data-testid={testId}
+      data-state={view.state}
+    >
+      <div className="text-[11px] text-muted">{title}</div>
+      <div className={`flex flex-wrap items-baseline gap-x-2 ${FIGURE[view.state]}`}>
+        <Figure text={view.usd ?? "–"} size="text-[20px]" testId={`${testId}-usd`} />
+        <span className="whitespace-nowrap text-[14px] font-semibold" data-testid={`${testId}-b`}>
+          {view.b ?? ""}
+        </span>
+      </div>
+      <div
+        role="meter"
+        aria-label={view.ariaLabel}
+        aria-valuemin={view.min}
+        aria-valuemax={view.max}
+        aria-valuenow={view.state === "unavailable" ? undefined : view.min + view.position * (view.max - view.min)}
+        className="relative my-1 h-2 rounded-full bg-line"
+      >
+        {view.state !== "unavailable" && (
+          <div className={`absolute inset-y-0 rounded-full ${FILL[view.state]}`} style={{ left: `${left}%`, width: `${width}%` }} />
+        )}
+        <div className="absolute -inset-y-0.5 w-px bg-muted" style={{ left: `${view.zero * 100}%` }} aria-hidden />
+      </div>
+      <div className="flex justify-between gap-1 whitespace-nowrap text-[10px] text-muted">
+        <span>{view.minLabel}</span>
+        <span>{view.maxLabel}</span>
+      </div>
+      <div className={`text-[12px] ${view.state === "unavailable" ? "text-muted" : FIGURE[view.state]}`} data-testid={`${testId}-text`}>
+        {view.text}
+      </div>
+    </section>
+  );
+}
+
+/** The money first (handoff "Top bar"): instrument, balance and B, the gamma regime, the day
+ * and week P&L against their limits, and the data's age. */
+export function TopBar({ asset, view, account }: { asset: string; view: StreamView; account: AccountStore }) {
+  useSyncExternalStore(account.subscribe, () => account.revision);
+  return (
+    <header className="grid grid-cols-2 gap-2 md:grid-cols-3 3xl:grid-cols-6" data-testid="top-bar">
+      <InstrumentCard asset={asset} view={view} />
+      <Balance store={account} />
+      <GammaRegime store={account} />
+      <PnlMeter title="Day P&L" view={dayMeter(account.account)} testId="day-pnl" />
+      <PnlMeter title="Week P&L" view={weekMeter(account.account)} testId="week-pnl" />
+      <FreshnessChips view={view} />
+    </header>
+  );
+}
