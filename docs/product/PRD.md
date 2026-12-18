@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.18 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.19 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -121,7 +121,7 @@ Win rate is reported for context only.
 | Dataset | Grain | Source (free) |
 |---|---|---|
 | 30-second and 5-minute candles of the bot's asset (one asset per bot; it must have a 0DTE chain) | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
-| 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
+| 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (a fractal of 5 candles on each side, decided 2026-12-18; E5 M5 may refine it) | 5 min | Computed |
 | Higher timeframes: 15-minute and 1-hour candles with volume, SMA 20, swing highs and lows (the M5 definition) | 15 min, 1 h | Computed from the same trades |
 | 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the GEX method (gamma per strike from open interest, open-interest-dominance walls, the flip nearest spot) |
 | **Flow (the confirmation):** Times & Trades (who is aggressing, buyers or sellers, and whether the aggression is growing) read together with the DOM (where the book stops the move, where liquidity is created, when a player pulls orders and gives way to the other side); also CVD, large prints, OI change, funding and basis | Tick, features every second | Deribit trades and order-book streams (WebSocket) |
@@ -196,10 +196,10 @@ Win rate is reported for context only.
 - **The entry:** with the decision and the gate go, a **sell-stop at the close of the last 30-second candle** (a buy-stop for a buy). If the price comes back our way through it, the slice fills; if not, it was not a trade.
 - **Moving the stop:** while it has not filled, each new 30-second close **inside the range or its edge** moves the stop to that close, so the average entry improves and the stop distance shortens.
 - **The edge:** one half-width of the range beyond its border on the side the price leaves toward. **No slice is placed or moved beyond the edge:** the bot never chases.
-- **Slices:** each fill is one slice of B ÷ 5, at most 5; the next slice follows the same rule from the next 30-second close. A trade may stay smaller than 5 slices. The position is a USD amount, not a count of contracts, so it still exits in the **5 steps, runner included**, each step a share of the position held (decided 2026-12-17).
+- **Slices, like a DCA** (decided 2026-12-18, `decisions/2026-12-18-dca-entries-and-swing-stop.md`): each fill is one slice of B ÷ 5, at most 5. **E2 to E5 always fill below the previous fill** (above it for a sell): the next slice's buy-stop is placed or moved only to a 30-second close below the previous slice's fill price, with no fixed step, so the average falls toward the stop while the bot waits for the reversal. A trade may stay smaller than 5 slices. The position is a USD amount, not a count of contracts, so it still exits in the **5 steps, runner included**, each step a share of the position held (decided 2026-12-17).
 
 **4. Stops**
-- **Initial:** at the **lower** of the lowest 30-second candle so far and the bottom of the wall range (a buy), so a fill near the range bottom still has room. Sells mirror it with the higher of the two (decided).
+- **Initial:** at the **previous 5-minute swing low** (the last confirmed one when the trade is decided), **one stop shared by every slice**, not moved while the trade builds. If the swing low lies beyond the range's edge, the stop goes at the edge. Sells mirror it with the previous swing high. If it is stopped, the cycle starts again (decided 2026-12-18, replaces the lowest-30-second-candle rule).
 - After **exit 1**: 2 stops move to break-even.
 - After **exit 2**: all stops move to break-even; the trade can no longer lose.
 - **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
