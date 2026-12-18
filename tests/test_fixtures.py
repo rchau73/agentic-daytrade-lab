@@ -1,5 +1,6 @@
 """The fixtures the stories point at stay readable (#11 and #14 were split around them)."""
 
+import csv
 import json
 from pathlib import Path
 
@@ -22,3 +23,10 @@ def test_github_samples_parse():
     issue = json.loads((FIXTURES / "github" / "issue_view.json").read_text())
     assert {"number", "title", "body", "labels", "comments"} <= set(issue)
     assert json.loads((FIXTURES / "github" / "issue_list.json").read_text())
+
+
+def test_recorded_chain_sample_has_the_recorder_columns():
+    # An hourly options-chain recording, the format the one-time history copy reads.
+    with (FIXTURES / "gex" / "recorded_chain_sample.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    assert rows and {"strike", "expiry", "option_type", "iv", "open_interest"} <= set(rows[0])
