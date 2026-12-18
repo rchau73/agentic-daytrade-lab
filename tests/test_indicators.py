@@ -1,4 +1,5 @@
 """Story #25: EMA 9, SMA 20, session VWAP, RSI 14 and swings on 5 m, 15 m and 1 h.
+Story #85: the VWAP sigma bands.
 
 Offline: a recorded day of BTC-PERPETUAL 5-minute candles (Deribit's chart, 2026-12-15 22:00 to
 2026-12-16 23:55 UTC) checked against pandas, and small hand-computed cases.
@@ -25,6 +26,7 @@ from agentic_daytrade_lab.data.indicators import (
     swings,
     typical_price,
     vwap,
+    vwap_sd,
 )
 
 M5 = timedelta(minutes=5)
@@ -101,6 +103,19 @@ def reference_vwap(candles: list[Candle]) -> pd.Series:
     return grouped["pv"].cumsum() / grouped["v"].cumsum()
 
 
+def reference_vwap_sd(candles: list[Candle]) -> pd.Series:
+    """Σ v (tp - vwap)² / Σ v per UTC day, written the slow, obvious way."""
+    out = []
+    for i, c in enumerate(candles):
+        day = [d for d in candles[: i + 1] if d.start.date() == c.start.date()]
+        volume = sum(d.volume for d in day)
+        center = sum(typical_price(d) * d.volume for d in day) / volume
+        out.append(
+            math.sqrt(sum(d.volume * (typical_price(d) - center) ** 2 for d in day) / volume)
+        )
+    return pd.Series(out)
+
+
 # --- values match a reference ----------------------------------------------------------------
 
 
@@ -129,6 +144,11 @@ def test_rsi_14_matches_pandas_with_wilder_smoothing() -> None:
 def test_vwap_matches_pandas_per_utc_day() -> None:
     candles = recorded_day()
     assert_matches(list(vwap(candles)), reference_vwap(candles))
+
+
+def test_vwap_sd_matches_the_definition_per_utc_day() -> None:
+    candles = recorded_day()
+    assert_matches(list(vwap_sd(candles)), reference_vwap_sd(candles))
 
 
 # --- hand-computed ----------------------------------------------------------------------------
@@ -186,6 +206,46 @@ def test_vwap_resets_at_midnight_utc() -> None:
     assert out[2] == pytest.approx(typical_price(candles[2])) == pytest.approx(89)
     assert out[3] == pytest.approx((89 * 3 + 92 * 1) / 4)
     assert out[4] == pytest.approx((89 * 3 + 92 * 1 + 89 * 2) / 6)
+
+
+# --- VWAP sigma bands (#85) --------------------------------------------------------------------
+
+
+def test_vwap_bands_reset_at_midnight() -> None:
+    before = datetime(2026, 12, 16, 23, 50, tzinfo=UTC)
+    candles = [
+        candle(before, 101, 99, 100, volume=5),  # 23:50, typical 100
+        candle(before + M5, 111, 105, 108, volume=1),  # 23:55, typical 108
+        candle(before + 2 * M5, 92, 86, 89, volume=3),  # 00:00, typical 89
+        candle(before + 3 * M5, 95, 89, 92, volume=1),  # 00:05, typical 92
+    ]
+    sets = by_timeframe(candles)[M5]
+    # Before midnight: Σv = 6, VWAP 101.33…, Σ v (tp - vwap)² = 5 (4/3)² + (20/3)² = 160/3.
+    assert vwap_sd(candles)[1] == pytest.approx(math.sqrt(160 / 3 / 6))
+    # After midnight only 89 x 3 and 92 x 1 count: VWAP 89.75, Σ v (tp - vwap)² = 6.75.
+    sd = math.sqrt(6.75 / 4)
+    assert vwap_sd(candles)[2] == 0
+    assert vwap_sd(candles)[3] == pytest.approx(sd)
+    assert sets.vwap[3] == pytest.approx(89.75)
+    assert sets.vwap_p1[3] == pytest.approx(89.75 + sd)
+    assert sets.vwap_m1[3] == pytest.approx(89.75 - sd)
+    assert sets.vwap_p2[3] == pytest.approx(89.75 + 2 * sd)
+    assert sets.vwap_m2[3] == pytest.approx(89.75 - 2 * sd)
+
+
+def test_one_candle() -> None:
+    only = [candle(datetime(2026, 12, 17, 0, 0, tzinfo=UTC), 98_150.5, 97_900.25, 98_010.75, 12.3)]
+    sets = by_timeframe(only)[M5]
+    assert vwap_sd(only) == [0.0]
+    assert sets.vwap_p1 == sets.vwap_m1 == sets.vwap_p2 == sets.vwap_m2 == sets.vwap
+
+
+def test_vwap_sd_ignores_candles_without_volume() -> None:
+    assert vwap_sd([flat(0, 100, volume=0), flat(5, 102, volume=2), flat(10, 90, volume=0)]) == [
+        0,
+        0,
+        0,
+    ]
 
 
 def test_vwap_before_the_session_trades_is_the_typical_price() -> None:
@@ -258,6 +318,8 @@ def test_every_timeframe_comes_from_the_same_5_minute_candles() -> None:
     assert hourly.sma20 == sma(closes, 20) and hourly.sma20[18] is None
     assert hourly.ema9 == ema(closes, 9) and hourly.rsi14 == rsi(closes, 14)
     assert hourly.vwap == vwap(hourly.candles)
+    sd = vwap_sd(hourly.candles)
+    assert hourly.vwap_p2 == [v + 2 * s for v, s in zip(hourly.vwap, sd, strict=True)]
     assert all(s.known_at == s.time + 3 * H1 for s in hourly.swings)
 
 

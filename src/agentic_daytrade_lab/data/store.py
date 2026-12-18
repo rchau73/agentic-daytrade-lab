@@ -1,6 +1,6 @@
 """Market data on disk: Parquet partitioned by instrument and UTC day, queried with DuckDB.
 
-Candles, walls and flow each have their own store below.
+Candles, walls, the day's sigma and flow each have their own store below.
 
 Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/part.parquet`.
 Writing a day again replaces it, so a backfill can be re-run safely.
@@ -26,6 +26,7 @@ from agentic_daytrade_lab.data.flow import (
     row_from_dict,
     row_to_dict,
 )
+from agentic_daytrade_lab.data.sigma import SIGMA_SCHEMA, SigmaRow
 from agentic_daytrade_lab.data.walls import WALL_SCHEMA, WallRow
 
 SCHEMA = pa.schema(
@@ -180,6 +181,36 @@ class WallStore:
         if not path.exists():
             return []
         return [WallRow.from_dict(raw) for raw in pq.read_table(path).to_pylist()]
+
+
+class SigmaStore:
+    """The day's sigma (#85): one row per asset and UTC day, written once at 00:00.
+
+    Layout: `<root>/sigma/BTC/2026-12-18.parquet`. A day with no IV has no file.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def path(self, asset: str, day: date) -> Path:
+        return self.root / "sigma" / asset / f"{day.isoformat()}.parquet"
+
+    def write(self, row: SigmaRow) -> Path:
+        """Write the day's row (writing it again replaces it), via a temporary name."""
+        path = self.path(row.asset, row.day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        pq.write_table(pa.Table.from_pylist([asdict(row)], schema=SIGMA_SCHEMA), tmp)
+        os.replace(tmp, path)
+        return path
+
+    def read(self, asset: str, day: date) -> SigmaRow | None:
+        """The day's sigma, or None when none was recorded (no IV, or the recorder was down)."""
+        path = self.path(asset, day)
+        if not path.exists():
+            return None
+        raw = pq.read_table(path).to_pylist()[0]
+        return SigmaRow(**{**raw, "time": raw["time"].astimezone(UTC)})
 
 
 RAW_FLOW_SCHEMA = pa.schema(
