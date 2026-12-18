@@ -12,11 +12,19 @@ const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h"
 const UP = [0x26, 0xa6, 0x9a]; // the candles' up colour: every made-up candle closes up
 const BG = [0x0e, 0x12, 0x1b]; // the chart's background
 
-/** Only the candles and the levels: the lines drawn over the candles are switched off. */
+/** Only the candles and the levels: the VWAP bands and swings are switched off, and the history
+ * comes without EMA 9, SMA 20 and VWAP, which have no switch (always on, owner 2026-12-18).
+ * Call it after `fakeServer`: the route added last answers first. */
 async function onlyCandlesAndLevels(page: Page) {
   await page.addInitScript(() => {
-    const off = { ema9: false, sma20: false, vwap: false, vwapBands: false, swings: false };
+    const off = { vwapBands: false, swings: false };
     localStorage.setItem("adl.monitor.switches.v1", JSON.stringify(off));
+  });
+  await page.route("**/api/candles?*", async (route) => {
+    const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;
+    const h = history(tf);
+    const indicators = h.indicators.map((i) => ({ ...i, ema9: null, sma20: null, vwap: null }));
+    await route.fulfill({ json: { ...h, indicators } });
   });
 }
 
@@ -48,8 +56,8 @@ async function loaded(page: Page, tf: Timeframe) {
 
 test("Scenario: candles in front of the bands", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await onlyCandlesAndLevels(page);
   await fakeServer(page);
+  await onlyCandlesAndLevels(page);
   await page.goto("/?test"); // ?test: the chart's test hook
   await loaded(page, "5m");
   // Given a wall range and the σ lines cross the visible candles
@@ -80,8 +88,8 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
 
 test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await onlyCandlesAndLevels(page);
   await fakeServer(page, [], { ...LEVELS, sigma: null });
+  await onlyCandlesAndLevels(page);
   await page.goto("/?test"); // ?test: the chart's test hook
   const charts: Timeframe[] = ["5m", "30s", "15m", "1h"];
   for (const tf of charts) await loaded(page, tf);
@@ -206,8 +214,8 @@ test("the chart's test hook is not on a normal page", async ({ page }) => {
 test("Scenario: a restart after 00:00", async ({ page }) => {
   // #119: the recorder started at 14:04 UTC; the day's σ was recorded late, the IV at 11:04 BRT
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await onlyCandlesAndLevels(page);
   await fakeServer(page, [], { walls: [], sigma: LATE_SIGMA });
+  await onlyCandlesAndLevels(page);
   await page.goto("/?test"); // ?test: the chart's test hook
   const level = LATE_SIGMA.levels["1"]!;
   // Then the 5 min and 30 s charts show ±1σ and ±2σ with "IV at 11:04 BRT"

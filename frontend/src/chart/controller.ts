@@ -101,9 +101,9 @@ const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
   vwap_m2: "vwapBands",
   vwap_p1: "vwapBands",
   vwap_m1: "vwapBands",
-  vwap: "vwap",
-  sma20: "sma20",
-  ema9: "ema9",
+  vwap: null, // always on (owner, 2026-12-18)
+  sma20: null,
+  ema9: null,
   rsi14: null,
 };
 
@@ -379,20 +379,31 @@ export class ChartController {
     return this.bars.at(-1)?.time ?? null;
   }
 
-  /** Trade markers and stop lines: only on a chart that draws signals, with the switch on. */
+  /** The bot's markers at all: only on a chart that draws signals (#136), with its data. */
+  private drawsBot(): boolean {
+    return this.setup.signals && this.tradesData !== null && this.bars.length > 0;
+  }
+
+  /** Entries, exits and stop lines: the "Trades" switch. */
   private showsTrades(): boolean {
-    return this.setup.signals && (this.switches?.trades ?? true) && this.tradesData !== null && this.bars.length > 0;
+    return this.drawsBot() && (this.switches?.trades ?? true);
+  }
+
+  /** The "Look to buy/sell" squares: their own switch (owner, 2026-12-18). */
+  private showsSignals(): boolean {
+    return this.drawsBot() && (this.switches?.signals ?? true);
   }
 
   private drawMarkers(): void {
     const swings = this.switches?.swings ?? true;
-    const trades = this.showsTrades();
+    const show = { signals: this.showsSignals(), trades: this.showsTrades() };
+    const bot = (show.signals || show.trades) && this.tradesData;
     const markers = [
       ...(swings ? swingMarkers(this.bars) : []),
-      ...(trades && this.tradesData ? tradeMarkers(this.tradesData.events, this.setup.step, this.lastBar()) : []),
+      ...(bot ? tradeMarkers(bot.events, this.setup.step, this.lastBar(), show) : []),
     ].sort((a, b) => (a.time as number) - (b.time as number));
     this.drawnMarkers = markers;
-    this.tooltips = trades && this.tradesData ? signalTooltips(this.tradesData.events) : new Map();
+    this.tooltips = show.signals && this.tradesData ? signalTooltips(this.tradesData.events) : new Map();
     this.markers.setMarkers(markers);
   }
 

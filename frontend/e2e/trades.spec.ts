@@ -117,8 +117,10 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   drawn = (await trades(page))!;
   expect(drawn.stops.every((line) => line.every((p) => p.time <= T + 2400))).toBe(true);
 
-  // The "Signals & trades" switch hides them all
-  await page.getByRole("button", { name: "Signals & trades" }).click();
+  // The "Trades" switch hides the entries and exits, the "Look-to signals" switch the signal
+  await page.getByRole("button", { name: "Trades", exact: true }).click();
+  await expect.poll(async () => (await trades(page))?.markers.map((m) => m.text)).toEqual(["Look to buy"]);
+  await page.getByRole("button", { name: "Look-to signals" }).click();
   await expect.poll(async () => (await trades(page))?.markers.length).toBe(0);
 });
 
@@ -149,8 +151,11 @@ test("Scenario: no signals on the higher timeframes", async ({ page }) => {
     expect(drawn?.stops).toEqual([]);
     await expect(page.getByTestId(`chart-${tf}`).getByRole("img", { name: /chart, time in/ })).not.toHaveAccessibleName(/signals/);
   }
-  // The switch affects only the charts that draw them
-  await page.getByRole("button", { name: "Signals & trades" }).click();
+  // The switches affect only the charts that draw them
+  await page.getByRole("button", { name: "Look-to signals" }).click();
+  await expect.poll(async () => (await tradesOn(page, "5m"))?.markers.map((m) => m.text)).toEqual(["E1", "E2"]);
+  expect((await tradesOn(page, "5m"))?.stops).toHaveLength(1); // the stop stays with the trades
+  await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect.poll(async () => (await tradesOn(page, "5m"))?.markers.length).toBe(0);
   expect((await tradesOn(page, "15m"))?.markers).toEqual([]);
 });

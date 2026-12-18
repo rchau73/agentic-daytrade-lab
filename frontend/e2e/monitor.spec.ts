@@ -79,10 +79,13 @@ test("desktop: the 5 min and 30 s charts side by side, the switches remembered",
   expect(Math.abs(five.y - thirty.y)).toBeLessThan(2);
   expect(thirty.x).toBeGreaterThan(five.x + five.width - 1);
   await expect(page.getByTestId("chart-15m")).toBeVisible();
-  const ema = page.getByRole("button", { name: "EMA 9" });
-  await expect(ema).toHaveAttribute("aria-pressed", "true");
-  await ema.click();
+  const swings = page.getByRole("button", { name: "Swings" });
+  await expect(swings).toHaveAttribute("aria-pressed", "true");
+  await swings.click();
   await page.reload();
-  await expect(page.getByRole("button", { name: "EMA 9" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Swings" })).toHaveAttribute("aria-pressed", "false");
+  // EMA 9, SMA 20 and VWAP are always on: no switch (owner, 2026-12-18)
+  for (const always of ["EMA 9", "SMA 20", "VWAP"])
+    await expect(page.getByRole("button", { name: always, exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Wall ranges" })).toBeVisible(); // #28's
 });

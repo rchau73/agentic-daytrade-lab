@@ -43,7 +43,7 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
   - entry slices: blue ▲ E1–E5 under the candle;
   - exit steps: orange ▼ X1–X5 over the candle;
   - stop: a red dashed step line labeled "Stop", which moves to break-even after X1.
-- **Show switches** (one row, every chart at once): EMA 9, SMA 20, VWAP, VWAP σ bands, Day σ, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Signals & trades. Turning off Wall ranges keeps the wall line. Signals & trades affects only the 5 min and 30 s charts, the ones that draw them (#136). The choice is remembered on the device (`localStorage`), never sent to the server.
+- **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades. Turning off Wall ranges keeps the wall line. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
 
 ## Flow column
 

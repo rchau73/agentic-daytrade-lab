@@ -36,6 +36,19 @@ describe("the bot's trades on a chart (#109)", () => {
     expect(sell[0]?.position).toBe("aboveBar");
   });
 
+  it("draws the signals and the trades each under its own switch (owner, 2026-12-18)", () => {
+    const events = [
+      tradeEvent({ kind: "signal", label: "Look to sell", side: "sell", time: at("12:00:00") }),
+      tradeEvent({ kind: "entry", label: "E1", time: at("12:00:40") }),
+      tradeEvent({ kind: "exit", label: "X1", time: at("12:20:00") }),
+    ];
+    const texts = (show: { signals: boolean; trades: boolean }) =>
+      tradeMarkers(events, 300, null, show).map((m) => m.text);
+    expect(texts({ signals: false, trades: true })).toEqual(["E1", "X1"]);
+    expect(texts({ signals: true, trades: false })).toEqual(["Look to sell"]);
+    expect(texts({ signals: false, trades: false })).toEqual([]);
+  });
+
   it("says which rule fired in the signal marker's tooltip (#122)", () => {
     const events = [
       tradeEvent({ kind: "signal", side: "sell", label: "Look to sell", reason: "rejected at the call range, positive gamma" }),

@@ -29,10 +29,12 @@ export function tradeMarkers(
   events: readonly TradeEventData[],
   step: number,
   lastBar: number | null,
+  show: { signals: boolean; trades: boolean } = { signals: true, trades: true },
 ): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   events.forEach((e, index) => {
     const time = barTime(e.time, step, lastBar);
+    if (e.kind === "signal" ? !show.signals : !show.trades) return;
     if (e.kind === "signal") {
       out.push({
         id: signalId(index),
