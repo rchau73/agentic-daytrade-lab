@@ -35,3 +35,7 @@ class Settings(BaseSettings):
     heavy_providers: list[Provider] = ["groq", "gemini", "ollama"]
 
     max_attempts: int = Field(default=3, ge=1, le=10)
+
+    # The owner's starting rule (#11): a wall's range is the wall +/- 1.25 % (40,000 gives
+    # 39,500-40,500), until study M1/M2 calibrates it. A percent, not a fraction.
+    wall_half_width_pct: float = Field(default=1.25, gt=0)
