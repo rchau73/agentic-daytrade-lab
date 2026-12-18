@@ -24,6 +24,8 @@ The rules as implemented (a buy; a sell mirrors every line):
 | 5 slices filled (C2)                                 | ends the build                          |
 | the close is above the put range's top               | ends the build: no chasing, the trade   |
 |                                                      | stays at the slices it has              |
+| (a rejection) the close is below the put range's     | ends the build: no chasing, measured    |
+| bottom                                               | from the range's far side               |
 | the close is not lower than the previous close       | nothing                                 |
 | lower, but no flow confirmation                      | no slice; the journal says why          |
 | lower, flow confirmed, `check_order` refuses (C1-C11) | no slice; the refusal is journaled     |
@@ -39,6 +41,11 @@ The rules as implemented (a buy; a sell mirrors every line):
   bottom, on the tick grid, rounded away from the price. Each slice carries it: the order
   client places a reduce-only stop for the slice the moment it fills (C7) and resizes it with
   every partial fill. If the trade's stop level moves, every filled slice's stop moves with it.
+- **A rejection** (#122): a decision fired by a rejection at the range builds like a close
+  inside it. Its close is already beyond the range on our side (above the put range for a buy),
+  so "no chasing" is measured from the range's far side: a 30 s close below the put range's
+  bottom (a buy) or above the call range's top (a sell) ends the build (decision
+  2026-12-18-wall-rejection-and-late-book).
 - **No slice without a decision:** a `Build` is made only from a look-to-buy or look-to-sell
   5-minute decision (`start_build`), and its range is that decision's range.
 
@@ -66,7 +73,7 @@ from agentic_daytrade_lab.trading.constitution import (
     Refused,
     check_order,
 )
-from agentic_daytrade_lab.trading.playbook import Action, Decision
+from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
 
 THIRTY_SECONDS = timedelta(seconds=30)
 EPSILON = 1e-9
@@ -191,6 +198,7 @@ class Build:
     range_low: float  # the decision's put range (a buy) or call range (a sell)
     range_high: float
     previous_close: float
+    rejection: bool = False  # a rejection decision (#122): no chasing from the far side
     extreme: float | None = None  # lowest 30 s low (a buy) / highest high (a sell) so far
     slices: tuple[Slice, ...] = ()  # the filled ones
     pending: Slice | None = None  # the stop-limit resting for the active candle
@@ -223,6 +231,7 @@ def start_build(decision: Decision, trade: int) -> Build:
         range_low=bounds[0],
         range_high=bounds[1],
         previous_close=snapshot.close,
+        rejection=decision.rule is Rule.REJECTION,
     )
 
 
@@ -359,9 +368,13 @@ def on_close(
 
     if len(build.slices) >= settings.max_slices:
         return _end(build, f"{settings.max_slices} slices filled", commands, events, now)
-    away = candle.close > build.range_high if buy else candle.close < build.range_low
-    if away:
+    if build.rejection:  # the far side of the range: the price went through it
+        away = candle.close < build.range_low if buy else candle.close > build.range_high
+        edge = "below the put range's bottom" if buy else "above the call range's top"
+    else:
+        away = candle.close > build.range_high if buy else candle.close < build.range_low
         edge = "above the put range's top" if buy else "below the call range's bottom"
+    if away:
         return _end(
             build,
             f"close {candle.close:g} {edge}: no chasing, the trade stays at "

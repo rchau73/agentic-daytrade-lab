@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -16,11 +17,20 @@ from agentic_daytrade_lab.trading.playbook import (
     BETWEEN,
     BOTH_RANGES,
     BUY_NEUTRAL,
+    BUY_REJECTED_NEUTRAL,
+    BUY_REJECTED_POSITIVE,
+    NO_BUYS_NEGATIVE_REJECTED,
     NO_WALLS,
     OUTSIDE,
+    OVERLAPPING,
+    REJECTED_AT_BOTH,
     SELL_NEUTRAL,
     SELL_POSITIVE,
+    SELL_REJECTED_NEGATIVE,
+    SELL_REJECTED_NEUTRAL,
+    SELL_REJECTED_POSITIVE,
     Action,
+    Rule,
     TimeframeLevels,
     decide,
     higher_timeframe_levels,
@@ -32,13 +42,21 @@ NOW = START + timedelta(minutes=5)  # the candle's close
 FIVE = timedelta(minutes=5)
 
 
-def candle(close: float, start: datetime = START, volume: float = 10.0) -> Candle:
+def candle(
+    close: float,
+    start: datetime = START,
+    volume: float = 10.0,
+    *,
+    high: float | None = None,
+    low: float | None = None,
+) -> Candle:
+    """A closed 5-minute candle; its high and low are 50 from the close unless given."""
     return Candle(
         start=start,
         interval=FIVE,
         open=close,
-        high=close + 50,
-        low=close - 50,
+        high=close + 50 if high is None else high,
+        low=close - 50 if low is None else low,
         close=close,
         buy_volume=volume / 2,
         sell_volume=volume / 2,
@@ -152,7 +170,10 @@ def test_a_close_exactly_on_a_call_range_edge_is_inside(close: float) -> None:
 
 @pytest.mark.parametrize("close", [39_499.99, 40_500.01], ids=["below", "above"])
 def test_a_close_just_outside_the_put_range_is_not_a_buy(close: float) -> None:
-    assert decide(candle(close), walls(POSITIVE), [], NOW).action == Action.NOTHING
+    # Above, the low stays above the range: no touch, so no rejection either. Below, the high
+    # reached the range but the close went through it: that is no rejection.
+    bar = candle(close, low=close) if close > 40_500 else candle(close)
+    assert decide(bar, walls(POSITIVE), [], NOW).action == Action.NOTHING
 
 
 def test_between_the_ranges_is_nothing() -> None:
@@ -235,7 +256,8 @@ def test_the_journal_line_shape() -> None:
     line = journal_line(decide(candle(40_100, volume=42.0), walls(POSITIVE), [level], NOW))
     assert "\n" not in line
     record = json.loads(line)
-    assert list(record) == ["time", "asset", "decision", "reason", "snapshot"]
+    assert list(record) == ["time", "asset", "decision", "reason", "rule", "snapshot"]
+    assert record["rule"] == "close inside"
     assert record["time"] == "2026-12-18T14:05:00+00:00"
     assert record["asset"] == "BTC"
     assert record["decision"] == "look to buy"
@@ -303,3 +325,216 @@ def test_higher_timeframe_levels_with_no_sets() -> None:
         TimeframeLevels("15m", None, None, None, None),
         TimeframeLevels("1h", None, None, None, None),
     ]
+
+
+# --- A rejection at a wall range (#122) --------------------------------------------------------
+# The candle reached the range and closed outside it, on its own side. One test per Gherkin
+# scenario of the issue, named after it, with its numbers; then the mirror and the edges.
+
+
+def call_range_of_2026_12_18(regime: str = POSITIVE) -> WallRow:
+    """The main call range of 2026-12-18 14:49 UTC (walls 45,500), as the issue gives it."""
+    return replace(
+        walls(regime),
+        time=datetime(2026, 12, 18, 14, 49, tzinfo=UTC),
+        call_wall=45_500.0,
+        call_low=45_272.5,
+        call_high=45_727.5,
+        put_wall=43_500.0,
+        put_low=43_282.5,
+        put_high=43_717.5,
+    )
+
+
+def test_the_rejection_of_2026_12_18() -> None:
+    """Given the call range 45,272.5-45,727.5 in positive gamma and the 5-minute candle
+    14:45-14:50 UTC with high 45,496.5 and close 45,136.5, the decision is look to sell,
+    reason "rejected at the call range"."""
+    start = datetime(2026, 12, 18, 14, 45, tzinfo=UTC)
+    bar = Candle(start, FIVE, 45_030.5, 45_496.5, 44_831.5, 45_136.5, 5.0, 5.0, 10)
+    decision = decide(bar, call_range_of_2026_12_18(POSITIVE), [], start + FIVE)
+    assert decision.action == Action.LOOK_TO_SELL
+    assert decision.reason == SELL_REJECTED_POSITIVE
+    assert decision.reason.startswith("rejected at the call range")
+    assert decision.rule == Rule.REJECTION
+    assert decision.time == datetime(2026, 12, 18, 14, 50, tzinfo=UTC)
+
+
+def test_a_rejection_at_the_put_range_in_negative_gamma() -> None:
+    """Negative gamma, a 5-minute low inside the put range and the close above it: nothing."""
+    bar = candle(40_600, low=40_200)  # put range 39,500-40,500
+    decision = decide(bar, walls(NEGATIVE), [], NOW)
+    assert decision.action == Action.NOTHING
+    assert decision.reason == NO_BUYS_NEGATIVE_REJECTED
+    assert decision.rule is None
+
+
+def test_a_close_inside_still_counts() -> None:
+    """A close inside the call range: look to sell, reason "close inside the call range"."""
+    decision = decide(candle(44_000), walls(POSITIVE), [], NOW)
+    assert decision.action == Action.LOOK_TO_SELL
+    assert decision.reason.startswith("close inside the call range")
+    assert decision.rule == Rule.CLOSE_INSIDE
+
+
+def test_no_touch_no_signal() -> None:
+    """A high below the call range's bottom (43,450): nothing."""
+    decision = decide(candle(43_300, high=43_449.5), walls(POSITIVE), [], NOW)
+    assert (decision.action, decision.reason) == (Action.NOTHING, BETWEEN)
+    assert decision.rule is None
+
+
+# --- the rejection's mirror and edges ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("regime", "action", "reason"),
+    [
+        (POSITIVE, Action.LOOK_TO_BUY, BUY_REJECTED_POSITIVE),
+        (NEUTRAL, Action.LOOK_TO_BUY, BUY_REJECTED_NEUTRAL),
+        (NEGATIVE, Action.NOTHING, NO_BUYS_NEGATIVE_REJECTED),
+    ],
+    ids=["positive", "neutral", "negative"],
+)
+def test_a_rejection_at_the_put_range_mirrors_the_call_range(
+    regime: str, action: Action, reason: str
+) -> None:
+    decision = decide(candle(40_600, low=40_450), walls(regime), [], NOW)
+    assert (decision.action, decision.reason) == (action, reason)
+
+
+@pytest.mark.parametrize(
+    ("regime", "reason"),
+    [
+        (POSITIVE, SELL_REJECTED_POSITIVE),
+        (NEUTRAL, SELL_REJECTED_NEUTRAL),
+        (NEGATIVE, SELL_REJECTED_NEGATIVE),  # sells keep the normal rules in negative gamma
+    ],
+    ids=["positive", "neutral", "negative"],
+)
+def test_a_rejection_at_the_call_range_in_every_regime(regime: str, reason: str) -> None:
+    decision = decide(candle(43_300, high=43_600), walls(regime), [], NOW)
+    assert (decision.action, decision.reason) == (Action.LOOK_TO_SELL, reason)
+
+
+def test_a_high_exactly_on_the_call_range_bottom_is_a_touch() -> None:
+    decision = decide(candle(43_300, high=43_450), walls(POSITIVE), [], NOW)
+    assert decision.reason == SELL_REJECTED_POSITIVE
+
+
+def test_a_low_exactly_on_the_put_range_top_is_a_touch() -> None:
+    decision = decide(candle(40_600, low=40_500), walls(POSITIVE), [], NOW)
+    assert decision.reason == BUY_REJECTED_POSITIVE
+
+
+def test_a_close_through_the_range_is_no_rejection() -> None:
+    """The high reached the call range and the close went above it: outside, not rejected."""
+    decision = decide(candle(44_700, low=44_000), walls(POSITIVE), [], NOW)
+    assert (decision.action, decision.reason) == (Action.NOTHING, OUTSIDE)
+
+
+def test_a_close_inside_keeps_its_old_reason_after_a_wick_out() -> None:
+    """A close inside wins: the candle wicked above the call range but closed in it."""
+    decision = decide(candle(43_500, high=44_900), walls(POSITIVE), [], NOW)
+    assert (decision.reason, decision.rule) == (SELL_POSITIVE, Rule.CLOSE_INSIDE)
+
+
+def test_overlapping_ranges_are_still_nothing_on_a_rejection() -> None:
+    overlapping = replace(walls(POSITIVE), call_low=40_300.0, call_high=41_300.0)
+    at_put = decide(candle(41_400, low=40_400), overlapping, [], NOW)  # low into the put range
+    assert (at_put.action, at_put.reason) == (Action.NOTHING, OVERLAPPING)
+    at_call = decide(candle(39_400, high=40_350), overlapping, [], NOW)  # high into the call one
+    assert (at_call.action, at_call.reason) == (Action.NOTHING, OVERLAPPING)
+
+
+def test_a_rejection_at_both_ranges_is_nothing() -> None:
+    decision = decide(candle(42_000, low=40_400, high=43_500), walls(POSITIVE), [], NOW)
+    assert (decision.action, decision.reason) == (Action.NOTHING, REJECTED_AT_BOTH)
+
+
+def test_the_journal_records_which_rule_fired() -> None:
+    rejected = json.loads(journal_line(decide(candle(43_300, high=43_600), walls(), [], NOW)))
+    assert rejected["decision"] == "look to sell"
+    assert rejected["reason"] == "rejected at the call range, positive gamma"
+    assert rejected["rule"] == "rejection"
+    inside = json.loads(journal_line(decide(candle(44_000), walls(), [], NOW)))
+    assert (inside["reason"], inside["rule"]) == (SELL_POSITIVE, "close inside")
+    nothing = json.loads(journal_line(decide(candle(42_000, high=42_100), walls(), [], NOW)))
+    assert (nothing["decision"], nothing["rule"]) == ("nothing", None)
+
+
+# --- The replay of 2026-12-18 (#122) ----------------------------------------------------------
+
+REPLAY = Path(__file__).parent / "fixtures" / "replay_2026-12-18_call_rejection.json"
+
+
+# The monitor's API names the regimes as the chart does; the walls store as the playbook does.
+API_REGIMES = {"positive": POSITIVE, "negative": NEGATIVE, "neutral": NEUTRAL}
+
+
+def _utc(raw: str) -> datetime:
+    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+
+
+def _replay_walls(row: dict[str, object], asset: str) -> WallRow:
+    """A walls row as the monitor's `/api/walls` sends it, as the bot's stores read it."""
+    put = cast(list[dict[str, float]], row["put"])
+    call = cast(list[dict[str, float]], row["call"])
+
+    def ranked(side: list[dict[str, float]]) -> list[RankedWall]:
+        return [
+            RankedWall(int(w["rank"]), w["wall"], w["low"], w["high"], w["gex"], w["oi"])
+            for w in side
+        ]
+
+    return WallRow(
+        time=_utc(str(row["computed_at"])),
+        asset=asset,
+        spot=None,
+        expiry=_utc(str(row["expiry"])),
+        call_wall=call[0]["wall"],
+        put_wall=put[0]["wall"],
+        call_low=call[0]["low"],
+        call_high=call[0]["high"],
+        put_low=put[0]["low"],
+        put_high=put[0]["high"],
+        flip=cast(float, row["flip"]),
+        regime=API_REGIMES[str(row["regime"])],
+        score=None,
+        call_walls=ranked(call),
+        put_walls=ranked(put),
+    )
+
+
+def test_the_replay_of_2026_12_18_decides_to_sell_at_14_50() -> None:
+    """`decide()` over the recorded 5-minute candles and walls of 2026-12-18 (read from the
+    monitor's API into the fixture): at 14:50 UTC, look to sell, rejected at the call range.
+    Before #122 the same candle decided nothing (its close was outside the range)."""
+    data = json.loads(REPLAY.read_text())
+    rows = [_replay_walls(row, data["asset"]) for row in data["walls"]]
+    decisions = {}
+    for raw in data["candles_5m"]:
+        bar = Candle(
+            _utc(raw["start"]),
+            FIVE,
+            raw["open"],
+            raw["high"],
+            raw["low"],
+            raw["close"],
+            raw["buy_volume"],
+            raw["sell_volume"],
+            0,
+        )
+        known = [r for r in rows if r.time <= bar.end]
+        if known:  # the walls recorded in the fixture: 14:40-14:49 UTC
+            decisions[bar.end.strftime("%H:%M")] = decide(bar, known[-1], [], bar.end)
+
+    at_1450 = decisions["14:50"]
+    assert at_1450.snapshot.call_range == (45_272.5, 45_727.5)
+    assert (at_1450.snapshot.high, at_1450.snapshot.close) == (45_496.5, 45_136.5)
+    assert at_1450.snapshot.regime == POSITIVE
+    assert at_1450.action == Action.LOOK_TO_SELL
+    assert at_1450.reason == SELL_REJECTED_POSITIVE
+    assert at_1450.rule == Rule.REJECTION
+    assert decisions["14:45"].action == Action.NOTHING  # the high 45,044.5 did not reach it
+    assert decisions["14:55"].action == Action.NOTHING  # the fall to 44,730: no new signal

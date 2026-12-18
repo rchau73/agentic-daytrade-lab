@@ -1,9 +1,13 @@
 """The playbook's 5-minute decision (PRD §9 E4 §2, tier 2): look to buy, look to sell or nothing.
 
-PRD v3.13, E4 §2, "Decision (5-minute candle close)", quoted:
+PRD v3.15, E4 §2, "Decision (5-minute candle close)", quoted:
 
     - **Positive gamma**, a 5-minute close inside the put range → **look to buy**.
     - **Positive gamma**, a close inside the call range → **look to sell**.
+    - **A rejection counts too** (decided 2026-12-18): a 5-minute candle whose high reached the
+      call range and that closed below it → **look to sell**; a candle whose low reached the put
+      range and that closed above it → **look to buy** (the gamma rules below still apply). The
+      journal records which rule fired.
     - **Negative gamma:** price tends to break through the put wall to the next level, so there
       are **no buys at the put range for now** (decided). Sells keep the normal rules.
     - **Later, confluence:** [...] a buy in negative gamma may be allowed when [...] the measured
@@ -23,6 +27,19 @@ The rules as implemented (the main walls, rank 1; a range includes its two edges
 | neutral  | look to buy (as positive)          | look to sell (as positive)         |
 
 Neutral gamma follows the positive rules (owner's decision on PR #92, 2026-12-18).
+
+Two rules fire a decision (#122, decision 2026-12-18-wall-rejection-and-late-book), and the
+journal's `rule` says which one:
+
+- **close inside**: the 5-minute close is inside the range. It is checked first, and keeps its
+  reasons ("close inside the call range, positive gamma").
+- **rejection**: the candle reached the range and closed outside it, on the side it came from.
+  At the call range: high >= the range's bottom and close < the range's bottom. At the put
+  range: low <= the range's top and close > the range's top. Its reasons read "rejected at the
+  call range, positive gamma". The gamma rules are the same: no buys in negative gamma.
+
+When the put and call ranges overlap, a rejection is nothing (owner: do nothing), and so is a
+candle rejected at both ranges at once.
 
 Anything else is "nothing", with its reason: no walls yet, inside both ranges at once (owner:
 do nothing), between the walls, outside every range. Between the walls no new trade opens; a
@@ -59,6 +76,13 @@ class Action(StrEnum):
     NOTHING = "nothing"
 
 
+class Rule(StrEnum):
+    """Which rule fired a look-to decision (#122): the journal records it."""
+
+    CLOSE_INSIDE = "close inside"
+    REJECTION = "rejection"
+
+
 # The reasons, in plain words: the journal and the monitor show them as they are.
 BUY_POSITIVE = "close inside the put range, positive gamma"
 SELL_POSITIVE = "close inside the call range, positive gamma"
@@ -70,6 +94,17 @@ NO_WALLS = "no walls yet"
 BOTH_RANGES = "close inside both the put and the call range"
 BETWEEN = "close between the put and the call range"
 OUTSIDE = "close outside every wall range"
+# A rejection (#122): the candle reached the range and closed outside it, on its own side.
+REJECTED_AT_CALL_RANGE = "rejected at the call range"
+REJECTED_AT_PUT_RANGE = "rejected at the put range"
+SELL_REJECTED_POSITIVE = f"{REJECTED_AT_CALL_RANGE}, positive gamma"
+SELL_REJECTED_NEGATIVE = f"{REJECTED_AT_CALL_RANGE}, negative gamma"
+SELL_REJECTED_NEUTRAL = f"{REJECTED_AT_CALL_RANGE}, neutral gamma (follows the positive rules)"
+BUY_REJECTED_POSITIVE = f"{REJECTED_AT_PUT_RANGE}, positive gamma"
+BUY_REJECTED_NEUTRAL = f"{REJECTED_AT_PUT_RANGE}, neutral gamma (follows the positive rules)"
+NO_BUYS_NEGATIVE_REJECTED = f"negative gamma: no buys at the put range ({REJECTED_AT_PUT_RANGE})"
+OVERLAPPING = "the put and call ranges overlap: a rejection is nothing"
+REJECTED_AT_BOTH = "rejected at both the put and the call range"
 
 
 @dataclass(frozen=True)
@@ -124,6 +159,7 @@ class Decision:
     action: Action
     reason: str
     snapshot: Snapshot
+    rule: Rule | None = None  # the rule that fired a look-to decision; None for nothing
 
 
 def decide(
@@ -145,17 +181,57 @@ def decide(
         raise ValueError("the 5-minute candle has not closed yet")
     if walls is not None and walls.time > now:
         raise ValueError("the walls are from after now")
-    action, reason = _rule(candle_5m.close, walls)
+    action, reason = _close_inside_rule(candle_5m.close, walls)
+    rule = Rule.CLOSE_INSIDE if action is not Action.NOTHING else None
+    if reason in (BETWEEN, OUTSIDE):  # the close is in no range: a rejection may still count
+        action, reason = _rejection_rule(candle_5m, walls, (action, reason))
+        rule = Rule.REJECTION if action is not Action.NOTHING else None
     return Decision(
         time=candle_5m.end,
         asset=walls.asset if walls is not None else None,
         action=action,
         reason=reason,
         snapshot=_snapshot(candle_5m, walls, levels),
+        rule=rule,
     )
 
 
-def _rule(close: float, walls: WallRow | None) -> tuple[Action, str]:
+def _rejection_rule(
+    candle: Candle, walls: WallRow | None, otherwise: tuple[Action, str]
+) -> tuple[Action, str]:
+    """The candle reached a range and closed outside it on its own side (#122). `otherwise` is
+    the close-inside rule's "nothing", kept when there is no rejection."""
+    put_range = _put_range(walls)
+    call_range = _call_range(walls)
+    if walls is None or walls.regime is None or put_range is None or call_range is None:
+        return otherwise
+    at_call = candle.high >= call_range[0] and candle.close < call_range[0]
+    at_put = candle.low <= put_range[1] and candle.close > put_range[1]
+    if not (at_call or at_put):
+        return otherwise
+    if _overlap(put_range, call_range):
+        return Action.NOTHING, OVERLAPPING
+    if at_call and at_put:
+        return Action.NOTHING, REJECTED_AT_BOTH
+    regime = walls.regime
+    if at_put:
+        if regime == POSITIVE:
+            return Action.LOOK_TO_BUY, BUY_REJECTED_POSITIVE
+        if regime == NEGATIVE:
+            return Action.NOTHING, NO_BUYS_NEGATIVE_REJECTED
+        if regime == NEUTRAL:
+            return Action.LOOK_TO_BUY, BUY_REJECTED_NEUTRAL
+        return Action.NOTHING, _unknown(regime)
+    if regime == POSITIVE:
+        return Action.LOOK_TO_SELL, SELL_REJECTED_POSITIVE
+    if regime == NEGATIVE:
+        return Action.LOOK_TO_SELL, SELL_REJECTED_NEGATIVE
+    if regime == NEUTRAL:
+        return Action.LOOK_TO_SELL, SELL_REJECTED_NEUTRAL
+    return Action.NOTHING, _unknown(regime)
+
+
+def _close_inside_rule(close: float, walls: WallRow | None) -> tuple[Action, str]:
     put_range = _put_range(walls)
     call_range = _call_range(walls)
     if walls is None or walls.regime is None or put_range is None or call_range is None:
@@ -201,6 +277,11 @@ def _between(price: float, put_range: tuple[float, float], call_range: tuple[flo
     """Strictly between the two ranges, whichever side each one is on."""
     lower, upper = sorted((put_range, call_range))
     return lower[1] < price < upper[0]
+
+
+def _overlap(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    """The two ranges share at least one price (edges included)."""
+    return a[0] <= b[1] and b[0] <= a[1]
 
 
 def _put_range(walls: WallRow | None) -> tuple[float, float] | None:
@@ -283,7 +364,10 @@ def higher_timeframe_levels(
 
 
 def journal_line(decision: Decision) -> str:
-    """One JSON line for the journal: time, asset, decision, reason and the snapshot.
+    """One JSON line for the journal: time, asset, decision, reason, rule and the snapshot.
+
+    `rule` is the rule that fired a look-to decision, "close inside" or "rejection" (#122);
+    null for nothing.
 
     Times are ISO 8601 UTC strings; a missing value is null. No trailing newline.
     """
@@ -292,6 +376,7 @@ def journal_line(decision: Decision) -> str:
         "asset": decision.asset,
         "decision": decision.action.value,
         "reason": decision.reason,
+        "rule": decision.rule.value if decision.rule is not None else None,
         "snapshot": asdict(decision.snapshot),
     }
     return json.dumps(record, default=_json_default, separators=(",", ":"))

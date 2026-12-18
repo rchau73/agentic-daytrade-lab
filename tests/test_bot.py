@@ -553,3 +553,21 @@ def test_a_slice_is_b_over_5_of_margin_in_contracts() -> None:
     tiny = Sizing(5.0, 5, 1.0).slice()  # 1 USD of margin: no contract
     assert tiny.amount == 0 and tiny.margin == 10.0  # the constitution refuses it (C2)
     assert Sizing(None, 5, 5.0).slice().amount == 0
+
+
+def test_a_restart_keeps_a_rejection_s_no_chasing(tmp_path: Path) -> None:
+    """The trade line journals which rule fired (#122); a restart rebuilds the build with it."""
+    journal = BotJournal(tmp_path, "BTC")
+    now = datetime(2026, 12, 18, 14, 51, tzinfo=UTC)
+    common = {"run": "r", "direction": "sell", "range": [45_272.5, 45_727.5]}
+    journal.write(now, "trade", trade=1, decided_at=now, previous_close=45_136.5,
+                  reason="rejected at the call range, positive gamma", rule="rejection",
+                  **common)  # fmt: skip
+    journaled = journal.open_trade(now)
+    assert journaled is not None and journaled.rejection
+    journal.write(now, "trade closed", trade=1)
+    journal.write(now + timedelta(minutes=5), "trade", trade=2, decided_at=now,
+                  previous_close=45_300.0, reason="close inside the call range, positive gamma",
+                  rule="close inside", **common)  # fmt: skip
+    inside = journal.open_trade(now + timedelta(minutes=5))
+    assert inside is not None and inside.trade == 2 and not inside.rejection
