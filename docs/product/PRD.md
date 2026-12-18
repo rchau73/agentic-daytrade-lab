@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.17 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.18 (draft) · 2026-12-18 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
