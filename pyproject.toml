@@ -33,6 +33,7 @@ dev = [
 adl-orchestrate = "agentic_daytrade_lab.orchestrator.cli:main"
 adl-candles = "agentic_daytrade_lab.data.cli:main"
 adl-develop = "agentic_daytrade_lab.orchestrator.develop:main"
+adl-poll = "agentic_daytrade_lab.orchestrator.poll:main"
 
 [build-system]
 requires = ["hatchling"]
