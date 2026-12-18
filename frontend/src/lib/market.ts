@@ -1,14 +1,18 @@
 // One store for `WS /ws/market` and `GET /api/candles` (ADR 0008: one store per stream, read
 // with useSyncExternalStore). Bars are kept per timeframe and upserted by their start time, so a
 // forming candle sent 4 times a second replaces itself, and a candle's indicator sent again
-// with its swing replaces the old one.
+// with its swing replaces the old one. The walls rows (#28) are kept by their `computed_at`,
+// oldest first, so a new row adds a band and the old ones stay in the history at their time.
 import type {
   CandleData,
   CandleHistory,
   FreshnessData,
   IndicatorData,
   MarketMessage,
+  SigmaData,
   Timeframe,
+  WallsData,
+  WallsHistory,
 } from "../schema";
 import { toTime } from "./messages";
 
@@ -37,6 +41,19 @@ export interface Freshness {
   receivedAt: number;
 }
 
+export interface Levels {
+  /** The walls rows, oldest first; empty until the history or the first message arrives. */
+  walls: WallsData[];
+  /** Whether a walls message or the walls history arrived (until then: neither state shows). */
+  wallsKnown: boolean;
+  /** Today's σ; null for a day with no IV; undefined until the `sigma` message arrives. */
+  sigma: SigmaData | null | undefined;
+  revision: number;
+}
+
+/** At most this many walls rows are kept (two days of minutes): the history the charts show. */
+export const MAX_WALL_ROWS = 2 * 24 * 60;
+
 export interface Link {
   state: "connecting" | "open" | "lost";
   attempt: number;
@@ -59,6 +76,7 @@ export class MarketStore {
   link: Link = { state: "connecting", attempt: 0, retryAt: null, lostAt: null, refused: null };
   /** Bumped when the freshness or the link changes. */
   statusRevision = 0;
+  levels: Levels = { walls: [], wallsKnown: false, sigma: undefined, revision: 0 };
 
   constructor() {
     for (const tf of TIMEFRAMES) {
@@ -96,10 +114,24 @@ export class MarketStore {
     this.commit(tf, { bars, loaded: true, reset: true });
   }
 
+  /** `GET /api/walls`: the window's rows, merged with any the stream already sent. */
+  loadWalls(history: WallsHistory): void {
+    this.setWalls(mergeWalls(this.levels.walls, history.walls));
+  }
+
   apply(message: MarketMessage, receivedAt: number): void {
     if (message.type === "freshness") {
       this.freshness = { data: message.data, ts: message.ts, receivedAt };
       this.statusChanged();
+      return;
+    }
+    if (message.type === "walls") {
+      this.setWalls(mergeWalls(this.levels.walls, [message.data]));
+      return;
+    }
+    if (message.type === "sigma") {
+      this.levels = { ...this.levels, sigma: message.data, revision: this.levels.revision + 1 };
+      this.emit();
       return;
     }
     const tf = message.data.tf;
@@ -136,6 +168,11 @@ export class MarketStore {
     this.statusChanged();
   }
 
+  private setWalls(walls: WallsData[]): void {
+    this.levels = { ...this.levels, walls, wallsKnown: true, revision: this.levels.revision + 1 };
+    this.emit();
+  }
+
   private commit(tf: Timeframe, next: Omit<Series, "revision">): void {
     const revision = this.get(tf).revision + 1;
     this.series[tf] = { ...next, revision };
@@ -150,4 +187,19 @@ export class MarketStore {
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
+}
+
+/** The rows of both lists by `computed_at` (a row sent again replaces itself), oldest first. */
+export function mergeWalls(old: readonly WallsData[], added: readonly WallsData[]): WallsData[] {
+  const last = old.at(-1);
+  const first = added[0];
+  if (added.length === 1 && first && (!last || toTime(first.computed_at) > toTime(last.computed_at))) {
+    return [...old, first].slice(-MAX_WALL_ROWS); // the usual case: the next minute's row
+  }
+  const byTime = new Map<number, WallsData>();
+  for (const row of [...old, ...added]) byTime.set(toTime(row.computed_at), row);
+  return [...byTime.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, row]) => row)
+    .slice(-MAX_WALL_ROWS);
 }

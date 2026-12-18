@@ -85,8 +85,9 @@ services:
 
   # The monitor (E9, #27): the live chart page and its API on http://127.0.0.1:8000. It has no login
   # yet, so the port is published on this machine's loopback only; inside the container it listens
-  # on all interfaces so Docker can forward to it. It reads the candle store and the walls' and
-  # flow's ages from the shared volume, read-only, and follows Deribit's public trades itself.
+  # on all interfaces so Docker can forward to it. It reads the candle store, the walls and the
+  # day's sigma (#28) and the flow's age from the shared volume, read-only, and follows Deribit's
+  # public trades itself.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]

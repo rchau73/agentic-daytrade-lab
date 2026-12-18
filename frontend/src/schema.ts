@@ -7,6 +7,7 @@ export type Timeframe = "30s" | "5m" | "15m" | "1h";
 export type StreamState = "live" | "reconnecting" | "closed";
 export type SwingKind = "high" | "low";
 export type TradeSide = "buy" | "sell";
+export type Regime = "positive" | "negative" | "neutral";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -48,6 +49,34 @@ export interface FreshnessData {
   since: string;
 }
 
+/** One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high]. */
+export interface RankedWallData {
+  rank: number;
+  wall: number;
+  dominance: number;
+  low: number;
+  high: number;
+}
+
+/** The 0DTE walls computed at `computed_at` (the walls recorder's minute row). */
+export interface WallsData {
+  computed_at: string;
+  expiry: string | null;
+  regime: Regime | null;
+  flip: number | null;
+  put: RankedWallData[];
+  call: RankedWallData[];
+}
+
+/** The day's implied range (#85): `levels` maps "-2"..."2" to a price, "0" being the open. */
+export interface SigmaData {
+  day: string;
+  open: number;
+  iv: number;
+  sd: number;
+  levels: Record<string, number>;
+}
+
 export interface CandleMessage {
   v: 1;
   asset: string;
@@ -72,12 +101,35 @@ export interface FreshnessMessage {
   data: FreshnessData;
 }
 
+export interface WallsMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "walls";
+  data: WallsData;
+}
+
+/** The day's sigma; `data` is null for a day with no IV (no sigma lines that day). */
+export interface SigmaMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "sigma";
+  data: SigmaData | null;
+}
+
 /** `GET /api/candles`: the window's candles and their indicators, oldest first. */
 export interface CandleHistory {
   asset: string;
   tf: Timeframe;
   candles: CandleData[];
   indicators: IndicatorData[];
+}
+
+/** `GET /api/walls`: the wall rows computed in the window, oldest first. */
+export interface WallsHistory {
+  asset: string;
+  walls: WallsData[];
 }
 
 /** `GET /api/health`: the server answers, and the state of its Deribit stream. */
@@ -129,5 +181,5 @@ export interface BookMessage {
   data: BookData;
 }
 
-export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage;
+export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage;
 export type FlowMessage = TradeMessage | BookMessage;

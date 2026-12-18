@@ -1,8 +1,10 @@
+/// <reference types="vite/client" />
 // One Lightweight Charts chart: candles, indicators, swing markers, and on the 5 min and 30 s
 // charts the volume, RSI 14 and delta panes (handoff "Charts").
 //
 // Drawing order, back to front, is the order series are added to a pane:
-//   1. (#28: wall ranges, walls, gamma flip, day σ, attached here as primitives), VWAP σ bands
+//   1. wall ranges, walls, gamma flip, day σ (#28: the `LevelsPrimitive`, attached to the candles
+//      in the "bottom" layer, under every series), the VWAP σ bands
 //   2. the candles
 //   3. VWAP, SMA 20, EMA 9
 //   4. markers (swings; #30: signals, trades and the stop)
@@ -22,10 +24,12 @@ import {
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import type { Series } from "../lib/market";
+import type { Levels, Series } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { tokens } from "../lib/tokens";
-import { LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
+import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
+import { buildLevels, type LevelsModel } from "./levels";
+import { LevelsPrimitive } from "./levelsPrimitive";
 
 export interface ChartSetup {
   /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
@@ -34,6 +38,33 @@ export interface ChartSetup {
   seconds: boolean;
   /** How much the chart opens on, in seconds (handoff: 6 h, 1 h, 1 day, 5 days). */
   openSpan: number;
+  /** The bar interval, in seconds. */
+  step: number;
+  /** A name for the browser tests' hook (`window.__adlCharts[name]`). */
+  name: string;
+}
+
+/** What the browser tests read from a chart: where a price and a time are drawn, the pixel
+ * there, and what the levels primitive draws. Tiny and read-only, so it stays in the build. */
+export interface ChartProbe {
+  point(time: number, price: number): { x: number; y: number } | null;
+  pixel(x: number, y: number): number[];
+  paneWidth(): number;
+  levels(): LevelsModel;
+  /** The edge markers the last frame drew. */
+  edges(): string[];
+  /** The prices at the price pane's top and bottom edges. */
+  priceRange(): { top: number; bottom: number } | null;
+}
+
+/** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
+const PROBE =
+  import.meta.env.MODE !== "production" || new URLSearchParams(window.location.search).has("test");
+
+declare global {
+  interface Window {
+    __adlCharts?: Record<string, ChartProbe>;
+  }
 }
 
 const LINE_STYLE: Record<LineKey, { color: string; width: LineWidth; style: LineStyle }> = {
@@ -59,6 +90,11 @@ const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
   rsi14: null,
 };
 
+/** The price pane's format: "98,561.0" (BTC-PERPETUAL's tick is 0.5). The price scale takes the
+ * format of the pane's first series, which is a VWAP σ band (drawn behind the candles), so every
+ * series of the price pane carries the candles' format and the scale reads as the candles do. */
+const PRICE_FORMAT = { type: "custom", formatter: formatPrice, minMove: 0.1 } as const;
+
 const PRICE_PANE = 0;
 const VOLUME_PANE = 1;
 const RSI_PANE = 2;
@@ -71,6 +107,9 @@ export class ChartController {
   private readonly volume: ISeriesApi<"Histogram"> | null = null;
   private readonly delta: ISeriesApi<"Histogram"> | null = null;
   private readonly markers: ISeriesMarkersPluginApi<Time>;
+  private readonly levels: LevelsPrimitive;
+  private levelsData: Levels | null = null;
+  private price: number | null = null;
   private switches: Switches | null = null;
   private revision = -1;
   private framed = false;
@@ -113,10 +152,12 @@ export class ChartController {
         borderDownColor: tokens.down,
         wickUpColor: tokens.up,
         wickDownColor: tokens.down,
-        priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+        priceFormat: PRICE_FORMAT,
       },
       PRICE_PANE,
     );
+    this.levels = new LevelsPrimitive(setup.step);
+    this.candles.attachPrimitive(this.levels);
     // 3. the lines over them
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
@@ -148,6 +189,31 @@ export class ChartController {
       panes[PRICE_PANE]?.setStretchFactor(5);
       for (const i of [VOLUME_PANE, RSI_PANE, DELTA_PANE]) panes[i]?.setStretchFactor(1);
     }
+    if (PROBE) window.__adlCharts = { ...window.__adlCharts, [setup.name]: this.probe() };
+  }
+
+  private probe(): ChartProbe {
+    return {
+      point: (time, price) => {
+        const x = this.levels.xOf(time);
+        const y = this.candles.priceToCoordinate(price);
+        return x === null || y === null ? null : { x, y };
+      },
+      pixel: (x, y) => {
+        const shot = this.chart.takeScreenshot();
+        const scale = shot.width / this.chart.chartElement().clientWidth;
+        const data = shot.getContext("2d")?.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1);
+        return data ? [...data.data] : [];
+      },
+      paneWidth: () => this.chart.paneSize(PRICE_PANE).width,
+      levels: () => this.levels.drawn(),
+      edges: () => this.levels.edges(),
+      priceRange: () => {
+        const top = this.candles.coordinateToPrice(0);
+        const bottom = this.candles.coordinateToPrice(this.chart.paneSize(PRICE_PANE).height);
+        return top === null || bottom === null ? null : { top, bottom };
+      },
+    };
   }
 
   private addLine(key: LineKey, pane = PRICE_PANE): ISeriesApi<"Line"> {
@@ -162,6 +228,7 @@ export class ChartController {
         priceLineVisible: false,
         crosshairMarkerVisible: false,
         title: key === "rsi14" ? "RSI 14" : "",
+        ...(pane === PRICE_PANE ? { priceFormat: PRICE_FORMAT } : {}),
       },
       pane,
     );
@@ -175,6 +242,9 @@ export class ChartController {
     const full = series.reset || this.revision < 0 || this.bars.length === 0;
     this.revision = series.revision;
     this.bars = series.bars;
+    this.levels.setTimes(series.bars.map((b) => b.time));
+    this.price = series.bars.findLast((b) => b.candle)?.candle?.close ?? null;
+    this.levels.setContext(this.price, this.levelsData?.sigma ?? null);
     const last = series.bars.at(-1);
     if (!last) return;
     if (full) {
@@ -215,8 +285,23 @@ export class ChartController {
     }
   }
 
+  /** The walls rows and today's σ, drawn as the switches say. */
+  syncLevels(levels: Levels): void {
+    if (levels === this.levelsData) return;
+    this.levelsData = levels;
+    this.drawLevels();
+  }
+
+  private drawLevels(): void {
+    const levels = this.levelsData;
+    if (!levels || !this.switches) return;
+    this.levels.setContext(this.price, levels.sigma ?? null);
+    this.levels.setModel(buildLevels(levels.walls, levels.sigma ?? null, this.switches));
+  }
+
   applySwitches(switches: Switches): void {
     this.switches = switches;
+    this.drawLevels();
     for (const key of LINE_KEYS) {
       const id = LINE_SWITCH[key];
       if (id) this.lines.get(key)?.applyOptions({ visible: switches[id] });
@@ -230,6 +315,8 @@ export class ChartController {
   }
 
   destroy(): void {
+    const name = this.setup.name;
+    if (window.__adlCharts) window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
     this.chart.remove();
   }
 }

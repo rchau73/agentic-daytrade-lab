@@ -26,6 +26,7 @@ ALIASES: dict[str, Any] = {
     "StreamState": schema.StreamState,
     "SwingKind": schema.SwingKind,
     "TradeSide": schema.TradeSide,
+    "Regime": schema.Regime,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {"MarketMessage": schema.MarketMessage, "FlowMessage": schema.FlowMessage}
@@ -81,6 +82,8 @@ def _type(prop: dict[str, Any], alias_of: dict[tuple[str, ...], str]) -> str:
     kind = prop.get("type")
     if kind == "array" and "prefixItems" in prop:  # a fixed-length tuple, e.g. a book level
         return "[" + ", ".join(_type(p, alias_of) for p in prop["prefixItems"]) + "]"
+    if kind == "object" and isinstance(prop.get("additionalProperties"), dict):
+        return f"Record<string, {_type(prop['additionalProperties'], alias_of)}>"
     if kind == "array":
         item = _type(prop["items"], alias_of)
         return f"({item})[]" if "|" in item else f"{item}[]"

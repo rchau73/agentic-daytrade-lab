@@ -6,6 +6,7 @@ import { ChartController } from "./controller";
 import { formatPrice } from "./chartData";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
+const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
 const OPEN_SPAN: Record<Timeframe, number> = {
   "30s": 3600,
   "5m": 6 * 3600,
@@ -28,6 +29,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
+  const levels = useSyncExternalStore(store.subscribe, () => store.levels);
 
   useEffect(() => {
     const element = box.current;
@@ -36,9 +38,14 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
       panes,
       seconds: tf === "30s",
       openSpan: OPEN_SPAN[tf],
+      step: STEP[tf],
+      name: tf,
     });
     controller.current = chart;
-    const sync = () => chart.sync(store.get(tf));
+    const sync = () => {
+      chart.sync(store.get(tf));
+      chart.syncLevels(store.levels);
+    };
     sync();
     const unsubscribe = store.subscribe(sync);
     return () => {
@@ -50,6 +57,8 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
 
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes]);
 
+  const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
+  const hasFlip = levels.walls.some((w) => w.flip !== null);
   const last = series.bars.at(-1);
   const name = NAMES[tf];
   const drawn = [
@@ -57,6 +66,10 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     switches.sma20 && "SMA 20",
     switches.vwap && "VWAP",
     switches.vwapBands && "VWAP σ bands",
+    switches.daySigma && levels.sigma && "the day σ lines",
+    hasWalls && switches.walls && "the call and put walls",
+    hasWalls && switches.wallRanges && "their ranges",
+    hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
   ].filter(Boolean);
   const label =

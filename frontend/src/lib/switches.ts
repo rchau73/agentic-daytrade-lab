@@ -21,18 +21,18 @@ export interface SwitchDef {
   built: boolean;
 }
 
-// The handoff's order. #28 draws day σ, walls, ranges, labels and the flip; trade markers and
-// the stop come with the journal (#30 and later).
+// The handoff's order. Day σ, walls, ranges, labels and the flip are drawn since #28; trade
+// markers and the stop come with the journal (#30 and later).
 export const SWITCHES: readonly SwitchDef[] = [
   { id: "ema9", label: "EMA 9", built: true },
   { id: "sma20", label: "SMA 20", built: true },
   { id: "vwap", label: "VWAP", built: true },
   { id: "vwapBands", label: "VWAP σ bands", built: true },
-  { id: "daySigma", label: "Day σ", built: false },
-  { id: "walls", label: "Call/put walls", built: false },
-  { id: "wallRanges", label: "Wall ranges", built: false },
-  { id: "wallLabels", label: "Wall labels", built: false },
-  { id: "flip", label: "Gamma flip", built: false },
+  { id: "daySigma", label: "Day σ (implied)", built: true },
+  { id: "walls", label: "Call/put walls", built: true },
+  { id: "wallRanges", label: "Wall ranges", built: true },
+  { id: "wallLabels", label: "Wall labels", built: true },
+  { id: "flip", label: "Gamma flip", built: true },
   { id: "swings", label: "Swings", built: true },
   { id: "trades", label: "Signals & trades", built: false },
 ];

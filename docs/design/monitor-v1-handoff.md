@@ -32,7 +32,8 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
   - The main wall is yellow at 55 %, 2 px; the 2nd and 3rd are yellow at 30 %, 1 px.
   - Each wall's range is a gray band (12 % for the main wall, 5 % for the others) with dotted edges.
   - The axis label reads "Call 1 · 2,140 BTC OI".
-  - The main walls stay inside the price scale; the 2nd and 3rd walls, the σ lines and the flip do not widen it.
+  - A main wall (rank 1) and its range widen the price scale only when the wall is **near**: within the day's ±2σ when today's σ exists, otherwise within 3 % of the last price (on the limit counts as near). A far main wall, the 2nd and 3rd walls, the σ lines and the flip never widen it, so a far wall never squashes the candles; a far wall is still drawn when it is in view (zoom out and it appears).
+  - **Edge marker:** a main wall off the screen gets a small pill pinned to the top of the price pane (above) or the bottom (below), in the wall's yellow at 55 %: "▲ Call 1 · 60,000 · +34.5 %" or "▼ Put 1 · 40,000 · −10.3 %" (the distance from the last price). Only with "Call/put walls" on; the 2nd and 3rd walls get none.
 - **Gamma flip:** cyan dashed line, "Gamma flip" on the axis.
 - **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px, the 00:00 open dotted at 30 %.
 - **VWAP σ bands (#85):** light gray, ±1σ dashed, ±2σ long dashes.
@@ -136,6 +137,10 @@ Scenario: the gamma regime
 Scenario: candles in front of the bands
   Given a wall range and the σ lines cross the visible candles
   Then the candles are drawn over them
+
+Scenario: a far wall does not squash the candles
+  Given the call wall is at 60,000, the put wall at 40,000 and the price 44,600 with no σ today
+  Then the price scale fits the candles, and the chart shows "▲ Call 1 · 60,000 · +34.5 %" at its top edge
 
 Scenario: switching off the ranges keeps the walls
   When the owner turns off "Wall ranges"

@@ -1,7 +1,7 @@
 """`adl-monitor`: the live chart page and its API, for the bot's asset (`ADL_ASSET`).
 
 adl-monitor                          # http://127.0.0.1:8000, the page from frontend/dist
-adl-monitor --port 8080 --root data  # the candle store the recorder writes
+adl-monitor --port 8080 --root data  # the stores the recorders write (candles, walls, sigma)
 
 It listens on 127.0.0.1 only unless `--host` says otherwise: the page has no login yet.
 At start it reads the stored 30 s candles of the last 5 days, then the trades since the last of
@@ -42,7 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1", help="no login yet: keep it local")
     parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--root", default="data", help="the candle store (Parquet)")
+    parser.add_argument(
+        "--root", default="data", help="the recorders' stores: candles, walls, sigma (Parquet)"
+    )
     parser.add_argument("--static", default="frontend/dist", help="the built page")
     parser.add_argument(
         "--backfill-hours",
@@ -57,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn  # the monitor extra; imported here so --help works without it
 
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
+    from agentic_daytrade_lab.monitor.levels import Levels
 
     asset = Settings().asset
     instrument = f"{asset}-PERPETUAL"
@@ -78,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
         return live_messages([trades_channel(instrument), book_channel(instrument)])
 
     flow = FlowService(Flow(asset), flow_feed)
-    app = create_app(MarketService(market, feed, ages), Path(args.static), flow)
+    service = MarketService(market, feed, ages, levels=Levels(root, asset))
+    app = create_app(service, Path(args.static), flow)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

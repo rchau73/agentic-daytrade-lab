@@ -1,5 +1,13 @@
 // Messages for the unit tests, shaped as the server sends them (src/schema.ts).
-import type { CandleData, FreshnessData, IndicatorData, MarketMessage } from "../schema";
+import type {
+  CandleData,
+  FreshnessData,
+  IndicatorData,
+  MarketMessage,
+  RankedWallData,
+  SigmaData,
+  WallsData,
+} from "../schema";
 
 export const T0 = "2026-12-18T12:00:00.000Z";
 
@@ -51,4 +59,41 @@ export function freshness(over: Partial<FreshnessData> = {}, ts = T0): MarketMes
 export function message(data: CandleData | IndicatorData): MarketMessage {
   const type = "closed" in data ? "candle" : "indicator";
   return { v: 1, type, asset: "BTC", ts: T0, data } as MarketMessage;
+}
+
+/** A wall of rank `rank` at `wall`, its range ±500. */
+export function ranked(rank: number, wall: number, dominance = 2_140): RankedWallData {
+  return { rank, wall, dominance, low: wall - 500, high: wall + 500 };
+}
+
+/** A walls row: the put walls at 40,000, 39,000, 38,000 and the calls at 44,000, 45,000, 46,000. */
+export function walls(over: Partial<WallsData> = {}): WallsData {
+  return {
+    computed_at: T0,
+    expiry: "2026-12-19T08:00:00.000Z",
+    regime: "positive",
+    flip: 42_000,
+    put: [ranked(1, 40_000), ranked(2, 39_000, 900), ranked(3, 38_000, 400)],
+    call: [ranked(1, 44_000), ranked(2, 45_000, 900), ranked(3, 46_000, 400)],
+    ...over,
+  };
+}
+
+export function sigma(over: Partial<SigmaData> = {}): SigmaData {
+  return {
+    day: "2026-12-18",
+    open: 100_000,
+    iv: 0.4,
+    sd: 2_000,
+    levels: { "-2": 96_000, "-1": 98_000, "0": 100_000, "1": 102_000, "2": 104_000 },
+    ...over,
+  };
+}
+
+export function wallsMessage(data: WallsData): MarketMessage {
+  return { v: 1, type: "walls", asset: "BTC", ts: T0, data };
+}
+
+export function sigmaMessage(data: SigmaData | null): MarketMessage {
+  return { v: 1, type: "sigma", asset: "BTC", ts: T0, data };
 }
