@@ -43,6 +43,13 @@ The owner, 2026-12-18:
 - The flow gate has no period: it is the flow after the 5-minute close, not the 30-second candles.
 - The stop sits at the last 30-second close and moves with each new close while still inside the range. This improves the average entry and shortens the stop.
 
-## Open
+## Exits on touch (decided later the same day)
 
-- **Exits on touch:** whether X1–X4 execute when the price touches the level rather than on the 5-minute close, and whether X1's RSI filter stays. Asked 2026-12-18, not yet answered. Until then, the exits stay as built in #108.
+- **Exits X1–X4 execute on touch:** the price reaching the level fills the exit, without waiting for the 5-minute close. The exit order rests on the exchange as a reduce-only limit at the level, and moves when the level is re-read at each 5-minute close.
+- **The RSI filters stay:** X1 requires RSI ≤ 35 for a long (≥ 65 for a short), and X2 requires 40 ≤ RSI ≤ 60.
+  - The RSI is the **last closed 5-minute candle's**, so the order can rest before the touch. This is the PM's default: the owner said the filter stays but not when it is read.
+  - Reading it live at the touch would mean no resting order, and an exit sent after the touch.
+- **X5 is unchanged:** its 30-second signal inside the next wall range.
+- **The replay of 2026-12-18:** EMA 9 (44,584.7) was touched at 11:57:30 BRT. A short in place by then would have taken X1 only if the RSI was ≥ 65; it was 64.3 at the 11:50 close.
+
+Owner, 2026-12-18: "the exits always on touch. No need to wait for the close, and yes, the RSI filter still applies."

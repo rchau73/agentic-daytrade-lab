@@ -203,7 +203,7 @@ Win rate is reported for context only.
 - **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
 - **Flow against:** if the flow turns strongly against the trade after a stop level has been hit, close the remaining tranches.
 
-**5. Exit levels (5-minute closes, in the trade's favour)**
+**5. Exit levels (executed on touch, in the trade's favour)** (decided 2026-12-18: an exit never waits for a candle close)
 
 | Level | Long (exit = sell) | Short (exit = buy) |
 |---|---|---|
@@ -215,6 +215,11 @@ Win rate is reported for context only.
 
 - **Close levels merge:** when EMA 9, SMA 20 and VWAP are "close" to each other, they count as one target, and the next exit moves to the following level.
 - What "close" means is calibrated in E5. It starts as 0.25 × the 5-minute ATR.
+- **Exits execute on touch** (decided 2026-12-18): the exit order rests on the exchange at the level (a reduce-only limit) and fills when the price reaches it; it never waits for the 5-minute close.
+  - The levels (EMA 9, SMA 20, VWAP, the swing) are re-read at each 5-minute close, and the resting orders move with them.
+  - **The RSI filters still apply:** X1 only when RSI ≤ 35 for a long (≥ 65 for a short), X2 only when 40 ≤ RSI ≤ 60. The RSI is the last closed 5-minute candle's, so the order can rest on the exchange before the touch.
+  - When the RSI condition holds, the order rests; when it doesn't, there is no order at that level.
+  - X5 keeps its 30-second signal inside the next wall range.
 
 **6. Exit steps**
 
