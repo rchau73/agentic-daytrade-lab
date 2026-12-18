@@ -11,6 +11,6 @@ A decision is never edited away: a later ADR supersedes it and both stay.
 | [0004](0004-llm-providers-ollama-groq-gemini.md) | Free LLMs: local Ollama, Groq and Gemini free tiers, routed by tier | Accepted |
 | [0005](0005-coding-agent.md) | Which agent writes the code | Proposed |
 | [0006](0006-rules-before-model-judgement.md) | Rules before model judgement: a policy gate and a plan review | Accepted |
-| [0007](0007-nautilustrader-as-engine.md) | NautilusTrader as the backtest and live engine | Proposed (testnet run pending) |
+| [0007](0007-nautilustrader-as-engine.md) | NautilusTrader for backtests; live orders through our own Deribit client | Accepted (amended 2026-12-18) |
 | [0008](0008-monitor-frontend-and-stream-schema.md) | Monitor frontend (React, Vite, TypeScript, Tailwind, Lightweight Charts) and one WebSocket schema | Accepted |
 | [0009](0009-rag-stack-local-embeddings-qdrant.md) | RAG stack: local embeddings, Qdrant local mode behind an interface, a fake embedder in CI | Accepted |

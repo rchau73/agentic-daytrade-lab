@@ -16,6 +16,7 @@ dependencies = [
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
     "httpx>=0.28",
+    "certifi>=2024.2",  # the WebSockets' CA bundle (data/deribit.py TLS); httpx already needs it
     "websockets>=14",
     "pyarrow>=18",
     "duckdb>=1.1",

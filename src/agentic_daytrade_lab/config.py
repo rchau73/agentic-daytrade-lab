@@ -97,6 +97,14 @@ class Settings(BaseSettings):
     )
     deribit_env: str | None = Field(default=None, validation_alias="DERIBIT_ENV")
 
+    # The bot's trading key (#100): its own Deribit sub-account, under these exact names (no ADL_
+    # prefix). Only the execution client reads it, and only with DERIBIT_ENV=testnet; it is sent
+    # inside the WebSocket's auth message, never in a URL or a log.
+    deribit_client_id: SecretStr | None = Field(default=None, validation_alias="DERIBIT_CLIENT_ID")
+    deribit_client_secret: SecretStr | None = Field(
+        default=None, validation_alias="DERIBIT_CLIENT_SECRET"
+    )
+
     # The premium coding step (#31, ADR 0005): Claude Code headless after the free models fail.
     # Off until the owner turns it on: it spends the Claude subscription. At most this many runs
     # a UTC day (counted in .adl/checkpoints.sqlite); above it the card goes to Blocked and no

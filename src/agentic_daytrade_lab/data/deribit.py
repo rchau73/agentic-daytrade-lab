@@ -7,6 +7,7 @@ answers; the network calls are thin wrappers around them.
 import asyncio
 import json
 import logging
+import ssl
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -18,6 +19,7 @@ from collections.abc import (
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import certifi
 import httpx
 import websockets
 
@@ -29,6 +31,12 @@ MAINNET = "https://www.deribit.com/api/v2"
 # The main API keeps about 24 h of trades; the history host keeps them all.
 HISTORY = "https://history.deribit.com/api/v2"
 MAINNET_WS = "wss://www.deribit.com/ws/api/v2"
+TESTNET_WS = "wss://test.deribit.com/ws/api/v2"  # the execution client (#100): testnet only
+TLS = ssl.create_default_context(cafile=certifi.where())
+"""The CA bundle httpx already uses (certifi), for the WebSockets too: python.org's macOS Python
+has no system CA store until "Install Certificates" runs, and `wss://` then fails to verify
+Deribit (seen 2026-12-18), while the REST calls through httpx work."""
+
 PAGE = 1000  # Deribit's maximum `count` per trades request
 
 
@@ -163,7 +171,7 @@ async def live_messages(
     wanted = set(channels)
     while True:
         try:
-            async with websockets.connect(url, ping_interval=20) as ws:
+            async with websockets.connect(url, ping_interval=20, ssl=TLS) as ws:
                 await ws.send(json.dumps(_subscribe(list(channels))))
                 wait = 1.0
                 if on_state:
