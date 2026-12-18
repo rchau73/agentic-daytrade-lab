@@ -11,6 +11,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.candles import (
     Candle,
     Trade,
@@ -20,11 +21,35 @@ from agentic_daytrade_lab.data.candles import (
     ohlc_mismatches,
 )
 from agentic_daytrade_lab.data.deribit import DeribitPublic, live_trades
+from agentic_daytrade_lab.data.gex import record_coverage
 from agentic_daytrade_lab.data.store import CandleStore
 
 THIRTY_S = timedelta(seconds=30)
 FIVE_MIN = timedelta(minutes=5)
 TICKS = {"BTC-PERPETUAL": 0.5, "ETH-PERPETUAL": 0.05}
+
+
+def main_walls(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for 0DTE walls and coverage."""
+    parser = argparse.ArgumentParser(prog="adl-walls", description="0DTE walls management")
+    parser.add_argument("--root", default="data/optionsbot", help="path to optionsBot storage root")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    cov = sub.add_parser("coverage", help="historical 0DTE coverage report")
+    cov.add_argument("--asset", default=None, help="Asset (e.g. BTC)")
+
+    args = parser.parse_args(argv)
+    settings = Settings()
+    asset = args.asset or settings.asset
+
+    if args.command == "coverage":
+        result = record_coverage(Path(args.root), asset)
+        print(
+            f"Coverage for {result['asset']}: "
+            f"{result['covered_days']}/{result['total_days']} days ({result['coverage_pct']}%)"
+        )
+        return 0
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

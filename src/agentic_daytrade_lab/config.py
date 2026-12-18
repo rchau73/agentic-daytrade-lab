@@ -32,3 +32,10 @@ class Settings(BaseSettings):
     heavy_providers: list[Provider] = ["groq", "gemini", "ollama"]
 
     max_attempts: int = Field(default=3, ge=1, le=10)
+
+    # Issue #11: 0DTE walls and asset settings
+    asset: str = Field(default="BTC", validation_alias=AliasChoices("ASSET", "ADL_ASSET"))
+    wall_half_width_pct: float = Field(
+        default=1.25,
+        validation_alias=AliasChoices("WALL_HALF_WIDTH_PCT", "ADL_WALL_HALF_WIDTH_PCT"),
+    )
