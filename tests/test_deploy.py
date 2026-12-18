@@ -739,3 +739,12 @@ def test_the_usage_lists_ranges(tmp_path: Path) -> None:
     assert "Nothing restarts, so the guard is not asked." in out
     assert not out.lstrip().startswith("set -euo")
     assert "set -euo pipefail" not in out
+
+
+def test_status_and_the_guard_default_to_the_bot_s_journal_in_the_stack() -> None:
+    """#135: `docker exec <bot> adl-bot status` with no arguments read the data volume's empty
+    `data/journal` and said "no open trade"; the bot and the monitor now name both roots."""
+    services = compose()["services"]
+    for name in ("bot", "monitor"):
+        env = services[name]["environment"]
+        assert "ADL_DATA_ROOT=/app/data" in env and "ADL_JOURNAL_ROOT=/app/bot" in env, name

@@ -26,9 +26,16 @@ That is how a restart never places anything twice.
 
 A day's file holds that UTC day's lines; an open trade carries over 00:00 (C8), so reading it
 back (`open_trade`) walks the days before today too.
+
+`read_open_trade` is the one reader of the open trade for everyone outside the loop: `adl-bot
+status` and `adl-guard` both call it (#135), and it says which journal it read, so a wrong
+`--journal-root` shows instead of reading as "no open trade". In the stack the journal is the
+`bot` volume (`/app/bot`), not the data volume: `ADL_JOURNAL_ROOT` (and `ADL_DATA_ROOT` for the
+stores) set the commands' defaults there, so `docker exec <bot> adl-bot status` reads the right one.
 """
 
 import json
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -52,6 +59,13 @@ ERROR = "error"
 STOP_SUFFIX = "-stop"
 RESUME_DAYS = 7
 """How many days back a restart looks for the open trade's first line."""
+DATA_ROOT_ENV = "ADL_DATA_ROOT"
+JOURNAL_ROOT_ENV = "ADL_JOURNAL_ROOT"
+
+
+def default_roots() -> tuple[str, str | None]:
+    """The `--root` and `--journal-root` defaults: the environment's, else `data` and None."""
+    return os.environ.get(DATA_ROOT_ENV) or "data", os.environ.get(JOURNAL_ROOT_ENV) or None
 
 
 def dumps(record: dict[str, Any]) -> str:
@@ -79,7 +93,7 @@ class BotJournal:
 
     def path(self, when: datetime | date) -> Path:
         day = when.astimezone(UTC).date() if isinstance(when, datetime) else when
-        return self.root / "journal" / self.asset / f"{day.isoformat()}.jsonl"
+        return self.directory() / f"{day.isoformat()}.jsonl"
 
     def write(self, now: datetime, event: str, **fields: Any) -> dict[str, Any]:
         record = {"time": now, "asset": self.asset, "event": event, **fields}
@@ -89,6 +103,9 @@ class BotJournal:
     def write_line(self, now: datetime, line: str) -> None:
         """A line one of the rules built (its own `time` may be the close it is about)."""
         trading_journal.append_line(self.path(now), line)
+
+    def directory(self) -> Path:
+        return self.root / "journal" / self.asset
 
     def lines(self, day: date) -> Iterator[dict[str, Any]]:
         path = self.path(day)
@@ -146,6 +163,8 @@ class JournaledTrade:
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
     trade_stop: float | None = None
+    filled: float = 0.0
+    """USD filled by the entries' slices (their `filled` lines)."""
     ended: str | None = None
     exits: dict[str, tuple[int, tuple[tuple[str, float], ...]]] = field(default_factory=dict)
     """Exit label -> (step, the slices it closes)."""
@@ -157,6 +176,8 @@ class JournaledTrade:
     entry_marks: dict[str, str] = field(default_factory=dict)
     """Entry label -> its marker ("E1"...)."""
     last_stops: list[dict[str, float]] = field(default_factory=list)
+    card: dict[str, Any] | None = None
+    """The last `open trade` card the loop wrote: average entry, filled, stops, exits taken."""
     closed: bool = False
 
     def label(self, number: int) -> str:
@@ -212,6 +233,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             trade.stops[label] = trade.trade_stop
     elif event == "filled":
         trade.trade_stop = float(record["stop"])
+        trade.filled += float(record.get("filled") or 0.0)
     elif event == "build ended":
         trade.ended = str(record["reason"])
     elif event == EXIT_ORDER:
@@ -232,3 +254,65 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.entry_marks[str(record["order"])] = str(record["label"])
     elif event == MARK and record.get("kind") == "stop":
         trade.last_stops = list(record.get("stops") or [])
+    elif event == OPEN_TRADE:
+        trade.card = record
+
+
+@dataclass(frozen=True)
+class OpenTradeReport:
+    """The open trade as `adl-bot status` and `adl-guard` both report it (#135)."""
+
+    journal: Path
+    """The asset's journal directory that was read."""
+    found: bool
+    """False when that directory does not exist: the wrong root, or the bot never ran there."""
+    trade: JournaledTrade | None
+
+    def headline(self) -> str:
+        """One line: `trade 5992036 open (sell, position open)`, else why there is none."""
+        trade = self.trade
+        if trade is None:
+            return (
+                "no open trade" if self.found else f"no open trade (no journal at {self.journal})"
+            )
+        what = "entries working" if trade.ended is None else "position open"
+        return f"trade {trade.trade} open ({trade.direction}, {what})"
+
+    def details(self) -> list[str]:
+        """The open trade's fields, from its last card, else from the lines that built it."""
+        trade = self.trade
+        if trade is None:
+            return []
+        card = trade.card or {}
+        slices = card.get("slices", len(trade.slices))
+        most = card.get("max_slices")
+        filled = card.get("filled", trade.filled)
+        average = card.get("average_entry")
+        stops = card.get("stops") if trade.card is not None else trade.last_stops
+        exits = card.get("exits", sorted({step for step, _ in trade.exits.values()}))
+        lines = [
+            f"run {trade.run}, decided {trade.decided_at:%Y-%m-%d %H:%M} UTC, range "
+            f"{trade.range_low:,.1f}-{trade.range_high:,.1f}",
+            f"slices {slices}{f' of {most}' if most else ''}, filled {float(filled):,.0f} USD, "
+            f"average entry {'-' if average is None else f'{float(average):,.1f}'}"
+            + (f", open {float(card['open']):,.0f} USD" if "open" in card else ""),
+        ]
+        if stops:
+            shown = ", ".join(
+                f"{float(s['price']):,.1f} x {float(s['amount']):,.0f}" for s in stops
+            )
+            lines.append(f"stops {shown}")
+        elif trade.trade_stop is not None:
+            lines.append(f"stop {trade.trade_stop:,.1f}")
+        else:
+            lines.append("stops none")
+        lines.append(f"exits taken: {', '.join(str(s) for s in exits) if exits else 'none'}")
+        lines.append(f"build {trade.ended or 'open'}")
+        return lines
+
+
+def read_open_trade(root: Path, asset: str, now: datetime) -> OpenTradeReport:
+    """The one reader of the open trade outside the loop (#135): status and the guard agree."""
+    journal = BotJournal(root, asset)
+    directory = journal.directory()
+    return OpenTradeReport(directory, directory.is_dir(), journal.open_trade(now))

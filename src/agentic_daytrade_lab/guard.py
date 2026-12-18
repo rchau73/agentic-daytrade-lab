@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agentic_daytrade_lab.bot.journal import BotJournal
+from agentic_daytrade_lab.bot.journal import default_roots, read_open_trade
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import WallRow
@@ -103,13 +103,13 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
         busy += at_wall
         quiet += away
 
-    # The bot: a trade open or entries working, from its journal (read only).
-    trade = BotJournal(journal_root, asset).open_trade(now)
-    if trade is None:
-        quiet.append("no open trade")
+    # The bot: a trade open or entries working, from its journal (read only), read by the same
+    # function as `adl-bot status` (#135).
+    report = read_open_trade(journal_root, asset, now)
+    if report.trade is None:
+        quiet.append(report.headline())
     else:
-        what = "entries working" if trade.ended is None else "position open"
-        busy.append(f"the bot has trade {trade.trade} open ({trade.direction}, {what})")
+        busy.append(f"the bot has {report.headline()}")
     return Verdict(busy, quiet)
 
 
@@ -128,9 +128,14 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="adl-guard", description="Exit 0 quiet, 1 busy (a wall, a trade, stale data)."
     )
-    parser.add_argument("--root", default="data", help="the recorders' stores (read only)")
+    data_root, journal_default = default_roots()
     parser.add_argument(
-        "--journal-root", default=None, help="the bot's journal (default: --root), read only"
+        "--root", default=data_root, help="the recorders' stores, read only (ADL_DATA_ROOT, data)"
+    )
+    parser.add_argument(
+        "--journal-root",
+        default=journal_default,
+        help="the bot's journal, read only (ADL_JOURNAL_ROOT, else --root)",
     )
     parser.add_argument(
         "--asset", default=os.environ.get("ADL_ASSET", "BTC"), help="default: ADL_ASSET, else BTC"
