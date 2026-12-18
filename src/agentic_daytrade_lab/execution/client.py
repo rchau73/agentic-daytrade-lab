@@ -38,6 +38,7 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.deribit import TESTNET_WS, TLS
 from agentic_daytrade_lab.execution.state import (
     Action,
+    CancelStop,
     EditStop,
     Entry,
     EntryRequest,
@@ -507,6 +508,14 @@ class DeribitOrderClient:
                         action.amount,
                         action.trigger_price,
                     )
+                elif isinstance(action, CancelStop):
+                    try:
+                        result = await self._call("private/cancel", {"order_id": action.order_id})
+                    except DeribitError as error:  # already fired or gone: its fills will say
+                        log.warning("cancel of stop %s: %s", action.label, error)
+                        continue
+                    actions += self._take_answer(result)
+                    log.info("protective stop %s cancelled: its slice is closed", action.label)
             except DeribitError as error:
                 log.error("protective stop %s refused: %s", action.label, error)
                 self.state.stop_failed(action.label, str(error))
@@ -593,6 +602,31 @@ class DeribitOrderClient:
 
     async def move_stop(self, label: str, trigger_price: float) -> None:
         await self._run(self.state.move_stop(label, trigger_price))
+
+    async def reduce_position(self, allocations: Mapping[str, float]) -> str:
+        """An exit step (#108): one reduce-only market order for part of the position.
+
+        `allocations` names the slices (entry labels) the exit closes and how many USD of each;
+        as it fills, their stops shrink to what stays open (cancelled at zero). Exits reduce risk,
+        so a halt (which stops new entries) does not block them; a lost connection does.
+        Returns the exit's label.
+        """
+        if self._conn is None:
+            raise ConnectionLost("reduce_position: not connected")
+        label, direction, amount = self.state.register_exit(allocations)
+        result = await self._call(
+            f"private/{direction}",
+            {
+                "instrument_name": self.instrument,
+                "amount": amount,
+                "type": "market",
+                "reduce_only": True,
+                "label": label,
+            },
+        )
+        await self._run(self._take_answer(result))
+        log.info("exit %s sent: %s %g USD, reduce-only market", label, direction, amount)
+        return label
 
     async def cancel_all(self) -> None:
         """Every order on the instrument, protective stops included: only before a close."""

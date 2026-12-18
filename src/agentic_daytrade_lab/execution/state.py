@@ -14,6 +14,10 @@ Three rules carry the design:
 - **A fill is protected at once.** As soon as any part of an entry fills, a reduce-only
   stop-market for the filled amount is placed; more fills enlarge it (`private/edit`). A fill
   after the bot cancelled the entry is protected the same way.
+- **An exit shrinks the stops it frees** (#108). A partial exit is one reduce-only market order
+  whose amount is shared out over named slices (`register_exit`); as it fills, those slices'
+  open amounts fall and their stops are resized to match, or cancelled at zero, so the resting
+  stops always cover exactly what is still open.
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
   bot's own fills: `halted` says why, and no new entry is sent.
@@ -83,7 +87,15 @@ class EditStop:
     trigger_price: float
 
 
-Action = PlaceStop | EditStop
+@dataclass(frozen=True)
+class CancelStop:
+    """Cancel a resting stop whose slice an exit closed completely (`private/cancel`)."""
+
+    order_id: str
+    label: str
+
+
+Action = PlaceStop | EditStop | CancelStop
 
 
 @dataclass
@@ -101,6 +113,8 @@ class Stop:
     fired: bool = False
     """Triggered or (partly) filled: it is closing the position, so it is never edited again."""
     refused: bool = False
+    cancel_sent: bool = False
+    """Its slice was closed by exits and the bot asked the exchange to cancel it."""
 
     @property
     def state(self) -> str:
@@ -132,11 +146,18 @@ class Entry:
     filled_by_orders: dict[str, float] = field(default_factory=dict)
     cancel_requested: bool = False
     stop: Stop | None = None
+    exited: float = 0.0
+    """USD of this slice closed by the bot's exits (#108): its stop protects only the rest."""
 
     @property
     def filled(self) -> float:
         """Filled amount: from the trades, or the orders' `filled_amount` if those came first."""
         return max(self.filled_by_trades, sum(self.filled_by_orders.values()))
+
+    @property
+    def open_amount(self) -> float:
+        """What is still open of the slice: filled, less what the exits closed."""
+        return max(self.filled - self.exited, 0.0)
 
     @property
     def state(self) -> str:
@@ -158,15 +179,15 @@ class Entry:
 
     @property
     def protected(self) -> bool:
-        """No fill, or a resting stop covers every filled USD (or the stop already fired)."""
-        if self.filled <= EPSILON:
+        """Nothing open, or a resting stop covers every open USD (or the stop already fired)."""
+        if self.open_amount <= EPSILON:
             return True
         stop = self.stop
         if stop is None:
             return False
         if stop.fired:
             return True
-        return stop.resting and stop.amount + EPSILON >= self.filled
+        return stop.resting and stop.amount + EPSILON >= self.open_amount
 
 
 @dataclass
@@ -193,6 +214,8 @@ class ExecutionState:
         self._by_order: dict[str, str] = {}  # order id -> label (entry, stop or close)
         self._trades: set[str] = set()
         self.closes: dict[str, float] = {}  # close-order label -> filled (signed)
+        self.exit_plans: dict[str, list[list[Any]]] = {}
+        """Exit label -> [[entry label, USD still to take off it], ...], in the order given."""
         self.halted: str | None = None
         self.fills: list[Fill] = []
         """Every fill linked to the bot's own orders, in arrival order (the run's log reads it)."""
@@ -230,13 +253,39 @@ class ExecutionState:
         self.closes[label] = 0.0
         return label
 
+    def register_exit(self, allocations: Mapping[str, float]) -> tuple[str, Direction, float]:
+        """A partial exit (#108): its label, side and amount, shared out over the given slices.
+
+        Registered BEFORE the reduce-only order is sent. As it fills, each slice in turn (in the
+        order given) loses up to its share, and its stop is resized to what stays open.
+        """
+        if not allocations:
+            raise ValueError("an exit needs at least one slice")
+        directions = set()
+        for label, amount in allocations.items():
+            entry = self.entries.get(label)
+            if entry is None:
+                raise ValueError(f"{label}: no such entry")
+            if amount <= EPSILON or amount > entry.open_amount + EPSILON:
+                raise ValueError(
+                    f"{label}: cannot exit {amount:g} USD of {entry.open_amount:g} open"
+                )
+            directions.add(entry.request.direction)
+        if len(directions) != 1:
+            raise ValueError("an exit's slices must all be on the same side")
+        label = self.register_close()
+        self.exit_plans[label] = [[name, amount] for name, amount in allocations.items()]
+        return label, opposite(directions.pop()), sum(allocations.values())
+
     def retry_unplaced_stops(self) -> list[Action]:
         """After a reconnect: a stop whose answer was lost and that no open order shows."""
         actions: list[Action] = []
         for entry in self.entries.values():
             stop = entry.stop
             if stop is not None and not stop.order_ids and not stop.refused:
-                stop.amount = max(stop.amount, entry.filled)
+                if entry.open_amount <= EPSILON:
+                    continue
+                stop.amount = max(stop.amount, entry.open_amount)
                 actions.append(
                     PlaceStop(stop.label, stop.direction, stop.amount, stop.trigger_price)
                 )
@@ -357,7 +406,7 @@ class ExecutionState:
         )
         if kind == "close":
             self.closes[label] += signed(direction, amount)
-            return []
+            return self._apply_exit(label, amount)
         if kind == "entry":
             entry = self.entries[label]
             if order_id not in entry.order_ids:
@@ -391,29 +440,53 @@ class ExecutionState:
             return text
         return None
 
+    def _apply_exit(self, label: str, amount: float) -> list[Action]:
+        """An exit's fill takes its amount off the planned slices, and their stops follow."""
+        actions: list[Action] = []
+        for share in self.exit_plans.get(label, []):
+            if amount <= EPSILON:
+                break
+            take = min(amount, share[1])
+            if take <= EPSILON:
+                continue
+            share[1] -= take
+            amount -= take
+            entry = self.entries[share[0]]
+            entry.exited += take
+            actions += self._protect(entry)
+        return actions
+
     def _protect(self, entry: Entry) -> list[Action]:
-        """The protective stop for what has filled: place it, or enlarge it."""
-        filled = entry.filled
-        if filled <= EPSILON:
-            return []
+        """The protective stop for what is open: place it, enlarge it, or shrink it after exits."""
+        open_amount = entry.open_amount
         stop = entry.stop
         request = entry.request
         if stop is None:
+            if open_amount <= EPSILON:
+                return []
             entry.stop = Stop(
                 label=entry.label + STOP_SUFFIX,
                 direction=opposite(request.direction),
                 trigger_price=request.stop_price,
-                amount=filled,
+                amount=open_amount,
             )
-            return [PlaceStop(entry.stop.label, entry.stop.direction, filled, request.stop_price)]
+            return [
+                PlaceStop(entry.stop.label, entry.stop.direction, open_amount, request.stop_price)
+            ]
         if not stop.resting:
             return []  # placing: its answer re-checks; fired, cancelled or refused: nothing to do
+        if open_amount <= EPSILON:
+            if entry.exited <= EPSILON or stop.cancel_sent:
+                return []
+            stop.cancel_sent = True  # the exits closed the whole slice: its stop has no job
+            return [CancelStop(stop.order_ids[-1], stop.label)]
         moved = (
             stop.exchange_trigger is not None
             and abs(stop.exchange_trigger - stop.trigger_price) > EPSILON
         )
-        if filled > stop.amount + EPSILON or moved:
-            stop.amount = max(stop.amount, filled)
+        shrink = entry.exited > EPSILON and open_amount < stop.amount - EPSILON
+        if open_amount > stop.amount + EPSILON or shrink or moved:
+            stop.amount = open_amount if shrink else max(stop.amount, open_amount)
             stop.exchange_trigger = stop.trigger_price
             return [EditStop(stop.order_ids[-1], stop.label, stop.amount, stop.trigger_price)]
         return []

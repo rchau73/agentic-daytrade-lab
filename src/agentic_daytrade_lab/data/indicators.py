@@ -1,5 +1,5 @@
 """The playbook's indicators over closed candles: EMA 9, SMA 20, session VWAP and its sigma bands,
-RSI 14, swings.
+RSI 14, ATR 14, swings.
 
 One implementation for the chart, the backtest and the bot, so all three read the same numbers.
 Everything here is pure: no clock, no I/O. Give it closed candles only (`build_candles` and
@@ -21,6 +21,7 @@ from agentic_daytrade_lab.data.candles import Candle, aggregate
 EMA_PERIOD = 9
 SMA_PERIOD = 20
 RSI_PERIOD = 14
+ATR_PERIOD = 14
 SWING_LEFT = 2
 SWING_RIGHT = 2
 """Swing fractal sides: the starting definition (PRD E4 X4); E5 M5 calibrates it (tier 3)."""
@@ -87,6 +88,36 @@ def _rsi_value(gain: float, loss: float) -> float:
     if loss == 0:
         return 50.0 if gain == 0 else 100.0
     return 100 - 100 / (1 + gain / loss)
+
+
+def true_range(candle: Candle, previous_close: float | None) -> float:
+    """The candle's range, stretched to the previous close when price gapped past it."""
+    if previous_close is None:
+        return candle.high - candle.low
+    return max(
+        candle.high - candle.low,
+        abs(candle.high - previous_close),
+        abs(candle.low - previous_close),
+    )
+
+
+def atr(candles: Sequence[Candle], period: int = ATR_PERIOD) -> list[float | None]:
+    """Average true range with Wilder's smoothing (weight 1 / period), as TA-Lib computes it.
+
+    The first true range has no previous close, so (like TA-Lib) it is left out: the first ATR
+    is the mean of true ranges 1..period, at index `period`; later ones are Wilder-smoothed.
+    """
+    _require_period(period)
+    out: list[float | None] = [None] * len(candles)
+    if len(candles) <= period:
+        return out
+    ranges = [true_range(c, p.close) for p, c in itertools.pairwise(candles)]
+    current = sum(ranges[:period]) / period
+    out[period] = current
+    for i in range(period, len(ranges)):
+        current = (current * (period - 1) + ranges[i]) / period
+        out[i + 1] = current
+    return out
 
 
 def typical_price(candle: Candle) -> float:

@@ -29,6 +29,7 @@ from agentic_daytrade_lab.execution.client import (
     order_client,
 )
 from agentic_daytrade_lab.execution.state import (
+    CancelStop,
     EditStop,
     EntryRequest,
     ExecutionState,
@@ -702,3 +703,105 @@ def test_a_stop_on_the_wrong_side_is_refused() -> None:
     with pytest.raises(ValueError, match="already exists"):
         state.register_entry(buy_stop())
         state.register_entry(buy_stop())
+
+
+# --- exits (#108): a partial exit shrinks the stops it frees -----------------------------------
+
+
+def test_an_exit_shrinks_and_cancels_the_stops_of_the_slices_it_closes() -> None:
+    """Two slices of 100 USD; an exit of 150 closes slice 2 and half of slice 1: slice 2's stop
+    is cancelled, slice 1's shrinks to 50, and the position and the stops agree."""
+
+    async def scenario() -> None:
+        fake = FakeDeribit()
+        bot = make_client(fake)
+        await bot.start()
+        one = await bot.place_entry(buy_stop(amount=100.0))
+        two = await bot.place_entry(
+            EntryRequest(1, 2, "buy", 100.0, 44_012.0, 43_500.0, trigger_price=44_010.0)
+        )
+        fake.fill(one.order_ids[0], 100.0)
+        fake.fill(two.order_ids[0], 100.0)
+        await until(lambda: len(fake.stops()) == 2)
+
+        label = await bot.reduce_position({two.label: 100.0, one.label: 50.0})
+        [sent] = [c for c in fake.called("private/sell") if c["type"] == "market"]
+        assert sent == {
+            "instrument_name": INSTRUMENT,
+            "amount": 150.0,
+            "type": "market",
+            "reduce_only": True,
+            "label": label,
+        }
+        [stop] = fake.stops()
+        assert stop["label"] == f"{one.label}-stop" and stop["amount"] == 50.0
+        assert fake.called("private/cancel")  # slice 2's stop
+        assert fake.position == bot.state.position == 50.0
+        assert bot.state.unprotected() == [] and bot.halted is None
+        assert one.open_amount == 50.0 and two.open_amount == 0.0
+
+        await bot.move_stop(one.label, 44_011.0)  # break-even after the exit
+        assert fake.stops()[0]["trigger_price"] == 44_011.0
+        assert fake.stops()[0]["amount"] == 50.0  # not enlarged back to the filled 100
+        await bot.close()
+
+    run(scenario)
+
+
+def test_an_exit_is_registered_only_for_the_bots_open_slices() -> None:
+    state = ExecutionState(INSTRUMENT, RUN)
+    entry = state.register_entry(buy_stop())
+    state.on_trade(
+        {
+            "trade_id": "T1",
+            "order_id": "5",
+            "label": entry.label,
+            "amount": 10.0,
+            "price": 1.0,
+            "direction": "buy",
+        }
+    )
+    with pytest.raises(ValueError, match="no such entry"):
+        state.register_exit({"adl-x-9-9": 10.0})
+    with pytest.raises(ValueError, match="cannot exit 20"):
+        state.register_exit({entry.label: 20.0})
+    with pytest.raises(ValueError, match="at least one"):
+        state.register_exit({})
+    label, direction, amount = state.register_exit({entry.label: 10.0})
+    assert (direction, amount) == ("sell", 10.0) and label in state.closes
+
+
+def test_a_stop_still_placing_when_its_slice_is_exited_is_cancelled_on_its_answer() -> None:
+    state = ExecutionState(INSTRUMENT, RUN)
+    entry = state.register_entry(buy_stop())
+    state.on_trade(
+        {
+            "trade_id": "T1",
+            "order_id": "5",
+            "label": entry.label,
+            "amount": 10.0,
+            "price": 1.0,
+            "direction": "buy",
+        }
+    )
+    label, _, _ = state.register_exit({entry.label: 10.0})
+    exit_fill = {
+        "trade_id": "T2",
+        "order_id": "77",
+        "label": label,
+        "amount": 10.0,
+        "price": 1.0,
+        "direction": "sell",
+    }
+    assert state.on_trade(exit_fill) == []  # the stop has no id yet: nothing to cancel
+    answer = state.on_order(
+        {
+            "order_id": "SSLS-1",
+            "order_state": "untriggered",
+            "amount": 10.0,
+            "trigger_price": 43_500.0,
+            "label": f"{entry.label}-stop",
+        }
+    )
+    assert answer == [CancelStop("SSLS-1", f"{entry.label}-stop")]
+    assert state.position == 0.0 and entry.protected
