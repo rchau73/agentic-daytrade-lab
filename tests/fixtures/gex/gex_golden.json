@@ -1,5 +1,5 @@
 {
-  "_about": "Made by optionsBot's Go code (internal/gex: ComputeExpiryGEXAt, BuildSnapshot = nearest-spot flip) on 2026-12-17. One 0DTE expiry, so no expiry weighting. mark_iv is fractional (0.48 = 48 %). Regenerate only from optionsBot.",
+  "_about": "Reference numbers for the GEX method (per-strike GEX, nearest-spot flip, open-interest-dominance walls), fixed on 2026-12-17. One 0DTE expiry, so no expiry weighting. mark_iv is fractional (0.48 = 48 %). Change them only with a reviewed reason.",
   "example_a": {
     "input": {
       "chain": [

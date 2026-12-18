@@ -1,4 +1,4 @@
-"""Levels must equal optionsBot's snapshot (golden fixture) and skip empty strikes."""
+"""Levels must equal the golden fixture's snapshot and skip empty strikes."""
 
 import json
 from pathlib import Path
@@ -7,13 +7,11 @@ import pytest
 
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE, NEUTRAL, POSITIVE, StrikeRow, levels
 
-GOLDEN = json.loads(
-    (Path(__file__).parent / "fixtures" / "gex" / "optionsbot_golden.json").read_text()
-)
+GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "gex" / "gex_golden.json").read_text())
 
 
 @pytest.mark.parametrize("name", ["example_a", "example_b_no_flip"])
-def test_same_levels_as_optionsbot(name: str) -> None:
+def test_same_levels_as_the_golden_fixture(name: str) -> None:
     example = GOLDEN[name]
     rows = [
         StrikeRow(s["Strike"], s["CallOI"], s["PutOI"], s["GEXSigned"]) for s in example["strikes"]

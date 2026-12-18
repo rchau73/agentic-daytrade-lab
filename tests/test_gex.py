@@ -1,4 +1,4 @@
-"""GEX per strike must equal optionsBot's Go output (golden fixture), and use the real time left."""
+"""GEX per strike must equal the golden fixture, and use the real time left."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -8,9 +8,7 @@ import pytest
 
 from agentic_daytrade_lab.data.gex import OptionRow, bs_gamma, strike_gex
 
-GOLDEN = json.loads(
-    (Path(__file__).parent / "fixtures" / "gex" / "optionsbot_golden.json").read_text()
-)
+GOLDEN = json.loads((Path(__file__).parent / "fixtures" / "gex" / "gex_golden.json").read_text())
 EXAMPLES = ["example_a", "example_b_no_flip"]
 
 
@@ -36,7 +34,7 @@ def _rows(example: dict) -> tuple[list[OptionRow], datetime]:
 
 
 @pytest.mark.parametrize("name", EXAMPLES)
-def test_same_numbers_as_optionsbot(name: str) -> None:
+def test_same_numbers_as_the_golden_fixture(name: str) -> None:
     rows, now = _rows(GOLDEN[name])
     got = strike_gex(rows, now)
     want = GOLDEN[name]["strikes"]
