@@ -40,7 +40,7 @@ def test_three_walls_a_side() -> None:
         Wall(2, 99_000, 1_180),
         Wall(3, 101_000, 760),
     ]
-    with_range = with_ranges(ranked.call, 1.25)
+    with_range = with_ranges(ranked.call, 1.25)  # any width: the ranked walls share it
     assert [(w.rank, w.strike) for w in with_range] == [(1, 100_000), (2, 99_000), (3, 101_000)]
     assert (with_range[0].low, with_range[0].high) == (98_750.0, 101_250.0)
     assert (with_range[1].low, with_range[1].high) == (97_762.5, 100_237.5)

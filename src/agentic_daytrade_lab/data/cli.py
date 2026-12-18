@@ -57,6 +57,7 @@ from agentic_daytrade_lab.data.store import (
     SigmaStore,
     WallStore,
 )
+from agentic_daytrade_lab.data.wall_range import RangeSettings
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
 
@@ -220,7 +221,7 @@ WALL_PERIOD_S = 60
 
 
 def walls_main(argv: list[str] | None = None) -> int:
-    """`adl-walls record`: the bot's asset (`ADL_ASSET`) and half-width come from the settings.
+    """`adl-walls record`: the bot's asset (`ADL_ASSET`) and range rule come from the settings.
 
     It also records the day's sigma (#85) at 00:00 UTC, from the same chain.
     """
@@ -235,16 +236,14 @@ def walls_main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if args.command == "age":
         return health.check("walls", root, settings.asset, datetime.now(UTC), args.max_age)
-    record_walls(
-        WallStore(root), settings.asset, settings.wall_half_width_pct, sigmas=SigmaStore(root)
-    )
+    record_walls(WallStore(root), settings.asset, settings, sigmas=SigmaStore(root))
     return 0
 
 
 def record_walls(
     store: WallStore,
     asset: str,
-    half_width_pct: float,
+    rule: RangeSettings,
     get: Get = http_get,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
@@ -262,7 +261,7 @@ def record_walls(
     while ticks is None or done < ticks:
         now = clock().replace(second=0, microsecond=0)
         try:
-            store.append(snapshot(asset, now, get, half_width_pct))
+            store.append(snapshot(asset, now, get, rule))
         except Exception:
             logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
         if sigmas is not None and sigma_day != now.date():

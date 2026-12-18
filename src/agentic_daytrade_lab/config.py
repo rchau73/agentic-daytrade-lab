@@ -1,5 +1,6 @@
 """Settings, read from the environment and `.env` (pydantic-settings)."""
 
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -9,8 +10,37 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Provider = Literal["ollama", "groq", "gemini"]
 Embedder = Literal["model", "hashing"]
 
-DEFAULT_WALL_HALF_WIDTH_PCT = 1.25
-"""The owner's starting range around a wall, in percent (see `Settings.wall_half_width_pct`)."""
+# The owner's starting half-widths of a wall's range, in percent, by type of day (#99, decided
+# 2026-12-18), until the volatility study (E5 M2) calibrates them. See `data.wall_range`.
+DEFAULT_WALL_HALF_WIDTH_PCT_QUIET = 0.10
+DEFAULT_WALL_HALF_WIDTH_PCT_NORMAL = 0.25
+DEFAULT_WALL_HALF_WIDTH_PCT_HIGH = 0.50
+
+# NYSE full-day closures (no early closes), 2026 and 2027, as published on
+# https://www.nyse.com/markets/hours-calendars (checked 2026-12-18). The macro sessions follow the
+# US market. Add 2028 before it starts.
+NYSE_HOLIDAYS: tuple[date, ...] = (
+    date(2026, 1, 1),  # New Year's Day
+    date(2026, 1, 19),  # Martin Luther King, Jr. Day
+    date(2026, 2, 16),  # Washington's Birthday
+    date(2026, 4, 3),  # Good Friday
+    date(2026, 5, 25),  # Memorial Day
+    date(2026, 6, 19),  # Juneteenth
+    date(2026, 7, 3),  # Independence Day (observed)
+    date(2026, 9, 7),  # Labor Day
+    date(2026, 11, 26),  # Thanksgiving Day
+    date(2026, 12, 25),  # Christmas Day
+    date(2027, 1, 1),  # New Year's Day
+    date(2027, 1, 18),  # Martin Luther King, Jr. Day
+    date(2027, 2, 15),  # Washington's Birthday
+    date(2027, 3, 26),  # Good Friday
+    date(2027, 5, 31),  # Memorial Day
+    date(2027, 6, 18),  # Juneteenth (observed)
+    date(2027, 7, 5),  # Independence Day (observed)
+    date(2027, 9, 6),  # Labor Day
+    date(2027, 11, 25),  # Thanksgiving Day
+    date(2027, 12, 24),  # Christmas Day (observed)
+)
 
 
 class Settings(BaseSettings):
@@ -81,9 +111,14 @@ class Settings(BaseSettings):
     langfuse_secret_key: SecretStr | None = None
     langfuse_base_url: str = "https://cloud.langfuse.com"  # or a self-hosted Langfuse
 
-    # The owner's starting rule (#11): a wall's range is the wall +/- 1.25 % (40,000 gives
-    # 39,500-40,500), until study M1/M2 calibrates it. A percent, not a fraction.
-    wall_half_width_pct: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT, gt=0)
+    # A wall's range is the wall +/- a percent set by the UTC day's type (#99): quiet (weekend,
+    # holiday), normal, high (Friday, the month's last business day, the monthly expiry). 40,000
+    # gives 39,960-40,040 / 39,900-40,100 / 39,800-40,200. Percents, not fractions.
+    wall_half_width_pct_quiet: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_QUIET, gt=0)
+    wall_half_width_pct_normal: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_NORMAL, gt=0)
+    wall_half_width_pct_high: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_HIGH, gt=0)
+    # The quiet days besides weekends, as JSON: ADL_HOLIDAYS='["2026-12-25", "2027-01-01"]'.
+    holidays: list[date] = Field(default_factory=lambda: list(NYSE_HOLIDAYS))
 
     # RAG corpus (E6, #22). "model" is the local sentence-transformers model below; "hashing" is
     # the dependency-free bag of words the tests use, for a machine without PyTorch.

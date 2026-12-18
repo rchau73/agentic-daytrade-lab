@@ -18,7 +18,11 @@ x-recorder: &recorder
   init: true                    # tini as PID 1: signals forwarded, no zombie processes
   environment:
     - ADL_ASSET=${ADL_ASSET:-BTC}
-    - ADL_WALL_HALF_WIDTH_PCT     # passed only when set; else the default in config.py
+    # The walls' range rule (#99), passed only when set; else the defaults in config.py.
+    - ADL_WALL_HALF_WIDTH_PCT_QUIET
+    - ADL_WALL_HALF_WIDTH_PCT_NORMAL
+    - ADL_WALL_HALF_WIDTH_PCT_HIGH
+    - ADL_HOLIDAYS
   volumes:
     # A named volume by default; set ADL_DATA_DIR=./data to keep the Parquet files on the host.
     - ${ADL_DATA_DIR:-data}:/app/data
@@ -95,7 +99,6 @@ services:
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
-      - ADL_WALL_HALF_WIDTH_PCT
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
