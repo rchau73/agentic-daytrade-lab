@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.10 (draft) · 2026-12-17 · owner: PM · status: approved on merge
+Version 3.11 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -7,6 +7,7 @@ Version 3.10 (draft) · 2026-12-17 · owner: PM · status: approved on merge
 - **Problem:**
   - The owner wants to day trade crypto 24/7 on rules instead of feelings.
   - The plan is to build positions inside the **put and call wall ranges** of the day's options and ride the flow from wall to wall.
+  - **One asset at a time** (decided 2026-12-17): a bot trades the single asset it is set to, BTC for example, or ETH, never both. Its data, walls, flow, charts and orders are that asset's only. Another asset means another bot with its own setting, account and budget.
   - The bot must step aside around macro releases (or, later, trade them). The market is 24/7: 00:00 UTC closes the books, not the positions (C8).
   - Every "figure it out" and "monitor this" in the owner's description becomes a data-, ML- or RAG-driven study instead of a guess.
 - **Solution:** a trading system in three tiers.
@@ -91,7 +92,7 @@ Win rate is reported for context only.
 
 | Now (MVP: research → paper) | Next | Later |
 |---|---|---|
-| E1 data platform · E2 research harness · E3 constitution · E4 playbook on testnet · E7 agentic SDLC · E9 monitor v1 (live chart) | E5 adaptive models · E6 improvement loop · E9 monitor: trades, decisions, experiments · go-live | E8 macro event playbook (payroll scalp) · more assets |
+| E1 data platform · E2 research harness · E3 constitution · E4 playbook on testnet · E7 agentic SDLC · E9 monitor v1 (live chart) | E5 adaptive models · E6 improvement loop · E9 monitor: trades, decisions, experiments · go-live | E8 macro event playbook (payroll scalp) · a second bot on another asset (one asset per bot) |
 
 ## 9. Epics
 
@@ -107,12 +108,12 @@ Win rate is reported for context only.
 
 | Dataset | Grain | Source (free) |
 |---|---|---|
-| 30-second and 5-minute candles, any Deribit asset with a 0DTE chain | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
+| 30-second and 5-minute candles of the bot's asset (one asset per bot; it must have a 0DTE chain) | 30 s, 5 min | Deribit trades feed (30 s is built from trades) and chart API |
 | 5-minute indicators: EMA 9, SMA 20, RSI (period: E5), session VWAP from 00:00 UTC, swing highs and lows (definition: E5) | 5 min | Computed |
 | Higher timeframes: 15-minute and 1-hour candles with volume, SMA 20, swing highs and lows (the M5 definition) | 15 min, 1 h | Computed from the same trades |
 | 0DTE walls: gamma per strike from mainnet open interest, put and call walls and the next levels, the flip, the regime | 1 min | Deribit; the optionsBot GEX method |
 | **Flow (the confirmation):** Times & Trades (who is aggressing, buyers or sellers, and whether the aggression is growing) read together with the DOM (where the book stops the move, where liquidity is created, when a player pulls orders and gives way to the other side); also CVD, large prints, OI change, funding and basis | Tick, features every second | Deribit trades and order-book streams (WebSocket) |
-| Cross-asset (liquidity and the day's trend): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
+| Cross-asset **inputs** (liquidity and the day's trend; read, never traded): VIX, DXY, Nasdaq-100 futures, US 2y/5y/10y yields, spot crypto ETF flows, stablecoin supply | Intraday where free, else daily | FRED (daily yields, VIX, dollar index); TradingView/Alpha Vantage for research; intraday sources are a story to verify (§11) |
 | Macro calendar: time, impact, forecast, actual | Event | Official calendars (BLS, BEA, Fed) + FRED for times; Forex Factory export for forecast and impact |
 | Sessions: Asia (Tokyo, HK/SG), Europe (London/Frankfurt), US/LATAM business hours, CME open and close, Deribit 08:00 UTC expiry | Clock | Computed, daylight saving handled |
 | The bot's journal: every decision, order, fill and "do nothing" with its snapshot | Event | The bot |
