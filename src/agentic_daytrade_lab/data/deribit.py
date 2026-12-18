@@ -7,7 +7,14 @@ answers; the network calls are thin wrappers around them.
 import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -143,8 +150,12 @@ class SubscriptionRefused(RuntimeError):
     """The exchange refused a channel: retrying cannot fix it, so the recorder stops loudly."""
 
 
+StreamState = Callable[[bool], None]
+"""Told True when the subscription is up, False when the connection is lost (the monitor)."""
+
+
 async def live_messages(
-    channels: Sequence[str], url: str = MAINNET_WS
+    channels: Sequence[str], url: str = MAINNET_WS, on_state: StreamState | None = None
 ) -> AsyncGenerator[tuple[str, Any], None]:
     """(channel, data) for each message on `channels`, over one connection; reconnects with
     backoff. Each reconnect subscribes again, so a book channel starts with a new snapshot."""
@@ -155,6 +166,8 @@ async def live_messages(
             async with websockets.connect(url, ping_interval=20) as ws:
                 await ws.send(json.dumps(_subscribe(list(channels))))
                 wait = 1.0
+                if on_state:
+                    on_state(True)
                 async for message in ws:
                     body = json.loads(message)
                     if "error" in body:
@@ -164,13 +177,17 @@ async def live_messages(
                         yield params["channel"], params["data"]
         except (OSError, websockets.WebSocketException) as error:
             log.warning("stream lost (%s); reconnecting in %.0f s", error, wait)
+            if on_state:
+                on_state(False)
             await asyncio.sleep(wait)
             wait = min(wait * 2, 60.0)
 
 
-async def live_trades(instrument: str, url: str = MAINNET_WS) -> AsyncIterator[Trade]:
+async def live_trades(
+    instrument: str, url: str = MAINNET_WS, on_state: StreamState | None = None
+) -> AsyncIterator[Trade]:
     """Trades as they happen; reconnects with backoff."""
-    async for _, data in live_messages([trades_channel(instrument)], url):
+    async for _, data in live_messages([trades_channel(instrument)], url, on_state):
         for raw in data if isinstance(data, list) else [data]:
             yield parse_trade(raw)
 

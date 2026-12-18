@@ -5,6 +5,12 @@
 !README.md
 !LICENSE
 !src/
+# The monitor's page sources, built in the image's first stage; never local builds or packages.
+!frontend/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
 
 # Named too, so a reader (and tests/test_deploy.py) can see they can never reach the image.
 .env

@@ -1,0 +1,105 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import type { Timeframe } from "../schema";
+import type { MarketStore } from "../lib/market";
+import type { Switches } from "../lib/switches";
+import { ChartController } from "./controller";
+import { formatPrice } from "./chartData";
+
+const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
+const OPEN_SPAN: Record<Timeframe, number> = {
+  "30s": 3600,
+  "5m": 6 * 3600,
+  "15m": 24 * 3600,
+  "1h": 5 * 24 * 3600,
+};
+
+interface Props {
+  store: MarketStore;
+  tf: Timeframe;
+  switches: Switches;
+  /** The volume, RSI 14 and delta panes: the 5 min and 30 s charts. */
+  panes: boolean;
+  /** Tailwind height classes. */
+  className: string;
+}
+
+/** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
+export function PriceChart({ store, tf, switches, panes, className }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const controller = useRef<ChartController | null>(null);
+  const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
+
+  useEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const chart = new ChartController(element, {
+      panes,
+      seconds: tf === "30s",
+      openSpan: OPEN_SPAN[tf],
+    });
+    controller.current = chart;
+    const sync = () => chart.sync(store.get(tf));
+    sync();
+    const unsubscribe = store.subscribe(sync);
+    return () => {
+      unsubscribe();
+      chart.destroy();
+      controller.current = null;
+    };
+  }, [store, tf, panes]);
+
+  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes]);
+
+  const last = series.bars.at(-1);
+  const name = NAMES[tf];
+  const drawn = [
+    switches.ema9 && "EMA 9",
+    switches.sma20 && "SMA 20",
+    switches.vwap && "VWAP",
+    switches.vwapBands && "VWAP σ bands",
+    switches.swings && "swings",
+  ].filter(Boolean);
+  const label =
+    `${name} chart, time in UTC: candles` +
+    (drawn.length ? `, ${drawn.join(", ")}` : "") +
+    (panes ? "; panes: volume in BTC, RSI 14 with guides at 70, 50 and 30, delta in BTC" : "");
+
+  return (
+    <section
+      className="flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-surface p-2"
+      data-testid={`chart-${tf}`}
+    >
+      <header className="mb-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px]">
+        <h2 className="text-[13px] font-semibold text-text">{name}</h2>
+        <span className="text-muted" data-testid={`legend-${tf}`}>
+          {last?.candle ? (
+            <>
+              O {formatPrice(last.candle.open)} H {formatPrice(last.candle.high)} L{" "}
+              {formatPrice(last.candle.low)} C{" "}
+              <span className="text-text" data-testid={`close-${tf}`}>
+                {formatPrice(last.candle.close)}
+              </span>
+            </>
+          ) : (
+            "–"
+          )}
+        </span>
+        {last?.indicator && (
+          <span className="flex gap-2">
+            {switches.ema9 && <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>}
+            {switches.sma20 && <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>}
+            {switches.vwap && <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>}
+          </span>
+        )}
+      </header>
+      <div className={`relative overflow-hidden rounded-[var(--radius-chart)] ${className}`}>
+        <div ref={box} className="absolute inset-0" role="img" aria-label={label} />
+        {!series.loaded && (
+          <div className="absolute inset-0 grid place-items-center bg-chart/80 text-muted">
+            Loading the {name} history…
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

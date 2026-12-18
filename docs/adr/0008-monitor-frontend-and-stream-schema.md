@@ -36,7 +36,7 @@ No state library for v1: one store per stream (`useSyncExternalStore`); revisit 
 | `WS /ws/flow` | `trade`, `book`, `flow` | trades batched every 100 ms; book snapshots at most 10 a second; flow features every second |
 | `WS /ws/account` | `account` | every 5 s |
 
-History for the visible window comes from REST: `GET /api/candles?tf=5m|15m|1h&from=&to=`, `GET /api/walls?from=&to=`.
+History for the visible window comes from REST: `GET /api/candles?tf=30s|5m|15m|1h&from=&to=`, `GET /api/walls?from=&to=`.
 
 **Messages.** JSON, one object per message, all of this shape:
 
@@ -49,7 +49,7 @@ Prices are in USD as numbers; amounts on Deribit's inverse perpetuals are in USD
 
 | `type` | `data` |
 |---|---|
-| `candle` | `tf` (`5m`, `15m`, `1h`), `start`, `open`, `high`, `low`, `close`, `volume`, `buy_volume`, `sell_volume`, `closed` (false while forming) |
+| `candle` | `tf` (`30s`, `5m`, `15m`, `1h`), `start`, `open`, `high`, `low`, `close`, `volume`, `buy_volume`, `sell_volume`, `volume_btc` (added in #27: the volume pane is in BTC), `closed` (false while forming) |
 | `indicator` | `tf`, `start`, `ema9`, `sma20`, `vwap` (session from 00:00 UTC), `vwap_p1`, `vwap_m1`, `vwap_p2`, `vwap_m2` (the VWAP σ bands, #85), `rsi14`, `delta` (buy − sell volume, BTC), `swing` (`high`, `low` or null) |
 | `walls` | `computed_at`, `expiry` (the 0DTE expiry), `regime` (`positive`, `negative`, `neutral`), `flip` (null when the profile never crosses zero), `put` and `call`: lists ranked 1–3 of `{rank, wall, dominance, low, high}` (#84); empty lists mean "no walls yet" |
 | `sigma` | `day`, `open` (price at 00:00 UTC), `iv` (0DTE ATM), `sd`, `levels` (`-2`…`2` → price); null for a day with no IV (#85) |

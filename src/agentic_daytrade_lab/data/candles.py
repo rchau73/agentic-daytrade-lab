@@ -160,13 +160,7 @@ def _close(
     trades: list[Trade], start: datetime, interval: timedelta, before: list[Candle]
 ) -> list[Candle]:
     """The no-trade candles since the last one, then the candle of `trades`."""
-    gap: list[Candle] = []
-    if before:
-        last = before[-1]
-        t = last.end
-        while t < start:
-            gap.append(_flat(t, interval, last.close))
-            t += interval
+    gap = flat_gap(before[-1], start) if before else []
     prices = [t.price for t in trades]
     candle = Candle(
         start=start,
@@ -180,6 +174,16 @@ def _close(
         trades=len(trades),
     )
     return [*gap, candle]
+
+
+def flat_gap(last: Candle, until: datetime) -> list[Candle]:
+    """The no-trade candles between `last` and the candle starting at `until`, at its close."""
+    out = []
+    t = last.end
+    while t < until:
+        out.append(_flat(t, last.interval, last.close))
+        t += last.interval
+    return out
 
 
 def _flat(start: datetime, interval: timedelta, price: float) -> Candle:

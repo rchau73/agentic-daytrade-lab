@@ -63,6 +63,13 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-flow record                  # flow every second for ADL_ASSET: trades + DOM, raw too
 .venv/bin/adl-flow age                     # age of the last flow row (C10 allows at most 1 s)
 
+# Monitor (E9, #27): the live chart page, http://127.0.0.1:8000 (no login yet: this machine only)
+.venv/bin/pip install -e ".[dev,monitor]"
+(cd frontend && npm ci && npm run build)   # the page, served by adl-monitor from frontend/dist
+.venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, WS /ws/market
+(cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
+(cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
+
 # RAG corpus (E6, #22): the PRD, ADRs and decisions, answered with citations (ADR 0009)
 .venv/bin/pip install -e ".[dev,rag,rag-embed]"   # + rag-eval for Ragas
 .venv/bin/adl-rag index                    # local embeddings into Qdrant under data/rag/
@@ -92,6 +99,7 @@ scripts/deploy.sh down                # stop the stack; the data volume is kept
 | `walls` | `adl-walls record` (0DTE walls, one row a minute) | the last row is under 3 min old |
 | `flow` | `adl-flow record` (flow features every second, raw trades and book) | the last row is at most 1 s old (C10); up to 30 min to start, while it reads the day's trades |
 | `retention` | `adl-candles retain`, at start and then every 24 h | (no check: it sleeps) |
+| `monitor` | `adl-monitor` (the live chart page, http://127.0.0.1:8000; `ADL_MONITOR_PORT` changes the port) | the server answers `/api/health` |
 
 - [Dockerfile](Dockerfile): Python 3.13 slim, the package installed, a non-root user; [.dockerignore](.dockerignore) lets in only the package, so no `.env`, `data/` or `.git` can reach the image.
 - [compose.yaml](compose.yaml): `restart: unless-stopped`, logs capped at 30 MB a service, data in the named volume `adl-<asset>_data` (set `ADL_DATA_DIR=./data` to use a host folder instead; on Linux, `chown 10001 data` first, the image's user).
@@ -99,7 +107,8 @@ scripts/deploy.sh down                # stop the stack; the data volume is kept
 - The health checks (`python -m agentic_daytrade_lab.data.health`) read what each recorder last wrote; `adl-candles age`, `adl-walls age` and `adl-flow age` print the same.
 - CI ([image workflow](.github/workflows/image.yml)) builds the image on every pull request and, on a merge to main, pushes `ghcr.io/rchau73/agentic-daytrade-lab:<sha>` and `:main` (amd64 and arm64).
 - To copy the data out of the volume: `docker run --rm -v adl-btc_data:/data -v "$PWD":/out alpine cp -r /data /out/data-copy`.
-- Later services (not built yet): the monitor's API (E9) and the orchestrator, which will be the only one given the API keys.
+- The monitor has no login yet: its port is published on the host's 127.0.0.1 only, and it mounts the data read-only.
+- Later service (not built yet): the orchestrator, which will be the only one given the API keys.
 
 ## Agent skills
 

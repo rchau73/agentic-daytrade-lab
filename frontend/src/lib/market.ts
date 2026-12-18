@@ -1,0 +1,153 @@
+// One store for `WS /ws/market` and `GET /api/candles` (ADR 0008: one store per stream, read
+// with useSyncExternalStore). Bars are kept per timeframe and upserted by their start time, so a
+// forming candle sent 4 times a second replaces itself, and a candle's indicator sent again
+// with its swing replaces the old one.
+import type {
+  CandleData,
+  CandleHistory,
+  FreshnessData,
+  IndicatorData,
+  MarketMessage,
+  Timeframe,
+} from "../schema";
+import { toTime } from "./messages";
+
+export const TIMEFRAMES: readonly Timeframe[] = ["5m", "30s", "15m", "1h"];
+
+export interface Bar {
+  time: number;
+  candle?: CandleData;
+  indicator?: IndicatorData;
+}
+
+export interface Series {
+  /** Oldest first. */
+  bars: Bar[];
+  loaded: boolean;
+  /** Bumped on every change; `reset` when a bar other than the last two changed. */
+  revision: number;
+  reset: boolean;
+}
+
+export interface Freshness {
+  data: FreshnessData;
+  /** When the server sent it (its clock). */
+  ts: string;
+  /** When it arrived (this page's monotonic clock, ms), to age it between messages. */
+  receivedAt: number;
+}
+
+export interface Link {
+  state: "connecting" | "open" | "lost";
+  attempt: number;
+  /** When the next attempt starts (monotonic ms), while lost. */
+  retryAt: number | null;
+  /** When the link was lost (monotonic ms). */
+  lostAt: number | null;
+  /** Why it was refused, when the server spoke a schema this page does not know. */
+  refused: string | null;
+}
+
+type Listener = () => void;
+
+export class MarketStore {
+  private series = {} as Record<Timeframe, Series>;
+  private index = {} as Record<Timeframe, Map<number, Bar>>;
+  private listeners = new Set<Listener>();
+  asset = "BTC";
+  freshness: Freshness | null = null;
+  link: Link = { state: "connecting", attempt: 0, retryAt: null, lostAt: null, refused: null };
+  /** Bumped when the freshness or the link changes. */
+  statusRevision = 0;
+
+  constructor() {
+    for (const tf of TIMEFRAMES) {
+      this.series[tf] = { bars: [], loaded: false, revision: 0, reset: true };
+      this.index[tf] = new Map();
+    }
+  }
+
+  subscribe = (listener: Listener): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  get(tf: Timeframe): Series {
+    return this.series[tf];
+  }
+
+  /** A history answer: it replaces the series, keeping any newer bar the stream already sent. */
+  loadHistory(history: CandleHistory): void {
+    const tf = history.tf;
+    const old = this.index[tf];
+    const fresh = new Map<number, Bar>();
+    for (const candle of history.candles) {
+      const time = toTime(candle.start);
+      fresh.set(time, { time, candle });
+    }
+    for (const indicator of history.indicators) {
+      const time = toTime(indicator.start);
+      fresh.set(time, { ...(fresh.get(time) ?? { time }), indicator });
+    }
+    const lastLoaded = Math.max(-Infinity, ...fresh.keys());
+    for (const [time, bar] of old) if (time > lastLoaded) fresh.set(time, bar);
+    this.index[tf] = fresh;
+    const bars = [...fresh.values()].sort((a, b) => a.time - b.time);
+    this.commit(tf, { bars, loaded: true, reset: true });
+  }
+
+  apply(message: MarketMessage, receivedAt: number): void {
+    if (message.type === "freshness") {
+      this.freshness = { data: message.data, ts: message.ts, receivedAt };
+      this.statusChanged();
+      return;
+    }
+    const tf = message.data.tf;
+    const time = toTime(message.data.start);
+    const index = this.index[tf];
+    const prev = index.get(time);
+    const bar: Bar =
+      message.type === "candle"
+        ? { time, indicator: prev?.indicator, candle: message.data }
+        : { time, candle: prev?.candle, indicator: message.data };
+    index.set(time, bar);
+    const series = this.get(tf);
+    const bars = series.bars.slice();
+    const last = bars.at(-1);
+    let reset = false;
+    if (!last || time > last.time) {
+      bars.push(bar);
+    } else {
+      const i = bars.findIndex((b) => b.time === time);
+      if (i >= 0) {
+        bars[i] = bar;
+        reset = i < bars.length - 2;
+      } else {
+        bars.push(bar);
+        bars.sort((a, b) => a.time - b.time);
+        reset = true;
+      }
+    }
+    this.commit(tf, { bars, loaded: series.loaded, reset });
+  }
+
+  setLink(link: Partial<Link>): void {
+    this.link = { ...this.link, ...link };
+    this.statusChanged();
+  }
+
+  private commit(tf: Timeframe, next: Omit<Series, "revision">): void {
+    const revision = this.get(tf).revision + 1;
+    this.series[tf] = { ...next, revision };
+    this.emit();
+  }
+
+  private statusChanged(): void {
+    this.statusRevision += 1;
+    this.emit();
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) listener();
+  }
+}

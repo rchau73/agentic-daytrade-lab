@@ -1,0 +1,235 @@
+// One Lightweight Charts chart: candles, indicators, swing markers, and on the 5 min and 30 s
+// charts the volume, RSI 14 and delta panes (handoff "Charts").
+//
+// Drawing order, back to front, is the order series are added to a pane:
+//   1. (#28: wall ranges, walls, gamma flip, day σ, attached here as primitives), VWAP σ bands
+//   2. the candles
+//   3. VWAP, SMA 20, EMA 9
+//   4. markers (swings; #30: signals, trades and the stop)
+import {
+  CandlestickSeries,
+  createChart,
+  createSeriesMarkers,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type LineWidth,
+  type SeriesType,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import type { Series } from "../lib/market";
+import type { Switches } from "../lib/switches";
+import { tokens } from "../lib/tokens";
+import { LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
+
+export interface ChartSetup {
+  /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
+  panes: boolean;
+  /** Seconds on the time axis (the 30 s chart). */
+  seconds: boolean;
+  /** How much the chart opens on, in seconds (handoff: 6 h, 1 h, 1 day, 5 days). */
+  openSpan: number;
+}
+
+const LINE_STYLE: Record<LineKey, { color: string; width: LineWidth; style: LineStyle }> = {
+  vwap_p2: { color: tokens.vwapBand2, width: 1, style: LineStyle.LargeDashed },
+  vwap_m2: { color: tokens.vwapBand2, width: 1, style: LineStyle.LargeDashed },
+  vwap_p1: { color: tokens.vwapBand1, width: 1, style: LineStyle.Dashed },
+  vwap_m1: { color: tokens.vwapBand1, width: 1, style: LineStyle.Dashed },
+  vwap: { color: tokens.vwap, width: 1, style: LineStyle.Solid },
+  sma20: { color: tokens.sma20, width: 2, style: LineStyle.Solid },
+  ema9: { color: tokens.ema9, width: 2, style: LineStyle.Solid },
+  rsi14: { color: tokens.info, width: 1, style: LineStyle.Solid },
+};
+
+/** Which switch shows each line. */
+const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
+  vwap_p2: "vwapBands",
+  vwap_m2: "vwapBands",
+  vwap_p1: "vwapBands",
+  vwap_m1: "vwapBands",
+  vwap: "vwap",
+  sma20: "sma20",
+  ema9: "ema9",
+  rsi14: null,
+};
+
+const PRICE_PANE = 0;
+const VOLUME_PANE = 1;
+const RSI_PANE = 2;
+const DELTA_PANE = 3;
+
+export class ChartController {
+  private readonly chart: IChartApi;
+  private readonly candles: ISeriesApi<"Candlestick">;
+  private readonly lines = new Map<LineKey, ISeriesApi<"Line">>();
+  private readonly volume: ISeriesApi<"Histogram"> | null = null;
+  private readonly delta: ISeriesApi<"Histogram"> | null = null;
+  private readonly markers: ISeriesMarkersPluginApi<Time>;
+  private switches: Switches | null = null;
+  private revision = -1;
+  private framed = false;
+  private bars: Series["bars"] = [];
+
+  constructor(container: HTMLElement, private readonly setup: ChartSetup) {
+    this.chart = createChart(container, {
+      autoSize: true,
+      layout: {
+        background: { color: tokens.chart },
+        textColor: tokens.muted,
+        fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+        fontSize: 11,
+        panes: { separatorColor: tokens.line, separatorHoverColor: tokens.line },
+        attributionLogo: true,
+      },
+      grid: {
+        vertLines: { color: tokens.line },
+        horzLines: { color: tokens.line },
+      },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderColor: tokens.line },
+      timeScale: {
+        borderColor: tokens.line,
+        timeVisible: true,
+        secondsVisible: setup.seconds,
+        rightOffset: 4,
+      },
+    });
+
+    // 1. the VWAP σ bands, behind the candles
+    for (const key of ["vwap_p2", "vwap_m2", "vwap_p1", "vwap_m1"] as const) this.addLine(key);
+    // 2. the candles
+    this.candles = this.chart.addSeries(
+      CandlestickSeries,
+      {
+        upColor: tokens.up,
+        downColor: tokens.down,
+        borderUpColor: tokens.up,
+        borderDownColor: tokens.down,
+        wickUpColor: tokens.up,
+        wickDownColor: tokens.down,
+        priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+      },
+      PRICE_PANE,
+    );
+    // 3. the lines over them
+    for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
+    // 4. the markers
+    this.markers = createSeriesMarkers(this.candles, []);
+
+    if (setup.panes) {
+      this.volume = this.chart.addSeries(
+        HistogramSeries,
+        { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false, title: "Vol BTC" },
+        VOLUME_PANE,
+      );
+      const rsi = this.addLine("rsi14", RSI_PANE);
+      for (const level of [70, 50, 30]) {
+        rsi.createPriceLine({
+          price: level,
+          color: tokens.muted,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: String(level),
+        });
+      }
+      this.delta = this.chart.addSeries(
+        HistogramSeries,
+        { lastValueVisible: false, priceLineVisible: false, title: "Delta BTC" },
+        DELTA_PANE,
+      );
+      const panes = this.chart.panes();
+      panes[PRICE_PANE]?.setStretchFactor(5);
+      for (const i of [VOLUME_PANE, RSI_PANE, DELTA_PANE]) panes[i]?.setStretchFactor(1);
+    }
+  }
+
+  private addLine(key: LineKey, pane = PRICE_PANE): ISeriesApi<"Line"> {
+    const style = LINE_STYLE[key];
+    const series = this.chart.addSeries(
+      LineSeries,
+      {
+        color: style.color,
+        lineWidth: style.width,
+        lineStyle: style.style,
+        lastValueVisible: key === "rsi14",
+        priceLineVisible: false,
+        crosshairMarkerVisible: false,
+        title: key === "rsi14" ? "RSI 14" : "",
+      },
+      pane,
+    );
+    this.lines.set(key, series);
+    return series;
+  }
+
+  /** Draw the series' changes: everything after a reset, else only the last two bars. */
+  sync(series: Series): void {
+    if (series.revision === this.revision) return;
+    const full = series.reset || this.revision < 0 || this.bars.length === 0;
+    this.revision = series.revision;
+    this.bars = series.bars;
+    const last = series.bars.at(-1);
+    if (!last) return;
+    if (full) {
+      const points = series.bars.map(toPoint);
+      this.candles.setData(points.map((p) => p.candle));
+      for (const key of LINE_KEYS) this.lines.get(key)?.setData(points.map((p) => p.lines[key]));
+      this.volume?.setData(points.map((p) => p.volume));
+      this.delta?.setData(points.map((p) => p.delta));
+    } else {
+      for (const bar of series.bars.slice(-2)) {
+        const p = toPoint(bar);
+        const older = bar !== last;
+        this.update(this.candles, p.candle, older);
+        for (const key of LINE_KEYS) this.update(this.lines.get(key), p.lines[key], older);
+        this.update(this.volume, p.volume, older);
+        this.update(this.delta, p.delta, older);
+      }
+    }
+    this.drawMarkers();
+    if (!this.framed && series.loaded) {
+      this.framed = true;
+      this.chart.timeScale().setVisibleRange({
+        from: (last.time - this.setup.openSpan) as UTCTimestamp,
+        to: last.time as UTCTimestamp,
+      });
+    }
+  }
+
+  private update<T extends SeriesType>(
+    series: ISeriesApi<T> | null | undefined,
+    point: Parameters<ISeriesApi<T>["update"]>[0],
+    older: boolean,
+  ): void {
+    try {
+      series?.update(point, older);
+    } catch {
+      // a bar older than the series' last one (it cannot happen with the store's order)
+    }
+  }
+
+  applySwitches(switches: Switches): void {
+    this.switches = switches;
+    for (const key of LINE_KEYS) {
+      const id = LINE_SWITCH[key];
+      if (id) this.lines.get(key)?.applyOptions({ visible: switches[id] });
+    }
+    this.drawMarkers();
+  }
+
+  private drawMarkers(): void {
+    const show = this.switches?.swings ?? true;
+    this.markers.setMarkers(show ? swingMarkers(this.bars) : []);
+  }
+
+  destroy(): void {
+    this.chart.remove();
+  }
+}

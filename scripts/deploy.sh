@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One bot's recorders in Docker (#35): build or pull, start, health-check, print the state.
+# One bot's recorders and monitor in Docker (#35, #27): build or pull, start, health-check, print the state.
 #
 #   scripts/deploy.sh up                 build the image here and start (or update) the stack
 #   scripts/deploy.sh up --tag <sha>     run an image CI pushed to GHCR instead (rollback: an older sha)
@@ -12,9 +12,9 @@
 # seconds `up` waits for the recorders to be healthy (default 120).
 set -euo pipefail
 
-SERVICES="recorder walls flow retention"
+SERVICES="recorder walls flow retention monitor"
 # The ones `up` waits for: flow reads the day's trades history first and can take many minutes.
-MUST_BE_HEALTHY="recorder walls"
+MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
 
 usage() {
@@ -75,6 +75,7 @@ print_status() {
     compose exec -T recorder $health candles "$asset-PERPETUAL" 2>/dev/null || true
     compose exec -T walls $health walls "$asset" 2>/dev/null || true
     compose exec -T flow $health flow "$asset-PERPETUAL" 2>/dev/null || true
+    echo "monitor: http://127.0.0.1:${ADL_MONITOR_PORT:-8000} (this machine only; no login yet)"
 }
 
 wait_healthy() {

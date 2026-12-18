@@ -83,8 +83,27 @@ services:
       - -c
       - trap 'exit 0' TERM INT; while true; do adl-candles retain; sleep 86400 & wait $$!; done
 
-  # Later, as they land (not built yet, so not here):
-  # api:           the monitor's FastAPI backend (E9)
+  # The monitor (E9, #27): the live chart page and its API on http://127.0.0.1:8000. It has no login
+  # yet, so the port is published on this machine's loopback only; inside the container it listens
+  # on all interfaces so Docker can forward to it. It reads the candle store and the walls' and
+  # flow's ages from the shared volume, read-only, and follows Deribit's public trades itself.
+  monitor:
+    <<: *recorder
+    command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000"]
+    stop_signal: SIGINT
+    ports:
+      - "127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"
+    volumes:
+      - ${ADL_DATA_DIR:-data}:/app/data:ro
+    healthcheck:                # healthy: the server answers (the stream's state is on the page)
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 120s        # it reads up to 5 days of 30 s candles and the trades since
+      start_interval: 5s
+
+  # Later, as it lands (not built yet, so not here):
   # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
   #                will be the one service given env_file: .env
 
