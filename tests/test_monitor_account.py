@@ -112,6 +112,11 @@ class FakeDeribit:
             if self.usd:
                 result["total_margin_balance_usd"] = 1_034.5
             return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+        if method == "public/get_index_price":
+            assert "Authorization" not in request.headers  # a public price, no account access
+            assert body["params"] == {"index_name": "btc_usd"}
+            index = {"index_price": 98_000.0, "estimated_delivery_price": 98_000.0}
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": index})
         return httpx.Response(400, json={"error": {"code": -32601, "message": "not found"}})
 
     @property
@@ -388,3 +393,12 @@ def test_every_account_message_carries_the_version() -> None:
     for message in service.messages():
         raw = json.loads(message.model_dump_json())
         assert raw["v"] == 1 and raw["asset"] == "BTC" and raw["ts"] == "2026-12-18T14:00:00.000Z"
+
+
+def test_a_coin_account_is_valued_at_the_deribit_index() -> None:
+    """Deribit sends no USD figure for a BTC account: the balance is valued at the BTC index."""
+    fake = FakeDeribit(usd=False)
+    reading = asyncio.run(client(fake).read())
+    assert reading.balance_coin == 0.0105
+    assert reading.balance_usd == 0.0105 * 98_000.0
+    assert fake.methods == ["public/auth", "private/get_account_summary", "public/get_index_price"]

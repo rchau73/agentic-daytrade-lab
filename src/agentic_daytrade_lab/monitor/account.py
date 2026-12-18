@@ -51,7 +51,9 @@ log = logging.getLogger(__name__)
 
 TESTNET = "https://test.deribit.com/api/v2"
 TESTNET_ENV = "testnet"
-ALLOWED_METHODS = frozenset({"public/auth", "private/get_account_summary"})
+ALLOWED_METHODS = frozenset(
+    {"public/auth", "private/get_account_summary", "public/get_index_price"}
+)
 """Every Deribit method this module may call: read only. No order endpoint, ever."""
 
 NOT_CONNECTED = "account not connected"
@@ -164,12 +166,21 @@ class DeribitAccount:
         except DeribitError:
             self._token = None  # an expired or revoked token: authenticate again next time
             raise
+        currency = str(result.get("currency", self._currency))
+        coin = float(result["margin_balance"])
         usd = result.get("total_margin_balance_usd")
+        if usd is None:
+            # Deribit's account summary carries no USD figure for a coin account (checked on
+            # testnet, 2026-12-18): value the margin balance at the coin's Deribit index.
+            index = await self._call(
+                "public/get_index_price", {"index_name": f"{currency.lower()}_usd"}
+            )
+            usd = coin * float(index["index_price"])
         return AccountReading(
             as_of=self._clock(),
-            currency=str(result.get("currency", self._currency)),
-            balance_coin=float(result["margin_balance"]),
-            balance_usd=None if usd is None else float(usd),
+            currency=currency,
+            balance_coin=coin,
+            balance_usd=float(usd),
         )
 
     async def _valid_token(self) -> SecretStr:
