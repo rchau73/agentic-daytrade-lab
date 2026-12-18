@@ -1,4 +1,4 @@
-"""Per-strike gamma exposure (GEX), ported from optionsBot's `internal/gex/gex.go`.
+"""Per-strike gamma exposure (GEX), the Day Trade system's own GEX method.
 
 The walls job must see the same numbers as the bot that already trades on them, so the maths here
 copies `BSGamma` and `ComputeExpiryGEXAt` exactly. Everything is pure: no clock, no I/O.

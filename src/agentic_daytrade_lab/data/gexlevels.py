@@ -1,7 +1,7 @@
-"""Gamma flip, walls and regime from per-strike GEX, ported from optionsBot's `BuildSnapshot`.
+"""Gamma flip, walls and regime from per-strike GEX: the Day Trade system's "nearest flip" method.
 
-It uses optionsBot's "nearest flip" method so the lab's walls match the bot that already trades on
-them. Quirks are ported as they are (they are listed on `levels`). Pure: no clock, no I/O.
+The golden fixture pins the numbers; its quirks are kept on purpose (they are listed on `levels`).
+Pure: no clock, no I/O.
 """
 
 import itertools
@@ -50,7 +50,7 @@ def _crossings(rows: list[StrikeRow]) -> list[float]:
     """Strikes where the signed GEX crosses zero, interpolated between neighbours.
 
     An empty strike (no OI, no GEX) has GEX 0 because it is empty, not because the exposure
-    changes sign there, so it is skipped (optionsBot #660).
+    changes sign there, so it is skipped.
     """
     live = [row for row in rows if not _is_empty(row)]
     out: list[float] = []
