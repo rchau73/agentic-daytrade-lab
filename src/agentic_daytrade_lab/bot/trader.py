@@ -8,12 +8,17 @@
 3. the constitution's close-all (`close_all_due`: C3, C9, C11): flat, every order cancelled;
 4. each **30-second close** the candle recorder wrote: the entries (`entries.on_close`: place or
    move the working stop at the close, #129) and X5's 30-second exception
-   (`exits.on_close_30s`); at a **5-minute close** also the exits (`exits.on_close_5m`), then the
-   decision (`playbook.decide`), which may open a trade;
+   (`exits.on_close_30s`); at a **5-minute close** also the exits (`exits.on_close_5m`: the
+   runner), then the decision (`playbook.decide`), which may open a trade. After each close the
+   **resting exits** (#130) are planned again (`exits.resting_exits`, the levels of the last
+   5-minute close) and the reduce-only limits on the exchange placed, moved or cancelled to
+   match (`exit_orders.rest_calls`);
 5. each **new flow second** while a trade is being built: the flow gate (`entries.on_flow`); a
    no-go cancels the working stop, a go places one at the last close;
-6. what the exchange did since: fills, stops that fired (the build ends: stopped out), the
-   resting stops, the open-trade card, and the trade's end when it is flat.
+6. what the exchange did since: fills (a resting exit's fill takes its step at once,
+   `exits.on_exit_fill`: the break-even moves and a new plan, without waiting for a close),
+   stops that fired (the build ends: stopped out), the resting stops, the open-trade card, and
+   the trade's end when it is flat.
 
 A close is read only once it is on disk (a candle on disk has closed), and only after the flow
 recorder has written the second that ended with it (or 2 s later): the gate and C10 read that
@@ -101,6 +106,7 @@ class ExitMeta:
     exited: float = 0.0
     used: frozenset[str] = frozenset()
     runner_target: tuple[float, float] | None = None
+    current: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, position: exits.Position) -> "ExitMeta":
@@ -110,6 +116,7 @@ class ExitMeta:
             position.exited,
             position.used,
             position.runner_target,
+            position.current,
         )
 
     @classmethod
@@ -123,6 +130,7 @@ class ExitMeta:
             exited=float(record.get("exited") or 0.0),
             used=frozenset(record.get("used") or ()),
             runner_target=None if target is None else (float(target[0]), float(target[1])),
+            current=tuple(record.get("current") or ()),
         )
 
 
@@ -134,6 +142,7 @@ class OpenTrade:
     build: Build
     meta: ExitMeta = ExitMeta()
     exit_steps: dict[str, int] = field(default_factory=dict)  # exit label -> step
+    exit_levels: dict[str, tuple[str, ...]] = field(default_factory=dict)  # resting exit -> levels
     closes: dict[str, str] = field(default_factory=dict)  # close-all label -> reason
     entry_marks: dict[str, str] = field(default_factory=dict)  # entry label -> "E1"...
     fills_seen: set[str] = field(default_factory=set)  # Deribit trade ids journaled
@@ -178,6 +187,8 @@ class Bot:
         self.last_30s: datetime | None = None
         self.flow_seen: datetime | None = None  # the flow second the gate last read
         self.flat_after_close_all = False
+        self.market: exits.Market5m | None = None
+        """The last 5-minute close's levels: where the resting exits rest (#130)."""
 
     # --- start ------------------------------------------------------------------------------
 
@@ -206,6 +217,8 @@ class Bot:
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if journaled is not None:
             await self._restore(journaled, now)
+            self.market = self._market(now)
+            await self._rest_exits(now)  # the resting exits match by label: none placed twice
         self.journal.write(
             now,
             bj.BOT,
@@ -282,6 +295,7 @@ class Bot:
             build=build,
             meta=ExitMeta.from_journal(journaled.exit_state),
             exit_steps={label: step for label, (step, _) in journaled.exits.items()},
+            exit_levels=dict(journaled.exit_levels),
             entry_marks=dict(journaled.entry_marks),
             fills_seen=set(journaled.fills),
             last_stops=list(journaled.last_stops),
@@ -388,6 +402,8 @@ class Bot:
     async def _on_30s(self, candle: Candle, now: datetime) -> None:
         self.last_30s = candle.end
         trade = self.trade
+        if trade is not None:
+            await self._take_exit_fills(trade, now)  # an exit touched first ends the build
         if trade is not None and trade.build.ended is None and candle.end > trade.build.decided_at:
             await self._entries(trade, candle, now)
         position = self.position()
@@ -395,12 +411,12 @@ class Bot:
         if trade is not None and position is not None and position.size > EPSILON and walls:
             recent = self.stores.closed(THIRTY_S, candle.end - 3 * THIRTY_S, candle.end)
             if len(recent) >= 3:
-                ranges = exits.wall_ranges(walls, trade.side)
-                await self._apply_exits(exits.on_close_30s(position, recent, ranges), now)
+                await self._x5(trade, recent, walls, now)
         if candle.end == bucket_start(candle.end, FIVE_MIN):
             found = self.stores.closed(FIVE_MIN, candle.end - FIVE_MIN, candle.end)
             if found and found[-1].end == candle.end:
                 await self._on_5m(found[-1], now)
+        await self._rest_exits(now)
 
     def _context(self, now: datetime) -> Context:
         state = self.account_state(now)
@@ -456,9 +472,11 @@ class Bot:
     async def _on_5m(self, candle: Candle, now: datetime) -> None:
         history = self.stores.closed(FIVE_MIN, candle.end - HISTORY, now)
         position = self.position()
+        self.market = exits.market_5m(indicator_set(history), now)  # a trade's exits rest there
         if self.trade is not None and position is not None and position.size > EPSILON:
-            market = exits.market_5m(indicator_set(history), now)
-            await self._apply_exits(exits.on_close_5m(position, market, self.exit_settings), now)
+            assert self.market is not None
+            closed = exits.on_close_5m(position, self.market, self.exit_settings)
+            await self._apply_exits(closed, now)
         walls = self.stores.walls_at(now)
         levels = playbook.higher_timeframe_levels(by_timeframe(history), now)
         decision = playbook.decide(candle, walls, levels, now)
@@ -552,6 +570,125 @@ class Bot:
             runner_target=meta.runner_target,
         )
 
+    def _market(self, now: datetime) -> exits.Market5m | None:
+        """The last 5-minute close's levels from the stores (a restart), or None."""
+        try:
+            history = self.stores.closed(FIVE_MIN, now - HISTORY, now)
+            return exits.market_5m(indicator_set(history), now)
+        except ValueError:
+            return None
+
+    async def _x5(
+        self, trade: OpenTrade, recent: list[Candle], walls: WallRow, now: datetime
+    ) -> None:
+        """X5's 30-second exception: the resting exits are cancelled first, so nothing sells
+        twice, then the steps left up to 4 go at market."""
+        ranges = exits.wall_ranges(walls, trade.side)
+        position = self.position()
+        assert position is not None
+        decision = exits.on_close_30s(position, recent, ranges, self.exit_settings)
+        if not decision.steps:
+            return
+        if self._my_resting_exits(trade):
+            for label in sorted(self._my_resting_exits(trade)):
+                self._journal_rest(trade, now, "cancel", label, reason="X5 takes the steps")
+                with contextlib.suppress(*ERRORS):
+                    await self.client.cancel_exit(label)
+            await self._take_exit_fills(trade, now)  # a fill that raced the cancel counts first
+            position = self.position()
+            if position is None or position.size <= EPSILON:
+                return
+            decision = exits.on_close_30s(position, recent, ranges, self.exit_settings)
+        await self._apply_exits(decision, now)
+
+    def _my_resting_exits(self, trade: OpenTrade) -> dict[str, exit_orders.Resting]:
+        prefix = self.client.state.exit_label(trade.trade, 0)[:-1]
+        return {
+            label: exit_orders.Resting(order.price, order.remaining)
+            for label, order in self.client.state.resting_exits.items()
+            if label.startswith(prefix)
+        }
+
+    async def _rest_exits(self, now: datetime) -> None:
+        """Make the reduce-only limits on the exchange match the plan (#130), by label."""
+        trade = self.trade
+        if trade is None:
+            return
+        await self._take_exit_fills(trade, now)
+        position = self.position()
+        plan: tuple[exits.RestingExit, ...] = ()
+        if position is not None and position.size > EPSILON and self.market is not None:
+            plan = exits.resting_exits(position, self.market, self.exit_settings)
+        state = self.client.state
+        calls = exit_orders.rest_calls(
+            plan, self._my_resting_exits(trade), lambda step: state.exit_label(trade.trade, step)
+        )
+        for call in calls:
+            if isinstance(call, exit_orders.Cancel):
+                self._journal_rest(trade, now, "cancel", call.label, reason="no longer a target")
+            else:
+                order = call.order
+                trade.exit_steps[call.label] = order.step
+                trade.exit_levels[call.label] = order.levels
+                self._journal_rest(
+                    trade,
+                    now,
+                    call.action,
+                    call.label,
+                    reason=order.reason,
+                    levels=list(order.levels),
+                    level=order.level,
+                    price=order.price,
+                    amount=order.size,
+                    allocations=list(call.allocations.items()),
+                )
+            try:
+                await exit_orders.execute_rests(self.client, [call])
+            except ERRORS as error:
+                self.journal.write(now, bj.ERROR, trade=trade.trade, reason=f"exits: {error}")
+
+    def _journal_rest(
+        self, trade: OpenTrade, now: datetime, action: str, label: str, **fields: Any
+    ) -> None:
+        """A resting exit placed, moved or cancelled: written BEFORE it is sent."""
+        self.journal.write(
+            now,
+            bj.EXIT_ORDER,
+            trade=trade.trade,
+            step=trade.exit_steps.get(label),
+            label=label,
+            action=action,
+            **fields,
+        )
+
+    async def _take_exit_fills(self, trade: OpenTrade, now: datetime) -> bool:
+        """Each new fill of a resting exit takes its step now (#130): no waiting for a close.
+        True when one did (the plan is made again)."""
+        state = self.client.state
+        taken = False
+        for fill in list(state.fills):
+            if fill.kind != "close" or fill.trade_id in trade.fills_seen:
+                continue
+            if fill.label not in trade.exit_levels:
+                continue
+            self._journal_fill(trade, fill, now)
+            position = self.position()
+            if position is None:
+                continue
+            at = datetime.fromtimestamp(fill.timestamp_ms / 1000, UTC) if fill.timestamp_ms else now
+            decision = exits.on_exit_fill(
+                position,
+                trade.exit_steps[fill.label],
+                trade.exit_levels[fill.label],
+                fill.price,
+                fill.amount,
+                at,
+                self.exit_settings,
+            )
+            await self._apply_exits(decision, now)
+            taken = True
+        return taken
+
     async def _apply_exits(self, decision: exits.ExitDecision, now: datetime) -> None:
         trade = self.trade
         assert trade is not None
@@ -608,6 +745,8 @@ class Bot:
             self.journal.write(now, bj.ERROR, reason=f"close-all ({reason}): {error}")
 
     def _resting_orders(self) -> bool:
+        if self.client.state.resting_exits:
+            return True
         for entry in self.client.state.entries.values():
             if entry.state in OPEN_STATES or (entry.stop is not None and entry.stop.resting):
                 return True
@@ -619,6 +758,8 @@ class Bot:
         trade = self.trade
         if trade is None:
             return
+        if await self._take_exit_fills(trade, now):
+            await self._rest_exits(now)
         self._journal_fills(trade, now)
         state = self.client.state
         mine = [state.entries[lab] for (t, _), lab in self.entry_orders.labels.items()
@@ -661,21 +802,25 @@ class Bot:
                 continue
             if fill.kind == "close" and fill.label not in trade.exit_steps | trade.closes:
                 continue
-            trade.fills_seen.add(fill.trade_id)
-            at = datetime.fromtimestamp(fill.timestamp_ms / 1000, UTC) if fill.timestamp_ms else now
-            self.journal.write(
-                now,
-                bj.FILL,
-                trade=trade.trade,
-                fill_time=at,
-                label=fill.label,
-                kind=fill.kind,
-                direction=fill.direction,
-                amount=fill.amount,
-                price=fill.price,
-                trade_id=fill.trade_id,
-            )
-            self._mark_fill(trade, fill, at, now)
+            self._journal_fill(trade, fill, now)
+
+    def _journal_fill(self, trade: OpenTrade, fill: Fill, now: datetime) -> None:
+        """A fill's line (the price it touched, the exchange's time) and its marker."""
+        trade.fills_seen.add(fill.trade_id)
+        at = datetime.fromtimestamp(fill.timestamp_ms / 1000, UTC) if fill.timestamp_ms else now
+        self.journal.write(
+            now,
+            bj.FILL,
+            trade=trade.trade,
+            fill_time=at,
+            label=fill.label,
+            kind=fill.kind,
+            direction=fill.direction,
+            amount=fill.amount,
+            price=fill.price,
+            trade_id=fill.trade_id,
+        )
+        self._mark_fill(trade, fill, at, now)
 
     def _mark_fill(self, trade: OpenTrade, fill: Fill, at: datetime, now: datetime) -> None:
         """One marker per order: E1-E5 at a slice's first fill, X1-X5 at an exit step's (its

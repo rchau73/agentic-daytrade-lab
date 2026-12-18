@@ -18,6 +18,10 @@ Three rules carry the design:
   whose amount is shared out over named slices (`register_exit`); as it fills, those slices'
   open amounts fall and their stops are resized to match, or cancelled at zero, so the resting
   stops always cover exactly what is still open.
+- **Exits on touch rest as reduce-only limits** (#130), one per exit step, labelled
+  `adl-<run>-<trade>-x<step>` (`rest_exit`): placed, or moved and resized with `private/edit`,
+  or cancelled. Their fills shrink the slices and the stops as a market exit's do. A label that
+  rests is edited, never placed again, and a restart links it back by its label.
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
   bot's own fills: `halted` says why, and no new entry is sent.
@@ -36,6 +40,7 @@ Direction = Literal["buy", "sell"]
 LABEL_PREFIX = "adl-"
 STOP_SUFFIX = "-stop"
 CLOSE_SUFFIX = "close"
+EXIT_TAG = "x"
 EPSILON = 1e-9
 
 # Deribit's order_state values
@@ -101,6 +106,71 @@ class CancelStop:
 
 
 Action = PlaceStop | EditStop | CancelStop
+
+
+@dataclass(frozen=True)
+class PlaceExit:
+    """Send a reduce-only limit exit (`private/buy` or `private/sell`, #130)."""
+
+    label: str
+    direction: Direction
+    amount: float
+    price: float
+
+
+@dataclass(frozen=True)
+class EditExit:
+    """Move or resize a resting exit (`private/edit`). `amount` is the order's whole amount:
+    what it already filled plus what should still rest."""
+
+    order_id: str
+    label: str
+    amount: float
+    price: float
+
+
+ExitAction = PlaceExit | EditExit
+
+
+@dataclass
+class ExitOrder:
+    """A reduce-only limit exit resting at a level (#130), as the exchange last reported it."""
+
+    label: str
+    direction: Direction
+    amount: float  # the order's whole amount, as asked (placed or edited)
+    price: float
+    order_ids: list[str] = field(default_factory=list)
+    order_states: dict[str, str] = field(default_factory=dict)
+    filled_by_orders: dict[str, float] = field(default_factory=dict)
+    cancel_sent: bool = False
+    refused: bool = False
+
+    @property
+    def live_order_id(self) -> str | None:
+        return self.order_ids[-1] if self.order_ids else None
+
+    @property
+    def state(self) -> str:
+        if self.refused:
+            return "rejected"
+        if not self.order_ids:
+            return "placing"
+        return self.order_states.get(self.order_ids[-1], "placing")
+
+    @property
+    def filled(self) -> float:
+        """What the live order has filled (its `filled_amount`)."""
+        order_id = self.live_order_id
+        return 0.0 if order_id is None else self.filled_by_orders.get(order_id, 0.0)
+
+    @property
+    def remaining(self) -> float:
+        return max(self.amount - self.filled, 0.0)
+
+    @property
+    def resting(self) -> bool:
+        return self.state in OPEN_STATES and not self.cancel_sent
 
 
 @dataclass(frozen=True)
@@ -235,6 +305,8 @@ class ExecutionState:
         self.closes: dict[str, float] = {}  # close-order label -> filled (signed)
         self.exit_plans: dict[str, list[list[Any]]] = {}
         """Exit label -> [[entry label, USD still to take off it], ...], in the order given."""
+        self.exit_orders: dict[str, ExitOrder] = {}
+        """Resting exit label (`-x<step>`) -> its reduce-only limit (#130)."""
         self.halted: str | None = None
         self.fills: list[Fill] = []
         """Every fill linked to the bot's own orders, in arrival order (the run's log reads it)."""
@@ -246,6 +318,14 @@ class ExecutionState:
 
     def close_label(self, n: int) -> str:
         return f"{LABEL_PREFIX}{self.run}-{CLOSE_SUFFIX}-{n}"
+
+    def exit_label(self, trade: int, step: int) -> str:
+        """A resting exit's label (#130): one per trade and exit step, reused as it moves."""
+        return f"{LABEL_PREFIX}{self.run}-{trade}-{EXIT_TAG}{step}"
+
+    def is_exit_label(self, label: str) -> bool:
+        tail = label.removeprefix(f"{LABEL_PREFIX}{self.run}-").rsplit("-", 1)[-1]
+        return self.is_ours(label) and tail.startswith(EXIT_TAG) and tail[1:].isdigit()
 
     def is_ours(self, label: str | None) -> bool:
         return bool(label) and str(label).startswith(f"{LABEL_PREFIX}{self.run}-")
@@ -278,6 +358,60 @@ class ExecutionState:
         Registered BEFORE the reduce-only order is sent. As it fills, each slice in turn (in the
         order given) loses up to its share, and its stop is resized to what stays open.
         """
+        direction = self._exit_direction(allocations)
+        label = self.register_close()
+        self.exit_plans[label] = [[name, amount] for name, amount in allocations.items()]
+        return label, direction, sum(allocations.values())
+
+    def rest_exit(
+        self, label: str, allocations: Mapping[str, float], price: float
+    ) -> ExitAction | None:
+        """A resting exit at `price` for the given slices' amounts (#130): what to send, if any.
+
+        A label already resting is edited (moved or resized), never placed again; its plan is
+        what is still to fill. Registered BEFORE the order is sent, as every exit.
+        """
+        if not self.is_exit_label(label):
+            raise ValueError(f"{label} is not a resting exit label of run {self.run}")
+        direction = self._exit_direction(allocations)
+        amount = sum(allocations.values())
+        order = self.exit_orders.get(label)
+        if order is not None and order.state == "placing" and not order.refused:
+            return None  # sent, no answer yet: the next plan sees it
+        self.closes.setdefault(label, 0.0)
+        self.exit_plans[label] = [[name, usd] for name, usd in allocations.items()]
+        if order is not None and order.resting:
+            order_id = order.live_order_id
+            assert order_id is not None
+            same_price = abs(order.price - price) <= EPSILON
+            if same_price and abs(order.remaining - amount) <= EPSILON:
+                return None
+            # The record follows the exchange's answer (`on_order`), so a refused edit is
+            # asked again by the next plan.
+            return EditExit(order_id, label, order.filled + amount, price)
+        self.exit_orders[label] = ExitOrder(label, direction, amount, price)
+        return PlaceExit(label, direction, amount, price)
+
+    def request_exit_cancel(self, label: str) -> str | None:
+        """The order id to cancel for a resting exit, if it rests. Its late fills still count."""
+        order = self.exit_orders.get(label)
+        if order is None or not order.resting:
+            return None
+        order.cancel_sent = True
+        return order.live_order_id
+
+    def exit_failed(self, label: str) -> None:
+        """The exchange refused a resting exit: nothing rests under its label."""
+        order = self.exit_orders.get(label)
+        if order is not None and not order.order_ids:
+            order.refused = True
+
+    @property
+    def resting_exits(self) -> dict[str, ExitOrder]:
+        """The exits resting on the exchange now, by label."""
+        return {label: o for label, o in self.exit_orders.items() if o.resting}
+
+    def _exit_direction(self, allocations: Mapping[str, float]) -> Direction:
         if not allocations:
             raise ValueError("an exit needs at least one slice")
         directions = set()
@@ -292,9 +426,7 @@ class ExecutionState:
             directions.add(entry.request.direction)
         if len(directions) != 1:
             raise ValueError("an exit's slices must all be on the same side")
-        label = self.register_close()
-        self.exit_plans[label] = [[name, amount] for name, amount in allocations.items()]
-        return label, opposite(directions.pop()), sum(allocations.values())
+        return opposite(directions.pop())
 
     def adopt(self, adoption: Adoption) -> None:
         """Register the journal's entries and exits under their own labels (a restart, #109).
@@ -406,6 +538,10 @@ class ExecutionState:
                 for order_id in [i for i in stop.order_ids if i not in open_ids]:
                     if stop.order_states.get(order_id) in OPEN_STATES:
                         stop.order_states[order_id] = "cancelled"
+        for order in self.exit_orders.values():
+            for order_id in [i for i in order.order_ids if i not in open_ids]:
+                if order.order_states.get(order_id) in OPEN_STATES:
+                    order.order_states[order_id] = "cancelled"
 
     def stop_failed(self, label: str, reason: str) -> None:
         """The exchange refused or never answered a protective stop: no new entries."""
@@ -442,6 +578,8 @@ class ExecutionState:
         state = str(order.get("order_state", ""))
         filled = float(order.get("filled_amount") or 0.0)
         if label in self.closes:
+            if self.is_exit_label(label):
+                self._exit_order_update(label, order_id, state, filled, order)
             return []
         entry = self.entries.get(label)
         if entry is not None:
@@ -521,6 +659,32 @@ class ExecutionState:
         stop.fired = True
         return []
 
+    def _exit_order_update(
+        self, label: str, order_id: str, state: str, filled: float, order: Mapping[str, Any]
+    ) -> None:
+        """A resting exit's order update: a restart's open order (#130) creates its record."""
+        current = self.exit_orders.get(label)
+        if current is None:
+            direction = str(order.get("direction", "sell"))
+            current = ExitOrder(
+                label,
+                "buy" if direction == "buy" else "sell",
+                float(order.get("amount") or 0.0),
+                float(order.get("price") or 0.0),
+            )
+            self.exit_orders[label] = current
+        if order_id not in current.order_ids:
+            current.order_ids.append(order_id)
+            current.refused = False  # an answer lost on a dropped connection: it did rest
+        if state:
+            current.order_states[order_id] = state
+        current.filled_by_orders[order_id] = filled
+        if state in OPEN_STATES:
+            if order.get("amount") is not None:
+                current.amount = float(order["amount"])
+            if order.get("price") is not None:
+                current.price = float(order["price"])
+
     def _owner(self, order_id: str, label: Any, trigger_order_id: Any) -> str | None:
         """The label of the bot's order this id belongs to, or None (not the bot's)."""
         if order_id in self._by_order:
@@ -552,6 +716,17 @@ class ExecutionState:
             share[1] -= take
             amount -= take
             entry = self.entries[share[0]]
+            entry.exited += take
+            actions += self._protect(entry)
+        # More than planned (a resting exit's plan is what is still to fill, and a restart
+        # replays its earlier fills too): the rest comes off the other open slices, latest first.
+        for entry in reversed(list(self.entries.values())):
+            if amount <= EPSILON:
+                break
+            take = min(amount, entry.open_amount)
+            if take <= EPSILON:
+                continue
+            amount -= take
             entry.exited += take
             actions += self._protect(entry)
         return actions

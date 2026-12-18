@@ -12,6 +12,9 @@ stops live in the pure `ExecutionState`; this module only talks to Deribit:
 - **Fills** arrive on `user.orders.{instrument}.raw` and `user.trades.{instrument}.raw`; the state
   machine links them to the bot's entries and answers with the protective stop, which this
   client sends at once (a reduce-only `stop_market`).
+- **Exits on touch** (#130) rest as reduce-only limits (`post_only` false), one per exit step,
+  labelled `adl-<run>-<trade>-x<step>`: `rest_exit` places one or moves it (`private/edit`),
+  `cancel_exit` cancels it. No new method: the same allow-list.
 - **Reconciliation.** At startup: `private/get_position` and
   `private/get_open_orders_by_instrument`; anything there was not opened by this run, so the
   client refuses to trade and says why. A restart with an open trade (#109) starts with `resume`
@@ -43,11 +46,13 @@ from agentic_daytrade_lab.execution.state import (
     Action,
     Adoption,
     CancelStop,
+    EditExit,
     EditStop,
     Entry,
     EntryRequest,
     ExecutionState,
     Fill,
+    PlaceExit,
     PlaceStop,
     position_size,
     startup_refusal,
@@ -733,6 +738,61 @@ class DeribitOrderClient:
         await self._run(self._take_answer(result))
         log.info("exit %s sent: %s %g USD, reduce-only market", label, direction, amount)
         return label
+
+    async def rest_exit(self, label: str, allocations: Mapping[str, float], price: float) -> None:
+        """A resting exit (#130): a reduce-only limit at `price` for the slices' amounts.
+
+        Placed the first time, moved or resized with `private/edit` after (never placed twice
+        under its label), nothing sent when it already rests as asked. A limit the price has
+        already passed fills at once (`post_only` false): the level was touched. Exits reduce
+        risk, so a halt does not block them; a lost connection does.
+        """
+        if self._conn is None:
+            raise ConnectionLost("rest_exit: not connected")
+        action = self.state.rest_exit(label, allocations, price)
+        if action is None:
+            return
+        try:
+            if isinstance(action, PlaceExit):
+                result = await self._call(
+                    f"private/{action.direction}",
+                    {
+                        "instrument_name": self.instrument,
+                        "amount": action.amount,
+                        "type": "limit",
+                        "price": action.price,
+                        "reduce_only": True,
+                        "post_only": False,
+                        "time_in_force": "good_til_cancelled",
+                        "label": label,
+                    },
+                )
+            else:
+                assert isinstance(action, EditExit)
+                result = await self._call(
+                    "private/edit",
+                    {"order_id": action.order_id, "amount": action.amount, "price": action.price},
+                )
+        except (DeribitError, ConnectionError, TimeoutError) as error:
+            self.state.exit_failed(label)
+            log.error("resting exit %s not sent: %s", label, error)
+            raise
+        await self._run(self._take_answer(result))
+        verb = "resting" if isinstance(action, PlaceExit) else "moved"
+        log.info("exit %s %s: %g USD, reduce-only limit at %g", label, verb, action.amount, price)
+
+    async def cancel_exit(self, label: str) -> None:
+        """Cancel a resting exit (its level is no longer a target). A fill racing it counts."""
+        order_id = self.state.request_exit_cancel(label)
+        if order_id is None:
+            return
+        try:
+            result = await self._call("private/cancel", {"order_id": order_id})
+        except DeribitError as error:  # already filled or gone: its fills come on the stream
+            log.info("cancel of exit %s: %s", label, error)
+            return
+        await self._run(self._take_answer(result))
+        log.info("exit %s cancelled", label)
 
     async def cancel_all(self) -> None:
         """Every order on the instrument, protective stops included: only before a close."""

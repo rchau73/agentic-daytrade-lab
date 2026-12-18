@@ -222,12 +222,24 @@ class World:
         return self.bot
 
     async def close(self, close: float, low: float | None = None) -> datetime:
-        """The next 30 s candle closes at `close`; the recorders write it; the bot ticks."""
+        """The next 30 s candle closes at `close`; the recorders write it; the bot ticks.
+
+        On the way, the price touches its close: any resting exit it reaches fills (#130)."""
         last = self.candles[-1]
+        await self.touch(close)
         self.candles.append(candle(last.end, last.close, close, low))
         end = self.candles[-1].end
         self.write(end)
         return await self.tick(end + timedelta(milliseconds=200))
+
+    async def touch(self, price: float, amount: float | None = None) -> list[dict[str, Any]]:
+        """A trade prints at `price`; the resting exits it reaches fill and the client sees it."""
+        fills = self.fake.touch(price, amount)
+        ids = {f["trade_id"] for f in fills}
+        await until(
+            lambda: self.client is not None and ids <= {f.trade_id for f in self.client.state.fills}
+        )
+        return fills
 
     async def tick(self, now: datetime) -> datetime:
         assert self.bot is not None
@@ -271,6 +283,12 @@ class World:
         ]
 
 
+def entry_edits(world: World) -> list[dict[str, Any]]:
+    """The entries' moves (a trigger and a limit price): not the stops' or the resting exits'."""
+    edits = world.fake.called("private/edit")
+    return [p for p in edits if "trigger_price" in p and "price" in p]
+
+
 async def open_trade(world: World) -> Bot:
     """Up to a trade of 2 slices, both filled and protected, and a 3rd working (#129)."""
     bot = await world.start(NOON - timedelta(seconds=10))
@@ -304,24 +322,29 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
             ("stop_limit", SLICE, 43_520.0),
         ]
         assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
-        [edit] = world.fake.called("private/edit")  # slice 1 moved to the next close
+        [edit] = entry_edits(world)  # slice 1 moved to the next close
         assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
         # C7: each fill has its reduce-only stop at the trade's stop, the range's bottom
         assert sorted((s["amount"], s["trigger_price"]) for s in world.fake.stops()) == [
             (SLICE, 43_300.0),
             (SLICE, 43_300.0),
         ]
-        # the market rallies: slice 3's stop follows to the edge (43,900), is cancelled beyond
-        # it, then the price goes on through VWAP and the swing
+        # the market rallies: slice 3's stop follows to 43,650; on the way to 43,720 the price
+        # touches exit 1 resting at the nearest level (#130), the build ends, slice 3 cancelled; the
+        # price goes on through the other resting exits
         for price in (43_650.0, 43_720.0, 43_800.0, 43_900.0, 44_000.0, 44_100.0, 44_150.0):
             await world.close(price)
-        moves = [p["trigger_price"] for p in world.fake.called("private/edit")[1:4]]
-        assert moves == [43_650.0, 43_720.0, 43_800.0]
+        moves = [p["trigger_price"] for p in entry_edits(world)[1:4]]
+        # on the way to 43,720 the price touched exit 1 (#130): the build ends there
+        assert moves == [43_650.0]
+        assert "exit step 1" in str(trade.build.ended)
         assert not [o for o in world.fake.open.values() if o["label"].endswith("-3")]
         assert trade.build.ended is not None
-        exits = [p for p in world.fake.called("private/sell") if p.get("reduce_only")]
-        sold = [p for p in exits if p["type"] == "market"]
-        assert sold, "an exit step at the 12:05 close"
+        sells = [p for p in world.fake.called("private/sell") if p.get("reduce_only")]
+        exits = [p for p in sells if p["type"] != "stop_market"]
+        # exits on touch (#130): reduce-only limits resting at the levels, labelled -x<step>
+        assert exits and all(p["type"] == "limit" and not p["post_only"] for p in exits)
+        assert {p["label"] for p in exits} <= {f"adl-{RUN}-{trade.trade}-x{n}" for n in (1, 2, 3)}
         assert trade.meta.steps_taken >= 2
         # after exit 2 every stop is at break-even (the average entry, rounded up)
         average = 2 * SLICE / (SLICE / 43_551.0 + SLICE / 43_501.0)
@@ -626,5 +649,87 @@ def test_the_gate_is_read_every_flow_second(tmp_path: Path) -> None:
         calls = world.entry_calls()
         assert len(calls) == 2 and calls[-1]["trigger_price"] == first["trigger_price"]
         await world.client.close()  # type: ignore[union-attr]
+
+
+# --- exits on touch (#130) ----------------------------------------------------------------------
+
+
+def x_orders(world: World) -> list[dict[str, Any]]:
+    return sorted(
+        (o for o in world.fake.open.values() if o["order_type"] == "limit" and o["reduce_only"]),
+        key=lambda o: o["price"],
+    )
+
+
+def test_a_resting_exit_fills_between_closes(tmp_path: Path) -> None:
+    """The trade's exits rest as reduce-only limits; a print at the nearest one fills it inside
+    the candle, and the next tick takes exit 1 (two stops to break-even) with no close."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        bot = await open_trade(world)
+        trade = bot.trade
+        assert trade is not None and world.client is not None
+        resting = x_orders(world)
+        assert resting and resting[0]["label"] == f"adl-{RUN}-{trade.trade}-x1"
+        assert resting[0]["amount"] == 60.0  # 15 % of 400 USD
+        placed = [x for x in world.events("exit order") if x["action"] == "place"]
+        assert {x["label"] for x in placed} == {o["label"] for o in resting}
+        level = resting[0]["price"]
+
+        last = bot.last_30s
+        [fill] = await world.touch(level)
+        await world.tick(world.candles[-1].end + timedelta(seconds=7))  # mid-candle: no close
+        assert bot.last_30s == last
+        assert trade.meta.steps_taken == 1 and trade.meta.exited == 60.0
+        average = 2 * SLICE / (SLICE / 43_551.0 + SLICE / 43_501.0)
+        be = math.ceil(average * 2) / 2
+        assert sorted(s["trigger_price"] for s in world.fake.stops()) == [be, be]
+        assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position == 340.0
+        fills = [x for x in world.events("fill") if x["kind"] == "close"]
+        assert [(x["price"], x["amount"]) for x in fills] == [(level, 60.0)]
+        exit_ = [x for x in world.events("exit")]
+        assert exit_[-1]["step"] == 1 and exit_[-1]["price"] == level
+        mark = [x for x in world.events("mark") if x["kind"] == "exit"][-1]
+        assert (mark["label"], mark["price"]) == ("X1", fill["price"])
+        assert (
+            mark["mark_time"] == datetime.fromtimestamp(fill["timestamp"] / 1000, UTC).isoformat()
+        )
+        # the next plan keeps one order per remaining step, none at the level already taken
+        labels = [o["label"] for o in x_orders(world)]
+        assert f"adl-{RUN}-{trade.trade}-x1" not in labels and len(labels) == len(set(labels))
+        await world.client.close()
+
+    run(scenario)
+
+
+def test_a_restart_keeps_one_resting_exit_per_level(tmp_path: Path) -> None:
+    """Given resting exit orders and a bot restart, then the orders are reconciled by label and
+    none is placed twice."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        await open_trade(world)
+        before = {o["label"]: (o["order_id"], o["price"], o["amount"]) for o in x_orders(world)}
+        assert before
+        assert world.client is not None
+        await world.client.close()
+        sent = len(world.fake.requests)
+
+        now = world.candles[-1].end + timedelta(seconds=10)
+        after = await world.start(now, run=RUN)
+        new = world.fake.requests[sent:]
+        assert not [r for r in new if r.method in ("private/buy", "private/sell", "private/edit")]
+        assert {o["label"]: (o["order_id"], o["price"], o["amount"]) for o in x_orders(world)} == (
+            before
+        )
+        assert world.client is not None
+        assert sorted(world.client.state.resting_exits) == sorted(before)
+        # the next close plans the same orders again: still one per label
+        await world.close(43_530.0)
+        labels = [o["label"] for o in x_orders(world)]
+        assert len(labels) == len(set(labels)) and set(labels) <= set(before)
+        assert after.trade is not None
+        await world.client.close()
 
     run(scenario)

@@ -160,7 +160,8 @@ class FakeDeribit:
                 {k: params[k] for k in ("amount", "price", "trigger_price") if k in params}
             )
             order["replaced"] = True
-            return {"order": dict(order), "trades": []}
+            trades = self._cross(order, self.market_price)
+            return {"order": dict(order), "trades": trades}
         if method == "private/cancel":
             order = self.open.pop(params["order_id"], None)
             if order is None:
@@ -202,7 +203,38 @@ class FakeDeribit:
             order.update(order_state="filled", filled_amount=params["amount"])
             return {"order": order, "trades": [trade]}
         self.open[order_id] = order
-        return {"order": dict(order), "trades": []}
+        trades = self._cross(order, self.market_price)
+        return {"order": dict(order), "trades": trades}
+
+    def _cross(self, order: dict[str, Any], price: float) -> list[dict[str, Any]]:
+        """A reduce-only limit placed or moved past the market fills at once at the market
+        (`post_only` false), as on Deribit: the level was already touched."""
+        if order["order_type"] != "limit" or not order.get("reduce_only"):
+            return []
+        limit = order["price"]
+        reached = price >= limit if order["direction"] == "sell" else price <= limit
+        if not reached or order["order_id"] not in self.open:
+            return []
+        left = order["amount"] - order["filled_amount"]
+        trade = self.trade(order["order_id"], order["label"], order["direction"], left, price)
+        order.update(filled_amount=order["amount"], order_state="filled")
+        self.open.pop(order["order_id"])
+        return [trade]
+
+    def touch(self, price: float, amount: float | None = None) -> list[dict[str, Any]]:
+        """A trade prints at `price`: every resting reduce-only limit it reaches fills at its
+        limit (`amount` of it, for a partial fill), pushed on the trades and orders channels."""
+        self.market_price = price
+        fills = []
+        for order in list(self.open.values()):
+            if order["order_type"] != "limit" or not order.get("reduce_only"):
+                continue
+            limit = order["price"]
+            reached = price >= limit if order["direction"] == "sell" else price <= limit
+            if reached:
+                left = order["amount"] - order["filled_amount"]
+                fills.append(self.fill(order["order_id"], min(left, amount or left), limit))
+        return fills
 
     def trade(
         self, order_id: str, label: str, direction: str, amount: float, price: float
