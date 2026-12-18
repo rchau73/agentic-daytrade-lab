@@ -9,7 +9,8 @@
 4. each **30-second close** the candle recorder wrote: the entries (`entries.on_close`: place or
    move the working stop at the close, #129) and X5's 30-second exception
    (`exits.on_close_30s`); at a **5-minute close** also the exits (`exits.on_close_5m`: the
-   runner), then the decision (`playbook.decide`), which may open a trade. After each close the
+   runner), then the decision (`playbook.decide`) with the trend continuation applied
+   (`continuation.on_close_5m`, #143), which may open a trade. After each close the
    **resting exits** (#130) are planned again (`exits.resting_exits`, the levels of the last
    5-minute close) and the reduce-only limits on the exchange placed, moved or cancelled to
    match (`exit_orders.rest_calls`);
@@ -34,6 +35,12 @@ has not stopped the bot. Its build ends at the next 5-minute close that is not t
 decision (#129); a trade with no slice then ends, one with slices ends when it is flat. Its
 number is its decision's 5-minute index since 1970, so the labels `adl-<run>-<trade>-<slice>`
 never repeat.
+
+**Trend continuation (#143).** A confirmed continuation closes a trade open on the other side at
+once (journal reason "trend continuation": its working entries cancelled, the position closed)
+and stands until its pullback; the pullback opens the trade, a stop at its close and the
+confirming candle's extreme as the stop. A restart takes the standing continuation back from
+the journal's last `continuation` line.
 
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
@@ -67,7 +74,7 @@ from agentic_daytrade_lab.execution.client import (
 from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
 from agentic_daytrade_lab.monitor.account import AccountReading
 from agentic_daytrade_lab.monitor.books import books_state
-from agentic_daytrade_lab.trading import entries, exit_orders, exits, playbook
+from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exits, playbook
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -76,7 +83,7 @@ from agentic_daytrade_lab.trading.constitution import (
 )
 from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
-from agentic_daytrade_lab.trading.playbook import Action, Decision
+from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +96,8 @@ ACCOUNT_STALE = timedelta(minutes=1)
 FLOW_WAIT = timedelta(seconds=2)
 """How long a 30 s close waits for the flow row of its last second before it is read anyway."""
 SIGNAL_LABELS = {Action.LOOK_TO_BUY: "Look to buy", Action.LOOK_TO_SELL: "Look to sell"}
+CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
+"""The 5-minute signal of a confirmed trend continuation (#143)."""
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
 
 
@@ -169,6 +178,7 @@ class Bot:
         constitution: ConstitutionConfig | None = None,
         entry_settings: EntrySettings | None = None,
         exit_settings: exits.ExitSettings | None = None,
+        continuation_settings: continuation.ContinuationSettings | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -179,6 +189,9 @@ class Bot:
         self.config = constitution or ConstitutionConfig()
         self.entry_settings = entry_settings or entries.DEFAULT_SETTINGS
         self.exit_settings = exit_settings or exits.DEFAULT_EXIT_SETTINGS
+        self.continuation_settings = continuation_settings or continuation.DEFAULT_CONTINUATION
+        self.continuation: continuation.Watch | None = None
+        """A confirmed trend continuation waiting for its pullback (#143)."""
         self.entry_orders = EntryOrders(client, journal.path(datetime.now(UTC)))
         self.trade: OpenTrade | None = None
         self.mode: Mode | None = None
@@ -213,6 +226,7 @@ class Bot:
             self.journal.write(now, bj.BOT, status="refused", reason=str(error))
             raise
         self.mode = self.control.read()
+        self.continuation = continuation.watch_from_record(self.journal.continuation(now))
         last = self.stores.last_closed(THIRTY_S, now)
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if journaled is not None:
@@ -281,12 +295,14 @@ class Bot:
             # with nothing working, the next close places the next slice: never twice at one
             last_close=None,
             rejection=journaled.rejection,
-            extreme=extreme,
+            extreme=None if journaled.continuation_stop is not None else extreme,
             slices=tuple(slices),
             pending=pending,
             stop=journaled.trade_stop,
             orders=max(journaled.slices, default=0),
             ended=journaled.ended,
+            continuation=journaled.continuation_stop is not None,
+            fixed_stop=journaled.continuation_stop,
         )
         self.trade = OpenTrade(
             trade=journaled.trade,
@@ -472,7 +488,8 @@ class Bot:
     async def _on_5m(self, candle: Candle, now: datetime) -> None:
         history = self.stores.closed(FIVE_MIN, candle.end - HISTORY, now)
         position = self.position()
-        self.market = exits.market_5m(indicator_set(history), now)  # a trade's exits rest there
+        ind = indicator_set(history)
+        self.market = exits.market_5m(ind, now)  # a trade's exits rest there
         if self.trade is not None and position is not None and position.size > EPSILON:
             assert self.market is not None
             closed = exits.on_close_5m(position, self.market, self.exit_settings)
@@ -480,10 +497,42 @@ class Bot:
         walls = self.stores.walls_at(now)
         levels = playbook.higher_timeframe_levels(by_timeframe(history), now)
         decision = playbook.decide(candle, walls, levels, now)
+        step = continuation.on_close_5m(
+            self.continuation,
+            ind,
+            walls,
+            self.stores.flow_rows(now),
+            now,
+            self.continuation_settings,
+            self.entry_settings,
+        )
+        self.continuation = step.watch
+        decision = continuation.apply(decision, step)
         self.journal.write_line(now, playbook.journal_line(decision))
+        if step.changed:
+            self.journal.write(
+                now,
+                bj.CONTINUATION,
+                status=(
+                    "confirmed"
+                    if step.started
+                    else "pullback"
+                    if step.pullback
+                    else "ended"
+                    if step.ended
+                    else "watching"
+                ),
+                reason=decision.reason if step.started or step.pullback else step.ended,
+                ended=step.ended,
+                notes=list(step.notes),
+                watch=continuation.watch_record(step.watch),
+            )
         await self._on_decision(decision, walls, now)
 
     async def _on_decision(self, decision: Decision, walls: WallRow | None, now: datetime) -> None:
+        if decision.rule is Rule.CONTINUATION:
+            await self._on_continuation(decision, now)
+            return
         trade = self.trade
         label = SIGNAL_LABELS.get(decision.action)
         direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
@@ -505,7 +554,11 @@ class Bot:
         )
         if self.trade is not None or self.mode is not None:
             return
-        build = entries.start_build(decision, number)
+        watch = self.continuation
+        if decision.rule is Rule.PULLBACK and watch is not None:
+            build = continuation.start_build(watch, decision, number)
+        else:
+            build = entries.start_build(decision, number)
         self.trade = OpenTrade(number, self.client.state.run, direction, build)
         self.journal.write(
             now,
@@ -518,8 +571,32 @@ class Bot:
             last_close=decision.snapshot.close,
             reason=decision.reason,
             rule=decision.rule,
+            stop=build.fixed_stop,
         )
         await self._on_flow(now, force=True)  # the gate now: go places a stop at this close
+
+    async def _on_continuation(self, decision: Decision, now: datetime) -> None:
+        """A confirmed trend continuation (#143): the 5-minute signal, and a trade open on the
+        other side closed at once. The entry waits for the pullback."""
+        direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+        trade = self.trade
+        self._mark(
+            now,
+            kind="signal",
+            time=decision.time,
+            price=decision.snapshot.close,
+            side=direction,
+            label=CONTINUATION_LABELS[direction],
+            trade=None,
+            reason=decision.reason,
+        )
+        if trade is not None and trade.direction != direction:
+            await self._close_trade(
+                continuation.REASON,
+                f"{continuation.REASON}: the {trade.direction} closes at once",
+                bj.CLOSE,
+                now,
+            )
 
     # --- exits ------------------------------------------------------------------------------
 
@@ -725,16 +802,21 @@ class Bot:
     # --- close-all --------------------------------------------------------------------------
 
     async def _close_all(self, reason: str, now: datetime) -> None:
+        await self._close_trade(reason, f"close-all: {reason}", bj.CLOSE_ALL, now)
+
+    async def _close_trade(self, reason: str, ended: str, event: str, now: datetime) -> None:
+        """Flat at once: the build ended (its working entry cancelled), the position closed at
+        market, every order cancelled. `event` is the journal's: close-all or a playbook close."""
         trade = self.trade
         holding = abs(self.client.state.position) > EPSILON or self._resting_orders()
         if trade is not None and trade.build.ended is None:
-            await self._end_build(f"close-all: {reason}", now)
+            await self._end_build(ended, now)
         if not holding:
             return
         state = self.client.state
         label = state.close_label(len(state.closes) + 1)
         self.journal.write(
-            now, bj.CLOSE_ALL, trade=trade.trade if trade else None, reason=reason, label=label
+            now, event, trade=trade.trade if trade else None, reason=reason, label=label
         )
         if trade is not None:
             trade.closes[label] = reason
