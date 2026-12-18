@@ -1,0 +1,50 @@
+[
+  {
+    "createdAt": "2026-12-17T23:21:26Z",
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "story"
+      },
+      {
+        "name": "E7"
+      }
+    ],
+    "number": 39,
+    "title": "[E7] A rerun reuses the old thread and skips an escalation; stale-data plans and inner code fences slip through",
+    "updatedAt": "2026-12-17T23:22:43Z"
+  },
+  {
+    "createdAt": "2026-12-17T23:02:49Z",
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "story"
+      },
+      {
+        "name": "E7"
+      }
+    ],
+    "number": 36,
+    "title": "[E7] Review approves a plan that changes a stop-loss rule and invents a threshold; object steps; Gemini warning",
+    "updatedAt": "2026-12-17T23:11:49Z"
+  },
+  {
+    "createdAt": "2026-12-17T22:49:50Z",
+    "labels": [
+      {
+        "name": "story"
+      },
+      {
+        "name": "E7"
+      }
+    ],
+    "number": 35,
+    "title": "[E7] Deploy: Docker compose for the recorders (then monitor, orchestrator), one launch script, image built by CI",
+    "updatedAt": "2026-12-18T00:40:04Z"
+  }
+]

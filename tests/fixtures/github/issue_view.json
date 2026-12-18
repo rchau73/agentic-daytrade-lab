@@ -1,0 +1,26 @@
+{
+  "author": {
+    "login": "rchau73"
+  },
+  "body": "**In one line:** a one-week, time-boxed spike to decide whether NautilusTrader is the backtest and live engine, recorded as ADR 0007.\n\n**User story:** as the developer, I need to know whether NautilusTrader fits before E2 and E4 are built on it.\n\n**Prove or disprove**\n1. 30-second bars from Deribit trades (custom bar spec) in backtest and live.\n2. The walls (E1) fed in as a custom data type that a strategy reads.\n3. A buy-stop (stop-limit) entry and an exchange-side stop on **Deribit testnet** through the adapter.\n4. The same strategy class runs in backtest and live unchanged.\n\n**Acceptance criteria**\n```gherkin\nScenario: decision recorded\n  Given the spike is finished\n  Then docs/adr/0007-*.md compares NautilusTrader with an own engine on the four points, with the code or log that proves each\n  And states the decision and what it costs\n```\n**Out of scope:** the playbook itself; production code.\n\n_Filed from PRD v3.2._\n",
+  "comments": [
+    {
+      "author": {
+        "login": "rchau73"
+      },
+      "body": "\ud83e\udded **PM** \u2014 Ready, P1, size S. The engine choice (ADR 0007) must land before the backtest work of E2; a one-week spike.",
+      "createdAt": "2026-12-17T20:52:43Z"
+    }
+  ],
+  "createdAt": "2026-12-17T13:15:18Z",
+  "labels": [
+    {
+      "name": "story"
+    },
+    {
+      "name": "E2"
+    }
+  ],
+  "number": 12,
+  "title": "[E2] NautilusTrader spike: 30 s bars, walls as custom data, a testnet order \u2192 ADR 0007"
+}
