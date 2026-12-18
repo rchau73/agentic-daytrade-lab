@@ -66,10 +66,10 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-flow record                  # flow every second for ADL_ASSET: trades + DOM, raw too
 .venv/bin/adl-flow age                     # age of the last flow row (C10 allows at most 1 s)
 
-# Monitor (E9, #27): the live chart page, http://127.0.0.1:8000 (no login yet: this machine only)
+# Monitor (E9, #27, #29): the live chart page, Times & Trades and the DOM, http://127.0.0.1:8000 (no login yet: this machine only)
 .venv/bin/pip install -e ".[dev,monitor]"
 (cd frontend && npm ci && npm run build)   # the page, served by adl-monitor from frontend/dist
-.venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, WS /ws/market
+.venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, WS /ws/market, WS /ws/flow
 (cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
 (cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
 

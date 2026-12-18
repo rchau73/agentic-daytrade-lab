@@ -6,20 +6,31 @@ adl-monitor --port 8080 --root data  # the candle store the recorder writes
 It listens on 127.0.0.1 only unless `--host` says otherwise: the page has no login yet.
 At start it reads the stored 30 s candles of the last 5 days, then the trades since the last of
 them from Deribit's history (at most `--backfill-hours`), then follows the live trades.
+Times & Trades and the DOM (`/ws/flow`, #29) come from a second subscription: the instrument's
+`trades.*.100ms` and `book.*.100ms` channels (raw ones need a key).
 """
 
 import argparse
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.cli import history_until_now
-from agentic_daytrade_lab.data.deribit import DeribitPublic, StreamState, live_trades
+from agentic_daytrade_lab.data.deribit import (
+    DeribitPublic,
+    StreamState,
+    book_channel,
+    live_messages,
+    live_trades,
+    trades_channel,
+)
 from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
 
 log = logging.getLogger(__name__)
@@ -45,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn  # the monitor extra; imported here so --help works without it
 
-    from agentic_daytrade_lab.monitor.app import MarketService, create_app
+    from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
 
     asset = Settings().asset
     instrument = f"{asset}-PERPETUAL"
@@ -63,7 +74,11 @@ def main(argv: list[str] | None = None) -> int:
             None if flow is None else (now - flow).total_seconds(),
         )
 
-    app = create_app(MarketService(market, feed, ages), Path(args.static))
+    def flow_feed() -> AsyncGenerator[tuple[str, Any], None]:
+        return live_messages([trades_channel(instrument), book_channel(instrument)])
+
+    flow = FlowService(Flow(asset), flow_feed)
+    app = create_app(MarketService(market, feed, ages), Path(args.static), flow)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

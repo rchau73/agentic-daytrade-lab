@@ -6,7 +6,8 @@ These Pydantic models are the source of truth; `frontend/src/schema.ts` is gener
 (`python -m agentic_daytrade_lab.monitor.schema_ts`) and CI fails when the two drift apart.
 Adding a field is not a version bump; removing or renaming one is.
 
-This card (#27) has `candle`, `indicator` and `freshness`; #28-#30 add the others.
+#27 has `candle`, `indicator` and `freshness`; #29 adds `trade` and `book` (`WS /ws/flow`);
+#28 and #30 add the others.
 """
 
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ VERSION: Literal[1] = 1
 Timeframe = Literal["30s", "5m", "15m", "1h"]
 StreamState = Literal["live", "reconnecting", "closed"]
 SwingKind = Literal["high", "low"]
+TradeSide = Literal["buy", "sell"]
 
 
 def iso_ms(time: datetime) -> str:
@@ -136,6 +138,80 @@ class Health(_Model):
 
     asset: str
     stream: StreamState
+
+
+# --- WS /ws/flow (#29): Times & Trades and the DOM --------------------------------------------
+
+Level = tuple[float, float]
+"""One book level: [price (USD), size (in the coin, BTC)]."""
+
+
+class TapeTrade(_Model):
+    """One trade on Times & Trades. `amount` is in USD, as Deribit counts the perpetual.
+
+    `amount_btc` is the amount in the coin (`amount` / `price`): the tapes filter on it in the
+    browser (>= 5 and >= 1 BTC). `large`: 20 BTC or more (bold on the tape). `block`: a block
+    trade or a combo leg, off the book: shown, but in no aggression figure.
+    """
+
+    id: str
+    time: UtcTime
+    price: float
+    amount: float
+    amount_btc: float
+    side: TradeSide
+    large: bool
+    block: bool
+
+
+class TradeData(_Model):
+    """The trades since the last `trade` message (every 100 ms), oldest first.
+
+    The first one a page gets holds the last 5 minutes, so the tapes and the aggression bar
+    are full from the start.
+    """
+
+    trades: list[TapeTrade]
+
+
+class BookData(_Model):
+    """The order book within 3,000 USD of the mid, sizes in the coin, best level first.
+
+    `snapshot` true: `bids` and `asks` are the whole book. False: only the levels that changed
+    since the last message, a size of 0 meaning the level is gone. `added` and `pulled`: the
+    levels where at least 5 BTC was added, or left without trading there, since the last message
+    ([price, BTC]); the page flags them for 1 second. `tick_size`: the instrument's price step.
+    """
+
+    snapshot: bool
+    tick_size: float
+    bids: list[Level]
+    asks: list[Level]
+    added: list[Level]
+    pulled: list[Level]
+
+
+class TradeMessage(_Envelope):
+    type: Literal["trade"] = "trade"
+    data: TradeData
+
+
+class BookMessage(_Envelope):
+    type: Literal["book"] = "book"
+    data: BookData
+
+
+FlowMessage = Annotated[TradeMessage | BookMessage, Field(discriminator="type")]
+"""What `WS /ws/flow` sends."""
+
+FLOW_EXPORTED: tuple[type[BaseModel], ...] = (
+    TapeTrade,
+    TradeData,
+    BookData,
+    TradeMessage,
+    BookMessage,
+)
+"""The flow stream's models, declared after `EXPORTED`."""
 
 
 # The models the TypeScript file declares, in this order.

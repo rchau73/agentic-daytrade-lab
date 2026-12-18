@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
+import { BookColumn } from "./components/BookColumn";
 import { PhoneSwitch } from "./components/PhoneSwitch";
+import { AggressionBar, TapeTable } from "./components/Tape";
 import { Placeholder } from "./components/Placeholder";
 import { InstrumentBar, StreamBanner } from "./components/StreamStatus";
 import { MarketConnection } from "./lib/connection";
@@ -9,6 +11,8 @@ import { useMediaQuery, useNow } from "./lib/hooks";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { streamView } from "./lib/status";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
+import { BIG_PLAYERS_BTC, TAPE_MIN_BTC } from "./lib/tape";
+import { useFlow } from "./lib/useFlow";
 import type { CandleHistory, Timeframe } from "./schema";
 
 const HISTORY_RETRY_MS = 3000;
@@ -70,6 +74,7 @@ function useMarket(): MarketStore {
 
 export function App() {
   const store = useMarket();
+  const flowStore = useFlow();
   const now = useNow();
   useSyncExternalStore(store.subscribe, () => store.statusRevision);
   const view = streamView(store.link, store.freshness, now);
@@ -82,6 +87,9 @@ export function App() {
     });
   }, []);
   const phone = !useMediaQuery("(min-width: 768px)");
+  // The live tapes and the DOM are mounted once, where the width puts them (not hidden copies).
+  const xl = useMediaQuery("(min-width: 1200px)");
+  const wide = useMediaQuery("(min-width: 1600px)");
   const stale = view.state === "lost" || view.state === "closed";
 
   const chart = (tf: Timeframe, panes: boolean, height: string) => (
@@ -93,15 +101,18 @@ export function App() {
       {chart("1h", false, "h-[260px]")}
     </>
   );
+  const aggression = <AggressionBar store={flowStore} />;
+  const bigTape = <TapeTable store={flowStore} minBtc={BIG_PLAYERS_BTC} title="Big players ≥ 5 BTC" />;
+  const oneTape = <TapeTable store={flowStore} minBtc={TAPE_MIN_BTC} title="Times & Trades ≥ 1 BTC" />;
   const flow = (
     <>
       <Placeholder title="Day's range and open trade" story="#28 and #30" />
-      <Placeholder title="Aggression ≥ 1 BTC, last 5 min" story="#29" />
-      <Placeholder title="Times & Trades ≥ 5 BTC" story="#29" />
-      <Placeholder title="Times & Trades ≥ 1 BTC" story="#29" />
+      {aggression}
+      {bigTape}
+      {oneTape}
     </>
   );
-  const dom = <Placeholder title="DOM" story="#29" className="h-full min-h-[240px]" />;
+  const dom = <BookColumn store={flowStore} depth={20} className="h-full" />;
 
   return (
     <div className="mx-auto grid min-h-screen gap-2 p-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
@@ -116,12 +127,12 @@ export function App() {
           </div>
           {phone ? (
             <>
-              <Placeholder title="Aggression ≥ 1 BTC, last 5 min" story="#29" />
+              {aggression}
               <PhoneSwitch
                 panels={{
-                  big: <Placeholder title="Times & Trades ≥ 5 BTC" story="#29" />,
-                  one: <Placeholder title="Times & Trades ≥ 1 BTC" story="#29" />,
-                  book: <Placeholder title="DOM" story="#29" />,
+                  big: bigTape,
+                  one: oneTape,
+                  book: <BookColumn store={flowStore} depth={14} />,
                   higher,
                 }}
               />
@@ -130,17 +141,17 @@ export function App() {
             <>
               <div className="grid min-w-0 gap-2 md:grid-cols-2">{higher}</div>
               {/* under 1600 px the middle column drops under the charts */}
-              <div className="grid gap-2 md:grid-cols-2 3xl:hidden">{flow}</div>
+              {!wide && <div className="grid gap-2 md:grid-cols-2 3xl:hidden">{flow}</div>}
               {/* under 1200 px the DOM drops under everything */}
-              <div className="xl:hidden">{dom}</div>
+              {!xl && <div className="xl:hidden">{dom}</div>}
             </>
           )}
         </div>
       </main>
       {!phone && (
         <>
-          <aside className={`hidden flex-col gap-2 3xl:flex ${stale ? "opacity-45" : ""}`}>{flow}</aside>
-          <aside className={`hidden xl:block ${stale ? "opacity-45" : ""}`}>{dom}</aside>
+          {wide && <aside className={`hidden flex-col gap-2 3xl:flex ${stale ? "opacity-45" : ""}`}>{flow}</aside>}
+          {xl && <aside className={`hidden xl:block ${stale ? "opacity-45" : ""}`}>{dom}</aside>}
         </>
       )}
     </div>

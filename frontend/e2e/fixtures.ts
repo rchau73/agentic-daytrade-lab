@@ -1,7 +1,15 @@
-// A fake back end for the page: `GET /api/candles` answers from made-up candles and
-// `WS /ws/market` is driven by the test (Playwright's routeWebSocket), so no server is needed.
+// A fake back end for the page: `GET /api/candles` answers from made-up candles, and
+// `WS /ws/market` and `WS /ws/flow` are driven by the test (Playwright's routeWebSocket), so no
+// server is needed.
 import type { Page, WebSocketRoute } from "@playwright/test";
-import type { CandleData, CandleHistory, IndicatorData, Timeframe } from "../src/schema";
+import type {
+  BookData,
+  CandleData,
+  CandleHistory,
+  IndicatorData,
+  TapeTrade,
+  Timeframe,
+} from "../src/schema";
 
 const SECONDS: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
 export const NOW = Date.UTC(2026, 11, 18, 14, 0) / 1000;
@@ -69,8 +77,44 @@ export function freshness(stream = "live", candles = 5) {
   });
 }
 
-/** Mock the API; returns the open sockets, newest last, as the page connects. */
-export async function fakeServer(page: Page): Promise<WebSocketRoute[]> {
+export const MID = 98_620;
+
+/** A trade as `/ws/flow` sends it. */
+export function print(id: string, btc: number, side: "buy" | "sell" = "buy", price = MID): TapeTrade {
+  return {
+    id,
+    time: iso(NOW - 30),
+    price,
+    amount: btc * price,
+    amount_btc: btc,
+    side,
+    large: btc >= 20,
+    block: false,
+  };
+}
+
+/** A book around MID: `count` levels a side, 0.5 apart, sizes 1 to 30 BTC. */
+export function book(count = 40, over: Partial<BookData> = {}): BookData {
+  const size = (i: number) => 1 + ((i * 7) % 30);
+  return {
+    snapshot: true,
+    tick_size: 0.5,
+    bids: Array.from({ length: count }, (_, i): [number, number] => [MID - 0.5 * (i + 1), size(i)]),
+    asks: Array.from({ length: count }, (_, i): [number, number] => [MID + 0.5 * i, size(i + 3)]),
+    added: [],
+    pulled: [],
+    ...over,
+  };
+}
+
+/** Mock the API; returns the open market sockets, newest last, as the page connects. The flow
+ * sockets go to `flow`: each opens with 3 trades and a book, as the server's welcome. */
+export async function fakeServer(page: Page, flow: WebSocketRoute[] = []): Promise<WebSocketRoute[]> {
+  await page.routeWebSocket("**/ws/flow", (ws) => {
+    flow.push(ws);
+    ws.send(envelope("trade", { trades: [print("w1", 0.4), print("w2", 2.0, "sell"), print("w3", 7.5)] }));
+    ws.send(envelope("book", book()));
+  });
   const sockets: WebSocketRoute[] = [];
   await page.route("**/api/candles?*", (route) => {
     const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;

@@ -24,7 +24,7 @@ export function PhoneSwitch({ panels }: { panels: Record<PhoneTab, ReactNode> })
             aria-selected={tab === t.id}
             aria-controls={`panel-${t.id}`}
             onClick={() => setTab(t.id)}
-            className={`h-11 rounded-[var(--radius-card)] border text-[12px] ${
+            className={`h-[44px] rounded-[var(--radius-card)] border text-[12px] ${
               tab === t.id ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
             }`}
           >
