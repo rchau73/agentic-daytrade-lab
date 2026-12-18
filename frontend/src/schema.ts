@@ -6,6 +6,7 @@ export const SCHEMA_VERSION = 1;
 export type Timeframe = "30s" | "5m" | "15m" | "1h";
 export type StreamState = "live" | "reconnecting" | "closed";
 export type SwingKind = "high" | "low";
+export type TradeSide = "buy" | "sell";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -85,4 +86,48 @@ export interface Health {
   stream: StreamState;
 }
 
+/** One trade on Times & Trades. `amount` is in USD, as Deribit counts the perpetual. */
+export interface TapeTrade {
+  id: string;
+  time: string;
+  price: number;
+  amount: number;
+  amount_btc: number;
+  side: TradeSide;
+  large: boolean;
+  block: boolean;
+}
+
+/** The trades since the last `trade` message (every 100 ms), oldest first. */
+export interface TradeData {
+  trades: TapeTrade[];
+}
+
+/** The order book within 3,000 USD of the mid, sizes in the coin, best level first. */
+export interface BookData {
+  snapshot: boolean;
+  tick_size: number;
+  bids: [number, number][];
+  asks: [number, number][];
+  added: [number, number][];
+  pulled: [number, number][];
+}
+
+export interface TradeMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "trade";
+  data: TradeData;
+}
+
+export interface BookMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "book";
+  data: BookData;
+}
+
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage;
+export type FlowMessage = TradeMessage | BookMessage;

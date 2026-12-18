@@ -54,7 +54,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h built; walls, T&T, DOM, top bar to come]:::built
+    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h, Times & Trades and DOM built; walls, top bar to come]:::built
 
     journal -. later .-> rag
     data --> harness
@@ -66,8 +66,8 @@ flowchart LR
     orch -. escalation .-> owner
     journal --> monitor
     data -- live stream --> monitor
-    flow -- live T&T, DOM --> monitor
-    deribit -- trades: WebSocket --> monitor
+    flow -- flow age, C10 --> monitor
+    deribit -- trades, book: WebSocket --> monitor
     candles -- stored 30 s candles --> monitor
     ind --> monitor
     monitor --> owner

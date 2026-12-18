@@ -25,7 +25,10 @@ ALIASES: dict[str, Any] = {
     "Timeframe": schema.Timeframe,
     "StreamState": schema.StreamState,
     "SwingKind": schema.SwingKind,
+    "TradeSide": schema.TradeSide,
 }
+# Discriminated unions of messages, one per stream.
+UNIONS: dict[str, Any] = {"MarketMessage": schema.MarketMessage, "FlowMessage": schema.FlowMessage}
 
 HEADER = """\
 // Generated from src/agentic_daytrade_lab/monitor/schema.py: do not edit.
@@ -41,11 +44,12 @@ def render() -> str:
         alias_of[values] = name
         lines.append(f"export type {name} = {' | '.join(_quote(v) for v in values)};")
     lines.append("")
-    for model in schema.EXPORTED:
+    for model in (*schema.EXPORTED, *schema.FLOW_EXPORTED):
         lines.extend(_interface(model, alias_of))
         lines.append("")
-    union = " | ".join(m.__name__ for m in get_args(get_args(schema.MarketMessage)[0]))
-    lines.append(f"export type MarketMessage = {union};")
+    for name, annotated in UNIONS.items():
+        union = " | ".join(m.__name__ for m in get_args(get_args(annotated)[0]))
+        lines.append(f"export type {name} = {union};")
     return "\n".join(lines) + "\n"
 
 
@@ -75,6 +79,8 @@ def _type(prop: dict[str, Any], alias_of: dict[tuple[str, ...], str]) -> str:
         values = tuple(str(v) for v in prop["enum"])
         return alias_of.get(values) or " | ".join(_literal(v) for v in prop["enum"])
     kind = prop.get("type")
+    if kind == "array" and "prefixItems" in prop:  # a fixed-length tuple, e.g. a book level
+        return "[" + ", ".join(_type(p, alias_of) for p in prop["prefixItems"]) + "]"
     if kind == "array":
         item = _type(prop["items"], alias_of)
         return f"({item})[]" if "|" in item else f"{item}[]"

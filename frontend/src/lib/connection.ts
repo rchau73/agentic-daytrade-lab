@@ -1,6 +1,6 @@
-// The page's link to `WS /ws/market`: reconnects by itself with backoff, and drops a link that
-// went silent (the server sends the data's age every second, so 5 s of nothing is a dead link,
-// as happens on a phone that changed network).
+// The page's links to `WS /ws/market` and `WS /ws/flow`: each reconnects by itself with
+// backoff, and drops a link that went silent (the server sends something every second on both,
+// so 5 s of nothing is a dead link, as happens on a phone that changed network).
 import type { MarketMessage } from "../schema";
 import { parseMessage } from "./messages";
 
@@ -12,8 +12,13 @@ export interface SocketLike {
   close(code?: number, reason?: string): void;
 }
 
-export interface ConnectionEvents {
-  onMessage(message: MarketMessage, receivedAt: number): void;
+/** What a stream's parser makes of one message. */
+export type ParsedAs<M> =
+  | { ok: true; message: M }
+  | { ok: false; reason: "version" | "malformed" | "unknown-type"; detail: string };
+
+export interface ConnectionEvents<M = MarketMessage> {
+  onMessage(message: M, receivedAt: number): void;
   /** The link is up: load the history again, since messages may have been missed. */
   onOpen(): void;
   onConnecting(attempt: number): void;
@@ -34,7 +39,8 @@ export function backoffMs(attempt: number): number {
   return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, attempt - 1));
 }
 
-export class MarketConnection {
+/** One stream's link; `parse` reads its messages. */
+export class StreamConnection<M> {
   private socket: SocketLike | null = null;
   private retry: unknown = null;
   private silence: unknown = null;
@@ -46,8 +52,9 @@ export class MarketConnection {
   constructor(
     private readonly url: string,
     private readonly create: (url: string) => SocketLike,
-    private readonly events: ConnectionEvents,
+    private readonly events: ConnectionEvents<M>,
     private readonly clock: Clock,
+    private readonly parse: (text: string) => ParsedAs<M>,
   ) {}
 
   start(): void {
@@ -77,7 +84,7 @@ export class MarketConnection {
     socket.onmessage = (event) => {
       if (socket !== this.socket) return;
       this.watch();
-      const parsed = parseMessage(typeof event.data === "string" ? event.data : "");
+      const parsed = this.parse(typeof event.data === "string" ? event.data : "");
       if (parsed.ok) {
         this.events.onMessage(parsed.message, this.clock.now());
       } else if (parsed.reason === "version") {
@@ -114,5 +121,17 @@ export class MarketConnection {
     this.silence = this.clock.setTimeout(() => {
       if (socket) this.drop(socket, 4001, "silent");
     }, SILENCE_MS);
+  }
+}
+
+/** The link to `WS /ws/market`. */
+export class MarketConnection extends StreamConnection<MarketMessage> {
+  constructor(
+    url: string,
+    create: (url: string) => SocketLike,
+    events: ConnectionEvents<MarketMessage>,
+    clock: Clock,
+  ) {
+    super(url, create, events, clock, parseMessage);
   }
 }
