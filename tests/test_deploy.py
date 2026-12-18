@@ -697,3 +697,45 @@ def test_an_unreadable_history_still_records_live(tmp_path: Path) -> None:
     asyncio.run(record(store, "BTC-PERPETUAL", live, history, clock=lambda: at(3, 0)))
     starts = [c.start for c in store.read("BTC-PERPETUAL", THIRTY_S, at(0, 0), at(5, 0))]
     assert starts == [at(0, 0), at(3, 0)]
+
+
+# --- the wall ranges at runtime (#139) --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("show",),
+        ("set", "--normal", "0.15"),
+        ("set", "--quiet", "0.1", "--normal", "0.2", "--high", "0.3"),
+        ("reset",),
+    ],
+)
+def test_ranges_runs_in_the_walls_container_with_the_arguments_as_given(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    """Given the guard busy, `ranges` still runs: it only writes the file the walls recorder
+    rereads each minute, so nothing restarts."""
+    code, _, calls = run_deploy(tmp_path, "ranges", *args, guard=(1,), ADL_ASSET="BTC")
+    assert code == 0
+    execs = [c for c in calls if " exec " in c]
+    assert execs == [
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc exec -T walls "
+        f"adl-walls ranges {' '.join(args)}"
+    ]
+    assert guard_calls(calls) == [] and restarts(calls) == []
+
+
+def test_ranges_refuses_when_the_walls_recorder_is_not_running(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(tmp_path, "ranges", "show", state="exited", ADL_ASSET="BTC")
+    assert code == 1 and "walls recorder of stack adl-btc is not running" in out
+    assert not any(" exec " in c for c in calls)
+
+
+def test_the_usage_lists_ranges(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "help", ADL_ASSET="BTC")
+    assert code == 0
+    assert "scripts/deploy.sh ranges set --normal 0.15" in out
+    assert "Nothing restarts, so the guard is not asked." in out
+    assert not out.lstrip().startswith("set -euo")
+    assert "set -euo pipefail" not in out

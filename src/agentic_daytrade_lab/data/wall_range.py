@@ -3,11 +3,12 @@
 | Day type | Days (UTC) | Default half-width |
 |---|---|---|
 | quiet | Saturday, Sunday, a holiday | 0.10 % |
-| high | Friday, the month's last business day, the monthly options expiry | 0.50 % |
-| normal | every other day | 0.25 % |
+| high | Friday, the month's last business day, the monthly options expiry | 0.30 % |
+| normal | every other day | 0.20 % |
 
-Quiet wins over high: a holiday Friday is quiet. Starting values until the volatility study
-(E5 M2) calibrates them.
+Quiet wins over high: a holiday Friday is quiet. The owner's experiment of 2026-12-18 (narrower
+ranges, #139), until the volatility study (E5 M2) calibrates them. They change at runtime, with
+no deploy: `data.range_widths` reads `<root>/settings/wall_ranges.json` each minute.
 """
 
 from collections.abc import Collection

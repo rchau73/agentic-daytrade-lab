@@ -10,11 +10,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Provider = Literal["ollama", "groq", "gemini"]
 Embedder = Literal["model", "hashing"]
 
-# The owner's starting half-widths of a wall's range, in percent, by type of day (#99, decided
-# 2026-12-18), until the volatility study (E5 M2) calibrates them. See `data.wall_range`.
+# The half-widths of a wall's range, in percent, by type of day (#99; narrowed by the owner on
+# 2026-12-18, #139), until the volatility study (E5 M2) calibrates them. See `data.wall_range`;
+# `adl-walls ranges set` overrides them at runtime (`data.range_widths`).
 DEFAULT_WALL_HALF_WIDTH_PCT_QUIET = 0.10
-DEFAULT_WALL_HALF_WIDTH_PCT_NORMAL = 0.25
-DEFAULT_WALL_HALF_WIDTH_PCT_HIGH = 0.50
+DEFAULT_WALL_HALF_WIDTH_PCT_NORMAL = 0.20
+DEFAULT_WALL_HALF_WIDTH_PCT_HIGH = 0.30
 
 # NYSE full-day closures (no early closes), 2026 and 2027, as published on
 # https://www.nyse.com/markets/hours-calendars (checked 2026-12-18). The macro sessions follow the
@@ -139,7 +140,8 @@ class Settings(BaseSettings):
 
     # A wall's range is the wall +/- a percent set by the UTC day's type (#99): quiet (weekend,
     # holiday), normal, high (Friday, the month's last business day, the monthly expiry). 40,000
-    # gives 39,960-40,040 / 39,900-40,100 / 39,800-40,200. Percents, not fractions.
+    # gives 39,960-40,040 / 39,920-40,080 / 39,880-40,120. Percents, not fractions. A valid
+    # `<root>/settings/wall_ranges.json` (`adl-walls ranges set`) overrides these three.
     wall_half_width_pct_quiet: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_QUIET, gt=0)
     wall_half_width_pct_normal: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_NORMAL, gt=0)
     wall_half_width_pct_high: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_HIGH, gt=0)

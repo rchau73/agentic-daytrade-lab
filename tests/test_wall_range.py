@@ -28,13 +28,13 @@ def range_on(day: date, rule: RangeRule = DEFAULT_RANGE_RULE) -> tuple[float, fl
 def test_a_normal_day() -> None:
     wednesday = date(2026, 12, 16)
     assert day_type(wednesday, NYSE_HOLIDAYS) == "normal"
-    assert range_on(wednesday) == (39_900, 40_100)
+    assert range_on(wednesday) == (39_920, 40_080)
 
 
 def test_a_friday() -> None:
     friday = date(2026, 12, 18)
     assert day_type(friday, NYSE_HOLIDAYS) == "high"
-    assert range_on(friday) == (39_800, 40_200)
+    assert range_on(friday) == (39_880, 40_120)
 
 
 def test_a_weekend() -> None:
@@ -55,7 +55,7 @@ def test_the_last_business_day_of_the_month() -> None:
     thursday = date(2026, 12, 31)
     assert thursday.weekday() == 3
     assert day_type(thursday, NYSE_HOLIDAYS) == "high"
-    assert range_on(thursday) == (39_800, 40_200)
+    assert range_on(thursday) == (39_880, 40_120)
 
 
 # More cases.
@@ -93,8 +93,8 @@ def test_the_widths_come_from_the_rule() -> None:
 def test_default_settings_are_the_owners_values() -> None:
     settings = Settings(_env_file=None)
     assert settings.wall_half_width_pct_quiet == 0.10
-    assert settings.wall_half_width_pct_normal == 0.25
-    assert settings.wall_half_width_pct_high == 0.50
+    assert settings.wall_half_width_pct_normal == 0.20
+    assert settings.wall_half_width_pct_high == 0.30
     assert settings.holidays == list(NYSE_HOLIDAYS)
     assert len(NYSE_HOLIDAYS) == 20
 
