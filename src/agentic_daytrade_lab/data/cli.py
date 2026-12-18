@@ -4,8 +4,8 @@ adl-candles backfill --instrument BTC-PERPETUAL --start 2026-12-16 --end 2026-12
 adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
 adl-candles age --instrument BTC-PERPETUAL   # health: exit 0 when the last candle is < 2 min old
-adl-candles retain [--dry-run]   # once a day: roll old candles up, delete past 2 years
-                                 # and delete raw flow past 5 days
+adl-candles retain [--dry-run]   # once a day: roll old candles and walls up, delete past
+                                 # 2 years, and delete raw flow past 5 days
 adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
 adl-walls age                    # health: exit 0 when the last wall row is < 3 min old
 adl-flow record                  # the bot's asset: flow features every second
@@ -41,7 +41,14 @@ from agentic_daytrade_lab.data.deribit import (
     trades_channel,
 )
 from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
-from agentic_daytrade_lab.data.retention import apply, clean_flow, retention_plan
+from agentic_daytrade_lab.data.retention import (
+    WALL_LADDER,
+    Action,
+    apply,
+    apply_walls,
+    clean_flow,
+    retention_plan,
+)
 from agentic_daytrade_lab.data.sigma import MISSED_OPEN, SIGMA_GRACE, sigma_at
 from agentic_daytrade_lab.data.store import (
     CandleStore,
@@ -92,24 +99,39 @@ def backfill(store: CandleStore, instrument: str, start: datetime, end: datetime
     return 0
 
 
-def retain(store: CandleStore, today: date, dry_run: bool, flow: FlowStore | None = None) -> int:
-    """Apply the retention ladder to every instrument in the store (or only print the plan).
+def retain(
+    store: CandleStore,
+    today: date,
+    dry_run: bool,
+    flow: FlowStore | None = None,
+    walls: WallStore | None = None,
+) -> int:
+    """Apply the retention ladder to every instrument's candles and every asset's walls (or only
+    print the plan).
 
     The same daily run deletes raw flow past 5 days, so one scheduled job keeps the disk bounded.
     """
     flow = flow or FlowStore(store.root)
+    walls = walls or WallStore(store.root)
     for kind, instrument, day in clean_flow(flow, today, dry_run):
         logging.info("%s flow %s %s delete", instrument, kind, day)
     for instrument in store.instruments():
         plan = retention_plan(store.days(instrument), today)
-        for action in plan:
-            into = f" into {action.into}" if action.into else ""
-            logging.info(
-                "%s %s %s %s%s", instrument, action.kind, action.interval, action.day, into
-            )
+        _log_plan(instrument, plan)
         if not dry_run:
             apply(store, instrument, plan)
+    for asset in walls.assets():
+        plan = retention_plan(walls.days(asset), today, WALL_LADDER)
+        _log_plan(f"{asset} walls", plan)
+        if not dry_run:
+            apply_walls(walls, asset, plan)
     return 0
+
+
+def _log_plan(name: str, plan: list[Action]) -> None:
+    for action in plan:
+        into = f" into {action.into}" if action.into else ""
+        logging.info("%s %s %s %s%s", name, action.kind, action.interval, action.day, into)
 
 
 def check(instrument: str, hours: int) -> int:
@@ -419,7 +441,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adl-candles", description=__doc__.splitlines()[0])
     parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
     sub = parser.add_subparsers(dest="command", required=True)
-    retain_cmd = sub.add_parser("retain", help="roll candles up by age and delete past 2 years")
+    retain_cmd = sub.add_parser(
+        "retain", help="roll candles and walls up by age and delete past 2 years"
+    )
     retain_cmd.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     for name in ("backfill", "check", "record", "age"):
         cmd = sub.add_parser(name)

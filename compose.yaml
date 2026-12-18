@@ -72,10 +72,10 @@ services:
       start_period: 30m
       start_interval: 5s
 
-  # Retention, once a day: roll old candles up, delete raw flow past 5 days. A sleep loop rather
-  # than cron: the slim image has no cron daemon (and cron wants root); the job is idempotent, so
-  # running it at every start and then every 24 h is enough, and Docker restarts the loop if it
-  # dies. The trap makes `down` stop it at once instead of waiting out the sleep.
+  # Retention, once a day: roll old candles and walls up, delete raw flow past 5 days. A sleep
+  # loop rather than cron: the slim image has no cron daemon (and cron wants root); the job is
+  # idempotent, so running it at every start and then every 24 h is enough, and Docker restarts
+  # the loop if it dies. The trap makes `down` stop it at once instead of waiting out the sleep.
   retention:
     <<: *recorder
     command:
