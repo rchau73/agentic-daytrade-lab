@@ -1,6 +1,6 @@
 # 0007. NautilusTrader as the backtest and live engine
 
-- Status: Proposed (point 3 waits for a run on Deribit testnet with the owner's keys)
+- Status: Accepted, amended (2026-12-18): NautilusTrader for backtests and the strategy logic; live orders through our own Deribit client (`execution/`, #100), proven on testnet
 - Date: 2026-12-18
 - Story: #12 (E2). Spike code: [`spikes/nautilus/`](../../spikes/nautilus/); tests: `tests/test_nautilus_spike.py`
 
@@ -126,3 +126,12 @@ The status stays **Proposed** until the testnet run above passes; if the adapter
 - **Risk:** the Deribit adapter is young (Rust core; trailing stops, OCO and batch modify not implemented). The pin, the testnet acceptance run and the backtest tests are the mitigations.
 - **Risk:** Nautilus's simulator is only as good as the data. Trades only give an L1 market; E5's fee and slippage study should check the simulated fills against testnet fills of the same orders.
 - Nothing in the tier-1/tier-2 rules (constitution, playbook) needs to change for this decision.
+
+
+## Testnet proof of the amended decision (2026-12-18)
+
+The bot's own sub-account, 10 minutes, 10 USD a slice (`spikes/nautilus/logs/live_own_testnet_2026-12-18.log`):
+- **Entry and fill:** a buy stop-limit was sent, triggered and filled. The client saw the fill 113 ms after the trade.
+- **Protective stop:** a reduce-only stop-market was resting on Deribit 228 ms later, for the filled size. This is the step NautilusTrader's adapter missed.
+- **Shutdown:** the client cancelled its orders and closed its own position. The summary reads "every filled entry was protected by a resting reduce-only stop".
+- **Keys:** no key value appears in the log, checked by value.

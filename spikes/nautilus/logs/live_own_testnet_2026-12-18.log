@@ -1,0 +1,54 @@
+2026-12-18T10:01:00.697 INFO agentic_daytrade_lab.execution.client: authenticated on Deribit testnet
+2026-12-18T10:01:01.141 INFO agentic_daytrade_lab.execution.client: subscribed to user.orders.BTC-PERPETUAL.raw and user.trades.BTC-PERPETUAL.raw
+2026-12-18T10:01:01.805 INFO agentic_daytrade_lab.execution.client: order client ready on Deribit testnet: BTC-PERPETUAL flat, no open orders; labels adl-1218130059-*
+2026-12-18T10:01:02.146 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:01:02.181 INFO spikes.nautilus.live_own: walls spot 44239 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:02:00.336 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:02:00.382 INFO spikes.nautilus.live_own: walls spot 44245 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:02:00.640 INFO spikes.nautilus.live_own: 30 s candle 13:01:30 O 44276.5 H 44279 L 44253.5 C 44256, 68 trades
+2026-12-18T10:02:31.254 INFO spikes.nautilus.live_own: 30 s candle 13:02:00 O 44255.5 H 44262.5 L 44246.5 C 44261.5, 70 trades
+2026-12-18T10:03:00.337 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:03:00.375 INFO spikes.nautilus.live_own: walls spot 44279 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:03:01.039 INFO spikes.nautilus.live_own: 30 s candle 13:02:30 O 44260.5 H 44292 L 44248 C 44278, 89 trades
+2026-12-18T10:03:31.139 INFO spikes.nautilus.live_own: 30 s candle 13:03:00 O 44276 H 44276 L 44252 C 44274.5, 98 trades
+2026-12-18T10:03:31.599 INFO agentic_daytrade_lab.execution.client: entry adl-1218130059-1-1 sent: buy stop_limit 10 USD trigger 44276.5 limit 44278.5, stop 40795
+2026-12-18T10:03:31.600 INFO spikes.nautilus.live_own: buy stop-limit trigger 44276.5 limit 44278.5 after close 44274.5; stop on fill at 40795
+2026-12-18T10:03:47.446 INFO agentic_daytrade_lab.execution.client: fill entry adl-1218130059-1-1: buy 10 USD at 44278.5 (order 131647166707, trade 299520931), seen 113 ms after the trade
+2026-12-18T10:03:47.674 INFO agentic_daytrade_lab.execution.client: protective stop adl-1218130059-1-1-stop resting: sell 10 USD, stop-market at 40795, reduce-only
+2026-12-18T10:04:00.651 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:04:00.681 INFO spikes.nautilus.live_own: walls spot 44271 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:04:01.197 INFO spikes.nautilus.live_own: 30 s candle 13:03:30 O 44272 H 44288 L 44263 C 44288, 67 trades
+2026-12-18T10:04:31.287 INFO spikes.nautilus.live_own: 30 s candle 13:04:00 O 44287 H 44304.5 L 44272.5 C 44272.5, 89 trades
+2026-12-18T10:05:00.302 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:05:00.330 INFO spikes.nautilus.live_own: walls spot 44242 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:05:01.075 INFO spikes.nautilus.live_own: 30 s candle 13:04:30 O 44272 H 44280 L 44249.5 C 44257.5, 85 trades
+2026-12-18T10:05:30.828 INFO spikes.nautilus.live_own: 30 s candle 13:05:00 O 44256 H 44263 L 44251 C 44252.5, 68 trades
+2026-12-18T10:06:00.297 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:06:00.331 INFO spikes.nautilus.live_own: walls spot 44236 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:06:00.574 INFO spikes.nautilus.live_own: 30 s candle 13:05:30 O 44252 H 44258 L 44230 C 44244, 132 trades
+2026-12-18T10:06:30.662 INFO spikes.nautilus.live_own: 30 s candle 13:06:00 O 44243.5 H 44264.5 L 44240 C 44264.5, 131 trades
+2026-12-18T10:07:00.296 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:07:00.330 INFO spikes.nautilus.live_own: walls spot 44230 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:07:01.081 INFO spikes.nautilus.live_own: 30 s candle 13:06:30 O 44264.5 H 44267.5 L 44237.5 C 44243.5, 91 trades
+2026-12-18T10:07:31.168 INFO spikes.nautilus.live_own: 30 s candle 13:07:00 O 44243 H 44243.5 L 44214.5 C 44226.5, 133 trades
+2026-12-18T10:08:00.290 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:08:00.324 INFO spikes.nautilus.live_own: walls spot 44200 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:08:01.340 INFO spikes.nautilus.live_own: 30 s candle 13:07:30 O 44225.5 H 44225.5 L 44199 C 44209, 93 trades
+2026-12-18T10:08:31.769 INFO spikes.nautilus.live_own: 30 s candle 13:08:00 O 44209 H 44240 L 44209 C 44235, 66 trades
+2026-12-18T10:09:00.622 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:09:00.663 INFO spikes.nautilus.live_own: walls spot 44224 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:09:02.762 INFO spikes.nautilus.live_own: 30 s candle 13:08:30 O 44238 H 44244.5 L 44229.5 C 44244.5, 71 trades
+2026-12-18T10:09:30.853 INFO spikes.nautilus.live_own: 30 s candle 13:09:00 O 44243 H 44248.5 L 44230 C 44238.5, 56 trades
+2026-12-18T10:10:00.303 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:10:00.334 INFO spikes.nautilus.live_own: walls spot 44193 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:10:03.274 INFO spikes.nautilus.live_own: 30 s candle 13:09:30 O 44239 H 44257 L 44202.5 C 44202.5, 75 trades
+2026-12-18T10:10:32.692 INFO spikes.nautilus.live_own: 30 s candle 13:10:00 O 44204.5 H 44228 L 44204.5 C 44228, 62 trades
+2026-12-18T10:11:00.300 INFO httpx: HTTP Request: GET https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=BTC&kind=option "HTTP/1.1 200 OK"
+2026-12-18T10:11:00.324 INFO spikes.nautilus.live_own: walls spot 44195 put 40795-41205 call 47760-48240 regime NEGATIVE/ACCELERATION
+2026-12-18T10:11:02.051 INFO agentic_daytrade_lab.execution.client: all orders on BTC-PERPETUAL cancelled
+2026-12-18T10:11:02.502 INFO agentic_daytrade_lab.execution.client: fill close adl-1218130059-close-1: sell 10 USD at 44195.5 (order 131647808034, trade 299522883), seen 114 ms after the trade
+2026-12-18T10:11:02.502 INFO agentic_daytrade_lab.execution.client: position of 10 USD closed (adl-1218130059-close-1)
+2026-12-18T10:11:02.502 INFO spikes.nautilus.live_own: position of 10 USD closed at the end of the run
+2026-12-18T10:11:02.502 INFO spikes.nautilus.live_own: summary: 1 entries sent
+2026-12-18T10:11:02.502 INFO spikes.nautilus.live_own:   adl-1218130059-1-1: filled 10 USD, protected by adl-1218130059-1-1-stop (10 USD at 40795)
+2026-12-18T10:11:02.502 INFO spikes.nautilus.live_own: every filled entry was protected by a resting reduce-only stop
