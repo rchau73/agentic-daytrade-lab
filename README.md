@@ -33,6 +33,7 @@ flowchart LR
 
 - **Free LLMs routed by tier** ([ADR 0004](docs/adr/0004-llm-providers-ollama-groq-gemini.md)): local Ollama for frequent light work, Groq and Gemini free tiers for heavy work, with fallbacks.
 - **Two kinds of retry** and **human-in-the-loop** pauses with durable SQLite checkpoints ([ADR 0003](docs/adr/0003-langgraph-for-orchestration.md)).
+- **Run controls** ([process](docs/process.md#run-controls-32)): a WIP limit on the board, token budgets per run, per UTC day and per provider, a scheduler, optional Langfuse traces.
 - **Rules before model judgement** ([ADR 0006](docs/adr/0006-rules-before-model-judgement.md)): a change to a trading parameter goes to a person, whatever a model's confidence.
 
 ## Run it
@@ -54,6 +55,8 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-develop --dry-run            # what would start
 .venv/bin/adl-develop --parallel 2         # build the top 2 Ready cards, once
 .venv/bin/adl-develop --watch 30           # keep 2 slots busy, checking every 30 minutes
+.venv/bin/adl-schedule once --dry-run      # run controls (#32): would the top Ready card start?
+.venv/bin/adl-schedule summary             # the week's token spend, for epic #7 (printed only)
 
 # Data platform (E1): 30-second candles from Deribit trades, public data, no key
 .venv/bin/adl-candles backfill --start 2026-12-16 --end 2026-12-17   # Parquet under data/

@@ -53,7 +53,22 @@ class Card:
     labels: tuple[str, ...]
 
 
+class BoardPort(Protocol):
+    """What the agents need from the board; `Board` is the real one, tests pass a fake.
+
+    The Status column is the lock: a card In progress is held, so it is never picked twice.
+    """
+
+    def cards(self) -> list[Card]: ...
+    def body(self, number: int) -> str: ...
+    def move(self, number: int, status: str) -> None: ...
+    def comment(self, number: int, text: str) -> None: ...
+    def label(self, number: int, name: str) -> None: ...
+
+
 class Board:
+    """Project 2 through `gh`."""
+
     def __init__(self, shell: Shell = run) -> None:
         self.sh = shell
 

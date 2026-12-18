@@ -8,7 +8,7 @@ A cloud provider without an API key is left out; Ollama needs no key.
 import logging
 import warnings
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
@@ -16,6 +16,9 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable
 
 from agentic_daytrade_lab.config import Provider, Settings
+
+if TYPE_CHECKING:
+    from agentic_daytrade_lab.orchestrator.budget import Meter
 
 ChatRunnable = Runnable[Any, BaseMessage]
 
@@ -73,19 +76,28 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     )
 
 
-def build_tier(providers: list[Provider], settings: Settings) -> ChatRunnable:
+def build_tier(
+    providers: list[Provider], settings: Settings, meter: "Meter | None" = None
+) -> ChatRunnable:
+    """The tier's configured providers, in order, the later ones as fallbacks.
+
+    With a `meter` (#32) every call checks the run's and the day's token budget first, a
+    provider at its daily quota is skipped, and each reply's tokens are recorded.
+    """
     usable = [p for p in providers if is_configured(p, settings)]
     if not usable:
         raise ValueError(f"no configured provider among {providers}: set an API key or add ollama")
-    if len(usable) == 1:
+    if meter is None and len(usable) == 1:
         return build_chat_model(usable[0], settings)
     models = [build_chat_model(p, settings).with_config(callbacks=[LogFailure(p)]) for p in usable]
+    if meter is not None:
+        return meter.tier(list(zip(usable, models, strict=True)))
     primary, *fallbacks = models
     return primary.with_fallbacks(fallbacks)
 
 
-def build_models(settings: Settings) -> Models:
+def build_models(settings: Settings, meter: "Meter | None" = None) -> Models:
     return Models(
-        light=build_tier(settings.light_providers, settings),
-        heavy=build_tier(settings.heavy_providers, settings),
+        light=build_tier(settings.light_providers, settings, meter),
+        heavy=build_tier(settings.heavy_providers, settings, meter),
     )

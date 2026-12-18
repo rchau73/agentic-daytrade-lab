@@ -15,17 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from agentic_daytrade_lab.config import Settings
-from agentic_daytrade_lab.llm import build_models
 from agentic_daytrade_lab.orchestrator.board import REPO, Shell, run
-from agentic_daytrade_lab.orchestrator.cli import SERDE
-from agentic_daytrade_lab.orchestrator.comment import HEADER, comment_for
+from agentic_daytrade_lab.orchestrator.cli import open_graph
+from agentic_daytrade_lab.orchestrator.comment import HEADER, ORCHESTRATOR_TAG, comment_for
 from agentic_daytrade_lab.orchestrator.github import event_from_issue
 from agentic_daytrade_lab.orchestrator.github_reader import opened_since, view, with_label
-from agentic_daytrade_lab.orchestrator.graph import build_graph
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +35,7 @@ AGENT_MARKS = ("🤖", "🧭")
 AGENT_TAG = "<!-- agent:"
 INTERVAL_SECONDS = 5 * 60
 MAX_ATTEMPTS = 3
-GIVE_UP_TAG = "<!-- agent:orchestrator -->"
+GIVE_UP_TAG = ORCHESTRATOR_TAG
 
 
 def read_last_poll(path: Path, now: datetime) -> datetime:
@@ -186,12 +183,10 @@ def main(argv: list[str] | None = None) -> None:
     settings = Settings()
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(args.db, check_same_thread=False) as conn:
-        saver = SqliteSaver(conn, serde=SERDE)
-        graph = build_graph(
-            build_models(settings), max_attempts=settings.max_attempts, checkpointer=saver
-        )
+        graph, _, trace = open_graph(settings, conn)
         while True:
             count = poll_once(graph, run, args.state, datetime.now(UTC))
+            trace.flush()
             log.info("poll: %d issue(s) commented", count)
             if args.once:
                 return

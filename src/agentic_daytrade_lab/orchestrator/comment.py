@@ -3,6 +3,9 @@
 from typing import Any
 
 HEADER = "🤖 **Orchestrator**"
+# Ends every comment an agent posts with the owner's account, so it is never read as the owner's
+# answer (poll.owner_reply).
+ORCHESTRATOR_TAG = "<!-- agent:orchestrator -->"
 
 
 def comment_for(result: dict[str, Any]) -> str:

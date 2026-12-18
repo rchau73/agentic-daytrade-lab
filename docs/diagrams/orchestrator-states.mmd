@@ -1,6 +1,6 @@
 %% State diagram: one orchestrator run, from a GitHub event to a plan or a person.
-%% Code: src/agentic_daytrade_lab/orchestrator/graph.py, nodes.py (generated graph: orchestrator-graph.mmd)
-%% Reviewed: 2026-12-17
+%% Code: src/agentic_daytrade_lab/orchestrator/graph.py, nodes.py, budget.py (generated graph: orchestrator-graph.mmd)
+%% Reviewed: 2026-12-18
 stateDiagram-v2
     [*] --> Triage: issue opened
     [*] --> Gate: CI failed / merge conflict
@@ -22,11 +22,23 @@ stateDiagram-v2
         [*] --> WaitingForOwner: interrupt(), checkpoint saved
         WaitingForOwner --> Answered: resume with --answer
     }
+    Triage --> OverBudget: token budget reached (checked before every model call)
+    Planning --> OverBudget: token budget reached
+    Reviewing --> OverBudget: token budget reached
+    OverBudget: Stopped over budget
+    note right of OverBudget
+        Run or UTC-day budget spent: no further call;
+        the card goes to Blocked with the spend.
+    end note
+
     Escalated --> [*]
     Planned --> [*]
+    OverBudget --> [*]
 
     note right of Planning
         Transient errors (connection, timeout) are retried
         inside a node by RetryPolicy, with backoff.
         Bad answers loop through the graph.
+        A provider at its daily quota is skipped:
+        the tier's next provider answers.
     end note

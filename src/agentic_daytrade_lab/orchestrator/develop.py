@@ -9,7 +9,9 @@ One card, start to finish:
 4. a change to a trading rule or the PRD goes to Blocked for the owner (tier 1/2, ADR 0006);
 5. otherwise the branch is pushed, a pull request opened and the card moves to In review.
 
-At most `--parallel` cards (default 2) are held by the free agents at once: the WIP limit.
+At most `ADL_WIP_LIMIT` cards (default 2; `--parallel` overrides it) are held by the free
+agents at once: the WIP limit. A run that reaches its token budget stops before its next model
+call and the card goes to Blocked with the spend (#32, `orchestrator/budget.py`).
 """
 
 import argparse
@@ -33,12 +35,14 @@ from agentic_daytrade_lab.orchestrator.board import (
     FREE_AGENT,
     REPO,
     Board,
+    BoardPort,
     Card,
     Shell,
     busy,
     next_cards,
     run,
 )
+from agentic_daytrade_lab.orchestrator.budget import BudgetExceeded, budget_comment
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +112,7 @@ class Developer:
 
     git_lock = threading.Lock()  # two agents share one repository: git takes turns
 
-    def __init__(self, setup: Setup, board: Board, graph: Any, shell: Shell = run) -> None:
+    def __init__(self, setup: Setup, board: BoardPort, graph: Any, shell: Shell = run) -> None:
         self.setup, self.board, self.graph, self.sh = setup, board, graph, shell
 
     def build(self, card: Card) -> Result:
@@ -120,7 +124,12 @@ class Developer:
         )
         body = self.board.body(n)
 
-        plan_or_reason = self.plan(card, body)
+        try:
+            plan_or_reason = self.plan(card, body)
+        except BudgetExceeded as stop:
+            self.board.comment(n, budget_comment(stop, "🤖 **Free dev agent**"))
+            self.board.move(n, "Blocked")
+            return Result(n, "Blocked", stop.reason)
         if isinstance(plan_or_reason, str):
             return self.block(n, f"The orchestrator escalated: {plan_or_reason}")
         steps = plan_or_reason
@@ -295,7 +304,7 @@ def slug(title: str) -> str:
 
 
 def tick(
-    board: Board, developer: Developer, parallel: int, only: Sequence[int] = ()
+    board: BoardPort, developer: Developer, parallel: int, only: Sequence[int] = ()
 ) -> list[Result]:
     """Fill the free slots with the top Ready cards and build them side by side."""
     cards = board.cards()
@@ -311,9 +320,25 @@ def tick(
         return list(pool.map(developer.build, picked))
 
 
+def setup_for(settings: Settings, aider: Path) -> Setup:
+    """The agents' setup for the clone in the current directory."""
+    return Setup(
+        repo=Path.cwd(),
+        python=Path(sys.executable),
+        aider=aider,
+        models=aider_models(settings),
+        env=aider_env(settings),
+    )
+
+
+DEFAULT_AIDER = Path(os.path.expanduser("~/.local/bin/aider"))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--parallel", type=int, default=2, help="WIP limit (default 2)")
+    parser.add_argument(
+        "--parallel", type=int, help="WIP limit (default: ADL_WIP_LIMIT, which defaults to 2)"
+    )
     parser.add_argument(
         "--issue",
         type=int,
@@ -329,23 +354,22 @@ def main(argv: list[str] | None = None) -> None:
         help="keep filling free slots every MINUTES (0: once)",
     )
     parser.add_argument("--dry-run", action="store_true", help="show what would start")
-    parser.add_argument(
-        "--aider", type=Path, default=Path(os.path.expanduser("~/.local/bin/aider"))
-    )
+    parser.add_argument("--aider", type=Path, default=DEFAULT_AIDER)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     settings = Settings()
+    parallel = settings.wip_limit if args.parallel is None else args.parallel
     board = Board()
     if args.dry_run:
         cards = board.cards()
         print(
-            f"busy {busy(cards)}/{args.parallel}; next: "
+            f"busy {busy(cards)}/{parallel}; next: "
             + (
                 ", ".join(
                     f"#{c.number} {c.priority} {c.title}"
-                    for c in next_cards(cards, args.parallel - busy(cards))
+                    for c in next_cards(cards, parallel - busy(cards))
                 )
                 or "none"
             )
@@ -354,31 +378,16 @@ def main(argv: list[str] | None = None) -> None:
 
     import sqlite3
 
-    from langgraph.checkpoint.sqlite import SqliteSaver
+    from agentic_daytrade_lab.orchestrator.cli import open_graph
 
-    from agentic_daytrade_lab.llm import build_models
-    from agentic_daytrade_lab.orchestrator.cli import SERDE
-    from agentic_daytrade_lab.orchestrator.graph import build_graph
-
-    repo = Path.cwd()
-    setup = Setup(
-        repo=repo,
-        python=Path(sys.executable),
-        aider=args.aider,
-        models=aider_models(settings),
-        env=aider_env(settings),
-    )
     Path(".adl").mkdir(exist_ok=True)
     with sqlite3.connect(".adl/checkpoints.sqlite", check_same_thread=False) as conn:
-        graph = build_graph(
-            build_models(settings),
-            max_attempts=settings.max_attempts,
-            checkpointer=SqliteSaver(conn, serde=SERDE),
-        )
-        developer = Developer(setup, board, graph)
+        graph, _, trace = open_graph(settings, conn)
+        developer = Developer(setup_for(settings, args.aider), board, graph)
         while True:
-            for result in tick(board, developer, args.parallel, args.issue):
+            for result in tick(board, developer, parallel, args.issue):
                 print(f"#{result.number} → {result.status}: {result.detail}")
+            trace.flush()
             if not args.watch or args.issue:
                 return
             time.sleep(args.watch * 60)

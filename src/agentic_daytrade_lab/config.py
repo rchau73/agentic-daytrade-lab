@@ -44,6 +44,23 @@ class Settings(BaseSettings):
 
     max_attempts: int = Field(default=3, ge=1, le=10)
 
+    # Run controls (#32). The WIP limit: cards the free agents hold In progress at once; the
+    # board column is the lock, so a card is never picked twice.
+    wip_limit: int = Field(default=2, ge=0, le=10)
+    # Tokens (input + output, from each reply's usage metadata) one orchestrator run may spend,
+    # and all runs together in one UTC day. A run at its budget stops before its next call.
+    run_token_budget: int = Field(default=50_000, ge=0)
+    day_token_budget: int = Field(default=1_000_000, ge=0)
+    # Each provider's own daily quota, as JSON: {"groq": 200000}. A provider at its quota is
+    # skipped in its tier until 00:00 UTC; one left out (Ollama, local) has none. Groq's free
+    # tier allowed openai/gpt-oss-120b 200,000 tokens a day (2026-12); recheck before relying.
+    provider_day_tokens: dict[Provider, int] = {"groq": 200_000}
+
+    # Langfuse traces (#32), off unless both keys are set; needs the `langfuse` extra.
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_base_url: str = "https://cloud.langfuse.com"  # or a self-hosted Langfuse
+
     # The owner's starting rule (#11): a wall's range is the wall +/- 1.25 % (40,000 gives
     # 39,500-40,500), until study M1/M2 calibrates it. A percent, not a fraction.
     wall_half_width_pct: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT, gt=0)
