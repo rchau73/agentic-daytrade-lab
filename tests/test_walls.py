@@ -41,12 +41,12 @@ def test_a_row_from_the_fixture() -> None:
     assert row.expiry == datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
     assert row.reason is None
     assert row.call_wall is not None and row.put_wall is not None
-    assert row.call_low == pytest.approx(row.call_wall * (1 - 0.0025))
-    assert row.call_high == pytest.approx(row.call_wall * (1 + 0.0025))
-    assert row.put_low == pytest.approx(row.put_wall * (1 - 0.0025))
-    assert row.put_high == pytest.approx(row.put_wall * (1 + 0.0025))
+    assert row.call_low == pytest.approx(row.call_wall * (1 - 0.0020))
+    assert row.call_high == pytest.approx(row.call_wall * (1 + 0.0020))
+    assert row.put_low == pytest.approx(row.put_wall * (1 - 0.0020))
+    assert row.put_high == pytest.approx(row.put_wall * (1 + 0.0020))
     assert row.regime is not None
-    assert (row.day_type, row.half_width_pct) == ("normal", 0.25)  # a Thursday
+    assert (row.day_type, row.half_width_pct) == ("normal", 0.20)  # a Thursday
 
 
 def test_the_wall_is_one_of_the_chain_strikes() -> None:
@@ -165,13 +165,13 @@ def test_the_recorder_uses_the_snapshots_utc_day(tmp_path: Path) -> None:
     (thursday,) = store.read("BTC", date(2026, 12, 17))
     (friday,) = store.read("BTC", date(2026, 12, 18))
     assert thursday.time == datetime(2026, 12, 17, 23, 59, tzinfo=UTC)
-    assert (thursday.day_type, thursday.half_width_pct) == ("normal", 0.25)
+    assert (thursday.day_type, thursday.half_width_pct) == ("normal", 0.20)
     assert friday.time == datetime(2026, 12, 18, 0, 0, tzinfo=UTC)
-    assert (friday.day_type, friday.half_width_pct) == ("high", 0.5)
+    assert (friday.day_type, friday.half_width_pct) == ("high", 0.30)
     assert friday.call_wall is not None and friday.call_low is not None
-    assert friday.call_low == pytest.approx(friday.call_wall * (1 - 0.005))
+    assert friday.call_low == pytest.approx(friday.call_wall * (1 - 0.003))
     assert all(
-        w.low == pytest.approx(w.strike * (1 - 0.005)) for w in friday.call_walls + friday.put_walls
+        w.low == pytest.approx(w.strike * (1 - 0.003)) for w in friday.call_walls + friday.put_walls
     )
 
 
