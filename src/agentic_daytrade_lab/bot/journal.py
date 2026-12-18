@@ -34,6 +34,7 @@ from typing import Any, cast
 
 from agentic_daytrade_lab.trading import journal as trading_journal
 from agentic_daytrade_lab.trading.entries import Direction
+from agentic_daytrade_lab.trading.playbook import Rule
 
 TRADE = "trade"
 TRADE_CLOSED = "trade closed"
@@ -135,6 +136,8 @@ class JournaledTrade:
     range_high: float
     previous_close: float
     opened_at: datetime
+    rejection: bool = False
+    """The decision was a rejection at the range (#122): its build's no-chasing differs."""
     slices: dict[int, JournaledSlice] = field(default_factory=dict)
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
@@ -168,6 +171,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             range_high=float(high),
             previous_close=float(record["previous_close"]),
             opened_at=parse_time(record["time"]),
+            rejection=record.get("rule") == Rule.REJECTION,
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None

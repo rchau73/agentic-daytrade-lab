@@ -35,7 +35,7 @@ import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
-import { stopLines, tradeMarkers } from "./trades";
+import { signalTooltips, stopLines, tradeMarkers } from "./trades";
 
 export interface ChartSetup {
   /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
@@ -126,6 +126,7 @@ export class ChartController {
   private tradesData: Trades | null = null;
   private readonly stopSeries: ISeriesApi<"Line">[] = [];
   private drawnMarkers: SeriesMarker<Time>[] = [];
+  private tooltips = new Map<string, string>();
   private drawnStops: { time: number; price: number }[][] = [];
   private price: number | null = null;
   private switches: Switches | null = null;
@@ -184,6 +185,13 @@ export class ChartController {
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
     this.markers = createSeriesMarkers(this.candles, []);
+    // A signal marker's tooltip (#122): which rule fired, while the pointer is on the marker.
+    this.chart.subscribeCrosshairMove((param) => {
+      const id = param.hoveredInfo?.objectId;
+      const text = typeof id === "string" ? this.tooltips.get(id) : undefined;
+      const host = this.chart.chartElement();
+      if (host.title !== (text ?? "")) host.title = text ?? "";
+    });
 
     if (setup.panes) {
       this.volume = this.chart.addSeries(
@@ -376,6 +384,7 @@ export class ChartController {
       ...(trades && this.tradesData ? tradeMarkers(this.tradesData.events, this.setup.step, this.lastBar()) : []),
     ].sort((a, b) => (a.time as number) - (b.time as number));
     this.drawnMarkers = markers;
+    this.tooltips = trades && this.tradesData ? signalTooltips(this.tradesData.events) : new Map();
     this.markers.setMarkers(markers);
   }
 

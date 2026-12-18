@@ -247,6 +247,7 @@ class Bot:
             range_low=journaled.range_low,
             range_high=journaled.range_high,
             previous_close=since[-1].close if since else journaled.previous_close,
+            rejection=journaled.rejection,
             extreme=extreme,
             slices=tuple(slices),
             stop=journaled.trade_stop,
@@ -459,6 +460,7 @@ class Bot:
             range=[build.range_low, build.range_high],
             previous_close=build.previous_close,
             reason=decision.reason,
+            rule=decision.rule,
         )
 
     # --- exits ------------------------------------------------------------------------------

@@ -1,9 +1,9 @@
-%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21), the build (#107), the exits (#108) and the live loop on testnet (#109); re-entries not yet.
+%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21) and its rejection rule (#122), the build (#107), the exits (#108) and the live loop on testnet (#109); re-entries not yet.
 %% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing), bot/trader.py (the clock, the journal, restart); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
 %% Reviewed: 2026-12-18
 stateDiagram-v2
     [*] --> Flat
-    Flat --> Watching: 5-minute close inside a wall range, buy at the put range or sell at the call range (no buys in negative gamma)
+    Flat --> Watching: 5-minute close inside a wall range, or a rejection at it (high into the call range, close below it; mirrored at the put range), buy at the put range or sell at the call range (no buys in negative gamma)
     Watching --> Flat: no 30-second trigger or no flow, or a close beyond the range (no chasing)
     Watching --> Building: 30-second close against us + flow + check_order, stop-limit one tick past the active candle, slice 1 filled with its stop
 

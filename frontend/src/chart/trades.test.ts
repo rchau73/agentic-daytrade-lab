@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tradeEvent } from "../lib/fixtures";
 import { toTime } from "../lib/messages";
-import { barTime, stopLines, tradeMarkers } from "./trades";
+import { barTime, signalTooltips, stopLines, tradeMarkers } from "./trades";
 import { tokens } from "../lib/tokens";
 
 const at = (hhmmss: string) => `2026-12-18T${hhmmss}.000Z`;
@@ -34,6 +34,23 @@ describe("the bot's trades on a chart (#109)", () => {
     ]);
     const sell = tradeMarkers([tradeEvent({ kind: "signal", side: "sell", label: "Look to sell" })], 300, null);
     expect(sell[0]?.position).toBe("aboveBar");
+  });
+
+  it("says which rule fired in the signal marker's tooltip (#122)", () => {
+    const events = [
+      tradeEvent({ kind: "signal", side: "sell", label: "Look to sell", reason: "rejected at the call range, positive gamma" }),
+      tradeEvent({ kind: "entry", label: "E1", reason: null }),
+      tradeEvent({ kind: "signal", side: "sell", label: "Look to sell", reason: "close inside the call range, positive gamma" }),
+      tradeEvent({ kind: "signal", label: "Look to buy", reason: null }),
+    ];
+    const markers = tradeMarkers(events, 300, null);
+    const tips = signalTooltips(events);
+    expect(markers.map((m) => (m.id === undefined ? null : tips.get(m.id) ?? null))).toEqual([
+      "Look to sell: rejected at the call range, positive gamma",
+      null,
+      "Look to sell: close inside the call range, positive gamma",
+      null,
+    ]);
   });
 
   it("draws one stop line per resting price, moving to break-even, ending when flat", () => {

@@ -556,3 +556,62 @@ def test_an_order_client_refusal_is_journaled(tmp_path: Path) -> None:
         await client.close()
 
     run(scenario)
+
+
+# --- a rejection at the range (#122) ------------------------------------------------------------
+
+
+def rejection(close: float, *, high: float, low: float) -> Decision:
+    """The 5-minute decision on a candle that reached a range and closed outside it."""
+    five = Candle(
+        DECIDED - timedelta(minutes=5), timedelta(minutes=5), close, high, low, close, 5, 5, 10
+    )
+    made = decide(five, walls(), [], DECIDED)
+    assert made.rule is not None and made.rule.value == "rejection"
+    return made
+
+
+def test_a_rejection_builds_like_a_close_inside() -> None:
+    """Rejected at the call range (high 44,900, close 44,700 below 44,780): the build is a sell
+    on the call range, and a higher 30 s close below the range places a slice."""
+    build = start_build(rejection(44_700.0, high=44_900.0, low=44_650.0), trade=1)
+    assert (build.direction, build.range_low, build.range_high) == ("sell", *CALL_RANGE)
+    assert build.rejection
+
+    bar = candle(1, 44_720.0)  # higher than 44,700, still below the range: no chasing yet
+    step = close(build, bar, rows=flow(bar.end, buy=1.0, sell=2.0))
+    [slice_] = placed(step)
+    assert slice_.direction == "sell" and step.build.ended is None
+    assert slice_.stop == CALL_RANGE[1]  # the higher of the highest high and the range's top
+
+
+def test_no_chasing_from_the_range_for_a_rejected_sell() -> None:
+    """A 30 s close above the call range's top (45,220) ends a rejection's build; a close far
+    below the range does not."""
+    build = start_build(rejection(44_700.0, high=44_900.0, low=44_650.0), trade=1)
+    lower = close(build, candle(1, 44_400.0))
+    assert lower.build.ended is None
+    through = close(lower.build, candle(2, 45_230.0))
+    assert through.build.ended is not None
+    assert "above the call range's top: no chasing" in through.build.ended
+    assert kinds(through) == [ENDED]
+
+
+def test_no_chasing_from_the_range_for_a_rejected_buy() -> None:
+    """The mirror: rejected at the put range (low 43,650, close 43,800 above 43,718); a close
+    far above the range goes on, a close below the put range's bottom (43,282) ends it."""
+    build = start_build(rejection(43_800.0, high=43_850.0, low=43_650.0), trade=1)
+    assert (build.direction, build.range_low, build.range_high) == ("buy", *PUT_RANGE)
+    higher = close(build, candle(1, 44_100.0))
+    assert higher.build.ended is None
+    through = close(higher.build, candle(2, 43_270.0))
+    assert through.build.ended is not None
+    assert "below the put range's bottom: no chasing" in through.build.ended
+
+
+def test_a_close_inside_build_keeps_its_no_chasing() -> None:
+    """A close-inside sell still ends on a close below the call range's bottom."""
+    build = sell_build(45_000.0)
+    assert not build.rejection
+    away = close(build, candle(1, 44_770.0))
+    assert away.build.ended is not None and "below the call range's bottom" in away.build.ended

@@ -2,6 +2,8 @@
 // canvas. The events come from the bot's journal as the server sends them (`trade_event`).
 //
 // - signal: a blue square with its text ("Look to buy"), under the bar for a buy, over it for a sell;
+//   hovering it shows which rule fired (#122): "Look to sell: rejected at the call range, positive
+//   gamma" or "Look to sell: close inside the call range, positive gamma" (the decision's reason);
 // - entry: a blue ▲ E1–E5 under the bar; exit: an orange ▼ X1–X5 (or "Close") over it, a red one
 //   for "Stop" (protective stops fired);
 // - stop: a red dashed step line per resting stop price. The stops usually share one price, but
@@ -29,10 +31,11 @@ export function tradeMarkers(
   lastBar: number | null,
 ): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
-  for (const e of events) {
+  events.forEach((e, index) => {
     const time = barTime(e.time, step, lastBar);
     if (e.kind === "signal") {
       out.push({
+        id: signalId(index),
         time,
         position: e.side === "buy" ? "belowBar" : "aboveBar",
         shape: "square",
@@ -45,7 +48,19 @@ export function tradeMarkers(
       const color = e.label === "Stop" ? tokens.stop : tokens.exit;
       out.push({ time, position: "aboveBar", shape: "arrowDown", color, text: e.label });
     }
-  }
+  });
+  return out;
+}
+
+const signalId = (index: number) => `signal-${index}`;
+
+/** The signal markers' tooltips by marker id (#122): the label and the rule that fired, as the
+ * decision's reason says it. A signal without a reason has no tooltip. */
+export function signalTooltips(events: readonly TradeEventData[]): Map<string, string> {
+  const out = new Map<string, string>();
+  events.forEach((e, index) => {
+    if (e.kind === "signal" && e.reason) out.set(signalId(index), `${e.label}: ${e.reason}`);
+  });
   return out;
 }
 
