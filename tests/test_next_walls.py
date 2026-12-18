@@ -29,45 +29,44 @@ def fixture_get(url: str) -> Any:
 
 
 def test_three_walls_a_side() -> None:
-    rows = [
-        StrikeRow(99_000, 1_280, 100, 0),  # call dominance 1,180
-        StrikeRow(100_000, 2_240, 100, 0),  # 2,140
-        StrikeRow(101_000, 860, 100, 0),  # 760
+    rows = [  # all above spot; ranked by call gamma exposure, the OI rides along
+        StrikeRow(101_000, 1_280, 100, 0, gex_call=1_180),
+        StrikeRow(102_000, 2_240, 100, 0, gex_call=2_140),
+        StrikeRow(103_000, 860, 100, 0, gex_call=760),
     ]
     ranked = walls(rows, SPOT)
     assert ranked.call == [
-        Wall(1, 100_000, 2_140),
-        Wall(2, 99_000, 1_180),
-        Wall(3, 101_000, 760),
+        Wall(1, 102_000, 2_140, 2_240),
+        Wall(2, 101_000, 1_180, 1_280),
+        Wall(3, 103_000, 760, 860),
     ]
     with_range = with_ranges(ranked.call, 1.25)  # any width: the ranked walls share it
-    assert [(w.rank, w.strike) for w in with_range] == [(1, 100_000), (2, 99_000), (3, 101_000)]
-    assert (with_range[0].low, with_range[0].high) == (98_750.0, 101_250.0)
-    assert (with_range[1].low, with_range[1].high) == (97_762.5, 100_237.5)
-    assert (with_range[2].low, with_range[2].high) == (99_737.5, 102_262.5)
+    assert [(w.rank, w.strike) for w in with_range] == [(1, 102_000), (2, 101_000), (3, 103_000)]
+    assert (with_range[0].low, with_range[0].high) == (100_725.0, 103_275.0)
+    assert (with_range[0].gex, with_range[0].oi) == (2_140, 2_240)
     assert levels(rows, SPOT).call_wall == ranked.call[0].strike  # rank 1 is the main wall
 
 
 def test_weak_strikes_are_not_walls() -> None:
     top = 1_000.0
     rows = [
-        StrikeRow(98_000, 0, top, 0),
-        StrikeRow(97_000, 0, top * 0.5, 0),
-        StrikeRow(96_000, 0, top * MIN_NEXT_WALL_SHARE - 1, 0),  # under the minimum strength
+        StrikeRow(98_000, 0, 1, 0, gex_put=top),
+        StrikeRow(97_000, 0, 1, 0, gex_put=top * 0.5),
+        StrikeRow(96_000, 0, 1, 0, gex_put=top * MIN_NEXT_WALL_SHARE - 1),  # under the minimum
     ]
     assert [w.strike for w in walls(rows, SPOT).put] == [98_000, 97_000]
 
 
-def test_a_strike_with_no_dominance_is_never_a_wall() -> None:
-    rows = [StrikeRow(100_000, 5, 5, 0), StrikeRow(101_000, 0, 3, 0)]
+def test_a_strike_with_no_gamma_on_its_side_is_never_a_wall() -> None:
+    rows = [StrikeRow(101_000, 0, 500, 0, gex_put=9), StrikeRow(99_000, 0, 3, 0, gex_put=3)]
     ranked = walls(rows, SPOT)
     assert ranked.call == []
-    assert ranked.put == [Wall(1, 101_000, 3)]
+    assert ranked.put == [Wall(1, 99_000, 3, 3)]
 
 
 def test_at_most_n_walls_and_ties_go_to_the_lowest_strike() -> None:
-    rows = [StrikeRow(float(k), 10, 0, 0) for k in (104, 103, 102, 101, 100)]
-    assert [w.strike for w in walls(rows, SPOT, n=3).call] == [100, 101, 102]
+    rows = [StrikeRow(float(k), 10, 0, 0, gex_call=10) for k in (104, 103, 102, 101, 100)]
+    assert [w.strike for w in walls(rows, 99, n=3).call] == [100, 101, 102]
     assert walls([], SPOT) == walls([], SPOT, n=1)
 
 
@@ -77,7 +76,7 @@ def _option(name: str, oi: float) -> dict[str, Any]:
 
 def test_only_0dte() -> None:
     today = [
-        _option("BTC-18DEC26-100000-C", 500),
+        _option("BTC-18DEC26-101000-C", 500),
         _option("BTC-18DEC26-99000-P", 400),
     ]
     tomorrow = [
@@ -90,7 +89,7 @@ def test_only_0dte() -> None:
 
     row = snapshot("BTC", NOW, get)
     assert row.expiry == datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
-    assert [w.strike for w in row.call_walls] == [100_000]
+    assert [w.strike for w in row.call_walls] == [101_000]
     assert [w.strike for w in row.put_walls] == [99_000]
     assert row.call_walls[0].strike == row.call_wall
     assert row.put_walls[0].strike == row.put_wall

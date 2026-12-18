@@ -176,8 +176,8 @@ test("Scenario: a far wall does not squash the candles", async ({ page }) => {
   const far: WallsData = {
     ...wallsRow(1),
     flip: 44_500,
-    call: [{ rank: 1, wall: 60_000, dominance: 2_210, low: 59_250, high: 60_750 }],
-    put: [{ rank: 1, wall: 40_000, dominance: 1_046, low: 39_500, high: 40_500 }],
+    call: [{ rank: 1, wall: 60_000, low: 59_250, high: 60_750, oi: 2_210, gex: 1_500_000 }],
+    put: [{ rank: 1, wall: 40_000, low: 39_500, high: 40_500, oi: 1_046, gex: 900_000 }],
   };
   await fakeServer(page, [], { walls: [far], sigma: null }, 44_600);
   await page.goto("/?test");

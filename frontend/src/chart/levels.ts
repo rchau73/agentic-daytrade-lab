@@ -166,9 +166,21 @@ function wallsTags(row: WallsData, shown: Shown): LevelTag[] {
   return out;
 }
 
-/** "Call 1 · 2,140 BTC OI": the wall's net open interest (its dominance), in BTC. */
+/**
+ * "Call 1 · 640 BTC OI · $277M γ": the side's open interest at the strike, in BTC, and its gamma
+ * exposure in millions of USD (#104). A wall recorded before #104 has neither: "Call 1".
+ */
 export function wallLabel(side: "Call" | "Put", wall: RankedWallData): string {
-  return `${side} ${wall.rank} · ${Math.round(wall.dominance).toLocaleString("en-US")} BTC OI`;
+  const parts = [`${side} ${wall.rank}`];
+  if (wall.oi !== null) parts.push(`${Math.round(wall.oi).toLocaleString("en-US")} BTC OI`);
+  if (wall.gex !== null) parts.push(`$${gexMillions(wall.gex)}M γ`);
+  return parts.join(" · ");
+}
+
+/** 277,373,204 → "277"; under $10M one decimal: 4,420,000 → "4.4". */
+function gexMillions(gex: number): string {
+  const millions = gex / 1e6;
+  return millions < 10 ? millions.toFixed(1) : Math.round(millions).toLocaleString("en-US");
 }
 
 function wallTag(side: "Call" | "Put", wall: RankedWallData): LevelTag {

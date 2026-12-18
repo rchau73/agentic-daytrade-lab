@@ -1,6 +1,7 @@
 """Market data on disk: Parquet partitioned by instrument and UTC day, queried with DuckDB.
 
-Candles, walls, the day's sigma and flow each have their own store below.
+Candles, walls, the walls' touch records, the day's sigma and flow each have their own store
+below.
 
 Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/part.parquet`.
 Writing a day again replaces it, so a backfill can be re-run safely.
@@ -27,6 +28,7 @@ from agentic_daytrade_lab.data.flow import (
     row_to_dict,
 )
 from agentic_daytrade_lab.data.sigma import SIGMA_SCHEMA, SigmaRow
+from agentic_daytrade_lab.data.touches import TOUCH_SCHEMA, WallTouch
 from agentic_daytrade_lab.data.walls import WALL_SCHEMA, WallRow
 
 SCHEMA = pa.schema(
@@ -223,6 +225,35 @@ class WallStore:
         if not target.is_relative_to(base) or target.parent == base:
             raise ValueError(f"{target} is outside the wall store")
         target.unlink(missing_ok=True)
+
+
+class TouchStore:
+    """The walls' touch records (#104): one file per asset and UTC day, written once the day ended.
+
+    Layout: `<root>/wall_touches/BTC/2026-12-18.parquet`. Writing a day again replaces it.
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def path(self, asset: str, day: date) -> Path:
+        return self.root / "wall_touches" / asset / f"{day.isoformat()}.parquet"
+
+    def write(self, asset: str, day: date, touches: Sequence[WallTouch]) -> Path:
+        path = self.path(asset, day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        table = pa.Table.from_pylist([asdict(t) for t in touches], schema=TOUCH_SCHEMA)
+        pq.write_table(table, tmp)
+        os.replace(tmp, path)
+        return path
+
+    def read(self, asset: str, day: date) -> list[WallTouch] | None:
+        """The day's records, or None when the day was never written (an empty day is [])."""
+        path = self.path(asset, day)
+        if not path.exists():
+            return None
+        return [WallTouch(**raw) for raw in pq.read_table(path).to_pylist()]
 
 
 class SigmaStore:

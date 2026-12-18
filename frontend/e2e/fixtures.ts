@@ -117,7 +117,7 @@ export function book(count = 40, over: Partial<BookData> = {}): BookData {
 }
 
 function ranked(rank: number, wall: number, half = 80): RankedWallData {
-  return { rank, wall, dominance: 2_140 / rank, low: wall - half, high: wall + half };
+  return { rank, wall, low: wall - half, high: wall + half, oi: 2_140 / rank, gex: 277_000_000 / rank };
 }
 
 /** Walls around the made-up candles (98,560–98,640): the main put wall's range covers them. */

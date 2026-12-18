@@ -103,15 +103,18 @@ class FreshnessData(_Model):
 class RankedWallData(_Model):
     """One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high].
 
-    `dominance` is the strike's net open interest in BTC (call - put for a call wall, put - call
-    for a put wall): the "2,140 BTC OI" of the chart's label.
+    The walls are ranked by gamma exposure on their side of the price (#104). `oi` is the side's
+    open interest at the strike in BTC (call OI for a call wall, put OI for a put wall) and `gex`
+    its gamma exposure in USD: the chart's label shows both ("Put 1 · 640 BTC OI" and the gamma
+    in $M). Both are null for walls recorded before #104.
     """
 
     rank: int
     wall: float
-    dominance: float
     low: float
     high: float
+    oi: float | None
+    gex: float | None
 
 
 class WallsData(_Model):

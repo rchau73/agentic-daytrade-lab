@@ -63,13 +63,13 @@ def walls(regime: str | None = POSITIVE) -> WallRow:
         regime=regime,
         score=1.0,
         call_walls=[
-            RankedWall(1, 44_000.0, 900.0, 43_450.0, 44_550.0),
-            RankedWall(2, 45_000.0, 400.0, 44_437.5, 45_562.5),
+            RankedWall(1, 44_000.0, 43_450.0, 44_550.0, gex=90_000_000.0, oi=900.0),
+            RankedWall(2, 45_000.0, 44_437.5, 45_562.5, gex=40_000_000.0, oi=400.0),
         ],
         put_walls=[
-            RankedWall(1, 40_000.0, 800.0, 39_500.0, 40_500.0),
-            RankedWall(2, 38_000.0, 300.0, 37_525.0, 38_475.0),
-            RankedWall(3, 36_000.0, 250.0, 35_550.0, 36_450.0),
+            RankedWall(1, 40_000.0, 39_500.0, 40_500.0, gex=80_000_000.0, oi=800.0),
+            RankedWall(2, 38_000.0, 37_525.0, 38_475.0, gex=30_000_000.0, oi=300.0),
+            RankedWall(3, 36_000.0, 35_550.0, 36_450.0, gex=25_000_000.0, oi=250.0),
         ],
     )
 
@@ -249,9 +249,10 @@ def test_the_journal_line_shape() -> None:
     assert snap["put_walls"][1] == {
         "rank": 2,
         "strike": 38_000.0,
-        "dominance": 300.0,
         "low": 37_525.0,
         "high": 38_475.0,
+        "gex": 30_000_000.0,
+        "oi": 300.0,
     }
     assert {(lv["name"], lv["distance"]) for lv in snap["levels"]} == {
         ("swing_high", -500.0),

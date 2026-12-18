@@ -4,10 +4,12 @@ adl-candles backfill --instrument BTC-PERPETUAL --start 2026-12-16 --end 2026-12
 adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
 adl-candles age --instrument BTC-PERPETUAL   # health: exit 0 when the last candle is < 2 min old
-adl-candles retain [--dry-run]   # once a day: roll old candles and walls up, delete past
-                                 # 2 years, and delete raw flow past 5 days
+adl-candles retain [--dry-run]   # once a day: record the past days' wall touches, roll old
+                                 # candles and walls up, delete past 2 years, and delete raw
+                                 # flow past 5 days
 adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
 adl-walls age                    # health: exit 0 when the last wall row is < 3 min old
+adl-walls touches --days 7       # the walls' touch records of the last 7 UTC days (today so far)
 adl-flow record                  # the bot's asset: flow features every second
 adl-flow age                     # how old the last flow row is (C10: at most 1 s)
 """
@@ -51,12 +53,15 @@ from agentic_daytrade_lab.data.retention import (
 )
 from agentic_daytrade_lab.data.sigma import MISSED_OPEN, SIGMA_GRACE, sigma_at
 from agentic_daytrade_lab.data.store import (
+    ONE_MINUTE,
     CandleStore,
     FlowStore,
     RawMessage,
     SigmaStore,
+    TouchStore,
     WallStore,
 )
+from agentic_daytrade_lab.data.touches import WallTouch, table, wall_touches
 from agentic_daytrade_lab.data.wall_range import RangeSettings
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
@@ -111,9 +116,19 @@ def retain(
     print the plan).
 
     The same daily run deletes raw flow past 5 days, so one scheduled job keeps the disk bounded.
+    It first records the touch statistics of every ended day that has none yet (#104), before
+    the walls' 1-minute rows are rolled up.
     """
     flow = flow or FlowStore(store.root)
     walls = walls or WallStore(store.root)
+    touches = TouchStore(store.root)
+    for asset in walls.assets():
+        for day in walls.days(asset).get(ONE_MINUTE, []):
+            if day < today and touches.read(asset, day) is None:
+                found = day_touches(store, walls, SigmaStore(store.root), asset, day)
+                logging.info("%s wall touches %s: %d walls", asset, day, len(found))
+                if not dry_run:
+                    touches.write(asset, day, found)
     for kind, instrument, day in clean_flow(flow, today, dry_run):
         logging.info("%s flow %s %s delete", instrument, kind, day)
     for instrument in store.instruments():
@@ -127,6 +142,35 @@ def retain(
         if not dry_run:
             apply_walls(walls, asset, plan)
     return 0
+
+
+def day_touches(
+    candles: CandleStore, walls: WallStore, sigmas: SigmaStore, asset: str, day: date
+) -> list[WallTouch]:
+    """One UTC day's touch records, from its 30 s candles, wall rows and sigma on disk."""
+    start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
+    bars = candles.read(f"{asset}-PERPETUAL", THIRTY_S, start, start + timedelta(days=1))
+    sigma = sigmas.read(asset, day)
+    return wall_touches(asset, day, bars, walls.read(asset, day), sigma.sd if sigma else None)
+
+
+def show_touches(root: Path, asset: str, today: date, days: int) -> str:
+    """The touch records of the last `days` UTC days, oldest first, as a table.
+
+    An ended day is read from its file, or computed and written when it has none; today is
+    computed so far and never written (it is not over).
+    """
+    candles, walls, touches = CandleStore(root), WallStore(root), TouchStore(root)
+    out: list[WallTouch] = []
+    for back in range(days - 1, -1, -1):
+        day = today - timedelta(days=back)
+        found = touches.read(asset, day) if day < today else None
+        if found is None:
+            found = day_touches(candles, walls, SigmaStore(root), asset, day)
+            if day < today and found:
+                touches.write(asset, day, found)
+        out.extend(found)
+    return table(out)
 
 
 def _log_plan(name: str, plan: list[Action]) -> None:
@@ -225,10 +269,13 @@ def walls_main(argv: list[str] | None = None) -> int:
 
     It also records the day's sigma (#85) at 00:00 UTC, from the same chain.
     """
-    parser = argparse.ArgumentParser(prog="adl-walls", description="Record the 0DTE walls.")
-    parser.add_argument("command", choices=["record", "age"])
+    parser = argparse.ArgumentParser(
+        prog="adl-walls", description="Record the 0DTE walls; show how the price touched them."
+    )
+    parser.add_argument("command", choices=["record", "age", "touches"])
     parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
     parser.add_argument("--max-age", type=float, help="age: seconds still healthy (180)")
+    parser.add_argument("--days", type=int, default=7, help="touches: UTC days to show (7)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -236,6 +283,9 @@ def walls_main(argv: list[str] | None = None) -> int:
     root = Path(args.root)
     if args.command == "age":
         return health.check("walls", root, settings.asset, datetime.now(UTC), args.max_age)
+    if args.command == "touches":
+        print(show_touches(root, settings.asset, datetime.now(UTC).date(), args.days))
+        return 0
     record_walls(WallStore(root), settings.asset, settings, sigmas=SigmaStore(root))
     return 0
 

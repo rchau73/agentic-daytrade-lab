@@ -33,14 +33,18 @@ def wall_row(
 
     def side(main: float, step: float) -> list[RankedWall]:
         return [
-            RankedWall(rank, main + (rank - 1) * step, 2_140.0 / rank, 0.0, 0.0)
+            RankedWall(
+                rank,
+                strike := main + (rank - 1) * step,
+                strike - 500,
+                strike + 500,
+                gex=277_373_204.0 / rank,
+                oi=2_140.0 / rank,
+            )
             for rank in (1, 2, 3)
         ]
 
-    ranked = {
-        key: [RankedWall(w.rank, w.strike, w.dominance, w.strike - 500, w.strike + 500) for w in ws]
-        for key, ws in (("put", side(put, -1_000)), ("call", side(call, 1_000)))
-    }
+    ranked = {"put": side(put, -1_000), "call": side(call, 1_000)}
     return WallRow(
         time=at,
         asset="BTC",
@@ -94,9 +98,10 @@ def test_a_wall_range_on_the_chart(tmp_path: Path) -> None:
     assert data["put"][0] == {
         "rank": 1,
         "wall": 40_000.0,
-        "dominance": 2_140.0,
         "low": 39_500.0,
         "high": 40_500.0,
+        "oi": 2_140.0,
+        "gex": 277_373_204.0,
     }
     assert [w["rank"] for w in data["put"]] == [1, 2, 3]
     assert [w["wall"] for w in data["call"]] == [44_000.0, 45_000.0, 46_000.0]

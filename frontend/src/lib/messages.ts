@@ -100,7 +100,12 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
 }
 
 function isRankedWall(w: unknown): w is RankedWallData {
-  return isObject(w) && ["rank", "wall", "dominance", "low", "high"].every((k) => num(w[k]));
+  return (
+    isObject(w) &&
+    ["rank", "wall", "low", "high"].every((k) => num(w[k])) &&
+    numOrNull(w.oi) &&
+    numOrNull(w.gex)
+  );
 }
 
 function isWalls(d: Record<string, unknown>): d is Record<string, unknown> & WallsData {
