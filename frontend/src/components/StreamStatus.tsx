@@ -37,7 +37,14 @@ export function InstrumentCard({ asset, view }: { asset: string; view: StreamVie
 export function FreshnessChips({ view }: { view: StreamView }) {
   return (
     <section className="min-w-0 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-2" aria-label="Data age">
-      <div className="mb-1 text-[11px] text-muted">Data age (C10)</div>
+      <div className="mb-1 flex justify-between gap-2 text-[11px] text-muted">
+        <span>Data age (C10)</span>
+        {view.asOf && (
+          <span data-testid="server-clock" title={`Server time ${view.asOf.utc}`}>
+            {view.asOf.text}
+          </span>
+        )}
+      </div>
       <div className="flex flex-wrap gap-1.5" aria-label="Data age against the C10 limits">
         {view.chips.map((c) => (
           <span

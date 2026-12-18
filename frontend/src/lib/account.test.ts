@@ -101,9 +101,9 @@ describe("the day meter's states", () => {
     expect(view.text).toBe("74 % of the daily loss limit");
   });
 
-  it("at the limit: flat until 00:00 UTC", () => {
+  it("at the limit: flat until 21:00 BRT (00:00 UTC)", () => {
     expect(dayMeter(day(-200, { day_limit_reached: true })).text).toBe(
-      "Daily loss limit reached: flat until 00:00 UTC",
+      "Daily loss limit reached: flat until 21:00 BRT (00:00 UTC)",
     );
     expect(dayMeter(day(-200, { day_limit_reached: true })).state).toBe("limit");
   });
@@ -140,7 +140,7 @@ describe("the week meter", () => {
     expect(view.state).toBe("warn");
     expect(view.text).toBe("⚠ 75 % of the weekly loss limit");
     expect(weekMeter(account({ week_pnl: -600, week_pnl_b: -3 })).text).toBe(
-      "Weekly loss limit reached: no entries until Monday 00:00 UTC",
+      "Weekly loss limit reached: no entries until Sunday 21:00 BRT (Monday 00:00 UTC)",
     );
     expect(weekMeter(account({ week_pnl: 120, week_pnl_b: 0.6 })).text).toBe("20 % of +3 B");
   });
@@ -180,6 +180,9 @@ describe("Scenario: the gamma regime", () => {
     expect(view.label).toBe("▼ NEGATIVE");
     expect(view.flip).toBe("flip 99,100");
     expect(view.spot).toBe("spot 480 below the flip (−0.48 %)");
+    // #114: the 0DTE expiry, a UTC rule, in both zones; when the walls were computed, in BRT
+    expect(view.expiry).toBe("0DTE expiry 05:00 BRT (08:00 UTC)");
+    expect(view.computedAt).toEqual({ text: "18/12 11:00 BRT", utc: "2026-12-18 14:00:00.000 UTC" });
   });
 
   it("positive: ▲ POSITIVE, spot above the flip", () => {

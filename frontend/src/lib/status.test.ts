@@ -29,7 +29,7 @@ describe("Scenario: the stream drops", () => {
     expect(view.state).toBe("lost");
     expect(view.lostFor).toBe(10);
     expect(view.banner).toContain("Stream lost 10 s ago");
-    expect(view.banner).toContain("Showing the data from 14:36:22 UTC, greyed");
+    expect(view.banner).toContain("Showing the data from 11:36:22 BRT, greyed");
     expect(view.banner).toContain("C10");
     expect(view.chips[0]).toMatchObject({ feed: "candles_30s", symbol: "!", state: "warn" });
     // 6 s later with no new message: the ages keep growing on this page's own clock
@@ -42,7 +42,7 @@ describe("Scenario: the stream drops", () => {
     const link: Link = { state: "lost", attempt: 3, retryAt: 42_000, lostAt: 0, refused: null };
     const view = streamView(link, fresh({}, "2026-12-18T14:36:22.000Z", 0), 38_000);
     expect(view.banner).toBe(
-      "Stream lost 38 s ago. Showing the data from 14:36:22 UTC, greyed. " +
+      "Stream lost 38 s ago. Showing the data from 11:36:22 BRT, greyed. " +
         "Reconnecting (attempt 3, next in 4 s). The bot takes no entries on stale data (C10).",
     );
     expect(streamView(OPEN, fresh(), 39_000).banner).toBeNull();

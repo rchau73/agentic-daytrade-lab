@@ -16,6 +16,7 @@ import {
   summaryLine,
   tapeRows,
 } from "../lib/tape";
+import { sinceLabel, utcExact } from "../lib/time";
 import {
   formatThreshold,
   MAX_BTC,
@@ -90,7 +91,6 @@ function Toggle({
   );
 }
 
-const SINCE_MIDNIGHT = /T00:00:00\.000Z$/;
 
 /** The aggression meter (#113): buy against sell of the prints >= the lower tape filter,
  * decayed with a half-life of 5, 15 or 60 s; the net with its direction and speed; and the
@@ -116,7 +116,7 @@ export function AggressionMeter({
   const buyPct = total > 0 ? (100 * m.buy) / total : 50;
   const day = store.day.cumulative(minBtc);
   const since = store.day.since;
-  const sinceText = since === null || SINCE_MIDNIGHT.test(since) ? "00:00" : since.slice(11, 16);
+  const sinceText = sinceLabel(since);
   const arrow = m.net > 0 ? "▲" : m.net < 0 ? "▼" : "";
   const tone = (v: number) => (v > 0 ? "text-up-text" : v < 0 ? "text-down-text" : "text-muted");
   const label =
@@ -154,7 +154,7 @@ export function AggressionMeter({
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <span data-testid="aggression-day">
-          <span className="text-muted">Since {sinceText} UTC: </span>
+          <span className="text-muted" title={since === null ? undefined : utcExact(since)}>Since {sinceText}: </span>
           {day === null ? (
             <span className="text-muted">waiting for the server</span>
           ) : (
@@ -276,7 +276,7 @@ const TapeRow = memo(function TapeRow({
       className={`border-t border-line whitespace-nowrap text-text ${print.btc >= LARGE_BTC ? "font-bold" : ""} ${arrived}`}
       style={{ backgroundColor: rowBackground(print.side, print.btc, minBtc), height: ROW_PX }}
     >
-      <td className="pl-1">{formatTime(print.time)}</td>
+      <td className="pl-1" title={utcExact(print.time)}>{formatTime(print.time)}</td>
       <td className="text-right">{formatRange(print.first, print.last)}</td>
       <td className="text-right">{formatBtc(print.btc)}</td>
       <td className="text-right">{formatUsdK(print.usd)}</td>
@@ -341,7 +341,7 @@ export function TapeTable({
           <caption className="sr-only">{title}, newest first</caption>
           <thead className="sticky top-0 bg-surface text-muted">
             <tr style={{ height: ROW_PX }}>
-              <th scope="col" className="text-left font-normal">Time UTC</th>
+              <th scope="col" className="text-left font-normal">Time BRT</th>
               <th scope="col" className="text-right font-normal">Price</th>
               <th scope="col" className="text-right font-normal">BTC</th>
               <th scope="col" className="text-right font-normal">USD</th>

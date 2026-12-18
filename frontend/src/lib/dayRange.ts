@@ -1,8 +1,10 @@
 // The day's range card (handoff "Flow column": 1σ in USD, the 68 % and 95 % ranges, and where
 // the price is now in σ), from the `sigma` message. Pure: the copy is unit-tested.
 import type { SigmaData } from "../schema";
+import { BOOKS_RESET } from "./time";
 
-export const NO_SIGMA = "No day σ: the 0DTE chain had no IV at 00:00";
+/** The σ day starts at 00:00 UTC, as the books do: "21:00 BRT (00:00 UTC)". */
+export const NO_SIGMA = `No day σ: the 0DTE chain had no IV at ${BOOKS_RESET}`;
 
 export interface DayRange {
   sd: number;

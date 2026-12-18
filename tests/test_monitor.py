@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -306,6 +307,13 @@ def test_every_message_carries_the_version_and_utc_milliseconds() -> None:
     assert message["v"] == 1 and message["asset"] == "BTC" and message["type"] == "candle"
     assert message["ts"] == "2026-12-18T12:00:01.250Z"
     assert message["data"]["start"] == "2026-12-18T12:00:00.000Z"
+
+
+def test_nothing_stored_changes_every_time_on_the_wire_stays_utc() -> None:
+    """#114 "nothing stored changes": the page shows BRT; a time from any zone is sent in UTC."""
+    brt = datetime(2026, 12, 18, 10, 5, 7, 250_000, tzinfo=ZoneInfo("America/Sao_Paulo"))
+    assert iso_ms(brt) == "2026-12-18T13:05:07.250Z"
+    assert iso_ms(datetime(2026, 12, 18, 0, 0, tzinfo=UTC)) == "2026-12-18T00:00:00.000Z"
 
 
 def test_the_typescript_schema_is_generated_from_the_pydantic_one() -> None:

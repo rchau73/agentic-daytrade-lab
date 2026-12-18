@@ -145,7 +145,7 @@ test("State: no walls yet", async ({ page }) => {
   await expect(page.getByTestId("close-5m")).not.toHaveText("–");
   const model = await drawn(page, "5m");
   expect(model!.segments.flatMap((s) => s.bands)).toEqual([]);
-  expect(model!.tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open", "−1σ", "−2σ"]); // σ only
+  expect(model!.tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open 21:00 BRT", "−1σ", "−2σ"]); // σ only
 });
 
 test("State: no σ today", async ({ page }) => {
@@ -153,7 +153,7 @@ test("State: no σ today", async ({ page }) => {
   await fakeServer(page, [], { ...LEVELS, sigma: null });
   await page.goto("/?test"); // ?test: the chart's test hook
   await loaded(page, "5m");
-  await expect(page.getByTestId("day-range").locator("visible=true")).toContainText("No day σ: the 0DTE chain had no IV at 00:00");
+  await expect(page.getByTestId("day-range").locator("visible=true")).toContainText("No day σ: the 0DTE chain had no IV at 21:00 BRT (00:00 UTC)");
   const model = await drawn(page, "5m");
   expect(model!.tags.some((t) => t.text.includes("σ"))).toBe(false);
   await expect(page.getByTestId("no-walls-banner")).toHaveCount(0);

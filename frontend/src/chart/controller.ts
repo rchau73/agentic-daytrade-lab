@@ -16,16 +16,19 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  TickMarkType,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineWidth,
   type SeriesType,
   type Time,
+  type TimeScaleOptions,
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Levels, Series } from "../lib/market";
 import type { Switches } from "../lib/switches";
+import { crosshairTime, tickMark } from "../lib/time";
 import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
@@ -55,6 +58,9 @@ export interface ChartProbe {
   edges(): string[];
   /** The prices at the price pane's top and bottom edges. */
   priceRange(): { top: number; bottom: number } | null;
+  /** The labels the chart's own options give a time (UTC seconds): the crosshair's, and the
+   * axis' for a day tick and a time tick (#114: BRT). */
+  timeLabels(time: number): { crosshair: string; day: string; time: string };
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -131,12 +137,16 @@ export class ChartController {
         horzLines: { color: tokens.line },
       },
       crosshair: { mode: CrosshairMode.Normal },
+      // The data stays in UTC seconds (the candles' boundaries are UTC); only the labels are in
+      // BRT (#114): the crosshair's and the time axis'.
+      localization: { timeFormatter: crosshairTime(setup.seconds) },
       rightPriceScale: { borderColor: tokens.line },
       timeScale: {
         borderColor: tokens.line,
         timeVisible: true,
         secondsVisible: setup.seconds,
         rightOffset: 4,
+        tickMarkFormatter: tickMark,
       },
     });
 
@@ -212,6 +222,17 @@ export class ChartController {
         const top = this.candles.coordinateToPrice(0);
         const bottom = this.candles.coordinateToPrice(this.chart.paneSize(PRICE_PANE).height);
         return top === null || bottom === null ? null : { top, bottom };
+      },
+      timeLabels: (time) => {
+        const { localization, timeScale } = this.chart.options();
+        const { tickMarkFormatter } = timeScale as TimeScaleOptions;
+        const t = time as UTCTimestamp;
+        const tick = (type: TickMarkType) => tickMarkFormatter?.(t, type, localization.locale) ?? "";
+        return {
+          crosshair: localization.timeFormatter?.(t) ?? "",
+          day: tick(TickMarkType.DayOfMonth),
+          time: tick(TickMarkType.Time),
+        };
       },
     };
   }

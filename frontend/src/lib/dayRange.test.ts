@@ -17,6 +17,6 @@ describe("the day's range card", () => {
   });
 
   it("State: no σ today has its copy", () => {
-    expect(NO_SIGMA).toBe("No day σ: the 0DTE chain had no IV at 00:00");
+    expect(NO_SIGMA).toBe("No day σ: the 0DTE chain had no IV at 21:00 BRT (00:00 UTC)");
   });
 });
