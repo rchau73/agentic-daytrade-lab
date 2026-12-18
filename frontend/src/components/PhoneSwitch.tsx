@@ -3,8 +3,8 @@ import { useState, type ReactNode } from "react";
 export type PhoneTab = "big" | "one" | "book" | "higher";
 
 const TABS: { id: PhoneTab; label: string }[] = [
-  { id: "big", label: "≥ 5 BTC" },
-  { id: "one", label: "≥ 1 BTC" },
+  { id: "big", label: "≥ 1 BTC" },
+  { id: "one", label: "≥ 0.1 BTC" },
   { id: "book", label: "Book" },
   { id: "higher", label: "15 m and 1 h" },
 ];

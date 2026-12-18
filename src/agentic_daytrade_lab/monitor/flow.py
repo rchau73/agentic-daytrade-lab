@@ -5,8 +5,13 @@ events, raw or 100 ms (#102, `flow_feed.py`; `add_trade`, `add_book`, parsed by 
 and asks it every 100 ms, or 50 ms on the raw channels, what changed (`drain`), which keeps the
 browser at 10 (20) book messages a second at most.
 
-- Trades go out as they came, one row each, in USD and in the coin (`amount_btc`); the browser
-  filters the tapes by the owner's thresholds (#102) and sums the aggression bar from them.
+- Trades go out as they came, one row each, in USD and in the coin (`amount_btc`), with their
+  millisecond and Deribit's sequence; the browser aggregates the fills of one millisecond and
+  one side into one aggressive order (#113), filters the tapes by the owner's thresholds (#102)
+  and sums the aggression meter from them.
+- The UTC day's net aggression by order size (`day_delta`, #113) goes to a page when it
+  connects, so it can show the cumulative delta since 00:00 for any threshold; the page adds
+  the trades that follow.
 - The book is kept whole; the browser gets the levels within 3,000 USD of the mid, in the coin,
   first as a snapshot and then as the levels that changed, so it can group them by 0.01 to
   1000 USD without another request (ADR 0008).
@@ -18,13 +23,16 @@ browser at 10 (20) book messages a second at most.
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from agentic_daytrade_lab.data.candles import Side, Trade
 from agentic_daytrade_lab.data.flow import BookUpdate
 from agentic_daytrade_lab.monitor.schema import (
     BookData,
     BookMessage,
+    DayDeltaData,
+    DayDeltaMessage,
+    DeltaBucket,
     Level,
     TapeTrade,
     TradeData,
@@ -38,9 +46,9 @@ LARGE_BTC = 20.0
 FLAG_MIN_BTC = 5.0
 """A level is flagged added or pulled from this much change: smaller requotes are noise."""
 BACKLOG = timedelta(minutes=5)
-BACKLOG_MAX = 5000
+BACKLOG_MAX = 20_000
 """A new page gets the last 5 minutes of trades (at most this many), for the tapes' summaries
-and the aggression bar."""
+and the aggression meter: about 54 trades a second on a busy day (#113)."""
 TRADED_MEMORY = timedelta(seconds=1)
 """Trades and book changes travel on two channels: a trade this recent at a level explains the
 size that left it."""
@@ -51,6 +59,72 @@ TICK_SIZE = {"BTC": 0.5, "ETH": 0.05}
 """Deribit's perpetuals' price steps (`public/get_instrument`)."""
 
 FlowUpdate = TradeMessage | BookMessage
+FlowWelcome = TradeMessage | BookMessage | DayDeltaMessage
+
+
+def size_bucket(btc: float) -> int:
+    """An order's size in hundredths of BTC, rounded down: an order is >= a threshold of
+    hundredths exactly when its bucket is (the page uses the same rule, `lib/aggression.ts`)."""
+    return int(btc * 100 + 1e-9)
+
+
+class DayDelta:
+    """The UTC day's net BTC of aggressive orders by size bucket (#113).
+
+    Fills of one millisecond and one side are one order, as on the tapes: a fill that joins an
+    order moves the order's delta from the bucket of its old size to that of its new size.
+    Block trades are off the book and not counted.
+    """
+
+    def __init__(self) -> None:
+        self.day: date | None = None
+        self.since: datetime | None = None
+        self.net: dict[int, float] = {}
+        self._open_time: datetime | None = None
+        self._open: dict[str, float] = {}  # the open millisecond's orders: side -> BTC
+
+    def add(self, trade: TapeTrade) -> None:
+        if trade.block:
+            return
+        day = trade.time.astimezone(UTC).date()
+        if day != self.day:
+            # the first day starts when counting starts; the next ones at 00:00 UTC
+            self.since = trade.time if self.day is None else _midnight(day)
+            self.day = day
+            self.net = {}
+            self._open = {}
+        if trade.time != self._open_time:
+            self._open_time = trade.time
+            self._open = {}
+        sign = 1.0 if trade.side == "buy" else -1.0
+        before = self._open.get(trade.side, 0.0)
+        after = before + trade.amount_btc
+        self._open[trade.side] = after
+        if before > 0:
+            self._move(size_bucket(before), -sign * before)
+        self._move(size_bucket(after), sign * after)
+
+    def _move(self, bucket: int, btc: float) -> None:
+        value = self.net.get(bucket, 0.0) + btc
+        if abs(value) < 1e-9:
+            self.net.pop(bucket, None)
+        else:
+            self.net[bucket] = value
+
+    def data(self, now: datetime) -> DayDeltaData:
+        today = now.astimezone(UTC).date()
+        if self.day == today and self.since is not None:
+            buckets: list[DeltaBucket] = [
+                (b, round(v, SIZE_DP)) for b, v in sorted(self.net.items())
+            ]
+            return DayDeltaData(day=today, since=self.since, net=buckets)
+        # no trade yet today: from midnight if counting started on an earlier day, else from now
+        since = now if self.day is None else _midnight(today)
+        return DayDeltaData(day=today, since=since, net=[])
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time(0), tzinfo=UTC)
 
 
 @dataclass
@@ -91,6 +165,7 @@ class Flow:
         self.asset = asset
         self.tick_size = tick_size or TICK_SIZE.get(asset, 0.5)
         self._pending: list[TapeTrade] = []
+        self.day_delta = DayDelta()
         self._backlog: deque[TapeTrade] = deque(maxlen=BACKLOG_MAX)
         self._last_seq = 0
         # (time, at a bid, price, USD) of the last second's trades
@@ -118,6 +193,7 @@ class Flow:
         self._pending.append(
             TapeTrade(
                 id=trade.trade_id,
+                seq=trade.seq,
                 time=trade.time,
                 price=trade.price,
                 amount=trade.amount,
@@ -157,6 +233,8 @@ class Flow:
         if self._pending:
             trades, self._pending = self._pending, []
             self._backlog.extend(trades)
+            for trade in trades:
+                self.day_delta.add(trade)
             out.append(self._envelope(TradeData(trades=trades), now))
         while self._traded and self._traded[0][0] < now - TRADED_MEMORY:
             self._traded.popleft()
@@ -165,13 +243,15 @@ class Flow:
             out.append(book)
         return out
 
-    def welcome(self, now: datetime) -> list[FlowUpdate]:
-        """For a page that just connected: the last 5 minutes of trades and the book as the
-        pages have it, so the deltas that follow apply to it."""
-        out: list[FlowUpdate] = []
+    def welcome(self, now: datetime) -> list[FlowWelcome]:
+        """For a page that just connected: the last 5 minutes of trades, the day's delta by
+        order size (which counts those trades, #113), and the book as the pages have it, so the
+        deltas that follow apply to it."""
+        out: list[FlowWelcome] = []
         recent = [t for t in self._backlog if t.time >= now - BACKLOG]
         if recent:
             out.append(self._envelope(TradeData(trades=recent), now))
+        out.append(DayDeltaMessage(asset=self.asset, ts=now, data=self.day_delta.data(now)))
         if self._bids.shown or self._asks.shown:
             out.append(
                 self._envelope(

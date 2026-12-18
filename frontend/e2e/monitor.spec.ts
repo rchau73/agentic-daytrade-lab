@@ -48,7 +48,7 @@ test("Scenario: mobile", async ({ page }) => {
   expect(hour.y).toBeGreaterThanOrEqual(fifteen.y + fifteen.height);
   const after = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(after).toBeLessThanOrEqual(390);
-  for (const tab of ["≥ 5 BTC", "≥ 1 BTC", "Book"]) {
+  for (const tab of ["≥ 1 BTC", "≥ 0.1 BTC", "Book"]) {
     await expect(page.getByRole("tab", { name: tab })).toBeVisible();
   }
 });

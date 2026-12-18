@@ -1,14 +1,20 @@
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { HALF_LIVES, meter, type HalfLife } from "../lib/aggression";
 import type { FlowStore } from "../lib/flow";
+import { useMediaQuery } from "../lib/hooks";
+import { LARGE_BTC, type Print } from "../lib/prints";
 import {
-  filterTape,
+  DRAWN_ROWS,
+  flashClass,
   formatBtc,
-  formatPrice,
+  formatRange,
   formatSigned,
   formatTime,
   formatUsdK,
+  isFresh,
   summarize,
   summaryLine,
+  tapeRows,
 } from "../lib/tape";
 import {
   formatThreshold,
@@ -19,9 +25,9 @@ import {
   rowBackground,
 } from "../lib/tapeFilters";
 
-/** Rows drawn per tape: the newest; the summary line counts the whole 5 minutes. */
-const ROWS = 60;
 const CUSTOM = "custom";
+/** A tape row's height (px): the boxes are sized in rows (#113). */
+export const ROW_PX = 20;
 
 function useRevision(store: FlowStore): number {
   return useSyncExternalStore(store.subscribe, () => store.revision);
@@ -55,17 +61,83 @@ function Card({
   );
 }
 
-/** Aggression over the last 5 minutes, from the lower of the tapes' thresholds: buy against
- * sell, and the net (handoff). */
-export function AggressionBar({ store, minBtc }: { store: FlowStore; minBtc: number }) {
-  useRevision(store);
-  const s = summarize(store.trades, minBtc, store.serverNow);
-  const total = s.buy + s.sell;
-  const buyPct = total > 0 ? (100 * s.buy) / total : 50;
-  const label = `Aggression, last 5 min: buy ${formatBtc(s.buy)} BTC, sell ${formatBtc(s.sell)} BTC, net ${formatSigned(s.net)} BTC`;
+function Toggle({
+  pressed,
+  onClick,
+  children,
+  label,
+  testId,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  label?: string;
+  testId?: string;
+}) {
   return (
-    <Card title={`Aggression ≥ ${formatThreshold(minBtc)} BTC, last 5 min`} testId="aggression">
-      <div className="flex h-2.5 overflow-hidden rounded-full bg-line" role="img" aria-label={label}>
+    <button
+      type="button"
+      aria-pressed={pressed}
+      aria-label={label}
+      data-testid={testId}
+      onClick={onClick}
+      className={`rounded-full border px-2 py-0.5 text-[12px] ${
+        pressed ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+const SINCE_MIDNIGHT = /T00:00:00\.000Z$/;
+
+/** The aggression meter (#113): buy against sell of the prints >= the lower tape filter,
+ * decayed with a half-life of 5, 15 or 60 s; the net with its direction and speed; and the
+ * cumulative net delta since 00:00 UTC. Also the tapes' "Aggregate prints" switch. */
+export function AggressionMeter({
+  store,
+  minBtc,
+  halfLife,
+  onHalfLife,
+  aggregate,
+  onAggregate,
+}: {
+  store: FlowStore;
+  minBtc: number;
+  halfLife: HalfLife;
+  onHalfLife: (h: HalfLife) => void;
+  aggregate: boolean;
+  onAggregate: (on: boolean) => void;
+}) {
+  useRevision(store);
+  const m = meter(store.prints, minBtc, halfLife, store.serverNow);
+  const total = m.buy + m.sell;
+  const buyPct = total > 0 ? (100 * m.buy) / total : 50;
+  const day = store.day.cumulative(minBtc);
+  const since = store.day.since;
+  const sinceText = since === null || SINCE_MIDNIGHT.test(since) ? "00:00" : since.slice(11, 16);
+  const arrow = m.net > 0 ? "▲" : m.net < 0 ? "▼" : "";
+  const tone = (v: number) => (v > 0 ? "text-up-text" : v < 0 ? "text-down-text" : "text-muted");
+  const label =
+    `Aggression, half-life ${halfLife} s: buy ${formatBtc(m.buy)} BTC, sell ${formatBtc(m.sell)} BTC, ` +
+    `net ${formatSigned(m.net)} BTC, ${formatSigned(m.speed)} BTC per second`;
+  return (
+    <Card
+      title={`Aggression ≥ ${formatThreshold(minBtc)} BTC`}
+      testId="aggression"
+      control={
+        <div className="flex items-center gap-1" role="group" aria-label="Half-life">
+          <span className="mr-0.5 text-[12px] text-muted">Half-life</span>
+          {HALF_LIVES.map((h) => (
+            <Toggle key={h} pressed={halfLife === h} onClick={() => onHalfLife(h)} label={`Half-life ${h} s`}>
+              {h} s
+            </Toggle>
+          ))}
+        </div>
+      }
+    >
+      <div className="flex h-2.5 overflow-hidden rounded-full bg-line" role="img" aria-label={label} data-testid="aggression-meter">
         {total > 0 && (
           <>
             <div className="bg-up" style={{ width: `${buyPct}%` }} />
@@ -74,11 +146,24 @@ export function AggressionBar({ store, minBtc }: { store: FlowStore; minBtc: num
         )}
       </div>
       <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-[12px]">
-        <span className="text-up-text">▲ Buy {formatBtc(s.buy)} BTC</span>
-        <span className="text-down-text">▼ Sell {formatBtc(s.sell)} BTC</span>
-        <span className={s.net > 0 ? "text-up-text" : s.net < 0 ? "text-down-text" : "text-muted"}>
-          Net {formatSigned(s.net)} BTC
+        <span className="text-up-text" data-testid="aggression-buy">▲ Buy {formatBtc(m.buy)} BTC</span>
+        <span className="text-down-text" data-testid="aggression-sell">▼ Sell {formatBtc(m.sell)} BTC</span>
+        <span className={tone(m.net)} data-testid="aggression-net">
+          Net {formatSigned(m.net)} BTC {arrow && `${arrow} ${formatBtc(Math.abs(m.speed))} BTC/s`}
         </span>
+      </div>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+        <span data-testid="aggression-day">
+          <span className="text-muted">Since {sinceText} UTC: </span>
+          {day === null ? (
+            <span className="text-muted">waiting for the server</span>
+          ) : (
+            <span className={tone(day)}>net {formatSigned(day)} BTC</span>
+          )}
+        </span>
+        <Toggle pressed={aggregate} onClick={() => onAggregate(!aggregate)} testId="aggregate-switch">
+          Aggregate prints
+        </Toggle>
       </div>
       {!store.connected && <p className="mt-1 text-muted">Waiting for the flow stream…</p>}
     </Card>
@@ -168,13 +253,52 @@ function ThresholdPicker({
   );
 }
 
+/** One row: memoised on its print, so a frame redraws only the rows that are new or grew. */
+const TapeRow = memo(function TapeRow({
+  print,
+  minBtc,
+  flash,
+}: {
+  print: Print;
+  minBtc: number;
+  /** The flash class when the row is new (#113), "" otherwise or under reduced motion. */
+  flash: string;
+}) {
+  // Kept from the row's first render: a row flashes once, when it arrives.
+  const [arrived] = useState(flash);
+  const fills = print.fills.length;
+  return (
+    // On the tint every cell is in `text`, >= 4.5:1 up to the 40 % tint; the side keeps its
+    // ▲ Buy / ▼ Sell, so colour is never the only signal.
+    <tr
+      data-side={print.side}
+      data-fills={fills}
+      className={`border-t border-line whitespace-nowrap text-text ${print.btc >= LARGE_BTC ? "font-bold" : ""} ${arrived}`}
+      style={{ backgroundColor: rowBackground(print.side, print.btc, minBtc), height: ROW_PX }}
+    >
+      <td className="pl-1">{formatTime(print.time)}</td>
+      <td className="text-right">{formatRange(print.first, print.last)}</td>
+      <td className="text-right">{formatBtc(print.btc)}</td>
+      <td className="text-right">{formatUsdK(print.usd)}</td>
+      <td className="pl-2 font-semibold">
+        {print.side === "buy" ? "▲ Buy" : "▼ Sell"}
+        {fills > 1 && <span className="ml-1 font-normal" data-testid="fills">×{fills}</span>}
+        {print.block && <span className="ml-1 font-normal">· block</span>}
+      </td>
+    </tr>
+  );
+});
+
 /** One Times & Trades tape: the prints of `minBtc` or more, newest on top, buys tinted green and
- * sells red, stronger with size (handoff "TapeTable", #102). */
+ * sells red, stronger with size (#102), in a box `rows` tall whatever the number of prints
+ * (#113: 15 for the big players, 30 for the other). */
 export function TapeTable({
   store,
   minBtc,
   name,
   testId,
+  rows,
+  aggregate,
   onChange,
 }: {
   store: FlowStore;
@@ -182,11 +306,21 @@ export function TapeTable({
   /** "Big players" or "Times & Trades": the title adds "≥ N BTC". */
   name: string;
   testId: string;
+  rows: number;
+  aggregate: boolean;
   onChange: (btc: number) => void;
 }) {
-  useRevision(store);
-  const rows = filterTape(store.trades, minBtc);
-  const summary = summarize(store.trades, minBtc, store.serverNow);
+  const revision = useRevision(store);
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Once per frame at most (the store's schedule), and only when something came.
+  const shown = useMemo(
+    () => ({
+      rows: tapeRows(store.prints, minBtc, aggregate, DRAWN_ROWS),
+      summary: summarize(store.prints, minBtc, store.serverNow, aggregate),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
+    [store, revision, minBtc, aggregate],
+  );
   const title = `${name} ≥ ${formatThreshold(minBtc)} BTC`;
   return (
     <Card
@@ -195,14 +329,19 @@ export function TapeTable({
       control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
-        {summaryLine(summary, minBtc)}
+        {summaryLine(shown.summary, minBtc)}
       </p>
-      <div className="max-h-[320px] overflow-y-auto">
+      <div
+        className="overflow-y-auto"
+        style={{ height: (rows + 1) * ROW_PX + 2 }}
+        data-testid={`${testId}-box`}
+        data-rows={rows}
+      >
         <table className="w-full text-[12px]">
           <caption className="sr-only">{title}, newest first</caption>
           <thead className="sticky top-0 bg-surface text-muted">
-            <tr>
-              <th scope="col" className="py-0.5 text-left font-normal">Time UTC</th>
+            <tr style={{ height: ROW_PX }}>
+              <th scope="col" className="text-left font-normal">Time UTC</th>
               <th scope="col" className="text-right font-normal">Price</th>
               <th scope="col" className="text-right font-normal">BTC</th>
               <th scope="col" className="text-right font-normal">USD</th>
@@ -210,28 +349,17 @@ export function TapeTable({
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, ROWS).map((t) => (
-              // On the tint every cell is in `text`, >= 4.5:1 up to the 40 % tint; the side
-              // keeps its ▲ Buy / ▼ Sell, so colour is never the only signal.
-              <tr
-                key={t.id}
-                data-side={t.side}
-                className={`border-t border-line text-text ${t.large ? "font-bold" : ""}`}
-                style={{ backgroundColor: rowBackground(t.side, t.amount_btc, minBtc) }}
-              >
-                <td className="py-0.5 pl-1">{formatTime(t.time)}</td>
-                <td className="text-right">{formatPrice(t.price, 1)}</td>
-                <td className="text-right">{formatBtc(t.amount_btc)}</td>
-                <td className="text-right">{formatUsdK(t.amount)}</td>
-                <td className="pl-2 font-semibold">
-                  {t.side === "buy" ? "▲ Buy" : "▼ Sell"}
-                  {t.block && <span className="ml-1 font-normal">· block</span>}
-                </td>
-              </tr>
+            {shown.rows.map((p) => (
+              <TapeRow
+                key={p.id}
+                print={p}
+                minBtc={minBtc}
+                flash={flashClass(reduced, isFresh(p.at, store.serverNow))}
+              />
             ))}
           </tbody>
         </table>
-        {rows.length === 0 && (
+        {shown.rows.length === 0 && (
           <p className="py-2 text-muted">
             {store.connected
               ? `No prints of ${formatThreshold(minBtc)} BTC or more yet.`

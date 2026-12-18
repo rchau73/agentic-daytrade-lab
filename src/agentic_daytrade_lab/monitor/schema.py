@@ -218,11 +218,15 @@ class TapeTrade(_Model):
     """One trade on Times & Trades. `amount` is in USD, as Deribit counts the perpetual.
 
     `amount_btc` is the amount in the coin (`amount` / `price`): the tapes filter on it in the
-    browser (>= 5 and >= 1 BTC). `large`: 20 BTC or more (bold on the tape). `block`: a block
-    trade or a combo leg, off the book: shown, but in no aggression figure.
+    browser (#113: >= 1 and >= 0.1 BTC by default). `large`: 20 BTC or more (bold on the tape).
+    `block`: a block trade or a combo leg, off the book: shown, but in no aggression figure.
+    `seq` (#113): Deribit's trade sequence, which orders the fills of one millisecond (one
+    aggressive order sweeping several levels), so the page shows its first and last price;
+    0 when the exchange gave none.
     """
 
     id: str
+    seq: int
     time: UtcTime
     price: float
     amount: float
@@ -259,6 +263,26 @@ class BookData(_Model):
     pulled: list[Level]
 
 
+DeltaBucket = tuple[int, float]
+"""[size in hundredths of BTC, rounded down; net BTC (buy - sell)] (#113)."""
+
+
+class DayDeltaData(_Model):
+    """The UTC day's net aggression by order size, for the cumulative delta since 00:00 (#113).
+
+    Fills of one millisecond and one side are one aggressive order (as the tapes aggregate
+    them); each order's buy (+) or sell (-) BTC is summed in the bucket of its size, floored to
+    the hundredth, so the page sums the delta of the orders >= any threshold it picks (0.01 to
+    1000 BTC) without the day's trades. Block trades are not counted. It covers the trades a
+    page already got (the welcome's `trade` message); the page adds the ones that follow.
+    `since` is 00:00 UTC, or when the server started counting when that was later today.
+    """
+
+    day: date
+    since: UtcTime
+    net: list[DeltaBucket]
+
+
 class TradeMessage(_Envelope):
     type: Literal["trade"] = "trade"
     data: TradeData
@@ -269,15 +293,22 @@ class BookMessage(_Envelope):
     data: BookData
 
 
-FlowMessage = Annotated[TradeMessage | BookMessage, Field(discriminator="type")]
+class DayDeltaMessage(_Envelope):
+    type: Literal["day_delta"] = "day_delta"
+    data: DayDeltaData
+
+
+FlowMessage = Annotated[TradeMessage | BookMessage | DayDeltaMessage, Field(discriminator="type")]
 """What `WS /ws/flow` sends."""
 
 FLOW_EXPORTED: tuple[type[BaseModel], ...] = (
     TapeTrade,
     TradeData,
     BookData,
+    DayDeltaData,
     TradeMessage,
     BookMessage,
+    DayDeltaMessage,
 )
 """The flow stream's models, declared after `EXPORTED`."""
 

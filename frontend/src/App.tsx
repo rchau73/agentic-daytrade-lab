@@ -6,13 +6,15 @@ import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
 import { LevelsBanner } from "./components/LevelsBanner";
 import { PhoneSwitch } from "./components/PhoneSwitch";
-import { AggressionBar, TapeTable } from "./components/Tape";
+import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TopBar } from "./components/TopBar";
 import { MarketConnection } from "./lib/connection";
+import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
 import { useMediaQuery, useNow } from "./lib/hooks";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { streamView } from "./lib/status";
+import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
 import {
   aggressionMin,
@@ -117,6 +119,14 @@ export function App() {
       return next;
     });
   }, []);
+  const [flowSettings, setFlowSettings] = useState(() => loadFlowSettings(window.localStorage));
+  const onFlowSetting = useCallback((change: Partial<FlowSettings>) => {
+    setFlowSettings((current) => {
+      const next = { ...current, ...change };
+      saveFlowSettings(window.localStorage, next);
+      return next;
+    });
+  }, []);
   const phone = !useMediaQuery("(min-width: 768px)");
   // The live tapes and the DOM are mounted once, where the width puts them (not hidden copies).
   const xl = useMediaQuery("(min-width: 1200px)");
@@ -132,13 +142,24 @@ export function App() {
       {chart("1h", false, "h-[260px]")}
     </>
   );
-  const aggression = <AggressionBar store={flowStore} minBtc={aggressionMin(filters)} />;
+  const aggression = (
+    <AggressionMeter
+      store={flowStore}
+      minBtc={aggressionMin(filters)}
+      halfLife={flowSettings.halfLife}
+      onHalfLife={(halfLife) => onFlowSetting({ halfLife })}
+      aggregate={flowSettings.aggregate}
+      onAggregate={(aggregate) => onFlowSetting({ aggregate })}
+    />
+  );
   const bigTape = (
     <TapeTable
       store={flowStore}
       minBtc={filters.big}
       name="Big players"
       testId="tape-big"
+      rows={BIG_ROWS}
+      aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
     />
   );
@@ -148,7 +169,18 @@ export function App() {
       minBtc={filters.small}
       name="Times & Trades"
       testId="tape-small"
+      rows={SMALL_ROWS}
+      aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("small", btc)}
+    />
+  );
+  const ladder = (depth: number, className?: string) => (
+    <BookColumn
+      store={flowStore}
+      depth={depth}
+      autoCenter={flowSettings.autoCenter}
+      onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
+      className={className}
     />
   );
   const flow = (
@@ -160,7 +192,7 @@ export function App() {
       {oneTape}
     </>
   );
-  const dom = <BookColumn store={flowStore} depth={20} className="h-full" />;
+  const dom = ladder(20, "h-full");
 
   return (
     <div className="mx-auto grid min-h-screen gap-2 p-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
@@ -182,7 +214,7 @@ export function App() {
                 panels={{
                   big: bigTape,
                   one: oneTape,
-                  book: <BookColumn store={flowStore} depth={14} />,
+                  book: ladder(14),
                   higher,
                 }}
               />

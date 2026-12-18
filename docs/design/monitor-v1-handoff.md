@@ -13,10 +13,10 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 | Width | Behaviour |
 |---|---|
-| ≥ 1600 px | Three columns. **Left:** top bar, then the indicator switches, then the **5 min and 30 s charts side by side**, then the 15 min and 1 h charts side by side. **Middle:** the day's range and the open trade, aggression, Times & Trades ≥ 5 BTC, Times & Trades ≥ 1 BTC. **Right:** the **DOM, full height**, from the top of the page to the bottom. |
+| ≥ 1600 px | Three columns. **Left:** top bar, then the indicator switches, then the **5 min and 30 s charts side by side**, then the 15 min and 1 h charts side by side. **Middle:** the day's range and the open trade, aggression, Big players ≥ 1 BTC, Times & Trades ≥ 0.1 BTC (#113's defaults). **Right:** the **DOM, full height**, from the top of the page to the bottom. |
 | 1200–1599 px | The DOM keeps its full-height column; the middle column drops under the charts. |
 | < 1200 px | The DOM drops under everything, full width. |
-| < 768 px (phone) | One column: the top bar with the gamma card, the switches, the 5 min chart, the 30 s chart, aggression, then one switch for **≥ 5 BTC · ≥ 1 BTC · Book · 15 m and 1 h**. |
+| < 768 px (phone) | One column: the top bar with the gamma card, the switches, the 5 min chart, the 30 s chart, aggression, then one switch for **≥ 1 BTC · ≥ 0.1 BTC · Book · 15 m and 1 h** (the tabs show the tapes' thresholds). |
 
 ## Charts (TradingView Lightweight Charts)
 
@@ -47,22 +47,34 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 ## Flow column
 
-- **Aggression ≥ N BTC, last 5 min:** a buy/sell bar, with buy, sell and net in BTC. N is the lower of the two tapes' thresholds ("Aggression ≥ 1 BTC" by default; #102).
+Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of 3,229 trades in 60 s, 1,332 were ≥ 0.1 BTC, 1 was ≥ 1 BTC. Deribit reports one aggressive order as many fills, one per price level it sweeps, all at the same millisecond.
+
+- **Aggression ≥ N BTC (#113): a continuous meter**, not a 5-minute window.
+  - N is the lower of the two tapes' thresholds (#102); 0.1 BTC by default.
+  - Buy and sell aggression of the **aggregated prints** of N BTC or more (block trades excluded), updated on every message and **exponentially decayed**: a print of B BTC that is t seconds old counts B × 2^(−t/H). The half-life H is **5 s, 15 s (default) or 60 s**, picked in the card's header and kept on the device (`localStorage`, `adl.monitor.flow.v1`). "Now" is the server's time of the last message (the book's keep-alive moves it at least once a second), so the meter decays when nothing trades.
+  - Shows the buy/sell bar, ▲ Buy, ▼ Sell, Net in BTC, and the net's direction (▲/▼) with its speed in BTC per second (net × ln 2 / H: the flow rate a steady stream would settle at).
+  - **Since 00:00 UTC: net ±X BTC**: the cumulative net delta of the day's aggregated orders of N BTC or more. The server sends the day so far, by order size, when the page connects (`day_delta`, ADR 0008); the page adds what follows. When the server started counting after midnight the label reads "Since 14:02 UTC".
+  - The card also holds the **Aggregate prints** switch (on by default, kept on the device).
 - **Times & Trades, two tapes**, identical apart from the filter:
-  - **Big players ≥ 5 BTC** on top;
-  - **Times & Trades ≥ 1 BTC** below it (the small trades filtered out).
-  - **Size filters (#102):** each tape has its own threshold, picked in its header: presets 0.1 · 0.5 · 1 · 2 · 5 · 10 · 20 BTC, or "Custom…" (0.01–1000 BTC, to the hundredth; anything else is refused with "0.01–1000"). The defaults stay 5 and 1 BTC. The choice is kept on the device (`localStorage`, `adl.monitor.tapes.v1`), like the Show switches, never sent to the server. On a phone the tapes' tabs show the thresholds too.
+  - **Big players ≥ 1 BTC** on top, **Times & Trades ≥ 0.1 BTC** below it (#113's defaults; they were 5 and 1 BTC, which dropped 99.9 % of the prints).
+  - **Aggregated prints (#113):** fills with the same millisecond and the same side (and both on the book, or both block trades) are one aggressive order: one row with the summed BTC and USD, the price as first→last by Deribit's trade sequence ("44,250.0→44,253.5"), and the number of fills after the side ("▲ Buy ×7"). With the switch off, each fill is its own row. **The filter applies to the row's size**: the order's when aggregated, the fill's when not; the summary line and the meter follow the same rule.
+  - **Size filters (#102):** each tape has its own threshold, picked in its header: presets **0.05 · 0.1 · 0.2 · 0.5 · 1 · 2 · 5 · 10 · 20 BTC** (#113), or "Custom…" (0.01–1000 BTC, to the hundredth; anything else is refused with "0.01–1000"). The choice is kept on the device (`localStorage`, `adl.monitor.tapes.v1`), never sent to the server; a value the owner saved before #113 is kept, only an unsaved tape gets the new default. On a phone the tapes' tabs show the thresholds too.
+  - **Fixed heights (#113):** the big-players tape is a box of **15 rows** and the other one of **30**, a row being 20 px, with the header row above; the box neither shrinks with few prints nor grows with many (the newest 60 rows scroll inside it). The empty state ("No prints of 1 BTC or more yet.") sits inside the box.
   - The title shows the threshold ("Big players ≥ 2 BTC"), and so does the summary line.
-  - Columns: Time UTC (to the second), Price, **BTC** (the trade's USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell).
+  - Columns: Time UTC (to the second), Price (or first→last), **BTC** (USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell, then ×N for an aggregated order, then "· block").
   - **Row colours (#102):** buy rows get a green (`up`) background, sell rows a red (`down`) one. The alpha grows with size, linearly from 12 % at the tape's threshold to 40 % at 20 × the threshold (and stays at 40 % above). The text on a tinted row is `text` (≥ 4.5:1 on the 40 % tints of both colours), and the side keeps ▲ Buy / ▼ Sell, so colour is never the only signal.
+  - **New rows flash (#113):** a row that arrives within 2 s of its trade (by the server's clock) brightens once for 600 ms; the welcome's older prints do not. No flash under `prefers-reduced-motion`.
   - Prints of 20 BTC or more are bold.
   - Each tape has a summary line: "Last 5 min ≥ 2 BTC: N prints · buy X · sell Y · net ±Z BTC".
-  - **Live (#102):** with a mainnet read-only key the server reads Deribit's raw channels, so every trade is its own row within 250 ms; without one, the 100 ms channels (the same trades, grouped by the exchange). The data-age card says which: "flow: raw" or "flow: 100 ms". The DOM redraws at most once per animation frame however fast the book changes.
-- **DOM (full height):**
-  - 20 levels a side (14 on a phone), asks above the mid row, bids below.
-  - Columns: Price, **BTC** with a size bar (one scale for both sides), USD.
-  - **Group by 0.01 · 0.1 · 1 · 10 · 100 · 1000 USD**: sizes are summed per bucket; asks round up and bids round down, so a bucket never crosses the mid. Below the tick size (0.5 on BTC-PERPETUAL) each tick shows as it is, with a note saying so. The default is 1.
-  - Levels of 25 BTC or more are bold; "⚑ pulled" and "⚑ added" flags in yellow last 1 s.
+  - **Live (#102):** with a mainnet read-only key the server reads Deribit's raw channels, so every trade is its own row within 250 ms; without one, the 100 ms channels (the same trades, grouped by the exchange). The data-age card says which: "flow: raw" or "flow: 100 ms".
+  - **Speed (#113):** at about 50 trades a second the page redraws at most once per animation frame; a frame redraws only the rows that are new or changed (rows are memoised on their print), never the whole table per trade.
+- **DOM (full height): a moving price ladder (#113)**
+  - **Fixed rows:** 40 price rows (28 on a phone), one per group step, highest on top; the price levels stay put and the **last traded price's row** is highlighted (`info` at 20 % with an outline and "◀") as it moves up and down through them. The visible span is the grouping × the rows: the **Group by 0.01 · 0.1 · 1 · 10 · 100 · 1000 USD** buttons set the zoom (default 1). Below the tick size (0.5 on BTC-PERPETUAL) each tick is a row, with a note saying so.
+  - **Columns:** Sold · Bid · Price · Ask · Bought. Bid and Ask are the resting BTC grouped into the row (bids round down and asks round up, so a bucket never crosses the mid), with a size bar on one scale for both sides; levels of 25 BTC or more are bold. Sold and Bought are the **BTC traded at that level since the last recenter**: sells hitting the bids and buys lifting the asks (block trades excluded).
+  - **Auto-recenter:** when the last price comes within **20 % of the ladder's height from either edge** (with 40 rows: the top 8 or the bottom 8 rows, or off the ladder), the ladder recenters on it, which also starts the traded volume again. It never recenters while the price stays in the middle 60 %. The usual ladder behaviour (Sierra Chart, Jigsaw, ATAS): by distance from the edge, not by a σ rule. A new grouping recenters too.
+  - **⟳ Center** forces a recenter on the last price (the mid before any trade). The **Auto-center** switch turns auto-recentering off (kept on the device, `adl.monitor.flow.v1`).
+  - Above the ladder: "Last 98,618.0 · spread 0.5".
+  - "⚑ pulled" and "⚑ added" flags in yellow on the row's price last 1 s.
 
 ## Top bar
 
@@ -105,7 +117,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionBar` (prop `minBtc`: the lower threshold), `TapeTable` (props `minBtc`, `name`, `onChange`: the threshold picker), `BookColumn` (prop `group`), `PhoneSwitch`.
+`TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 
@@ -124,7 +136,8 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 - Colour is never the only signal: sides carry ▲/▼ and "Buy"/"Sell", the regime carries ▲/▼ and its name, the data-age chips carry ✓ / ! / ×, and the P&L meters have a text state and an `aria-label`.
 - Tables are real `<table>`s with `scope="col"`. The switches, the group-by buttons and the phone tabs are `<button>`s with `aria-pressed` or `aria-selected`; the phone tabs are 44 px tall.
-- Focus ring: `info`, 2 px. The live dot's pulse stops under `prefers-reduced-motion`.
+- Focus ring: `info`, 2 px. The live dot's pulse and the new rows' flash stop under `prefers-reduced-motion`.
+- The half-life, Aggregate prints, ⟳ Center and Auto-center controls are `<button>`s, the switches with `aria-pressed`; the meter has an `aria-label` with buy, sell, net and speed; the ladder's last price carries "◀" besides its highlight.
 - Each chart has an `aria-label` that names what it draws.
 
 ## Acceptance criteria
@@ -150,7 +163,7 @@ Scenario: switching off the ranges keeps the walls
   When the owner turns off "Wall ranges"
   Then the gray bands and their edges disappear on every chart and the wall lines stay
 
-Scenario: the big-player tape
+Scenario: the big-player tape (at the thresholds of #29)
   Given trades of 0.4, 2.0 and 7.5 BTC
   Then the ≥ 5 BTC tape shows only the 7.5 BTC trade and the ≥ 1 BTC tape shows 2.0 and 7.5
 
@@ -171,6 +184,23 @@ Scenario: grouping the book
   Given bids of 3 BTC at 98,619.5 and 2 BTC at 98,611.0
   When the owner groups by 10
   Then one bid row shows 98,610 with 5 BTC
+
+Scenario: one sweep is one print (#113)
+  Given 7 buy fills at the same millisecond, 0.3 BTC in total, from 44,250.0 to 44,253.5
+  Then the tape shows one buy row of 0.3 BTC, 44,250.0→44,253.5, ×7
+
+Scenario: the tapes fill their space (#113)
+  Given 4 trades above the big filter
+  Then the big tape shows 4 rows in a box sized for 15
+
+Scenario: the meter decays (#113)
+  Given 10 BTC of buys and then 15 s with no trades, half-life 15 s
+  Then the meter shows 5 BTC of buys
+
+Scenario: the ladder recenters near the edge (#113)
+  Given a ladder of 40 rows and the price 6 rows from the top
+  Then the ladder recenters on the price
+  And it does not recenter while the price stays in the middle 60 %
 
 Scenario: phone layout
   Given a 390 px wide screen

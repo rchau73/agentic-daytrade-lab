@@ -1,6 +1,6 @@
-// Times & Trades and the DOM (#29), against the fake `/ws/flow` of fixtures.ts.
+// Times & Trades and the DOM (#29, #102, #113), against the fake `/ws/flow` of fixtures.ts.
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
-import { book, envelope, fakeServer, MID, print } from "./fixtures";
+import { book, envelope, fakeServer, MID, NOW, print } from "./fixtures";
 
 async function box(page: Page, id: string) {
   return page.getByTestId(id).evaluate((el) => {
@@ -16,6 +16,12 @@ async function open(page: Page, width: number, height = 1000): Promise<WebSocket
   await page.goto("/");
   await expect(page.getByTestId("tape-big")).toContainText("7.50");
   return flow;
+}
+
+/** The thresholds of #29 and #102 (5 and 1 BTC), which the older scenarios are written for. */
+async function oldFilters(page: Page) {
+  await page.getByTestId("tape-big-filter").selectOption("5");
+  await page.getByTestId("tape-small-filter").selectOption("1");
 }
 
 test("Scenario: the tape is live", async ({ page }) => {
@@ -34,6 +40,7 @@ test("Scenario: the tape is live", async ({ page }) => {
 test("Scenario: the big-player tape", async ({ page }) => {
   // Given trades of 0.4, 2.0 and 7.5 BTC (the fake server's welcome)
   await open(page, 1600);
+  await oldFilters(page);
   // Then the >= 5 BTC tape shows only the 7.5 BTC trade and the >= 1 BTC tape shows 2.0 and 7.5
   const big = page.getByTestId("tape-big").locator("tbody tr");
   await expect(big).toHaveCount(1);
@@ -45,8 +52,8 @@ test("Scenario: the big-player tape", async ({ page }) => {
 test("Scenario: liquidity pulled is visible", async ({ page }) => {
   const flow = await open(page, 1600);
   flow.at(-1)!.send(envelope("book", book(20, { asks: [[MID, 50], [MID + 1, 3]] })));
-  const best = page.locator(`[data-testid="book-ask-row"][data-price="${MID}"]`);
-  await expect(best).toContainText("50.00");
+  const best = page.locator(`[data-testid="ladder-row"][data-price="${MID}"]`);
+  await expect(best.getByTestId("ladder-ask")).toHaveText("50.00");
   // When 50 resting at the best ask disappear without a trade (the server flags it pulled)
   flow.at(-1)!.send(
     envelope("book", { ...book(0), snapshot: false, asks: [[MID, 0]], pulled: [[MID, 50]] }),
@@ -56,7 +63,8 @@ test("Scenario: liquidity pulled is visible", async ({ page }) => {
   flow.at(-1)!.send(
     JSON.stringify({ ...JSON.parse(envelope("book", { ...book(0), snapshot: false })), ts: "2026-12-18T14:00:02.000Z" }),
   );
-  await expect(best).toHaveCount(0);
+  await expect(best.getByTestId("book-flag")).toHaveCount(0);
+  await expect(best.getByTestId("ladder-ask")).toHaveText("");
 });
 
 test("Scenario: phone layout", async ({ page }) => {
@@ -68,21 +76,21 @@ test("Scenario: phone layout", async ({ page }) => {
   const thirty = await box(page, "chart-30s");
   const aggression = await box(page, "aggression");
   expect(aggression.y).toBeGreaterThanOrEqual(thirty.y + thirty.height);
-  const big = page.getByRole("tab", { name: "≥ 5 BTC" });
+  const big = page.getByRole("tab", { name: "≥ 1 BTC" });
   await expect(big).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("tape-big")).toContainText("7.50");
+  await expect(page.getByTestId("tape-big").locator("tbody tr")).toHaveCount(2);
   await expect(page.getByTestId("dom")).toHaveCount(0);
   const tabs = page.getByRole("tab");
   for (const tab of await tabs.all()) expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-  await page.getByRole("tab", { name: "≥ 1 BTC" }).click();
-  await expect(page.getByTestId("tape-small").locator("tbody tr")).toHaveCount(2);
+  await page.getByRole("tab", { name: "≥ 0.1 BTC" }).click();
+  await expect(page.getByTestId("tape-small").locator("tbody tr")).toHaveCount(3);
   await expect(page.getByTestId("tape-big")).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Book" }).click();
   await expect(page.getByRole("tab", { name: "Book" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("book-ask-row")).toHaveCount(14);
-  await expect(page.getByTestId("book-bid-row")).toHaveCount(14);
+  await expect(page.getByTestId("ladder-row")).toHaveCount(28);
   const dom = await box(page, "dom");
   expect(dom.y).toBeGreaterThan(thirty.y + thirty.height);
   const widths = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
@@ -100,8 +108,7 @@ test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", asy
   expect(dom.x + dom.width).toBeGreaterThan(1600 - 20);
   expect(dom.y).toBeLessThanOrEqual(top.y);
   expect(dom.y + dom.height).toBeGreaterThan(height - 20);
-  await expect(page.getByTestId("book-ask-row")).toHaveCount(20);
-  await expect(page.getByTestId("book-bid-row")).toHaveCount(20);
+  await expect(page.getByTestId("ladder-row")).toHaveCount(40);
   // the middle column sits between them
   const tape = await box(page, "tape-big");
   expect(tape.x).toBeGreaterThan(five.x + five.width);
@@ -112,12 +119,14 @@ test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", asy
   await page.getByRole("button", { name: "10", exact: true }).click();
   await expect(page.getByRole("button", { name: "10", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(one).toHaveAttribute("aria-pressed", "false");
-  // 40 bids 0.5 apart under 98,620: buckets 98,610 and 98,600
-  await expect(page.getByTestId("book-bid-row")).toHaveCount(2);
-  await expect(page.getByTestId("book-bid-row").first()).toContainText("98,610");
+  // 40 bids 0.5 apart under 98,620: buckets 98,610 and 98,600, on a ladder of 10 USD rows
+  await expect(page.getByTestId("ladder-row")).toHaveCount(40);
+  const bids = page.getByTestId("ladder-bid").filter({ hasText: /\d/ });
+  await expect(bids).toHaveCount(2);
+  await expect(page.locator('[data-testid="ladder-row"][data-price="98610"]')).toContainText("98,610");
   await page.getByRole("button", { name: "0.1", exact: true }).click();
   await expect(page.getByTestId("below-tick")).toContainText("Below the tick size (0.5)");
-  await expect(page.getByTestId("book-bid-row")).toHaveCount(20);
+  await expect(page.getByTestId("ladder-row")).toHaveCount(40);
 });
 
 // --- #102: owner-set size filters, the feed's kind, green and red rows ------------------------
@@ -125,6 +134,7 @@ test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", asy
 test("Scenario: the owner lowers the big-player filter", async ({ page }) => {
   // Given the big-player tape at 5 BTC
   await open(page, 1600);
+  await page.getByTestId("tape-big-filter").selectOption("5");
   const big = page.getByTestId("tape-big");
   await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 5 BTC");
   await expect(big.locator("tbody tr")).toHaveCount(1);
@@ -134,8 +144,8 @@ test("Scenario: the owner lowers the big-player filter", async ({ page }) => {
   await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 2 BTC");
   await expect(big.locator("tbody tr td:nth-child(3)")).toHaveText(["7.50", "2.00"]);
   await expect(page.getByTestId("tape-big-summary")).toContainText("Last 5 min ≥ 2 BTC: 2 prints");
-  // the aggression bar follows the lower threshold (1 BTC, the other tape)
-  await expect(page.getByTestId("aggression")).toContainText("Aggression ≥ 1 BTC");
+  // the aggression meter follows the lower threshold (0.1 BTC, the other tape)
+  await expect(page.getByTestId("aggression")).toContainText("Aggression ≥ 0.1 BTC");
   // and the choice survives a reload
   await page.reload();
   await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 2 BTC");
@@ -143,7 +153,7 @@ test("Scenario: the owner lowers the big-player filter", async ({ page }) => {
   await expect(big.locator("tbody tr")).toHaveCount(2);
 });
 
-test("a custom filter from 0.01 to 1000 BTC, and the aggression bar on the lower one", async ({ page }) => {
+test("a custom filter from 0.01 to 1000 BTC, and the aggression meter on the lower one", async ({ page }) => {
   await open(page, 1600);
   await page.getByTestId("tape-small-filter").selectOption("custom");
   const custom = page.getByTestId("tape-small-custom");
@@ -160,6 +170,7 @@ test("a custom filter from 0.01 to 1000 BTC, and the aggression bar on the lower
 
 test("Scenario: the flow's direction at a glance", async ({ page }) => {
   const flow = await open(page, 1600);
+  await page.getByTestId("tape-big-filter").selectOption("5");
   // Given 3 buys then 2 sells above the threshold (5 BTC)
   flow.at(-1)!.send(
     envelope("trade", {
@@ -203,4 +214,114 @@ test("Scenario: no key", async ({ page }) => {
   await open(page, 1600);
   // Then the data-age card says "flow: 100 ms"
   await expect(page.getByTestId("flow-feed")).toHaveText("flow: 100 ms");
+});
+
+// --- #113: aggregated prints, tapes sized in rows, the meter, the ladder ----------------------
+
+test("the tapes show at least 15 and 30 rows, at a height that does not shrink or grow", async ({ page }) => {
+  const flow = await open(page, 1600);
+  const big = page.getByTestId("tape-big");
+  await expect(big.locator("tbody tr")).toHaveCount(2); // 7.5 and 2.0 at the new 1 BTC default
+  const rowHeight = await big.locator("tbody tr").first().evaluate((el) => el.getBoundingClientRect().height);
+  const height = (id: string) => page.getByTestId(id).evaluate((el) => el.clientHeight);
+  const bigBox = await height("tape-big-box");
+  const smallBox = await height("tape-small-box");
+  // a header row and 15 (30) rows
+  expect(bigBox).toBeGreaterThanOrEqual(16 * rowHeight);
+  expect(bigBox).toBeLessThan(17 * rowHeight);
+  expect(smallBox).toBeGreaterThanOrEqual(31 * rowHeight);
+  expect(smallBox).toBeLessThan(32 * rowHeight);
+  // Many more prints: the boxes keep their height and scroll
+  flow.at(-1)!.send(envelope("trade", { trades: Array.from({ length: 40 }, (_, i) => print(`m${i}`, 2 + i)) }));
+  await expect(big.locator("tbody tr")).toHaveCount(42);
+  expect(await height("tape-big-box")).toBe(bigBox);
+  expect(await height("tape-small-box")).toBe(smallBox);
+});
+
+test("Scenario: one sweep is one print, and aggregation can be turned off", async ({ page }) => {
+  const flow = await open(page, 1600);
+  // Given 7 buy fills at the same millisecond, 0.3 BTC in total, from 44,250.0 to 44,253.5
+  const at = NOW * 1000 - 10_000;
+  const prices = [44_250.0, 44_250.5, 44_251.0, 44_251.5, 44_252.0, 44_253.0, 44_253.5];
+  const sizes = [0.03, 0.05, 0.04, 0.06, 0.04, 0.05, 0.03];
+  flow.at(-1)!.send(
+    envelope("trade", { trades: prices.map((p, i) => print(`f${i}`, sizes[i]!, "buy", p, at)) }),
+  );
+  // Then the tape shows one buy row of 0.3 BTC, 44,250.0→44,253.5, ×7
+  const top = page.getByTestId("tape-small").locator("tbody tr").first();
+  await expect(top).toContainText("44,250.0→44,253.5");
+  await expect(top.locator("td").nth(2)).toHaveText("0.30");
+  await expect(top).toContainText("▲ Buy×7");
+  await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "true");
+  // With aggregation off, each fill is a row, filtered by its own size (>= 0.1 BTC: none)
+  await page.getByTestId("aggregate-switch").click();
+  await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "false");
+  await page.getByTestId("tape-small-filter").selectOption("0.05");
+  await expect(page.getByTestId("tape-small").locator("tbody tr").filter({ hasText: "44,25" })).toHaveCount(3);
+  await page.reload();
+  await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("the aggression meter: decayed buy and sell, the net's speed, the day's delta, the half-life", async ({ page }) => {
+  await open(page, 1600);
+  const meter = page.getByTestId("aggression");
+  await expect(meter).toContainText("Aggression ≥ 0.1 BTC");
+  await expect(page.getByTestId("aggression-meter")).toBeVisible();
+  // 7.9 BTC of buys and 2 of sells, 30 s old at a 15 s half-life: a quarter of each
+  await expect(page.getByTestId("aggression-buy")).toHaveText("▲ Buy 1.98 BTC");
+  await expect(page.getByTestId("aggression-sell")).toHaveText("▼ Sell 0.50 BTC");
+  await expect(page.getByTestId("aggression-net")).toContainText("Net +1.48 BTC ▲");
+  await expect(page.getByTestId("aggression-net")).toContainText("BTC/s");
+  // the server's day so far, at the 0.1 BTC filter
+  await expect(page.getByTestId("aggression-day")).toHaveText("Since 00:00 UTC: net +5.90 BTC");
+  const sixty = page.getByRole("button", { name: "Half-life 60 s" });
+  await sixty.click();
+  await expect(sixty).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Half-life 60 s" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a new row flashes, except under reduced motion", async ({ page }) => {
+  const flow = await open(page, 1600);
+  const top = page.getByTestId("tape-big").locator("tbody tr").first();
+  // the welcome's 30 s old prints do not flash
+  await expect(top).not.toHaveClass(/row-flash/);
+  flow.at(-1)!.send(envelope("trade", { trades: [print("new-1", 3, "buy", MID, NOW * 1000 - 200)] }));
+  await expect(top).toContainText("3.00");
+  await expect(top).toHaveClass(/row-flash/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  flow.at(-1)!.send(envelope("trade", { trades: [print("new-2", 4, "buy", MID, NOW * 1000 - 100)] }));
+  await expect(top).toContainText("4.00");
+  await expect(top).not.toHaveClass(/row-flash/);
+});
+
+test("Scenario: the ladder recenters near the edge", async ({ page }) => {
+  const flow = await open(page, 1600);
+  const rows = page.getByTestId("ladder-row");
+  await expect(rows).toHaveCount(40);
+  const top = () => rows.first().getAttribute("data-price");
+  const lastIndex = () =>
+    rows.evaluateAll((els) => els.findIndex((el) => el.getAttribute("data-last") === "true"));
+  // centred on the last price (98,620): 98,640 at the top
+  await expect.poll(top).toBe("98640");
+  expect(await lastIndex()).toBe(20);
+  // Given a ladder of 40 rows and the price 6 rows from the top: it recenters on the price
+  flow.at(-1)!.send(envelope("trade", { trades: [print("up", 0.5, "buy", 98_634)] }));
+  await expect.poll(top).toBe("98654");
+  expect(await lastIndex()).toBe(20);
+  // the volume traded there since the recenter
+  await expect(page.locator('[data-testid="ladder-row"][data-price="98634"] [data-testid="ladder-bought"]')).toHaveText("0.50");
+  // And it does not recenter while the price stays in the middle 60 %
+  flow.at(-1)!.send(envelope("trade", { trades: [print("mid", 0.2, "sell", 98_630)] }));
+  await expect.poll(lastIndex).toBe(24);
+  expect(await top()).toBe("98654");
+  // ⟳ Center forces it
+  await page.getByTestId("ladder-center").click();
+  await expect.poll(top).toBe("98650");
+  // With auto-center off, the price may reach the edge
+  await page.getByTestId("ladder-auto").click();
+  await expect(page.getByTestId("ladder-auto")).toHaveAttribute("aria-pressed", "false");
+  flow.at(-1)!.send(envelope("trade", { trades: [print("edge", 0.2, "buy", 98_648)] }));
+  await expect.poll(lastIndex).toBe(2);
+  expect(await top()).toBe("98650");
 });

@@ -5,16 +5,19 @@ import { tokens } from "./tokens";
 
 export type TapeId = "big" | "small";
 
-/** The presets of the header's picker, in BTC; any other value in [MIN, MAX] is "custom". */
-export const PRESETS: readonly number[] = [0.1, 0.5, 1, 2, 5, 10, 20];
+/** The presets of the header's picker, in BTC; any other value in [MIN, MAX] is "custom".
+ * #113: from 0.05, since Deribit's median print is about 0.08 BTC. */
+export const PRESETS: readonly number[] = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20];
 export const MIN_BTC = 0.01;
 export const MAX_BTC = 1000;
 
 export type TapeFilters = Record<TapeId, number>;
 
-/** The handoff's tapes: big players >= 5 BTC, Times & Trades >= 1 BTC. */
-export const DEFAULT_FILTERS: TapeFilters = { big: 5, small: 1 };
+/** #113: big players >= 1 BTC (aggregated), Times & Trades >= 0.1 BTC. The old 5 and 1 BTC
+ * dropped 99.9 % of the prints on the live feed. */
+export const DEFAULT_FILTERS: TapeFilters = { big: 1, small: 0.1 };
 
+/** Unchanged by #113: a value the owner saved is kept; only an unsaved tape gets the new default. */
 export const STORAGE_KEY = "adl.monitor.tapes.v1";
 
 /** A threshold the page accepts: a number in [0.01, 1000], to the hundredth; else null. */
@@ -56,7 +59,7 @@ export function saveFilters(storage: Pick<Storage, "setItem"> | undefined, f: Ta
   }
 }
 
-/** The aggression bar sums the trades of the lower of the two thresholds. */
+/** The aggression meter sums the prints of the lower of the two thresholds. */
 export function aggressionMin(f: TapeFilters): number {
   return Math.min(f.big, f.small);
 }
