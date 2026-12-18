@@ -7,7 +7,7 @@ answers; the network calls are thin wrappers around them.
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -124,22 +124,55 @@ class DeribitPublic:
         return body["result"]
 
 
-async def live_trades(instrument: str, url: str = MAINNET_WS) -> AsyncIterator[Trade]:
-    """Trades as they happen, from `trades.{instrument}.raw`; reconnects with backoff."""
-    channel = f"trades.{instrument}.raw"
+def trades_channel(instrument: str) -> str:
+    """Every trade, batched by the exchange every 100 ms.
+
+    Not `trades.{instrument}.raw`: Deribit refuses raw channels to a connection without a key
+    (error 13778 "raw_subscriptions_not_available_for_unauthorized", checked 2026-12-18). The
+    100 ms channel carries the same trades, only grouped, so nothing is lost.
+    """
+    return f"trades.{instrument}.100ms"
+
+
+def book_channel(instrument: str) -> str:
+    """The order book: a snapshot, then the changes every 100 ms (raw is refused here too)."""
+    return f"book.{instrument}.100ms"
+
+
+class SubscriptionRefused(RuntimeError):
+    """The exchange refused a channel: retrying cannot fix it, so the recorder stops loudly."""
+
+
+async def live_messages(
+    channels: Sequence[str], url: str = MAINNET_WS
+) -> AsyncGenerator[tuple[str, Any], None]:
+    """(channel, data) for each message on `channels`, over one connection; reconnects with
+    backoff. Each reconnect subscribes again, so a book channel starts with a new snapshot."""
     wait = 1.0
+    wanted = set(channels)
     while True:
         try:
             async with websockets.connect(url, ping_interval=20) as ws:
-                await ws.send(json.dumps(_subscribe(channel)))
+                await ws.send(json.dumps(_subscribe(list(channels))))
                 wait = 1.0
                 async for message in ws:
-                    for raw in channel_data(message, channel):
-                        yield parse_trade(raw)
+                    body = json.loads(message)
+                    if "error" in body:
+                        raise SubscriptionRefused(f"{list(channels)}: {body['error']}")
+                    params = body.get("params") or {}
+                    if body.get("method") == "subscription" and params.get("channel") in wanted:
+                        yield params["channel"], params["data"]
         except (OSError, websockets.WebSocketException) as error:
-            log.warning("trades stream lost (%s); reconnecting in %.0f s", error, wait)
+            log.warning("stream lost (%s); reconnecting in %.0f s", error, wait)
             await asyncio.sleep(wait)
             wait = min(wait * 2, 60.0)
+
+
+async def live_trades(instrument: str, url: str = MAINNET_WS) -> AsyncIterator[Trade]:
+    """Trades as they happen; reconnects with backoff."""
+    async for _, data in live_messages([trades_channel(instrument)], url):
+        for raw in data if isinstance(data, list) else [data]:
+            yield parse_trade(raw)
 
 
 def channel_data(message: str | bytes, channel: str) -> list[Mapping[str, Any]]:
@@ -152,12 +185,12 @@ def channel_data(message: str | bytes, channel: str) -> list[Mapping[str, Any]]:
     return list(data) if isinstance(data, list) else [data]
 
 
-def _subscribe(channel: str) -> dict[str, Any]:
+def _subscribe(channels: list[str]) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "public/subscribe",
-        "params": {"channels": [channel]},
+        "params": {"channels": channels},
     }
 
 

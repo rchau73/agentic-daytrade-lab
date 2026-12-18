@@ -1,12 +1,16 @@
-"""Candles on disk: Parquet partitioned by instrument and UTC day, queried with DuckDB.
+"""Market data on disk: Parquet partitioned by instrument and UTC day, queried with DuckDB.
+
+Candles, walls and flow each have their own store below.
 
 Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/part.parquet`.
 Writing a day again replaces it, so a backfill can be re-run safely.
 """
 
+import json
+import os
 import shutil
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -15,6 +19,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.flow import (
+    FLOW_SCHEMA,
+    FlowRow,
+    flow_age,
+    row_from_dict,
+    row_to_dict,
+)
 from agentic_daytrade_lab.data.walls import WALL_SCHEMA, WallRow
 
 SCHEMA = pa.schema(
@@ -166,3 +177,149 @@ class WallStore:
         if not path.exists():
             return []
         return [WallRow(**raw) for raw in pq.read_table(path).to_pylist()]
+
+
+RAW_FLOW_SCHEMA = pa.schema(
+    [
+        ("received_at", pa.timestamp("us", tz="UTC")),
+        ("channel", pa.string()),
+        ("data", pa.string()),  # the message's `params.data`, as JSON
+    ]
+)
+
+
+@dataclass(frozen=True)
+class RawMessage:
+    received_at: datetime
+    channel: str
+    data: str
+
+
+class FlowStore:
+    """Raw flow messages and per-second flow features, Parquet per instrument and UTC day.
+
+    Layout:
+    - `<root>/flow/raw/instrument=BTC-PERPETUAL/date=2026-12-18/part-<HHMMSSffffff>.parquet`
+    - `<root>/flow/features/instrument=BTC-PERPETUAL/date=2026-12-18/part-<...>.parquet`
+    - `<root>/flow/features/instrument=BTC-PERPETUAL/latest.json`: the last row's end, rewritten
+      every second, so another process can read the flow's age for C10.
+
+    A day is many small files because Parquet cannot be appended to: the recorder writes one part
+    per flush (a minute) instead of rewriting a day that grows to millions of book messages. Each
+    part is written to a temporary name and renamed, so a reader never sees half a file.
+    """
+
+    KINDS = ("raw", "features")
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def write_raw(self, instrument: str, messages: Sequence[RawMessage]) -> list[Path]:
+        by_day: dict[date, list[dict[str, object]]] = {}
+        for m in messages:
+            by_day.setdefault(m.received_at.date(), []).append(asdict(m))
+        return [
+            self._write_part(instrument, "raw", day, pa.Table.from_pylist(rows, RAW_FLOW_SCHEMA))
+            for day, rows in sorted(by_day.items())
+        ]
+
+    def write_features(self, instrument: str, rows: Sequence[FlowRow]) -> list[Path]:
+        by_day: dict[date, list[dict[str, object]]] = {}
+        for row in rows:
+            by_day.setdefault(row.time.date(), []).append(row_to_dict(row))
+        return [
+            self._write_part(instrument, "features", day, pa.Table.from_pylist(group, FLOW_SCHEMA))
+            for day, group in sorted(by_day.items())
+        ]
+
+    def read_features(self, instrument: str, start: datetime, end: datetime) -> list[FlowRow]:
+        """Rows whose second starts in [start, end), oldest first (DuckDB over the parts)."""
+        pattern = self._dir(instrument, "features", None) / "date=*" / "*.parquet"
+        if not any(pattern.parent.parent.glob("date=*/*.parquet")):
+            return []
+        columns = ", ".join(FLOW_SCHEMA.names)
+        with duckdb.connect() as db:
+            rows = db.execute(
+                f"SELECT {columns} FROM read_parquet($path, hive_partitioning = false) "
+                "WHERE time >= $start AND time < $end ORDER BY time",
+                {"path": str(pattern), "start": start, "end": end},
+            ).fetchall()
+        out = []
+        for values in rows:
+            raw = dict(zip(FLOW_SCHEMA.names, values, strict=True))
+            raw["time"] = raw["time"].astimezone(UTC)
+            out.append(row_from_dict(raw))
+        return out
+
+    def read_raw(self, instrument: str, day: date) -> list[RawMessage]:
+        """One day's raw messages in the order they were received: what `replay` reads."""
+        parts = sorted(self._dir(instrument, "raw", day).glob("*.parquet"))
+        if not parts:
+            return []
+        with duckdb.connect() as db:
+            rows = db.execute(
+                "SELECT received_at, channel, data FROM read_parquet($paths) ORDER BY received_at",
+                {"paths": [str(p) for p in parts]},
+            ).fetchall()
+        return [RawMessage(t.astimezone(UTC), c, d) for t, c, d in rows]
+
+    def connect(self, instrument: str) -> duckdb.DuckDBPyConnection:
+        """A DuckDB connection with views `flow_features` and `flow_raw` for research SQL.
+
+        Example: `store.connect("BTC-PERPETUAL").execute("SELECT max(cvd) FROM flow_features")`.
+        A view is created only for data that exists, since DuckDB refuses an empty glob.
+        """
+        db = duckdb.connect()
+        for kind, view in (("features", "flow_features"), ("raw", "flow_raw")):
+            base = self._dir(instrument, kind, None)
+            if any(base.glob("date=*/*.parquet")):
+                path = str(base / "date=*" / "*.parquet").replace("'", "''")
+                db.execute(
+                    f"CREATE VIEW {view} AS SELECT * FROM "
+                    f"read_parquet('{path}', hive_partitioning = false)"
+                )
+        return db
+
+    def write_latest(self, instrument: str, last_end: datetime) -> None:
+        path = self._dir(instrument, "features", None) / "latest.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"end": last_end.isoformat()}))
+        os.replace(tmp, path)
+
+    def age(self, instrument: str, now: datetime) -> timedelta | None:
+        """The flow's age at `now` (C10), from `latest.json`; None when nothing was recorded."""
+        path = self._dir(instrument, "features", None) / "latest.json"
+        if not path.exists():
+            return None
+        return flow_age(datetime.fromisoformat(json.loads(path.read_text())["end"]), now)
+
+    def instruments(self, kind: str) -> list[str]:
+        found = (self.root / "flow" / kind).glob("instrument=*")
+        return sorted(p.name.removeprefix("instrument=") for p in found)
+
+    def days(self, instrument: str, kind: str) -> list[date]:
+        found = self._dir(instrument, kind, None).glob("date=*")
+        return sorted(date.fromisoformat(p.name.removeprefix("date=")) for p in found)
+
+    def delete_day(self, instrument: str, kind: str, day: date) -> None:
+        """Remove one day (a missing day is fine); refuses a path outside `<root>/flow/<kind>`."""
+        target = self._dir(instrument, kind, day).resolve()
+        base = (self.root / "flow" / kind).resolve()
+        if kind not in self.KINDS or target == base or not target.is_relative_to(base):
+            raise ValueError(f"{target} is outside the flow store")
+        shutil.rmtree(target, ignore_errors=True)
+
+    def _write_part(self, instrument: str, kind: str, day: date, table: pa.Table) -> Path:
+        first = table.column(0)[0].as_py()
+        folder = self._dir(instrument, kind, day)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"part-{first:%H%M%S%f}.parquet"
+        tmp = path.with_suffix(".tmp")
+        pq.write_table(table, tmp, compression="zstd")
+        os.replace(tmp, path)
+        return path
+
+    def _dir(self, instrument: str, kind: str, day: date | None) -> Path:
+        base = self.root / "flow" / kind / f"instrument={instrument}"
+        return base if day is None else base / f"date={day.isoformat()}"
