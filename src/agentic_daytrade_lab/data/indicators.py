@@ -1,4 +1,5 @@
-"""The playbook's indicators over closed candles: EMA 9, SMA 20, session VWAP, RSI 14, swings.
+"""The playbook's indicators over closed candles: EMA 9, SMA 20, session VWAP and its sigma bands,
+RSI 14, swings.
 
 One implementation for the chart, the backtest and the bot, so all three read the same numbers.
 Everything here is pure: no clock, no I/O. Give it closed candles only (`build_candles` and
@@ -9,6 +10,7 @@ Series functions return one value per input, aligned by index, with `None` durin
 """
 
 import itertools
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -113,6 +115,41 @@ def vwap(candles: Sequence[Candle]) -> list[float]:
     return out
 
 
+def vwap_sd(candles: Sequence[Candle]) -> list[float]:
+    """The session's volume-weighted standard deviation of the typical price around its VWAP.
+
+    Same session as `vwap` (the UTC day, reset at 00:00), same weights (each candle's volume),
+    so `vwap ± k * vwap_sd` are the VWAP sigma bands. It is 0 until the session has two prices
+    with volume, so the first candle's bands sit on the VWAP.
+
+    Computed with West's weighted update of the mean and the sum of squares, not as
+    E[x²] - E[x]²: at prices near 100,000 that subtraction loses the small variances.
+    """
+    out: list[float] = []
+    session: date | None = None
+    weight = mean = squares = 0.0
+    for candle in candles:
+        day = _utc_day(candle.start)
+        if day != session:
+            session, weight, mean, squares = day, 0.0, 0.0, 0.0
+        if candle.volume > 0:
+            price = typical_price(candle)
+            if weight == 0:  # the session's first traded price is its mean, exactly
+                weight, mean = candle.volume, price
+            else:
+                weight += candle.volume
+                delta = price - mean
+                mean += delta * (candle.volume / weight)
+                squares += candle.volume * delta * (price - mean)
+        out.append(math.sqrt(max(squares, 0.0) / weight) if weight > 0 else 0.0)
+    return out
+
+
+def vwap_band(center: Sequence[float], sd: Sequence[float], k: float) -> list[float]:
+    """`center + k * sd`, index by index: k = 1, -1, 2, -2 give the ±1 sigma and ±2 sigma bands."""
+    return [c + k * s for c, s in zip(center, sd, strict=True)]
+
+
 class SwingKind(StrEnum):
     HIGH = "high"
     LOW = "low"
@@ -167,6 +204,11 @@ class IndicatorSet:
     ema9: list[float | None]
     sma20: list[float | None]
     vwap: list[float]
+    vwap_p1: list[float]
+    """VWAP + 1 sigma (the `indicator` message's names, ADR 0008)."""
+    vwap_m1: list[float]
+    vwap_p2: list[float]
+    vwap_m2: list[float]
     rsi14: list[float | None]
     swings: list[Swing]
 
@@ -174,11 +216,17 @@ class IndicatorSet:
 def indicator_set(candles: Sequence[Candle]) -> IndicatorSet:
     """The playbook's indicators on one series of closed candles."""
     closes = [c.close for c in candles]
+    center = vwap(candles)
+    sd = vwap_sd(candles)
     return IndicatorSet(
         candles=list(candles),
         ema9=ema(closes, EMA_PERIOD),
         sma20=sma(closes, SMA_PERIOD),
-        vwap=vwap(candles),
+        vwap=center,
+        vwap_p1=vwap_band(center, sd, 1),
+        vwap_m1=vwap_band(center, sd, -1),
+        vwap_p2=vwap_band(center, sd, 2),
+        vwap_m2=vwap_band(center, sd, -2),
         rsi14=rsi(closes, RSI_PERIOD),
         swings=swings(candles),
     )

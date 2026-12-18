@@ -42,7 +42,14 @@ from agentic_daytrade_lab.data.deribit import (
 )
 from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
 from agentic_daytrade_lab.data.retention import apply, clean_flow, retention_plan
-from agentic_daytrade_lab.data.store import CandleStore, FlowStore, RawMessage, WallStore
+from agentic_daytrade_lab.data.sigma import MISSED_OPEN, SIGMA_GRACE, sigma_at
+from agentic_daytrade_lab.data.store import (
+    CandleStore,
+    FlowStore,
+    RawMessage,
+    SigmaStore,
+    WallStore,
+)
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
 
@@ -191,7 +198,10 @@ WALL_PERIOD_S = 60
 
 
 def walls_main(argv: list[str] | None = None) -> int:
-    """`adl-walls record`: the bot's asset (`ADL_ASSET`) and half-width come from the settings."""
+    """`adl-walls record`: the bot's asset (`ADL_ASSET`) and half-width come from the settings.
+
+    It also records the day's sigma (#85) at 00:00 UTC, from the same chain.
+    """
     parser = argparse.ArgumentParser(prog="adl-walls", description="Record the 0DTE walls.")
     parser.add_argument("command", choices=["record", "age"])
     parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
@@ -200,11 +210,12 @@ def walls_main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings()
+    root = Path(args.root)
     if args.command == "age":
-        return health.check(
-            "walls", Path(args.root), settings.asset, datetime.now(UTC), args.max_age
-        )
-    record_walls(WallStore(Path(args.root)), settings.asset, settings.wall_half_width_pct)
+        return health.check("walls", root, settings.asset, datetime.now(UTC), args.max_age)
+    record_walls(
+        WallStore(root), settings.asset, settings.wall_half_width_pct, sigmas=SigmaStore(root)
+    )
     return 0
 
 
@@ -216,22 +227,52 @@ def record_walls(
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     sleep: Callable[[float], None] = time.sleep,
     ticks: int | None = None,
+    sigmas: SigmaStore | None = None,
 ) -> None:
     """Once a minute, store one row; `ticks` limits the loop (tests), None runs until stopped.
 
     A failed fetch is logged and the minute is skipped: a recorder that dies at 03:00 leaves a
-    day-long hole, one that skips a minute leaves a minute.
+    day-long hole, one that skips a minute leaves a minute. With `sigmas`, the day's sigma is also
+    recorded once a day (`record_sigma`), apart from the walls: one failing never stops the other.
     """
     done = 0
+    sigma_day: date | None = None  # the day whose sigma is settled (recorded, or known to be none)
     while ticks is None or done < ticks:
         now = clock().replace(second=0, microsecond=0)
         try:
             store.append(snapshot(asset, now, get, half_width_pct))
         except Exception:
             logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
+        if sigmas is not None and sigma_day != now.date():
+            try:
+                record_sigma(sigmas, asset, now, get)
+                sigma_day = now.date()
+            except Exception:
+                logging.exception("sigma %s %s: fetch failed, trying again next minute", asset, now)
         done += 1
         if ticks is None or done < ticks:
             sleep(WALL_PERIOD_S - clock().second)
+
+
+def record_sigma(store: SigmaStore, asset: str, now: datetime, get: Get) -> None:
+    """Settle the day's sigma at `now`: record it, or log why the day has none.
+
+    Taken at 00:00 UTC; a failed fetch is raised so the caller retries the next minute, up to
+    `SIGMA_GRACE`. Later than that the price is no longer the open, so the day gets no sigma.
+    """
+    day = now.date()
+    if store.read(asset, day) is not None:
+        return
+    midnight = datetime(day.year, day.month, day.day, tzinfo=UTC)
+    if now - midnight >= SIGMA_GRACE:
+        logging.warning("sigma %s %s: no day sigma: %s", asset, day, MISSED_OPEN)
+        return
+    row, reason = sigma_at(asset, now, get)
+    if row is None:
+        logging.warning("sigma %s %s: no day sigma: %s", asset, day, reason)
+        return
+    store.write(row)
+    logging.info("sigma %s %s: open %.2f, IV %.4f, 1 sd %.2f", asset, day, row.open, row.iv, row.sd)
 
 
 FLUSH_EVERY = timedelta(minutes=1)
