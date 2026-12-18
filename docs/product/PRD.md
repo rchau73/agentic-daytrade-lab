@@ -236,7 +236,7 @@ Each step is a share of the position held, whatever number of slices built it: a
 - When price **pulls back** after an intermediate exit, the bot **re-enters one slice** (B ÷ 5) at any of these levels:
   - EMA 9, when RSI ≤ 35 for a long (≥ 65 for a short);
   - SMA 20, when 40 ≤ RSI ≤ 60;
-  (the RSI filters belong to entries only; exits have none, decided 2026-12-18)
+  (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
   - VWAP, when price comes back to it.
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
 - **Same entry discipline as any entry:**

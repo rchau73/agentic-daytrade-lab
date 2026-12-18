@@ -52,4 +52,6 @@ The owner, 2026-12-18:
 
 Owner, 2026-12-18: "the exits always on touch, no need to wait for the close." Then: "the RSI does not apply to exits, only to entries."
 
-- **Open:** how the RSI applies to entries (asked 2026-12-18).
+- **The RSI applies to re-entries only** (owner, 2026-12-18): not to the first entry (§3) and not to exits.
+  - Once the market has taken a direction, EMA 9 and SMA 20 mark how far a pullback goes. A re-entry there is filtered by the RSI (§7): EMA 9 with RSI ≤ 35 for a long (≥ 65 for a short), SMA 20 with 40 ≤ RSI ≤ 60.
+  - Owner: "the RSI does not apply to the first entry. It is only for re-entries, considering that the market has taken a direction. That's why EMA 9 and SMA 20 are the pullback limits that should be re-entries."
