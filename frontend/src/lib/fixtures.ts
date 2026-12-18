@@ -93,6 +93,8 @@ export function sigma(over: Partial<SigmaData> = {}): SigmaData {
     iv: 0.4,
     sd: 2_000,
     levels: { "-2": 96_000, "-1": 98_000, "0": 100_000, "1": 102_000, "2": 104_000 },
+    late: false,
+    iv_at: "2026-12-18T00:00:00.000Z",
     ...over,
   };
 }

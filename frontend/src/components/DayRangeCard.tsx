@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { formatPrice } from "../chart/chartData";
-import { dayRange, formatSigma, NO_SIGMA } from "../lib/dayRange";
+import { dayRange, formatSigma, lateIv, lateNote, NO_SIGMA } from "../lib/dayRange";
 import type { MarketStore } from "../lib/market";
 
 const usd = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -26,6 +26,12 @@ export function DayRangeCard({ store }: { store: MarketStore }) {
           <dt className="text-muted">1σ</dt>
           <dd>
             {usd(range.sd)} USD <span className="text-muted">(IV {(range.iv * 100).toFixed(1)} %)</span>
+            {sigma && lateIv(sigma) && (
+              <span className="text-sigma" data-testid="day-range-late" title={lateNote(sigma) ?? undefined}>
+                {" "}
+                · {lateIv(sigma)}
+              </span>
+            )}
           </dd>
           <dt className="text-muted">68 %</dt>
           <dd>

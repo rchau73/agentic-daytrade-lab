@@ -52,7 +52,17 @@ from agentic_daytrade_lab.data.retention import (
     clean_flow,
     retention_plan,
 )
-from agentic_daytrade_lab.data.sigma import MISSED_OPEN, SIGMA_GRACE, sigma_at
+from agentic_daytrade_lab.data.sigma import (
+    NO_OPEN,
+    OPEN_WINDOW,
+    SIGMA_GRACE,
+    SigmaRow,
+    candle_open,
+    exchange_open,
+    late_sigma_at,
+    midnight_of,
+    sigma_at,
+)
 from agentic_daytrade_lab.data.store import (
     ONE_MINUTE,
     CandleStore,
@@ -152,7 +162,14 @@ def day_touches(
     start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
     bars = candles.read(f"{asset}-PERPETUAL", THIRTY_S, start, start + timedelta(days=1))
     sigma = sigmas.read(asset, day)
-    return wall_touches(asset, day, bars, walls.read(asset, day), sigma.sd if sigma else None)
+    return wall_touches(
+        asset,
+        day,
+        bars,
+        walls.read(asset, day),
+        sigma.sd if sigma else None,
+        sigma.late if sigma else None,
+    )
 
 
 def show_touches(root: Path, asset: str, today: date, days: int) -> str:
@@ -268,7 +285,7 @@ WALL_PERIOD_S = 60
 def walls_main(argv: list[str] | None = None) -> int:
     """`adl-walls record`: the bot's asset (`ADL_ASSET`) and range rule come from the settings.
 
-    It also records the day's sigma (#85) at 00:00 UTC, from the same chain.
+    It also records the day's sigma (#85) at 00:00 UTC, from the same chain, or a late one (#119).
     """
     parser = argparse.ArgumentParser(
         prog="adl-walls", description="Record the 0DTE walls; show how the price touched them."
@@ -287,7 +304,8 @@ def walls_main(argv: list[str] | None = None) -> int:
     if args.command == "touches":
         print(show_touches(root, settings.asset, datetime.now(UTC).date(), args.days))
         return 0
-    record_walls(WallStore(root), settings.asset, settings, sigmas=SigmaStore(root))
+    sigmas, candles = SigmaStore(root), CandleStore(root)
+    record_walls(WallStore(root), settings.asset, settings, sigmas=sigmas, candles=candles)
     return 0
 
 
@@ -300,12 +318,15 @@ def record_walls(
     sleep: Callable[[float], None] = time.sleep,
     ticks: int | None = None,
     sigmas: SigmaStore | None = None,
+    candles: CandleStore | None = None,
 ) -> None:
     """Once a minute, store one row; `ticks` limits the loop (tests), None runs until stopped.
 
     A failed fetch is logged and the minute is skipped: a recorder that dies at 03:00 leaves a
     day-long hole, one that skips a minute leaves a minute. With `sigmas`, the day's sigma is also
     recorded once a day (`record_sigma`), apart from the walls: one failing never stops the other.
+    It is tried on every start and each minute until the day is settled, so a restart after the
+    grace window records a late sigma (#119); `candles` is where the day's open is looked up first.
     """
     done = 0
     sigma_day: date | None = None  # the day whose sigma is settled (recorded, or known to be none)
@@ -317,8 +338,8 @@ def record_walls(
             logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
         if sigmas is not None and sigma_day != now.date():
             try:
-                record_sigma(sigmas, asset, now, get)
-                sigma_day = now.date()
+                if record_sigma(sigmas, asset, now, get, candles):
+                    sigma_day = now.date()
             except Exception:
                 logging.exception("sigma %s %s: fetch failed, trying again next minute", asset, now)
         done += 1
@@ -326,25 +347,59 @@ def record_walls(
             sleep(WALL_PERIOD_S - clock().second)
 
 
-def record_sigma(store: SigmaStore, asset: str, now: datetime, get: Get) -> None:
-    """Settle the day's sigma at `now`: record it, or log why the day has none.
+def record_sigma(
+    store: SigmaStore, asset: str, now: datetime, get: Get, candles: CandleStore | None = None
+) -> bool:
+    """Record the day's sigma at `now` if it has none; True when the day is settled.
 
-    Taken at 00:00 UTC; a failed fetch is raised so the caller retries the next minute, up to
-    `SIGMA_GRACE`. Later than that the price is no longer the open, so the day gets no sigma.
+    Within `SIGMA_GRACE` of 00:00 UTC it is taken on time (the price now is the open); a failed
+    fetch is raised so the caller retries the next minute, and a chain with no IV is tried again
+    until the grace window ends. After it, a late sigma (#119): the exact open from the candle
+    store or Deribit, the IV now, marked `late`. A recorded sigma is never rewritten.
     """
     day = now.date()
     if store.read(asset, day) is not None:
-        return
-    midnight = datetime(day.year, day.month, day.day, tzinfo=UTC)
-    if now - midnight >= SIGMA_GRACE:
-        logging.warning("sigma %s %s: no day sigma: %s", asset, day, MISSED_OPEN)
-        return
-    row, reason = sigma_at(asset, now, get)
-    if row is None:
-        logging.warning("sigma %s %s: no day sigma: %s", asset, day, reason)
-        return
+        return True
+    if now - midnight_of(day) < SIGMA_GRACE:
+        row, reason = sigma_at(asset, now, get)
+        if row is None:
+            logging.warning("sigma %s %s: no sigma at %s: %s", asset, day, now, reason)
+            return False
+    else:
+        logging.warning("sigma %s %s: none taken at 00:00 UTC; recording a late one", asset, day)
+        row, reason = _late_sigma(asset, now, get, candles)
+        if row is None:
+            logging.warning("sigma %s %s: no day sigma: %s", asset, day, reason)
+            return True
     store.write(row)
-    logging.info("sigma %s %s: open %.2f, IV %.4f, 1 sd %.2f", asset, day, row.open, row.iv, row.sd)
+    logging.info(
+        "sigma %s %s: open %.2f, IV %.4f at %s%s, 1 sd %.2f",
+        asset,
+        day,
+        row.open,
+        row.iv,
+        row.iv_at,
+        " (late)" if row.late else "",
+        row.sd,
+    )
+    return True
+
+
+def _late_sigma(
+    asset: str, now: datetime, get: Get, candles: CandleStore | None
+) -> tuple[SigmaRow | None, str | None]:
+    """The late sigma: the open from the candle store's first 30 s candle, else from Deribit."""
+    day = now.date()
+    midnight = midnight_of(day)
+    found = None
+    if candles is not None:
+        bars = candles.read(f"{asset}-PERPETUAL", THIRTY_S, midnight, midnight + OPEN_WINDOW)
+        found = candle_open(bars, day)
+    if found is None:
+        found = exchange_open(asset, day, get)
+    if found is None:
+        return None, NO_OPEN
+    return late_sigma_at(asset, day, found, now, get)
 
 
 FLUSH_EVERY = timedelta(minutes=1)

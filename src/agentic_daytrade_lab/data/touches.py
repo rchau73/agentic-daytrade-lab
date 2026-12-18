@@ -8,6 +8,8 @@ For each wall of the day, keyed by (side, rank, strike), from the day's 30 s can
 - `max_past_pct` / `max_past_sigma`: the furthest the price went past the wall (above a call
   wall, below a put wall), from the candles' highs and lows, in % of the wall and in the day's
   sigma (#85; None without a sigma). Negative: the price stayed that far short of the wall.
+- `sigma_late`: whether that sigma was recorded late, its IV taken after 00:00 UTC (#119); None
+  without a sigma or in records before #119.
 
 Each candle is judged against the walls known when it closed: the newest wall row stamped before
 the close, never one stamped at or after it (as `retention.walls_at_close`), so no look-ahead.
@@ -40,6 +42,7 @@ class WallTouch:
     entries: int
     max_past_pct: float
     max_past_sigma: float | None
+    sigma_late: bool | None = None
 
 
 TOUCH_SCHEMA = pa.schema(
@@ -54,6 +57,7 @@ TOUCH_SCHEMA = pa.schema(
         ("entries", pa.int64()),
         ("max_past_pct", pa.float64()),
         ("max_past_sigma", pa.float64()),
+        ("sigma_late", pa.bool_()),
     ]
 )
 
@@ -85,6 +89,7 @@ def wall_touches(
     candles: Sequence[Candle],
     rows: Sequence[WallRow],
     sigma_sd: float | None = None,
+    sigma_late: bool | None = None,
 ) -> list[WallTouch]:
     """The day's touch record per wall, sorted by side (call first), rank and strike. Pure.
 
@@ -127,6 +132,7 @@ def wall_touches(
             entries=tally.entries,
             max_past_pct=tally.past_pct,
             max_past_sigma=tally.past_usd / sigma_sd if sigma_sd else None,
+            sigma_late=sigma_late if sigma_sd else None,
         )
         for (side, rank, strike), tally in sorted(
             tallies.items(), key=lambda item: (item[0][0] != "call", item[0][1], item[0][2])

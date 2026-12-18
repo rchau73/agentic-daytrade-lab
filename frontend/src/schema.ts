@@ -80,6 +80,8 @@ export interface SigmaData {
   iv: number;
   sd: number;
   levels: Record<string, number>;
+  late: boolean;
+  iv_at: string | null;
 }
 
 /** One resting protective stop price of the trade and the USD it covers. */

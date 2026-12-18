@@ -5,6 +5,7 @@ import type { Switches } from "../lib/switches";
 import { ChartController } from "./controller";
 import { formatPrice } from "./chartData";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
+import { lateIv, lateNote } from "../lib/dayRange";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -62,13 +63,15 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
   const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
   const hasFlip = levels.walls.some((w) => w.flip !== null);
   const last = series.bars.at(-1);
+  const sigmaShown = switches.daySigma ? levels.sigma : null;
+  const late = sigmaShown ? lateIv(sigmaShown) : null;
   const name = NAMES[tf];
   const drawn = [
     switches.ema9 && "EMA 9",
     switches.sma20 && "SMA 20",
     switches.vwap && "VWAP",
     switches.vwapBands && "VWAP σ bands",
-    switches.daySigma && levels.sigma && "the day σ lines",
+    sigmaShown && (late ? `the day σ lines (${late})` : "the day σ lines"),
     hasWalls && switches.walls && "the call and put walls",
     hasWalls && switches.wallRanges && "their ranges",
     hasFlip && switches.flip && "the gamma flip",
@@ -107,6 +110,11 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
             "–"
           )}
         </span>
+        {late && sigmaShown && (
+          <span className="text-sigma" data-testid={`late-sigma-${tf}`} title={lateNote(sigmaShown) ?? undefined}>
+            σ · {late}
+          </span>
+        )}
         {last?.indicator && (
           <span className="flex gap-2">
             {switches.ema9 && <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>}

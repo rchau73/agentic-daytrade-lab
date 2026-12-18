@@ -4,29 +4,37 @@ sigma = open * IV / sqrt(365): the annual IV scaled to one day. The levels are t
 (about 68 % of days end inside) and ±2 sigma (about 95 %). A day whose chain has no IV at the
 at-the-money strike has no sigma: nothing here ever makes one up.
 
-`day_sigma` and `atm_iv` are pure; only `sigma_at` fetches (the chain and the perpetual's price),
-through the same `get` as the walls recorder, so tests pass a fake.
+A recorder that missed 00:00 (a restart during the day) records a *late* sigma instead (#119):
+the open stays exact (the day's first 30 s candle, or Deribit's 1-minute candle at 00:00), the IV
+is the one at the moment of recording, and the row says so (`late`, `iv_at`).
+
+`day_sigma`, `atm_iv` and `candle_open` are pure; `sigma_at`, `late_sigma_at` and
+`exchange_open` fetch, through the same `get` as the walls recorder, so tests pass a fake.
 """
 
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pyarrow as pa
 
-from agentic_daytrade_lab.data.deribit import MAINNET
+from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.deribit import MAINNET, to_ms
 from agentic_daytrade_lab.data.zero_dte import ChainRow, Get, zero_dte_chain
 
 DAYS_PER_YEAR = 365  # crypto trades every day, so the IV is annualised over 365 days
 LEVELS = (-2, -1, 0, 1, 2)
 SIGMA_GRACE = timedelta(minutes=5)
-"""How long after 00:00 UTC a day's sigma may still be taken (a failed fetch at 00:00 is retried).
-Later than that the price is no longer the open, so the day has no sigma."""
+"""How long after 00:00 UTC a day's sigma may still be taken on time (a failed fetch at 00:00 is
+retried). Later than that the price is no longer the open, so the sigma is recorded late (#119)."""
+OPEN_WINDOW = timedelta(minutes=1)
+"""The open is the first trade in [00:00, 00:01): the first 30 s candle there, or the 1-minute
+candle at 00:00. A candle that starts later is not the open."""
 
 NO_CHAIN = "no 0DTE chain"
 NO_ATM_IV = "no mark IV at the ATM strike"
-MISSED_OPEN = "the recorder was not running at 00:00 UTC"
+NO_OPEN = "no candle at 00:00 UTC, neither in the candle store nor on Deribit"
 
 
 @dataclass(frozen=True)
@@ -71,12 +79,14 @@ class SigmaRow:
     """One day's sigma as recorded: what `GET /api/sigma?day=` will serve (#27)."""
 
     day: date
-    time: datetime  # UTC, the minute it was taken (00:00, or a retry within SIGMA_GRACE)
+    time: datetime  # UTC: the open's minute (00:00, or a retry within SIGMA_GRACE)
     asset: str
-    open: float  # the perpetual's last price at `time`
+    open: float  # the perpetual's price at `time`
     strike: float  # the ATM strike
     iv: float
     sd: float
+    late: bool = False  # the recorder missed 00:00: the IV is from `iv_at`, not from the open
+    iv_at: datetime | None = None  # UTC, when the IV was taken; None in rows before #119
 
     @property
     def levels(self) -> dict[int, float]:
@@ -92,6 +102,8 @@ SIGMA_SCHEMA = pa.schema(
         ("strike", pa.float64()),
         ("iv", pa.float64()),
         ("sd", pa.float64()),
+        ("late", pa.bool_()),
+        ("iv_at", pa.timestamp("ms", tz="UTC")),
     ]
 )
 
@@ -114,4 +126,47 @@ def sigma_at(asset: str, now: datetime, get: Get) -> tuple[SigmaRow | None, str 
     found = day_sigma(perpetual_price(asset, get), iv) if iv is not None else None
     if found is None or strike is None:
         return None, f"{NO_ATM_IV} ({strike})"
-    return SigmaRow(now.date(), now, asset, found.open, strike, found.iv, found.sd), None
+    return SigmaRow(now.date(), now, asset, found.open, strike, found.iv, found.sd, iv_at=now), None
+
+
+def midnight_of(day: date) -> datetime:
+    return datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def candle_open(candles: Sequence[Candle], day: date) -> float | None:
+    """The day's open from its 30 s candles: the first one starting in [00:00, 00:01). Pure."""
+    start = midnight_of(day)
+    found = [c for c in candles if start <= c.start < start + OPEN_WINDOW]
+    return min(found, key=lambda c: c.start).open if found else None
+
+
+def exchange_open(asset: str, day: date, get: Get) -> float | None:
+    """The open of Deribit's 1-minute perpetual candle at 00:00 UTC (public, mainnet), or None."""
+    start = to_ms(midnight_of(day))
+    payload = get(
+        f"{MAINNET}/public/get_tradingview_chart_data?instrument_name={asset}-PERPETUAL"
+        f"&start_timestamp={start}&end_timestamp={start + 60_000}&resolution=1"
+    )
+    if "error" in payload:
+        raise RuntimeError(f"get_tradingview_chart_data: {payload['error']}")
+    result = payload["result"]
+    for tick, price in zip(result.get("ticks", []), result.get("open", []), strict=False):
+        if tick == start:
+            return float(price)
+    return None
+
+
+def late_sigma_at(
+    asset: str, day: date, open_price: float, now: datetime, get: Get
+) -> tuple[SigmaRow | None, str | None]:
+    """The day's late sigma (#119): the exact open, the ATM IV now. (row, None) or (None, why)."""
+    try:
+        _, spot, chain = zero_dte_chain(asset, now, get)
+    except ValueError:
+        return None, NO_CHAIN
+    strike, iv = atm_iv(chain, spot)
+    found = day_sigma(open_price, iv) if iv is not None else None
+    if found is None or strike is None:
+        return None, f"{NO_ATM_IV} ({strike})"
+    row = SigmaRow(day, midnight_of(day), asset, found.open, strike, found.iv, found.sd, True, now)
+    return row, None

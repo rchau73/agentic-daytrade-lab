@@ -1,10 +1,10 @@
 """The walls and the day's sigma the chart draws (#28), read from the recorders' stores.
 
 The walls recorder (`adl-walls record`) writes one `WallRow` a minute and the day's sigma at
-00:00 UTC; the monitor never fetches them from Deribit, so the page shows exactly what the bot
-reads. `Levels` re-reads a file only when it changed on disk (a `stat` each call, cheap), so the
-server can ask several times a second and send the new walls within a second of the recorder
-writing them.
+00:00 UTC (or late, after a restart, #119); the monitor never fetches them from Deribit, so the
+page shows exactly what the bot reads. `Levels` re-reads a file only when it changed on disk (a
+`stat` each call, cheap), so the server can ask several times a second and send the new walls
+within a second of the recorder writing them.
 """
 
 import os
@@ -56,6 +56,8 @@ def sigma_data(row: SigmaRow | None) -> SigmaData | None:
         iv=row.iv,
         sd=row.sd,
         levels={str(k): v for k, v in row.levels.items()},
+        late=row.late,
+        iv_at=row.iv_at,
     )
 
 
