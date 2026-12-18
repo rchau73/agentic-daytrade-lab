@@ -2,12 +2,14 @@
 
 The rules are all in `entries.on_close` and `entries.on_flow`, pure. This adapter only:
 
-- reads from the order client what the working slice filled, and passes it in;
+- reads from the order client what the working slice filled, and at what price, and passes
+  them in;
 - writes every event to the trade journal (`journal.py`);
 - sends the commands: a slice is a stop-limit entry (`place_entry`) whose `stop_price` is the
   trade's stop, so the client places its reduce-only stop the moment it fills (C7) and resizes
   it with every partial fill; `MoveSlice` is `move_entry` (`private/edit`, #129);
-  `CancelSlice` is `cancel_entry`; `MoveStops` is `move_stop` on every filled slice;
+  `CancelSlice` is `cancel_entry`. The trade's stop does not move while it is built (E4 §4,
+  2026-12-18): the break-even moves are the exits' (`exit_orders.py`);
 - journals each change of a slice's exchange-side stop (placed, resized, moved), as the client's
   state shows it.
 
@@ -30,7 +32,6 @@ from agentic_daytrade_lab.trading.entries import (
     Command,
     Event,
     MoveSlice,
-    MoveStops,
     PlaceSlice,
     Step,
 )
@@ -49,8 +50,6 @@ class OrderClient(Protocol):
     async def move_entry(
         self, label: str, trigger_price: float, price: float, stop_price: float
     ) -> bool: ...
-
-    async def move_stop(self, label: str, trigger_price: float) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -76,6 +75,13 @@ class EntryOrders:
         label = self.labels.get((build.trade, build.pending.number))
         entry = self.client.state.entries.get(label) if label else None
         return entry.filled if entry is not None else 0.0
+
+    def pending_price(self, build: Build) -> float | None:
+        """The working slice's average fill price, once the order client saw a fill."""
+        if build.pending is None:
+            return None
+        label = self.labels.get((build.trade, build.pending.number))
+        return self.client.state.fill_price(label) if label else None
 
     async def run(self, step: Step, now: datetime) -> Build:
         """Journal the step's events, send its commands, journal the stops; the next build."""
@@ -192,11 +198,6 @@ class EntryOrders:
             label = self.labels.get((command.trade, command.slice))
             if label is not None:
                 await self.client.cancel_entry(label)
-        elif isinstance(command, MoveStops):
-            for number in command.slices:
-                label = self.labels.get((command.trade, number))
-                if label is not None:
-                    await self.client.move_stop(label, command.stop)
         return build
 
     def _write(self, event: Event) -> None:

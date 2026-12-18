@@ -330,6 +330,13 @@ class ExecutionState:
     def is_ours(self, label: str | None) -> bool:
         return bool(label) and str(label).startswith(f"{LABEL_PREFIX}{self.run}-")
 
+    def fill_price(self, label: str) -> float | None:
+        """The entry's average fill price from its fills (USD-weighted harmonic: an inverse
+        contract), or None before any fill is seen."""
+        fills = [(f.amount, f.price) for f in self.fills if f.label == label]
+        usd = sum(a for a, _ in fills)
+        return usd / sum(a / p for a, p in fills) if usd > EPSILON else None
+
     # --- what the bot does --------------------------------------------------------------------
 
     def register_entry(self, request: EntryRequest) -> Entry:

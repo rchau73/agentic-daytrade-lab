@@ -371,7 +371,7 @@ def test_the_bots_zone_and_stop_follow_the_rows_range(narrow_row: WallRow) -> No
     decision = decide(candle, narrow_row, [], THURSDAY)
     assert decision.action is Action.LOOK_TO_SELL
     assert decision.snapshot.call_range == (low, high)
-    build = start_build(decision, trade=1)
+    build = start_build(decision, trade=1, swings=())
     assert (build.range_low, build.range_high) == (low, high)
     half = wall * 0.0015
     assert build.half_width == pytest.approx(half)

@@ -178,6 +178,9 @@ class JournaledTrade:
     """The decision was a rejection at the range (#122): journaled, the same zone (#129)."""
     continuation_stop: float | None = None
     """A trend continuation's pullback entry (#143): its fixed initial stop."""
+    initial_stop: float | None = None
+    """The trade's one stop as decided (E4 §4, #149; a continuation's too); None in lines
+    from before it was journaled."""
     slices: dict[int, JournaledSlice] = field(default_factory=dict)
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
@@ -223,6 +226,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
                 if record.get("rule") == Rule.PULLBACK and record.get("stop") is not None
                 else None
             ),
+            initial_stop=float(record["stop"]) if record.get("stop") is not None else None,
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None

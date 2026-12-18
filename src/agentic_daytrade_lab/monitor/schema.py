@@ -70,8 +70,8 @@ class IndicatorData(_Model):
     """The indicators of the candle that starts at `start`, from `data/indicators.py`.
 
     None during an indicator's warm-up. `delta` is buy minus sell volume in the coin (BTC).
-    `swing` is set once the swing is known (two candles after it), so a candle's indicator can
-    be sent again with its swing.
+    `swing` is set once the swing is known (5 candles after it on 5 minutes, 2 on the other
+    timeframes), so a candle's indicator can be sent again with its swing.
     """
 
     tf: Timeframe

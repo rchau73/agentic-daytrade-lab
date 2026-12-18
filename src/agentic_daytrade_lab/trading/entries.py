@@ -19,6 +19,16 @@ PRD v3.16 E4 §3), for a sell; a buy mirrors every line:
        of B ÷ 5. A trade may stay smaller.
     7. The initial stop follows §4 as before.
 
+The owner's decision of 2026-12-18 after trade 5992083 (`docs/product/decisions/2026-12-18-dca-
+entries-and-swing-stop.md`, PRD v3.19 E4 §3/§4, #149) changes 6 and 7, for a buy:
+
+    E2 to E5 always enter below the previous fill, like a DCA. Each next slice is still a
+    buy-stop at a 30-second close; it is placed or moved only to a 30-second close below the
+    previous slice's fill price. There is no fixed step. [...] One stop for the whole trade:
+    the previous 5-minute swing low, the last confirmed one when the trade is decided. Every
+    slice shares it, and it does not move while the trade is built. [...] If the swing low is
+    beyond the range's edge (the bottom minus one half-width), the stop goes at the edge.
+
 It replaces the pullback mechanics of #107 (a stop one tick past the active candle after a
 30-second close against us, flow checked per candle, a slice living one candle) and #122's
 far-side "no chasing" for rejections.
@@ -47,24 +57,36 @@ The rules as implemented (a sell; a buy mirrors it):
 | the close in the zone, the gate go          |                                                |
 | a 30 s close, nothing working, in the zone, | places the next slice's stop at that close     |
 | the gate go                                 |                                                |
-| a 30 s close outside the zone               | cancels the working stop; nothing placed there |
+| a 30 s close outside the zone, or at or     | cancels the working stop; nothing placed there |
+| beyond the trade's stop                     |                                                |
+| a 30 s close not above the previous slice's | nothing placed; a working stop stays where it  |
+| fill (a sell; E2-E5, the DCA rule)          | is                                             |
 | the working stop filled                     | one slice; the next starts at the next close   |
 | 5 slices filled (C2)                        | ends the build                                 |
 
 - **A part fill** is counted as one slice at the next close (or when the gate turns no-go), and
   the rest is cancelled.
-- **The stop (E4 §4, unchanged):** the higher of the highest 30 s high since the decision and
-  the call range's top (a sell), on the tick grid, rounded away from the price. Each slice
-  carries it; the order client places a reduce-only stop the moment a slice fills (C7). If the
-  trade's stop moves, every filled slice's stop moves with it.
+- **The DCA rule (E2-E5, 2026-12-18):** the next slice's stop is placed or moved only to a 30 s
+  close strictly above the previous slice's fill price (a sell; below it for a buy), the
+  exchange's average fill, or its trigger before the fill is seen. No fixed step. The zone,
+  the edge and the gate stand.
+- **The stop (E4 §4, 2026-12-18, `initial_stop`):** set when the trade is decided, at the last
+  5-minute swing high confirmed by then (a fractal of `swing_fractal` candles on each side)
+  above the decision's close (a sell), clamped to the edge: never above the call range's top
+  plus one half-width. No such swing known: the edge. On the tick grid, rounded away from the
+  price.
+  One price for every slice: the order client places each fill's reduce-only stop there the
+  moment it fills (C7), and it does not move while the trade is built (the break-even moves
+  after exits 1 and 2 are the exits', `exits.py`). A 30 s close at or beyond it places nothing.
+  A trend continuation (#143) keeps its own stop, the confirming candle's extreme.
 - **The build ends** at 5 slices, at exit 1, at the next 5-minute decision that differs, on
   close-all, or by the owner's stop-bot (`end_build`, called by the bot).
 - **No slice without a decision:** a `Build` is made only from a look-to-buy or look-to-sell
   5-minute decision (`start_build`), and its range is that decision's range.
 
 Pure: no clock, no I/O, no orders. `on_close` (each 30 s close) and `on_flow` (each flow
-second) return the next `Build`, the orders to send (`PlaceSlice`, `MoveSlice`, `CancelSlice`,
-`MoveStops`) and the journal events; `entry_orders.py` sends them through the order client
+second) return the next `Build`, the orders to send (`PlaceSlice`, `MoveSlice`, `CancelSlice`)
+and the journal events; `entry_orders.py` sends them through the order client
 (#100) and writes the journal.
 """
 
@@ -79,6 +101,7 @@ from pydantic import BaseModel, Field
 
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
+from agentic_daytrade_lab.data.indicators import SWING_FRACTAL, Swing, SwingKind, known_swings
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -105,7 +128,7 @@ GATE = "gate"  # the flow gate turned go or no-go
 REFUSED = "refused"  # the constitution (or the order client) refused the slice
 CANCELLED = "cancelled"  # the working stop-limit is cancelled, unfilled
 FILLED = "filled"  # a slice filled: the trade's stop now covers it
-STOP = "stop"  # the trade's stop level moved, or an exchange stop changed (the adapter)
+STOP = "stop"  # an exchange-side stop changed (the adapter)
 ENDED = "build ended"  # no more slices for this trade
 
 
@@ -113,7 +136,7 @@ class EntrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook). The gate's half-life and thresholds are the starting rule:
     E5 M3 calibrates them, and the owner approves any change (PRD §2)."""
 
-    version: str = "2026-12-18-at-the-range"
+    version: str = "2026-12-18-dca-swing-stop"
     max_slices: int = Field(default=5, ge=1)  # C2: at most 5 slices of B ÷ 5
     tick: float = Field(default=0.5, gt=0)  # BTC-PERPETUAL's price step
     limit_offset_ticks: int = Field(default=4, ge=0)
@@ -126,6 +149,10 @@ class EntrySettings(BaseModel, frozen=True):
     """Go needs our side's decayed aggression to be at least this x the other side's."""
     gate_max_age: timedelta = timedelta(seconds=5)
     """No flow second ended within this of `now`: the flow is stale, the gate is no-go."""
+    swing_fractal: int = Field(default=SWING_FRACTAL, ge=1)
+    """The 5-minute swing: a fractal of this many candles on each side (2026-12-18; E5 M5). It
+    is the stop's swing, and the bot computes the 5-minute swings of X4, the continuation
+    breakout and the chart's markers with it."""
 
 
 DEFAULT_SETTINGS = EntrySettings()
@@ -194,6 +221,12 @@ class Slice:
     amount: float  # USD
     placed_at: datetime
     filled: float = 0.0  # USD filled when it was counted
+    price: float | None = None  # the average fill price, when the order client had seen it
+
+    @property
+    def fill(self) -> float:
+        """Its fill price: the exchange's average, or its trigger before a fill was seen."""
+        return self.trigger if self.price is None else self.price
 
 
 @dataclass(frozen=True)
@@ -209,7 +242,6 @@ class Build:
     """The last 30 s close a stop may still be placed at; None once a fill or a refusal used it,
     or when it closed outside the zone."""
     rejection: bool = False  # which rule fired (#122): journaled, the same zone
-    extreme: float | None = None  # lowest 30 s low (a buy) / highest high (a sell) so far
     slices: tuple[Slice, ...] = ()  # the filled ones
     pending: Slice | None = None  # the working stop-limit
     stop: float | None = None  # where the filled slices' stops rest
@@ -219,8 +251,11 @@ class Build:
     continuation: bool = False
     """A trend continuation's pullback entry (#143): its zone is the range and both edges."""
     fixed_stop: float | None = None
-    """The continuation's initial stop, the confirming candle's extreme (#143): it does not
-    follow the 30 s extreme."""
+    """The trade's one stop, set when it is decided and shared by every slice (E4 §4): the
+    previous 5-minute swing, edge-limited (`initial_stop`); a continuation's, the confirming
+    candle's extreme (#143). None (a build from before it was journaled): the edge."""
+    stop_reason: str = ""
+    """Why the stop is there, journaled with the trade: "stop 45,462 = swing low 19:50 UTC"."""
 
     @property
     def filled(self) -> float:
@@ -244,9 +279,72 @@ class Build:
         low, high = self.zone
         return low - EPSILON <= price <= high + EPSILON
 
+    @property
+    def previous_fill(self) -> float | None:
+        """The last filled slice's fill price: E2-E5 enter only beyond it (None before E1)."""
+        return self.slices[-1].fill if self.slices else None
 
-def start_build(decision: Decision, trade: int) -> Build:
-    """The build a 5-minute decision opens. No slice without a look-to decision and its range."""
+    def beyond_previous_fill(self, price: float) -> bool:
+        """The DCA rule (2026-12-18): strictly below the previous fill (a buy), above (a sell).
+        True for E1."""
+        ref = self.previous_fill
+        if ref is None:
+            return True
+        return price < ref - EPSILON if self.direction == "buy" else price > ref + EPSILON
+
+    @property
+    def edge(self) -> float:
+        """Where the stop may lie at the farthest: the range's far border plus one half-width,
+        on the side a losing trade goes (the bottom for a buy)."""
+        if self.direction == "buy":
+            return self.range_low - self.half_width
+        return self.range_high + self.half_width
+
+
+def initial_stop(
+    direction: Direction,
+    swings: Sequence[Swing],
+    close: float,
+    now: datetime,
+    range_low: float,
+    range_high: float,
+    tick: float = DEFAULT_SETTINGS.tick,
+) -> tuple[float, str]:
+    """E4 §4 (2026-12-18): the trade's one stop and why, for a decision at `now` closing at
+    `close`. A buy: the last 5-minute swing low confirmed by `now` (`known_swings`) below the
+    close, never below the edge (the range's bottom minus one half-width); none known: the edge.
+    A sell mirrors it. On the tick grid, rounded away from the price.
+
+    A swing low at or above the close cannot be a buy's stop, so the last one below it is used.
+    """
+    buy = direction == "buy"
+    half = (range_high - range_low) / 2
+    edge = range_low - half if buy else range_high + half
+    kind = SwingKind.LOW if buy else SwingKind.HIGH
+    name = "swing low" if buy else "swing high"
+    side = "below" if buy else "above"
+    found = [
+        s
+        for s in known_swings(swings, now)
+        if s.kind is kind and (s.price < close if buy else s.price > close)
+    ]
+    swing = max(found, key=lambda s: s.time) if found else None
+    if swing is None:
+        stop = _on_grid(edge, buy, tick)
+        reason = f"no 5-minute {name} known {side} the close {_num(close)}"
+        return stop, f"stop {_num(stop)} = the edge ({reason})"
+    when = f"{swing.time:%H:%M} UTC"
+    if (swing.price < edge) if buy else (swing.price > edge):
+        stop = _on_grid(edge, buy, tick)
+        return stop, f"stop {_num(stop)} = the edge ({name} {_num(swing.price)} {when} beyond it)"
+    stop = _on_grid(swing.price, buy, tick)
+    return stop, f"stop {_num(stop)} = {name} {when}"
+
+
+def start_build(decision: Decision, trade: int, *, swings: Sequence[Swing]) -> Build:
+    """The build a 5-minute decision opens. No slice without a look-to decision and its range.
+
+    `swings`: the 5-minute swings (`swing_fractal` on each side); the stop is `initial_stop`."""
     snapshot = decision.snapshot
     if decision.action is Action.LOOK_TO_BUY:
         direction: Direction = "buy"
@@ -258,6 +356,9 @@ def start_build(decision: Decision, trade: int) -> Build:
         raise ValueError(f"no slice without a decision: the decision was {decision.action.value}")
     if bounds is None:
         raise ValueError("the decision has no wall range")
+    stop, reason = initial_stop(
+        direction, swings, snapshot.close, decision.time, bounds[0], bounds[1]
+    )
     build = Build(
         trade=trade,
         direction=direction,
@@ -266,6 +367,8 @@ def start_build(decision: Decision, trade: int) -> Build:
         range_high=bounds[1],
         last_close=snapshot.close,  # the 5-minute close is the last 30 s close
         rejection=decision.rule is Rule.REJECTION,
+        fixed_stop=stop,
+        stop_reason=reason,
     )
     return build if build.in_zone(snapshot.close) else replace(build, last_close=None)
 
@@ -309,14 +412,7 @@ class CancelSlice:
     slice: int
 
 
-@dataclass(frozen=True)
-class MoveStops:
-    trade: int
-    slices: tuple[int, ...]
-    stop: float
-
-
-Command = PlaceSlice | MoveSlice | CancelSlice | MoveStops
+Command = PlaceSlice | MoveSlice | CancelSlice
 
 
 @dataclass(frozen=True)
@@ -352,10 +448,17 @@ class Context:
 class _Steps:
     """The build, the commands and the events of one call, as they accumulate."""
 
-    def __init__(self, build: Build, now: datetime, context: Context | None) -> None:
+    def __init__(
+        self,
+        build: Build,
+        now: datetime,
+        context: Context | None,
+        pending_price: float | None = None,
+    ) -> None:
         self.build = build
         self.now = now
         self._context = context
+        self.pending_price = pending_price  # the working slice's average fill price, if seen
         self.commands: list[Command] = []
         self.events: list[Event] = []
 
@@ -382,7 +485,7 @@ class _Steps:
             return
         if filled < pending.amount - EPSILON:
             self.commands.append(CancelSlice(self.build.trade, pending.number))
-        done = replace(pending, filled=filled)
+        done = replace(pending, filled=filled, price=self.pending_price)
         build = self.build
         self.build = replace(
             build, slices=(*build.slices, done), pending=None, stop=pending.stop, last_close=None
@@ -390,10 +493,12 @@ class _Steps:
         max_slices = self.context.settings.max_slices
         self.event(
             FILLED,
-            f"slice {len(self.build.slices)} of {max_slices} filled {filled:g} USD{why}; the "
-            f"trade's stop at {pending.stop:g} covers {self.build.filled:g} USD",
+            f"slice {len(self.build.slices)} of {max_slices} filled {filled:g} USD at "
+            f"{done.fill:g}{why}; the trade's stop at {pending.stop:g} covers "
+            f"{self.build.filled:g} USD",
             pending.number,
             filled=filled,
+            price=done.fill,
             stop=pending.stop,
             slices=len(self.build.slices),
             protected=self.build.filled,
@@ -434,12 +539,15 @@ class _Steps:
             stop=build.stop,
         )
 
-    def stop_for(self, trigger: float) -> float:
-        """The trade's stop (E4 §4), always at least a tick past the trigger."""
-        build = self.build
-        tick = self.context.settings.tick
-        stop = _stop(build, build.extreme, tick)
-        return min(stop, trigger - tick) if build.direction == "buy" else max(stop, trigger + tick)
+    def stop_for(self) -> float:
+        """The trade's one stop (E4 §4): every slice carries it."""
+        return _stop(self.build, self.context.settings.tick)
+
+    def beyond_stop(self, price: float) -> bool:
+        """A stop at `price` would not be at least a tick inside the trade's stop."""
+        stop, tick = self.stop_for(), self.context.settings.tick
+        gap = price - stop if self.build.direction == "buy" else stop - price
+        return gap < tick - EPSILON
 
     def limit_for(self, trigger: float) -> float:
         settings = self.context.settings
@@ -450,7 +558,7 @@ class _Steps:
         """A stop-limit at `price`: move the working one there, or place the next slice."""
         build = self.build
         settings = self.context.settings
-        stop = self.stop_for(price)
+        stop = self.stop_for()
         limit = self.limit_for(price)
         pending = build.pending
         if pending is not None:
@@ -520,10 +628,12 @@ def on_close(
     context: Context,
     now: datetime,
     pending_filled: float = 0.0,
+    pending_price: float | None = None,
 ) -> Step:
     """The build at a 30-second close (the table in the module docstring).
 
-    `pending_filled`: what the order client saw fill of the working stop-limit. Raises
+    `pending_filled`: what the order client saw fill of the working stop-limit, and
+    `pending_price` its average fill price (None: not seen yet, the trigger stands in). Raises
     ValueError for a candle that is not 30 s, still forming, or from before the decision.
     """
     if candle.interval != THIRTY_SECONDS:
@@ -535,20 +645,8 @@ def on_close(
     if build.ended is not None:
         return Step(build)
 
-    run = _Steps(build, now, context)
+    run = _Steps(build, now, context, pending_price)
     run.count_fill(pending_filled, " within its candle")  # a part fill: the rest is cancelled
-
-    buy = build.direction == "buy"
-    extreme = candle.low if buy else candle.high
-    if build.extreme is not None:
-        extreme = min(extreme, build.extreme) if buy else max(extreme, build.extreme)
-    run.build = replace(run.build, extreme=extreme)
-    stop = _stop(run.build, extreme, context.settings.tick)
-    if run.build.slices and run.build.stop is not None and abs(stop - run.build.stop) > EPSILON:
-        numbers = tuple(s.number for s in run.build.slices)
-        run.commands.append(MoveStops(build.trade, numbers, stop))
-        run.event(STOP, f"the trade's stop moves from {run.build.stop:g} to {stop:g}", stop=stop)
-        run.build = replace(run.build, stop=stop)
 
     if run.full():
         run.end(f"{context.settings.max_slices} slices filled")
@@ -564,6 +662,23 @@ def on_close(
         where = f"outside the range and its edge [{low:g}, {high:g}]"
         run.cancel(0.0, f"{signal} {where}")
         run.event(NO_SLICE, f"{signal} {where}: no stop there")
+        return run.step()
+    if run.beyond_stop(price):
+        run.build = replace(run.build, last_close=None)
+        where = f"at or beyond the trade's stop {run.stop_for():g}"
+        run.cancel(0.0, f"{signal} {where}")
+        run.event(NO_SLICE, f"{signal} {where}: no stop there")
+        return run.step()
+    if not run.build.beyond_previous_fill(price):
+        run.build = replace(run.build, last_close=None)
+        side = "below" if build.direction == "buy" else "above"
+        previous = run.build.previous_fill
+        kept = " the working stop stays where it is" if run.build.pending else " no stop"
+        run.event(
+            NO_SLICE,
+            f"{signal} not {side} the previous slice's fill {previous:g} (DCA):{kept}",
+            previous_fill=previous,
+        )
         return run.step()
     run.build = replace(run.build, last_close=price)
     if not gate.go:
@@ -581,6 +696,7 @@ def on_flow(
     context: Context,
     now: datetime,
     pending_filled: float = 0.0,
+    pending_price: float | None = None,
 ) -> Step:
     """The build at a new flow second: a filled stop, and the gate turning.
 
@@ -589,7 +705,7 @@ def on_flow(
     """
     if build.ended is not None:
         return Step(build)
-    run = _Steps(build, now, context)
+    run = _Steps(build, now, context, pending_price)
     pending = build.pending
     if pending is not None and pending_filled >= pending.amount - EPSILON:
         run.count_fill(pending_filled, "")
@@ -602,7 +718,8 @@ def on_flow(
         run.cancel(pending_filled, f"flow gate {gate.reason}")
         return run.step()
     last = run.build.last_close
-    if run.build.pending is None and last is not None and run.build.in_zone(last):
+    placeable = last is not None and run.build.in_zone(last) and not run.beyond_stop(last)
+    if run.build.pending is None and last is not None and placeable:
         run.place_or_move(last, gate, f"flow gate {gate.reason}, last 30 s close {last:g}")
     return run.step()
 
@@ -623,19 +740,23 @@ def refused(build: Build) -> Build:
     return replace(build, pending=None, last_close=None)
 
 
-def _stop(build: Build, extreme: float | None, tick: float) -> float:
-    """E4 §4: the lower of the lowest 30 s low and the range's bottom (a buy), on the tick grid,
-    rounded away from the price so rounding never brings the stop closer. A continuation's
-    build keeps its fixed stop, the confirming candle's extreme (#143)."""
-    if build.fixed_stop is not None:
-        if build.direction == "buy":
-            return math.floor(build.fixed_stop / tick + EPSILON) * tick
-        return math.ceil(build.fixed_stop / tick - EPSILON) * tick
-    if build.direction == "buy":
-        low = build.range_low if extreme is None else min(extreme, build.range_low)
-        return math.floor(low / tick + EPSILON) * tick
-    high = build.range_high if extreme is None else max(extreme, build.range_high)
-    return math.ceil(high / tick - EPSILON) * tick
+def _stop(build: Build, tick: float) -> float:
+    """E4 §4: the trade's fixed stop (the edge when it has none), on the tick grid."""
+    stop = build.edge if build.fixed_stop is None else build.fixed_stop
+    return _on_grid(stop, build.direction == "buy", tick)
+
+
+def _on_grid(price: float, buy: bool, tick: float) -> float:
+    """On the tick grid, rounded away from the price (down for a buy's stop), so rounding never
+    brings the stop closer."""
+    if buy:
+        return math.floor(price / tick + EPSILON) * tick
+    return math.ceil(price / tick - EPSILON) * tick
+
+
+def _num(price: float) -> str:
+    """A price as the journal reads it: 45,462 or 45,462.5."""
+    return f"{price:,.2f}".rstrip("0").rstrip(".")
 
 
 def _gate_data(gate: Gate) -> dict[str, Any]:

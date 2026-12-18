@@ -35,7 +35,6 @@ from agentic_daytrade_lab.trading.entries import (
     Context,
     EntrySettings,
     MoveSlice,
-    MoveStops,
     PlaceSlice,
     Slice,
     SliceSize,
@@ -55,6 +54,8 @@ DECIDED = datetime(2026, 12, 18, 14, 50, tzinfo=UTC)  # the 5-minute close of th
 THIRTY = timedelta(seconds=30)
 CALL_RANGE = (45_272.5, 45_727.5)  # 2026-12-18's call range: half-width 227.5, edge 45,045
 PUT_RANGE = (43_282.5, 43_717.5)  # its put range: half-width 217.5, edge 43,935
+SELL_STOP = 45_955.0  # no swing known (#149): the stop at the edge, the top + 227.5
+BUY_STOP = 43_065.0  # the bottom - 217.5
 SIZE = SliceSize(amount=100.0, margin=40.0)  # B = 1,000 x 20 % = 200; B ÷ 5 = 40
 
 
@@ -97,27 +98,28 @@ def decision(close: float, high: float | None = None, low: float | None = None) 
 def sell_build(close: float = 45_400.0) -> Build:
     made = decision(close)
     assert made.action is Action.LOOK_TO_SELL and made.rule is Rule.CLOSE_INSIDE
-    return start_build(made, trade=1)
+    return start_build(made, trade=1, swings=())
 
 
 def buy_build(close: float = 43_500.0) -> Build:
     made = decision(close)
     assert made.action is Action.LOOK_TO_BUY
-    return start_build(made, trade=1)
+    return start_build(made, trade=1, swings=())
 
 
 def rejected_sell() -> Build:
     """Rejected at the call range: high 45,496.5 into it, close 45,136.5 below it (14:50)."""
     made = decision(45_136.5, high=45_496.5, low=44_831.5)
     assert made.action is Action.LOOK_TO_SELL and made.rule is Rule.REJECTION
-    return start_build(made, trade=1)
+    return start_build(made, trade=1, swings=())
 
 
 def working(build: Build, trigger: float) -> Build:
     """`build` with a sell (or buy) stop-limit working at `trigger`, not filled."""
     tick = 0.5
     sell = build.direction == "sell"
-    stop = build.range_high if sell else build.range_low
+    stop = build.fixed_stop
+    assert stop is not None
     limit = trigger - 4 * tick if sell else trigger + 4 * tick
     pending = Slice(1, trigger, limit, stop, SIZE.amount, DECIDED)
     return replace(build, pending=pending, orders=1, gate=True)
@@ -298,13 +300,17 @@ def replay_decision() -> Decision:
 def test_the_replay_of_2026_12_18() -> None:
     """Given the rejection decided at 14:50 UTC, the call range 45,272.5-45,727.5 with
     half-width 227.5, the gate go, and the 30-second closes 45,136.5 (14:49:30), 45,113.5,
-    45,087.0, 45,040.0 with next lows 45,028.5, 45,041.5, 45,034.0, then slices fill at
-    45,136.5, 45,113.5 and 45,087.0, and no stop is placed at 45,040.0 (beyond the edge from
-    45,045)."""
+    45,087.0, 45,040.0 with next lows 45,028.5, 45,041.5, 45,034.0, then the first slice fills
+    at 45,136.5, and no stop is placed at 45,040.0 (beyond the edge from 45,045).
+
+    #149 (the DCA rule): 45,113.5 and 45,087.0 are below the first fill, so for a sell they
+    place nothing (#129 filled slices there). The fixture holds no 5-minute history, so no
+    swing is known: the stop is the edge, 45,955."""
     made = replay_decision()
     assert made.rule is Rule.REJECTION and made.snapshot.close == 45_136.5  # 14:49:30's close
-    build = start_build(made, trade=1)
+    build = start_build(made, trade=1, swings=())
     assert (build.range_low, build.range_high, build.half_width) == (*CALL_RANGE, 227.5)
+    assert build.fixed_stop == SELL_STOP
     assert build.zone == (45_045.0, 45_727.5)
 
     # 14:50:00, the gate is go (3.40M USD sold against 2.24M bought): a sell stop at 45,136.5
@@ -312,7 +318,7 @@ def test_the_replay_of_2026_12_18() -> None:
     step = second(build, DECIDED, sides=sides)
     assert kinds(step) == [GATE, SLICE] and step.events[0].data["gate"] is True
     [first] = placed(step)
-    assert (first.direction, first.trigger, first.stop) == ("sell", 45_136.5, 45_727.5)
+    assert (first.direction, first.trigger, first.stop) == ("sell", 45_136.5, SELL_STOP)
     build = step.build
 
     # each next candle's low comes down through the stop: it fills; its close places the next
@@ -329,14 +335,12 @@ def test_the_replay_of_2026_12_18() -> None:
         last = close(build, bar, filled=SIZE.amount if fills else 0.0, sides=sides)
         build = last.build
 
-    assert filled_at == [45_136.5, 45_113.5, 45_087.0]
+    assert filled_at == [45_136.5]
     assert [s.trigger for s in build.slices] == filled_at
     assert not placed(last) and build.pending is None  # no stop at 45,040.0
-    assert kinds(last) == [FILLED, NO_SLICE]
+    assert kinds(last) == [NO_SLICE]
     assert "outside the range and its edge [45045, 45727.5]" in last.events[-1].reason
-    assert build.stop == 45_727.5 and build.ended is None
-    average = 3 / sum(1 / p for p in filled_at)  # an inverse contract: USD-weighted harmonic
-    assert round(average) == 45_112
+    assert build.stop == SELL_STOP and build.ended is None
 
 
 def test_the_stop_moves_to_the_better_close() -> None:
@@ -345,7 +349,7 @@ def test_the_stop_moves_to_the_better_close() -> None:
     build = working(sell_build(), 45_300.0)
     step = close(build, candle(1, 45_340.0))
 
-    assert moved(step) == [MoveSlice(1, 1, 45_340.0, 45_338.0, 45_727.5)]
+    assert moved(step) == [MoveSlice(1, 1, 45_340.0, 45_338.0, SELL_STOP)]
     assert not placed(step) and kinds(step) == [MOVED]
     assert step.build.pending is not None and step.build.pending.trigger == 45_340.0
     assert step.events[0].data["trigger"] == 45_340.0
@@ -401,7 +405,8 @@ def test_never_beyond_the_edge() -> None:
 
 def test_buys_mirror_sells() -> None:
     """A buy at the put range 43,282.5-43,717.5: the zone is [bottom, top + half-width] =
-    [43,282.5, 43,935]; buyers are go; the stop is the range's bottom; the limit a few ticks up."""
+    [43,282.5, 43,935]; buyers are go; with no swing known the stop is the edge, the bottom -
+    half-width (#149); the limit a few ticks up."""
     build = buy_build(43_500.0)
     assert build.zone == (43_282.5, 43_935.0)
     step = second(build, DECIDED, sides=BUYERS)
@@ -410,12 +415,12 @@ def test_buys_mirror_sells() -> None:
         "buy",
         43_500.0,
         43_502.0,
-        43_282.5,
+        BUY_STOP,
     )
     assert second(build, DECIDED, sides=SELLERS).commands == ()  # sellers: no-go for a buy
 
     edge = close(step.build, candle(1, 43_930.0), sides=BUYERS)  # within the edge: moves
-    assert moved(edge) == [MoveSlice(1, 1, 43_930.0, 43_932.0, 43_282.5)]
+    assert moved(edge) == [MoveSlice(1, 1, 43_930.0, 43_932.0, BUY_STOP)]
     beyond = close(edge.build, candle(2, 43_940.0), sides=BUYERS)  # beyond 43,935
     assert beyond.commands == (CancelSlice(1, 1),)
     below = close(beyond.build, candle(3, 43_280.0), sides=BUYERS)  # below the range: outside
@@ -446,11 +451,12 @@ def test_a_close_outside_the_zone_cancels_the_working_stop() -> None:
 
 
 def test_five_slices_at_most() -> None:
-    """Six falling closes, each one's stop filled in the next candle: five slices, no sixth."""
+    """Six rising closes (each above the previous fill, #149), each one's stop filled in the next
+    candle: five slices, no sixth."""
     build = second(sell_build(45_500.0), DECIDED).build
     sent = list(placed(second(sell_build(45_500.0), DECIDED)))
     step = None
-    for n, price in enumerate([45_480.0, 45_460.0, 45_440.0, 45_420.0, 45_400.0, 45_380.0], 1):
+    for n, price in enumerate([45_520.0, 45_540.0, 45_560.0, 45_580.0, 45_600.0, 45_620.0], 1):
         step = close(build, candle(n, price), filled=SIZE.amount if build.pending else 0.0)
         sent += placed(step)
         build = step.build
@@ -458,10 +464,10 @@ def test_five_slices_at_most() -> None:
             assert kinds(step) == [FILLED, ENDED] and step.commands == ()
     assert step is not None
     assert [s.slice for s in sent] == [1, 2, 3, 4, 5]
-    assert [s.trigger for s in sent] == [45_500.0, 45_480.0, 45_460.0, 45_440.0, 45_420.0]
+    assert [s.trigger for s in sent] == [45_500.0, 45_520.0, 45_540.0, 45_560.0, 45_580.0]
     assert len(build.slices) == 5 and build.ended == "5 slices filled"
     assert step.events == ()  # the build ended at the 5th close, before this one
-    later = close(build, candle(7, 45_390.0))
+    later = close(build, candle(7, 45_640.0))
     assert later.commands == () and later.events == ()
 
 
@@ -475,16 +481,16 @@ def test_a_fill_between_closes_waits_for_the_next_close() -> None:
     off = second(filled.build, DECIDED + timedelta(seconds=6), sides=BUYERS)
     on = second(off.build, DECIDED + timedelta(seconds=7))
     assert not placed(on)
-    nxt = close(on.build, candle(1, 45_490.0))
-    assert [p.trigger for p in placed(nxt)] == [45_490.0]
+    nxt = close(on.build, candle(1, 45_510.0))
+    assert [p.trigger for p in placed(nxt)] == [45_510.0]
 
 
 def test_a_part_fill_counts_at_the_close_and_the_rest_is_cancelled() -> None:
     step = second(sell_build(45_500.0), DECIDED)
-    part = close(step.build, candle(1, 45_480.0), filled=40.0)
+    part = close(step.build, candle(1, 45_520.0), filled=40.0)
     assert part.commands[0] == CancelSlice(1, 1)
     assert [s.filled for s in part.build.slices] == [40.0]
-    assert [p.trigger for p in placed(part)] == [45_480.0]
+    assert [p.trigger for p in placed(part)] == [45_520.0]
 
 
 def test_the_gate_decays_like_the_monitor_meter() -> None:
@@ -518,12 +524,13 @@ def test_the_gate_thresholds_are_settings() -> None:
     assert entries.DEFAULT_SETTINGS.gate_half_life == timedelta(seconds=15)
 
 
-def test_the_initial_stop_follows_a_new_high_above_the_range() -> None:
-    """E4 §4: above the range's top the highest 30 s high is the stop; filled slices follow."""
+def test_a_new_high_above_the_range_does_not_move_the_stop() -> None:
+    """E4 §4 (#149): the stop no longer follows the highest 30 s high (#129); it is set when the
+    trade is decided and every slice keeps it."""
     step = second(sell_build(45_700.0), DECIDED)
-    step = close(step.build, candle(1, 45_690.0, high=45_760.0), filled=SIZE.amount)
-    assert MoveStops(1, (1,), 45_760.0) in step.commands
-    assert placed(step)[0].stop == 45_760.0 and step.build.stop == 45_760.0
+    step = close(step.build, candle(1, 45_710.0, high=45_760.0), filled=SIZE.amount)
+    assert [c for c in step.commands if not isinstance(c, PlaceSlice)] == []
+    assert placed(step)[0].stop == SELL_STOP and step.build.stop == SELL_STOP
 
 
 def test_the_constitution_refuses_and_the_close_is_used_up() -> None:
@@ -542,7 +549,7 @@ def test_the_daily_target_lets_the_trade_being_built_finish() -> None:
     assert not placed(first) and first.events[-1].data["rule"] == "C4"
     step = second(sell_build(), DECIDED)
     building = replace(target, open_slices=1, building_trade=True)
-    step = close(step.build, candle(1, 45_380.0), filled=SIZE.amount, state=building)
+    step = close(step.build, candle(1, 45_420.0), filled=SIZE.amount, state=building)
     assert placed(step)
 
 
@@ -550,7 +557,7 @@ def test_no_slice_without_a_decision() -> None:
     nothing = decision(44_200.0)  # between the walls
     assert nothing.action is Action.NOTHING
     with pytest.raises(ValueError, match="no slice without a decision"):
-        start_build(nothing, trade=1)
+        start_build(nothing, trade=1, swings=())
 
 
 def test_end_build_cancels_the_working_stop() -> None:
@@ -575,7 +582,8 @@ def test_look_ahead_is_refused() -> None:
 
 def test_the_working_stop_moves_on_the_exchange(tmp_path: Path) -> None:
     """Placed at 45,400, moved to 45,380 with `private/edit` (trigger and limit), then filled:
-    its protective stop rests at the trade's stop, 45,727.5; every step is journaled."""
+    its protective stop rests at the trade's stop, the edge 45,955 (#149); every step is
+    journaled."""
 
     async def scenario() -> None:
         fake = FakeDeribit()
@@ -599,7 +607,7 @@ def test_the_working_stop_moves_on_the_exchange(tmp_path: Path) -> None:
         fake.fill(new["order_id"], SIZE.amount, price=45_379.0)
         await until(lambda: entry.protected and bool(fake.stops()))
         [stop] = fake.stops()
-        assert (stop["direction"], stop["trigger_price"]) == ("buy", 45_727.5)
+        assert (stop["direction"], stop["trigger_price"]) == ("buy", SELL_STOP)
         assert orders.pending_filled(build) == SIZE.amount
         assert [x["event"] for x in lines(path)] == [GATE, SLICE, MOVED]
         await client.close()
