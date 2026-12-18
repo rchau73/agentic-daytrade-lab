@@ -15,6 +15,7 @@ const DAY = {
   week_pnl_b: -0.75,
   day_limit_reached: false,
   missing: [],
+  flags: [],
   as_of: "2026-12-18T14:00:00.000Z",
 };
 const NEGATIVE = { regime: "negative" as const, flip: 99_100, spot: 98_620, distance: -480, distance_pct: -0.4844, reason: null };
@@ -35,6 +36,16 @@ test("Scenario: the day against its limits", async ({ page }) => {
   await expect(page.getByTestId("day-pnl-text")).toHaveCSS("color", "rgb(255, 159, 67)");
   await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
   await expect(page.getByRole("meter", { name: /Day P&L −150.00 USD/ })).toBeVisible();
+});
+
+test("a deposit seen in the balance is flagged on the bar, with the weekly goal", async ({ page }) => {
+  const flag = "Deposit of +0.010000 BTC (+980.00 USD) at 2026-12-18 13:05 UTC with no position open: kept out of the P&L";
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ ...DAY, week_goal: 3, flags: [flag] }), regime(NEGATIVE)],
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("account-flag")).toContainText("kept out of the P&L");
+  await expect(page.getByTestId("week-pnl")).toContainText("goal +3 B");
 });
 
 test("Scenario: no key", async ({ page }) => {

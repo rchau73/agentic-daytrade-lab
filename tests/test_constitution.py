@@ -15,7 +15,9 @@ from agentic_daytrade_lab.trading.constitution import (
     Refused,
     check_order,
     close_all_due,
+    confirmed_band,
     day_budget,
+    dvol_band,
 )
 
 CFG = ConstitutionConfig()
@@ -222,3 +224,44 @@ def test_now_must_be_timezone_aware():
 def test_close_all_due(state, now, reason):
     due = close_all_due(state, now, CFG)
     assert (due.split(":")[0] if due else None) == reason
+
+
+# --- C1: the DVOL bands (#106; the thresholds are a proposal awaiting the owner) ----------------
+
+
+@pytest.mark.parametrize(
+    ("dvol", "band"), [(30.0, 0.20), (49.99, 0.20), (50.0, 0.35), (79.9, 0.35), (80.0, 0.50)]
+)
+def test_dvol_bands(dvol: float, band: float) -> None:
+    assert dvol_band(dvol, CFG) == band
+
+
+@pytest.mark.parametrize(
+    ("closes", "band"),
+    [
+        ([], None),
+        ([45.0], 0.20),
+        ([45.0, 60.0], 0.20),  # one close in the new band: not confirmed
+        ([45.0, 60.0, 61.0], 0.35),  # two in a row: confirmed
+        ([45.0, 60.0, 45.0, 60.0], 0.20),  # interrupted: the count starts again
+        ([45.0, 60.0, 90.0], 0.20),  # two closes, two different bands: neither confirmed
+        ([45.0, 90.0, 85.0], 0.50),
+        ([90.0, 85.0, 60.0, 40.0], 0.50),  # falling back also needs two closes in one band
+        ([90.0, 60.0, 61.0, 40.0], 0.35),
+    ],
+)
+def test_a_band_is_confirmed_after_2_daily_closes(closes: list[float], band: float | None) -> None:
+    assert confirmed_band(closes, CFG) == band
+
+
+def test_the_bands_stay_within_c1() -> None:
+    with pytest.raises(ValueError, match="max_band_pct"):
+        ConstitutionConfig(band_pct_high=0.6)
+    with pytest.raises(ValueError, match="rise"):
+        ConstitutionConfig(band_pct_mid=0.10)
+    with pytest.raises(ValueError, match="dvol_mid_from"):
+        ConstitutionConfig(dvol_mid_from=90.0)
+
+
+def test_the_weekly_goal_is_plus_3_b() -> None:
+    assert CFG.weekly_goal_b == 3.0 and CFG.weekly_loss_b == 3.0

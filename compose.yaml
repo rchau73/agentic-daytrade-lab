@@ -120,6 +120,22 @@ services:
       start_period: 120s        # it reads up to 5 days of 30 s candles and the trades since
       start_interval: 5s
 
+  # The books at 00:00 UTC (#106; PRD C1, C8): the margin balance, the DVOL band and B for the
+  # day, Monday's starting the week, and deposits or withdrawals flagged. Its own service, not part
+  # of the monitor: the monitor mounts the data read-only, and the books are the constitution's
+  # inputs whether or not anyone watches the page. A step every minute; it writes the day's book
+  # within 10 minutes of 00:00 UTC or not at all. It reads the account with the monitor's own
+  # read-only testnet key (the same three names), never the trading key; the DVOL is public.
+  books:
+    <<: *recorder
+    command: ["adl-books"]
+    environment:
+      - ADL_ASSET=${ADL_ASSET:-BTC}
+      - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
+      - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
+      - DERIBIT_ENV=${DERIBIT_ENV:-}
+    stop_signal: SIGINT
+
   # Later, as it lands (not built yet, so not here):
   # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
   #                will be the one service given env_file: .env

@@ -4,9 +4,10 @@
 
 - `account`: the balance from Deribit (`private/get_account_summary`), and B, the P&L in B and
   the limits computed ONLY by `trading/constitution.py` (`AccountState`, `day_budget`,
-  `close_all_due`, `ConstitutionConfig`). What the constitution takes as an input but no code
-  produces yet (the DVOL band, the balance at 00:00 UTC, the day and week P&L) is sent as None,
-  with the reason in `missing`: nothing here makes one up.
+  `close_all_due`, `ConstitutionConfig`). The DVOL band, the balance at 00:00 UTC and the day
+  and week P&L come from the books (`monitor/books.py`, #106); what is not there yet (before the
+  first 00:00 UTC, or a missed one) is sent as None, with the reason in `missing`: nothing here
+  makes one up.
 - `regime`: the gamma regime and flip of the latest 0DTE wall row (the walls recorder's), with
   the distance from the row's own spot to the flip, computed here so the browser does none.
   The day's sigma range is #28's `sigma` message on `/ws/market`.
@@ -71,24 +72,12 @@ POLL_EVERY = 5.0  # seconds (ADR 0008)
 MAX_BACKOFF = 60.0
 REAUTH_BEFORE = timedelta(seconds=60)  # get a new token this long before the old one expires
 
-# What the constitution takes as an input and no code produces yet: sent as None, with why.
-MISSING_BAND = (
-    "DVOL band: the constitution takes it as an input (AccountState.band_pct) and no code "
-    "computes the confirmed DVOL band yet (C1), so B is unavailable"
-)
-MISSING_DAY_START = (
-    "Balance at 00:00 UTC: AccountState.day_start_balance is an input that no code records yet "
-    "(C1, C8), so B is unavailable"
-)
-MISSING_DAY_PNL = (
-    "Day P&L: AccountState.day_pnl is an input that no code computes from the account yet "
-    "(the bot's journal, E4)"
-)
-MISSING_WEEK_PNL = (
-    "Week P&L: AccountState.week_pnl is an input that no code computes from the account yet "
-    "(the bot's journal, E4)"
-)
-MISSING_WEEK_GOAL = "Weekly goal: not in ConstitutionConfig (C5 names +3 B as a goal)"
+# The constitution's inputs when no books are wired in: sent as None, with why. With the books
+# (`monitor/books.py`) the reasons are theirs, naming the missing day.
+MISSING_BAND = "DVOL band: no books read, so B is unavailable (C1)"
+MISSING_DAY_START = "Balance at 00:00 UTC: no books read, so B is unavailable (C1, C8)"
+MISSING_DAY_PNL = "Day P&L: no books read: no balance at 00:00 UTC to measure from (C8)"
+MISSING_WEEK_PNL = "Week P&L: no books read: no balance at Monday 00:00 UTC to measure from (C5)"
 
 NO_WALLS = "No walls yet: the first walls are computed at the next full minute"
 
@@ -124,6 +113,7 @@ class AccountReading:
     currency: str
     balance_coin: float  # margin balance in the coin, open P&L included
     balance_usd: float | None  # the account's total margin balance in USD, when Deribit sends it
+    initial_margin: float | None = None  # in the coin; 0 when no position is open
 
 
 class DeribitAccount:
@@ -176,11 +166,13 @@ class DeribitAccount:
                 "public/get_index_price", {"index_name": f"{currency.lower()}_usd"}
             )
             usd = coin * float(index["index_price"])
+        margin = result.get("initial_margin")
         return AccountReading(
             as_of=self._clock(),
             currency=currency,
             balance_coin=coin,
             balance_usd=float(usd),
+            initial_margin=None if margin is None else float(margin),
         )
 
     async def _valid_token(self) -> SecretStr:
@@ -254,19 +246,22 @@ def account_reader(
 
 @dataclass(frozen=True)
 class AccountInputs:
-    """The constitution's `AccountState` inputs that no code produces from the account yet.
+    """The constitution's `AccountState` inputs from the books (`monitor/books.py`, #106).
 
-    None: not available. When E3/E4 produce them (the DVOL band, the balance at 00:00 UTC, the
-    journal's P&L), the monitor passes them here and the bar fills in, computed as before.
+    None: not available. `missing` holds the source's own reasons for its None values; left None,
+    the generic ones are used. `flags` are what the owner should look at (a deposit or a
+    withdrawal seen in the balance), shown on the bar.
     """
 
     day_start_balance: float | None = None
     band_pct: float | None = None
     day_pnl: float | None = None
     week_pnl: float | None = None
+    missing: tuple[str, ...] | None = None
+    flags: tuple[str, ...] = ()
 
 
-def no_inputs(now: datetime) -> AccountInputs:
+def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
     return AccountInputs()
 
 
@@ -280,16 +275,16 @@ def account_data(
     currency: str = "BTC",
 ) -> AccountData:
     """The `account` message: B, the P&L in B and the limits, only through the constitution."""
-    missing = []
-    if inputs.band_pct is None:
-        missing.append(MISSING_BAND)
-    if inputs.day_start_balance is None:
-        missing.append(MISSING_DAY_START)
-    if inputs.day_pnl is None:
-        missing.append(MISSING_DAY_PNL)
-    if inputs.week_pnl is None:
-        missing.append(MISSING_WEEK_PNL)
-    missing.append(MISSING_WEEK_GOAL)
+    missing = [] if inputs.missing is None else list(inputs.missing)
+    if inputs.missing is None:
+        if inputs.band_pct is None:
+            missing.append(MISSING_BAND)
+        if inputs.day_start_balance is None:
+            missing.append(MISSING_DAY_START)
+        if inputs.day_pnl is None:
+            missing.append(MISSING_DAY_PNL)
+        if inputs.week_pnl is None:
+            missing.append(MISSING_WEEK_PNL)
 
     b = day_pnl_b = week_pnl_b = None
     limit_reached = None
@@ -325,9 +320,10 @@ def account_data(
         day_limit=config.daily_loss_b,
         day_target=config.daily_target_b,
         week_limit=config.weekly_loss_b,
-        week_goal=None,
+        week_goal=config.weekly_goal_b,
         day_limit_reached=limit_reached,
         missing=missing,
+        flags=list(inputs.flags),
         as_of=None if reading is None else reading.as_of,
     )
 
@@ -383,7 +379,8 @@ def latest_wall_row(store: WallStore, asset: str, now: datetime) -> WallRow | No
 
 # --- the service --------------------------------------------------------------------------------
 
-Inputs = Callable[[datetime], AccountInputs]
+Inputs = Callable[[datetime, AccountReading | None], AccountInputs]
+"""The books' inputs at `now`, given the latest balance read (None: not connected)."""
 Walls = Callable[[datetime], WallRow | None]
 CLOSED = None
 
@@ -468,7 +465,7 @@ class AccountService:
         environment = None if isinstance(self._reader, str) else self._reader.environment
         account = account_data(
             self._reading,
-            self._inputs(now),
+            self._inputs(now, self._reading),
             now,
             self.config,
             status=self._status,

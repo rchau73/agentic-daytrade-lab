@@ -13,7 +13,8 @@ the `trades.*.raw` and `book.*.raw` channels, every change as it happens; otherw
 key below is never sent to mainnet (`flow_feed.py`).
 The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own read-only key,
 DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
-without one it says "account not connected" and the rest of the page works. The gamma card
+without one it says "account not connected" and the rest of the page works. B, the DVOL band and
+the day and week P&L come from the books `adl-books` writes under `--root` (#106). The gamma card
 reads the walls recorder's latest row under `--root`.
 """
 
@@ -37,6 +38,7 @@ from agentic_daytrade_lab.data.deribit import (
 )
 from agentic_daytrade_lab.data.store import CandleStore
 from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
+from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.flow_feed import FlowSource, mainnet_key
 from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
@@ -99,7 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
     if isinstance(reader, str):
         log.warning("top bar: %s", reader)
-    account = AccountService(asset, reader, walls=wall_source(root, asset))
+    account = AccountService(
+        asset,
+        reader,
+        inputs=books_inputs(BooksStore(root), asset),
+        walls=wall_source(root, asset),
+    )
     app = create_app(service, Path(args.static), flow, account)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

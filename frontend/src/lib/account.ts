@@ -182,8 +182,8 @@ export function dayMeter(account: AccountData | null): MeterView {
   );
 }
 
-/** The week's meter, −3 B…+3 B (C5). The constitution has no weekly goal yet: the meter's top
- * end is then the loss limit's mirror. */
+/** The week's meter, −3 B…+3 B (C5): the loss limit and the constitution's weekly goal. With no
+ * goal sent, the meter's top end is the loss limit's mirror. */
 export function weekMeter(account: AccountData | null): MeterView {
   return meter(
     {
@@ -343,7 +343,8 @@ function isAccount(d: Record<string, unknown>): boolean {
     ) &&
     ["day_limit", "day_target", "week_limit"].every((k) => num(d[k]) && (d[k] as number) > 0) &&
     (d.day_limit_reached === null || typeof d.day_limit_reached === "boolean") &&
-    Array.isArray(d.missing)
+    Array.isArray(d.missing) &&
+    Array.isArray(d.flags)
   );
 }
 

@@ -185,7 +185,8 @@ export function account(over: Partial<AccountData> = {}): string {
     week_limit: 3,
     week_goal: null,
     day_limit_reached: null,
-    missing: ["DVOL band: no code computes it yet"],
+    missing: ["No book for 2026-12-18: the books service records the balance at 00:00 UTC"],
+    flags: [],
     as_of: null,
     ...over,
   };
