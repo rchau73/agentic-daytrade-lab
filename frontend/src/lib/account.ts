@@ -9,6 +9,7 @@ import {
   type RegimeData,
 } from "../schema";
 import type { ParsedAs } from "./connection";
+import { bothZones, BOOKS_RESET, dayTime, utcExact, WEEK_RESET, ZONE_LABEL } from "./time";
 
 const MINUS = "−";
 /** From this share of a loss limit the meter turns amber (handoff "Bad day"). */
@@ -176,7 +177,7 @@ export function dayMeter(account: AccountData | null): MeterView {
       limit: "daily loss limit",
       goal: "target",
       goalName: "daily target",
-      limitText: "Daily loss limit reached: flat until 00:00 UTC",
+      limitText: `Daily loss limit reached: flat until ${BOOKS_RESET}`,
       goalText: "Daily target reached: no new trades today",
     },
   );
@@ -198,7 +199,7 @@ export function weekMeter(account: AccountData | null): MeterView {
       limit: "weekly loss limit",
       goal: "goal",
       goalName: "weekly goal",
-      limitText: "Weekly loss limit reached: no entries until Monday 00:00 UTC",
+      limitText: `Weekly loss limit reached: no entries until ${WEEK_RESET}`,
       goalText: "Weekly goal reached",
     },
   );
@@ -248,6 +249,10 @@ export interface RegimeView {
   flip: string | null;
   spot: string | null;
   meaning: string;
+  /** "0DTE expiry 05:00 BRT (08:00 UTC)": the bot's rule in both zones (#114). */
+  expiry: string | null;
+  /** When the walls behind the regime were computed: "18/12 11:00 BRT", exact UTC in `title`. */
+  computedAt: { text: string; utc: string } | null;
 }
 
 const MEANING: Record<Exclude<RegimeTone, "unknown">, string> = {
@@ -269,6 +274,8 @@ export function regimeView(regime: RegimeData | null): RegimeView {
       flip: null,
       spot: null,
       meaning: regime?.reason ?? "No walls yet.",
+      expiry: null,
+      computedAt: null,
     };
   }
   let spot: string | null = null;
@@ -285,6 +292,11 @@ export function regimeView(regime: RegimeData | null): RegimeView {
     flip: regime.flip === null ? "no flip: the profile never crosses zero" : `flip ${formatPrice(regime.flip)}`,
     spot,
     meaning: MEANING[regime.regime],
+    expiry: regime.expiry === null ? null : `0DTE expiry ${bothZones(regime.expiry)}`,
+    computedAt:
+      regime.computed_at === null
+        ? null
+        : { text: `${dayTime(regime.computed_at)} ${ZONE_LABEL}`, utc: utcExact(regime.computed_at) },
   };
 }
 

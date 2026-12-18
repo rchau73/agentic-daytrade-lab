@@ -273,7 +273,7 @@ test("the aggression meter: decayed buy and sell, the net's speed, the day's del
   await expect(page.getByTestId("aggression-net")).toContainText("Net +1.48 BTC ▲");
   await expect(page.getByTestId("aggression-net")).toContainText("BTC/s");
   // the server's day so far, at the 0.1 BTC filter
-  await expect(page.getByTestId("aggression-day")).toHaveText("Since 00:00 UTC: net +5.90 BTC");
+  await expect(page.getByTestId("aggression-day")).toHaveText("Since 21:00 BRT (00:00 UTC): net +5.90 BTC");
   const sixty = page.getByRole("button", { name: "Half-life 60 s" });
   await sixty.click();
   await expect(sixty).toHaveAttribute("aria-pressed", "true");

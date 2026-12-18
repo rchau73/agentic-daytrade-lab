@@ -20,7 +20,7 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 ## Charts (TradingView Lightweight Charts)
 
-- **Zoom and pan:** wheel or pinch, drag; time axis in UTC, with seconds on the 30 s chart. They open on the last 6 h (5 min), 1 h (30 s), 1 day (15 min) and 5 days (1 h).
+- **Zoom and pan:** wheel or pinch, drag; time axis and crosshair in BRT (see [Times](#times)), with seconds on the 30 s chart. They open on the last 6 h (5 min), 1 h (30 s), 1 day (15 min) and 5 days (1 h).
 - **Panes on the 5 min and 30 s charts:** volume (BTC), RSI 14 with dashed guides at **70, 50 and 30**, and delta (buy − sell aggression, BTC, green above zero, red below).
 - **Drawing order, back to front:**
   1. wall ranges, walls, the gamma flip, the day σ and the VWAP σ bands, all semi-transparent with translucent axis labels;
@@ -53,7 +53,7 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
   - N is the lower of the two tapes' thresholds (#102); 0.1 BTC by default.
   - Buy and sell aggression of the **aggregated prints** of N BTC or more (block trades excluded), updated on every message and **exponentially decayed**: a print of B BTC that is t seconds old counts B × 2^(−t/H). The half-life H is **5 s, 15 s (default) or 60 s**, picked in the card's header and kept on the device (`localStorage`, `adl.monitor.flow.v1`). "Now" is the server's time of the last message (the book's keep-alive moves it at least once a second), so the meter decays when nothing trades.
   - Shows the buy/sell bar, ▲ Buy, ▼ Sell, Net in BTC, and the net's direction (▲/▼) with its speed in BTC per second (net × ln 2 / H: the flow rate a steady stream would settle at).
-  - **Since 00:00 UTC: net ±X BTC**: the cumulative net delta of the day's aggregated orders of N BTC or more. The server sends the day so far, by order size, when the page connects (`day_delta`, ADR 0008); the page adds what follows. When the server started counting after midnight the label reads "Since 14:02 UTC".
+  - **Since 21:00 BRT (00:00 UTC): net ±X BTC**: the cumulative net delta of the day's aggregated orders of N BTC or more. The server sends the day so far, by order size, when the page connects (`day_delta`, ADR 0008); the page adds what follows. When the server started counting after midnight the label reads "Since 11:02 BRT" (#114; the exact UTC time in its tooltip).
   - The card also holds the **Aggregate prints** switch (on by default, kept on the device).
 - **Times & Trades, two tapes**, identical apart from the filter:
   - **Big players ≥ 1 BTC** on top, **Times & Trades ≥ 0.1 BTC** below it (#113's defaults; they were 5 and 1 BTC, which dropped 99.9 % of the prints).
@@ -61,7 +61,7 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
   - **Size filters (#102):** each tape has its own threshold, picked in its header: presets **0.05 · 0.1 · 0.2 · 0.5 · 1 · 2 · 5 · 10 · 20 BTC** (#113), or "Custom…" (0.01–1000 BTC, to the hundredth; anything else is refused with "0.01–1000"). The choice is kept on the device (`localStorage`, `adl.monitor.tapes.v1`), never sent to the server; a value the owner saved before #113 is kept, only an unsaved tape gets the new default. On a phone the tapes' tabs show the thresholds too.
   - **Fixed heights (#113):** the big-players tape is a box of **15 rows** and the other one of **30**, a row being 20 px, with the header row above; the box neither shrinks with few prints nor grows with many (the newest 60 rows scroll inside it). The empty state ("No prints of 1 BTC or more yet.") sits inside the box.
   - The title shows the threshold ("Big players ≥ 2 BTC"), and so does the summary line.
-  - Columns: Time UTC (to the second), Price (or first→last), **BTC** (USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell, then ×N for an aggregated order, then "· block").
+  - Columns: Time BRT (to the millisecond, "10:05:07.250"; the exact UTC time in the row's tooltip), Price (or first→last), **BTC** (USD amount ÷ price; 2 decimals), USD (thousands), Side (▲ Buy or ▼ Sell, then ×N for an aggregated order, then "· block").
   - **Row colours (#102):** buy rows get a green (`up`) background, sell rows a red (`down`) one. The alpha grows with size, linearly from 12 % at the tape's threshold to 40 % at 20 × the threshold (and stays at 40 % above). The text on a tinted row is `text` (≥ 4.5:1 on the 40 % tints of both colours), and the side keeps ▲ Buy / ▼ Sell, so colour is never the only signal.
   - **New rows flash (#113):** a row that arrives within 2 s of its trade (by the server's clock) brightens once for 600 ms; the welcome's older prints do not. No flash under `prefers-reduced-motion`.
   - Prints of 20 BTC or more are bold.
@@ -85,11 +85,25 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
 | **Gamma regime · 0DTE** | ▲ POSITIVE (cyan) or ▼ NEGATIVE (orange; the card border turns orange too); the flip level; "spot N above or below the flip (±x %)"; one line on what it means. Unknown when there are no walls yet. |
 | Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit") |
 | Week P&L | USD, B, a meter from −3 B to +3 B |
-| Data age | Candles, walls and flow against the C10 limits: ✓ / ! / ×; and which channels feed the tapes and the DOM, "flow: raw" or "flow: 100 ms" (#102) |
+| Data age | Candles, walls and flow against the C10 limits: ✓ / ! / ×; and which channels feed the tapes and the DOM, "flow: raw" or "flow: 100 ms" (#102); the server's clock at its last message, "11:00:00 BRT" (#114) |
+
+The balance card adds "Books reset 21:00 BRT (00:00 UTC)" and the gamma card "0DTE expiry 05:00 BRT (08:00 UTC)" (#114).
 
 The middle column also opens with **the day's range and the open trade**:
 - 1σ in USD, the 68 % and 95 % ranges, and where the price is now in σ;
 - side, average entry, slices filled, what is left, the stop, and the exits taken.
+
+## Times
+
+The owner reads the screen in Brasília time; the bot's rules stay in UTC (#114, ADR 0008).
+
+- **Shown in BRT, stored and sent in UTC.** Every time on the screen is in BRT (`America/Sao_Paulo`, UTC−3: no daylight saving since 2019; the IANA zone follows the law if that changes). The server, the stored files and the WebSocket messages keep UTC (ISO 8601 with Z). The device's own zone never matters.
+- **One helper:** `frontend/src/lib/time.ts` (`Intl.DateTimeFormat`, one constant `DISPLAY_ZONE`, label "BRT"). Nothing else formats a time.
+- **Every time names its zone:** "Time BRT" heads the tapes, each chart's header carries "BRT", the crosshair reads "17/12 21:00 BRT". The exact UTC time is in the tooltip ("2026-12-18 13:05:07.250 UTC").
+- **Charts:** the data stay UTC seconds; only the labels change, through `localization.timeFormatter` (crosshair: "17/12 21:00 BRT", with seconds on the 30 s chart) and `timeScale.tickMarkFormatter` (axis: "21:05", "21:05:30"). The chart picks its day ticks on UTC days, so a day tick falls at 00:00 UTC and reads "17/12 21:00".
+- **Day boundaries stay UTC:** the 30 s and 5 min candles keep their UTC boundaries; VWAP and the day σ start at 00:00 UTC, shown as 21:00 BRT (the σ open's label: "Open 21:00 BRT").
+- **Rules give both zones:** "Books reset 21:00 BRT (00:00 UTC)", "0DTE expiry 05:00 BRT (08:00 UTC)", "flat until 21:00 BRT (00:00 UTC)", "no entries until Sunday 21:00 BRT (Monday 00:00 UTC)", the aggression card's "Since 21:00 BRT (00:00 UTC)".
+- Text written by the server (the balance card's flags and "why unavailable" lines) keeps the UTC it names.
 
 ## Design tokens
 
@@ -125,10 +139,10 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 |---|---|
 | Loading | Each chart shows "Loading the 5 min history…"; the top bar fills as soon as `account` arrives. |
 | Live | Green dot, "Live · Deribit stream via our server". |
-| Stream lost | Everything below the top bar at 45 % opacity. Amber banner: "Stream lost 38 s ago. Showing the data from 14:36:22 UTC, greyed. Reconnecting (attempt 3, next in 4 s). The bot takes no entries on stale data (C10)." The data-age chips turn amber, or red past their limit. |
+| Stream lost | Everything below the top bar at 45 % opacity. Amber banner: "Stream lost 38 s ago. Showing the data from 11:36:22 BRT, greyed. Reconnecting (attempt 3, next in 4 s). The bot takes no entries on stale data (C10)." The data-age chips turn amber, or red past their limit. |
 | No walls yet | No walls, ranges or flip; the gamma card shows "Unknown". Banner: "No walls yet. The first walls are computed at the next full minute from today's 0DTE chain. Until then the bot does not trade (no wall range)." |
-| Market closed | Blue banner: "BTC-PERPETUAL is not trading. Deribit maintenance from 08:00 to 08:30 UTC. The charts show the last prices; the stream resumes by itself." |
-| Bad day | Day P&L in `warn` with "⚠ 75 % of the daily loss limit" from 75 %. At the limit it turns `down-text` with "Daily loss limit reached: flat until 00:00 UTC". Losses are never smaller or fainter than gains. |
+| Market closed | Blue banner: "BTC-PERPETUAL is not trading. Deribit maintenance from 05:00 to 05:30 BRT (08:00 to 08:30 UTC). The charts show the last prices; the stream resumes by itself." |
+| Bad day | Day P&L in `warn` with "⚠ 75 % of the daily loss limit" from 75 %. At the limit it turns `down-text` with "Daily loss limit reached: flat until 21:00 BRT (00:00 UTC)"; the week's: "no entries until Sunday 21:00 BRT (Monday 00:00 UTC)". Losses are never smaller or fainter than gains. |
 | Negative gamma | The regime card is orange with ▼ NEGATIVE and its meaning. |
 | No σ today | No σ lines; the range card reads "No day σ: the 0DTE chain had no IV at 00:00". |
 

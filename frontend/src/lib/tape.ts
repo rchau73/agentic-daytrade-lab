@@ -6,6 +6,7 @@
 import type { TapeTrade } from "../schema";
 import { single, type Print } from "./prints";
 import { formatThreshold } from "./tapeFilters";
+import { clockMs } from "./time";
 
 export const BIG_PLAYERS_BTC = 1;
 export const TAPE_MIN_BTC = 0.1;
@@ -119,9 +120,9 @@ export function formatRange(first: number, last: number, decimals = 1): string {
   return first === last ? a : `${a}→${formatPrice(last, decimals)}`;
 }
 
-/** HH:MM:SS in UTC. */
+/** HH:MM:SS.mmm in BRT (#114: lib/time.ts formats every time on the screen). */
 export function formatTime(iso: string): string {
-  return iso.slice(11, 19);
+  return clockMs(iso);
 }
 
 /** The tape's 5-minute line, with its threshold: "Last 5 min ≥ 2 BTC: 3 prints · …". */

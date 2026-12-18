@@ -4,6 +4,7 @@ import type { MarketStore } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { ChartController } from "./controller";
 import { formatPrice } from "./chartData";
+import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -73,7 +74,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     switches.swings && "swings",
   ].filter(Boolean);
   const label =
-    `${name} chart, time in UTC: candles` +
+    `${name} chart, time in ${ZONE_LABEL}: candles` +
     (drawn.length ? `, ${drawn.join(", ")}` : "") +
     (panes ? "; panes: volume in BTC, RSI 14 with guides at 70, 50 and 30, delta in BTC" : "");
 
@@ -84,6 +85,13 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     >
       <header className="mb-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px]">
         <h2 className="text-[13px] font-semibold text-text">{name}</h2>
+        <span
+          className="text-muted"
+          data-testid={`zone-${tf}`}
+          title={`Times in Brasília time (UTC−3). The candles keep their UTC boundaries; the day starts ${BOOKS_RESET}.`}
+        >
+          {ZONE_LABEL}
+        </span>
         <span className="text-muted" data-testid={`legend-${tf}`}>
           {last?.candle ? (
             <>

@@ -10,6 +10,7 @@ import {
   type RegimeTone,
 } from "../lib/account";
 import type { StreamView } from "../lib/status";
+import { BOOKS_RESET } from "../lib/time";
 import { FreshnessChips, InstrumentCard } from "./StreamStatus";
 
 const CARD = "min-w-0 rounded-[var(--radius-card)] border bg-surface px-3 py-2";
@@ -66,6 +67,9 @@ function Balance({ store }: { store: AccountStore }) {
       {view.coin && <div className="text-[12px] text-muted">{view.coin}</div>}
       <div className="text-[12px]" data-testid="budget">
         {view.b} <span className="text-muted">· {view.band}</span>
+      </div>
+      <div className="text-[11px] text-muted" data-testid="books-reset">
+        Books reset {BOOKS_RESET}
       </div>
       {view.status && view.connected && <div className="text-[11px] text-warn">{view.status}</div>}
       {!view.connected && view.status && view.status !== view.balance && (
@@ -125,6 +129,15 @@ function GammaRegime({ store }: { store: AccountStore }) {
         </div>
       )}
       <div className="text-[11px] text-muted">{view.meaning}</div>
+      {view.expiry && (
+        <div
+          className="text-[11px] text-muted"
+          data-testid="regime-expiry"
+          title={view.computedAt ? `Walls computed ${view.computedAt.text} (${view.computedAt.utc})` : undefined}
+        >
+          {view.expiry}
+        </div>
+      )}
     </section>
   );
 }

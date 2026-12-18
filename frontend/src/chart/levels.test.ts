@@ -127,7 +127,7 @@ describe("the day σ", () => {
       { price: 98_000, color: withAlpha(tokens.sigma, 0.5), width: 2, dash: "solid" },
       { price: 96_000, color: withAlpha(tokens.sigma, 0.5), width: 1, dash: "dashed" },
     ]);
-    expect(tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open", "−1σ", "−2σ"]);
+    expect(tags.map((t) => t.text)).toEqual(["+2σ", "+1σ", "Open 21:00 BRT", "−1σ", "−2σ"]);
     expect(buildLevels([], sigma(), toggle(ALL, "daySigma")).segments).toEqual([]);
   });
 

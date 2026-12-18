@@ -85,12 +85,12 @@ test("Scenario: the gamma regime", async ({ page }) => {
   await expect(page.getByTestId("regime-card")).toHaveCSS("border-top-color", "rgb(255, 159, 67)");
 });
 
-test("bad day: at the limit, flat until 00:00 UTC", async ({ page }) => {
+test("bad day: at the limit, flat until 21:00 BRT (00:00 UTC)", async ({ page }) => {
   await fakeServer(page, [], LEVELS, undefined, {
     welcome: [account({ ...DAY, day_pnl: -200, day_pnl_b: -1, day_limit_reached: true }), regime()],
   });
   await page.goto("/");
-  await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily loss limit reached: flat until 00:00 UTC");
+  await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily loss limit reached: flat until 21:00 BRT (00:00 UTC)");
   await expect(page.getByTestId("day-pnl")).toHaveAttribute("data-state", "limit");
 });
 

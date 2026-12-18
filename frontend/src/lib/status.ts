@@ -4,6 +4,7 @@
 // monotonic clock, so a page cut off from the server still shows the age growing.
 import type { FlowFeed } from "../schema";
 import type { Freshness, Link } from "./market";
+import { clock, utcExact, ZONE_LABEL } from "./time";
 
 /** C10's limits (src/agentic_daytrade_lab/trading/constitution.py, max_data_age), seconds. */
 export const LIMITS = { candles_30s: 45, walls: 120, flow: 1 } as const;
@@ -29,6 +30,9 @@ export interface StreamView {
   /** Which Deribit channels feed the tapes and the DOM (#102): "flow: raw" or "flow: 100 ms";
    * null when the server says nothing (no flow stream, or an older server). */
   flowFeed: string | null;
+  /** The server's clock at its last `freshness`, "10:05:07 BRT", and the exact UTC time for the
+   * tooltip (#114); null before the first one. Never this device's clock. */
+  asOf: { text: string; utc: string } | null;
 }
 
 export function flowFeedLabel(feed: FlowFeed | null | undefined): string | null {
@@ -49,6 +53,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
     return chip(feed, age, lost);
   });
   const flowFeed = flowFeedLabel(fresh?.data.flow_feed);
+  const asOf = fresh ? { text: `${clock(fresh.ts)} ${ZONE_LABEL}`, utc: utcExact(fresh.ts) } : null;
 
   if (link.refused) {
     return {
@@ -57,12 +62,13 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       banner: `Stream refused: the server sends ${link.refused}, this page reads version 1. Reload the page.`,
       chips,
       flowFeed,
+      asOf,
     };
   }
   if (link.state === "lost") {
     const lostFor = link.lostAt === null ? 0 : (now - link.lostAt) / 1000;
     const next = link.retryAt === null ? 0 : Math.max(0, Math.ceil((link.retryAt - now) / 1000));
-    const from = fresh ? ` Showing the data from ${clock(fresh.ts)} UTC, greyed.` : "";
+    const from = fresh ? ` Showing the data from ${clock(fresh.ts)} ${ZONE_LABEL}, greyed.` : "";
     return {
       state: "lost",
       lostFor,
@@ -72,6 +78,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
         "The bot takes no entries on stale data (C10).",
       chips,
       flowFeed,
+      asOf,
     };
   }
   if (fresh && serverLost) {
@@ -82,15 +89,16 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       lostFor,
       banner: closed
         ? `Deribit stream closed ${Math.round(lostFor)} s ago: the server stopped it. ` +
-          `Showing the data from ${clock(fresh.data.since)} UTC, greyed. Restart the monitor.`
+          `Showing the data from ${clock(fresh.data.since)} ${ZONE_LABEL}, greyed. Restart the monitor.`
         : `Stream lost ${Math.round(lostFor)} s ago. Showing the data from ` +
-          `${clock(fresh.data.since)} UTC, greyed. The server is reconnecting to Deribit. ` +
+          `${clock(fresh.data.since)} ${ZONE_LABEL}, greyed. The server is reconnecting to Deribit. ` +
           "The bot takes no entries on stale data (C10).",
       chips,
       flowFeed,
+      asOf,
     };
   }
-  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed };
+  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf };
 }
 
 function chip(feed: Feed, age: number | null, lost: boolean): Chip {
@@ -98,11 +106,6 @@ function chip(feed: Feed, age: number | null, lost: boolean): Chip {
   const state: ChipState = age === null || age > limit ? "stale" : lost ? "warn" : "ok";
   const symbol = state === "ok" ? "✓" : state === "warn" ? "!" : "×";
   return { feed, label: LABELS[feed], age, state, symbol };
-}
-
-/** "14:36:22" from an ISO time, in UTC. */
-export function clock(iso: string): string {
-  return new Date(iso).toISOString().slice(11, 19);
 }
 
 /** "12 s", "3 min", "never". */
