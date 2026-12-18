@@ -1,6 +1,6 @@
 # 0008. Monitor frontend: React, Vite, TypeScript, Tailwind, Lightweight Charts; one WebSocket schema
 
-- Status: Proposed (accepted when the owner approves the monitor v1 prototype, issue #26)
+- Status: Accepted (the owner approved the monitor v1 prototype, issue #26, on 2026-12-18)
 - Date: 2026-12-18
 
 ## Context
@@ -11,7 +11,7 @@ The owner decided React and Tailwind, a mobile view, and live streaming relayed 
 Two things were left open: the rest of the frontend stack, and the messages between the back end and the browser.
 The build stories (#27 chart, #28 wall ranges, #29 Times & Trades and DOM, #30 top bar) all depend on both, so they are fixed here once.
 
-The prototype is a private claude.ai artifact linked from epic #9: https://claude.ai/artifact/PkieM9wbXfvmELqhcYJV2q
+The prototype is a private claude.ai artifact linked from epic #9: https://claude.ai/artifact/PkieM9wbXfvmELqhcYJV2q. It was built on Lightweight Charts 5.4 with mock data, which tested the choice below: four zoomable charts, panes, a wall-band primitive, markers, and switches that show or hide each overlay without rebuilding the chart.
 
 ## Options
 
@@ -32,7 +32,7 @@ No state library for v1: one store per stream (`useSyncExternalStore`); revisit 
 
 | Socket | Carries | Rate to the browser |
 |---|---|---|
-| `WS /ws/market` | `candle`, `indicator`, `walls`, `freshness` | the forming candle at most 4 times a second; indicators with it; walls each minute |
+| `WS /ws/market` | `candle`, `indicator`, `walls`, `sigma`, `trade_event`, `freshness` | the forming candle at most 4 times a second (5 min, 30 s, 15 min, 1 h); indicators with it; walls each minute; σ once a day; trade events as they happen |
 | `WS /ws/flow` | `trade`, `book`, `flow` | trades batched every 100 ms; book snapshots at most 10 a second; flow features every second |
 | `WS /ws/account` | `account` | every 5 s |
 
@@ -50,10 +50,12 @@ Prices are in USD as numbers; amounts on Deribit's inverse perpetuals are in USD
 | `type` | `data` |
 |---|---|
 | `candle` | `tf` (`5m`, `15m`, `1h`), `start`, `open`, `high`, `low`, `close`, `volume`, `buy_volume`, `sell_volume`, `closed` (false while forming) |
-| `indicator` | `tf`, `start`, `ema9`, `sma20`, `vwap` (session from 00:00 UTC), `rsi14`, `delta` (buy − sell volume), `swing` (`high`, `low` or null) |
-| `walls` | `computed_at`, `regime` (`positive`, `negative`), `flip`, `put` and `call`, each `{wall, low, high}` (the range), or null for "no walls yet" |
-| `trade` | `trades`: a list of `{time, price, amount, side ("buy" or "sell"), large (bool), block (bool)}` |
-| `book` | `snapshot` (bool), `bids` and `asks`: 10 levels each, `[price, size]`, best first; `added` and `pulled`: the levels that changed in the last second, `[price, size]` |
+| `indicator` | `tf`, `start`, `ema9`, `sma20`, `vwap` (session from 00:00 UTC), `vwap_p1`, `vwap_m1`, `vwap_p2`, `vwap_m2` (the VWAP σ bands, #85), `rsi14`, `delta` (buy − sell volume, BTC), `swing` (`high`, `low` or null) |
+| `walls` | `computed_at`, `expiry` (the 0DTE expiry), `regime` (`positive`, `negative`, `neutral`), `flip` (null when the profile never crosses zero), `put` and `call`: lists ranked 1–3 of `{rank, wall, dominance, low, high}` (#84); empty lists mean "no walls yet" |
+| `sigma` | `day`, `open` (price at 00:00 UTC), `iv` (0DTE ATM), `sd`, `levels` (`-2`…`2` → price); null for a day with no IV (#85) |
+| `trade_event` | `kind` (`signal`, `entry`, `exit`, `stop`), `time`, `price`, `side`, `label` ("Look to buy", `E1`…`E5`, `X1`…`X5`), `trade_id`, and for `stop` the new stop price: what the chart's markers and stop line are drawn from, as the bot journals them |
+| `trade` | `trades`: a list of `{time, price, amount (USD), amount_btc, side ("buy" or "sell"), large (bool), block (bool)}`; the tapes filter on `amount_btc` (≥ 5 and ≥ 1 BTC) in the browser |
+| `book` | `snapshot` (bool), `bids` and `asks`: the levels within 3,000 USD of the mid, `[price, size_btc]`, best first, so the browser can group them by 0.01 to 1000 USD without another request; `added` and `pulled`: the levels that changed in the last second |
 | `flow` | one flow row of #20: `time`, `buy_volume`, `sell_volume`, `delta`, `cvd`, `slope_5s`, `slope_15s`, `slope_30s`, `large_prints`, `book_ok`, `bid_absorption`, `ask_absorption` |
 | `freshness` | the age of each feed C10 reads, in seconds: `candles_30s`, `walls`, `flow`; and `stream` (`live`, `reconnecting`, `closed`) with `since` |
 | `account` | `balance`, `b`, `band_pct`, `day_pnl`, `week_pnl` (USD, open P&L included), `day_limit`, `day_target`, `week_limit`, `week_goal` (in B), and `as_of` |
@@ -64,7 +66,8 @@ The JSON schema lives in `src/agentic_daytrade_lab/monitor/schema.py` (Pydantic 
 
 ## Consequences
 
-- Build stories #27–#30 share one schema; each adds its message types and tests on both sides.
+- Build stories #27–#30 share one schema; each adds its message types and tests on both sides. #84 (next walls) and #85 (σ) add the data behind `walls` and `sigma`.
+- Grouping the book and filtering the tapes happen in the browser, on data the server already sends: they are views, not new streams.
 - A version bump (`v`) is needed for any change that removes or renames a field; adding a field is not a bump.
 - The browser shows stale data as stale from `freshness` alone; it never computes an age from its own clock, which on a phone can be minutes off.
 - Lightweight Charts has no built-in band: wall ranges are a custom series primitive (about 100 lines), tested with a screenshot test in #28.

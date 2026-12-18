@@ -12,4 +12,4 @@ A decision is never edited away: a later ADR supersedes it and both stay.
 | [0005](0005-coding-agent.md) | Which agent writes the code | Proposed |
 | [0006](0006-rules-before-model-judgement.md) | Rules before model judgement: a policy gate and a plan review | Accepted |
 | [0007](0007-nautilustrader-as-engine.md) | NautilusTrader as the backtest and live engine | Proposed (testnet run pending) |
-| [0008](0008-monitor-frontend-and-stream-schema.md) | Monitor frontend (React, Vite, TypeScript, Tailwind, Lightweight Charts) and one WebSocket schema | Proposed |
+| [0008](0008-monitor-frontend-and-stream-schema.md) | Monitor frontend (React, Vite, TypeScript, Tailwind, Lightweight Charts) and one WebSocket schema | Accepted |
