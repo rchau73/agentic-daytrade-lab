@@ -39,6 +39,32 @@ The owner is needed only for policy: rule changes, secrets and legal questions.
 
 API keys reach Aider through the process environment, never the command line or a log.
 
+## Run controls (#32)
+
+The agents run unattended within these limits, all settings (`.env.example`):
+
+| Control | Setting | What happens |
+|---|---|---|
+| WIP limit | `ADL_WIP_LIMIT` (2) | At most this many `agent:free` cards In progress. The board column is the lock: a card In progress is never picked twice. |
+| Run budget | `ADL_RUN_TOKEN_BUDGET` (50,000) | Tokens of one run (one LangGraph thread), from each reply's usage metadata. At the budget the run stops **before** its next model call, the card goes to **Blocked** with the spend, and no further call is made. |
+| Day budget | `ADL_DAY_TOKEN_BUDGET` (1,000,000) | All runs in one UTC day. Spent: runs stop the same way and the scheduler starts nothing until 00:00 UTC. |
+| Provider quota | `ADL_PROVIDER_DAY_TOKENS` (`{"groq": 200000}`) | A provider at its own daily quota is skipped in its tier and the next one answers; Ollama, local, has none (ADR 0004). |
+| Traces | `ADL_LANGFUSE_PUBLIC_KEY`, `ADL_LANGFUSE_SECRET_KEY`, `ADL_LANGFUSE_BASE_URL` | Optional Langfuse traces of every node and model call (extra `langfuse`). Unset: nothing is sent. |
+
+The spend lives in the checkpoint database (`.adl/checkpoints.sqlite`, tables `adl_token_usage` and `adl_budget_stops`).
+Aider's own calls (the coding step) are not metered: only the orchestrator's.
+
+**Scheduler.** GitHub events (`adl-poll`) are the main trigger; `adl-schedule once` is the safety net: it starts the top Ready card when a slot is free and today's budget is not spent.
+Run it every 30 minutes from the clone with cron (the owner installs it; nothing in the repository does):
+
+```cron
+*/30 * * * * cd ~/dev/python/agentic-daytrade-lab && .venv/bin/adl-schedule once >> .adl/schedule.log 2>&1
+```
+
+It is not a compose service: it needs `gh` signed in and Aider, which the recorders' image does not carry.
+
+**Weekly summary.** `adl-schedule summary` prints the week's tokens per day and provider, and the runs stopped by a budget, as the comment for epic #7; it never posts. To post it: `adl-schedule summary > /tmp/s.md && gh issue comment 7 --body-file /tmp/s.md` (drop the last hint line first).
+
 ## How the board maps to the orchestrator
 
 The board's columns are where a card waits.

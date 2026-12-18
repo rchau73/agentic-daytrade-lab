@@ -19,13 +19,38 @@ from langgraph.types import Command
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.llm import build_models
+from agentic_daytrade_lab.orchestrator.budget import Budget, BudgetExceeded, Ledger, Meter
 from agentic_daytrade_lab.orchestrator.graph import build_graph
 from agentic_daytrade_lab.orchestrator.state import Plan, Review, Triage
+from agentic_daytrade_lab.orchestrator.tracing import Tracing, tracing
 
 # The state's own types, allowed back out of the checkpoint (LangGraph will block others).
 SERDE = JsonPlusSerializer(
     allowed_msgpack_modules=[(cls.__module__, cls.__name__) for cls in (Triage, Plan, Review)]
 )
+
+
+def budget_of(settings: Settings) -> Budget:
+    return Budget(
+        run_tokens=settings.run_token_budget,
+        day_tokens=settings.day_token_budget,
+        provider_day_tokens={str(p): n for p, n in settings.provider_day_tokens.items()},
+    )
+
+
+def open_graph(settings: Settings, conn: sqlite3.Connection) -> tuple[Any, Meter, Tracing]:
+    """The graph every entry point runs: checkpointed, metered (#32) and, when on, traced.
+
+    The checkpoints and the token ledger share one SQLite database under `.adl/`.
+    """
+    meter = Meter(Ledger(conn), budget_of(settings))
+    graph = build_graph(
+        build_models(settings, meter),
+        max_attempts=settings.max_attempts,
+        checkpointer=SqliteSaver(conn, serde=SERDE),
+    )
+    trace = tracing(settings)
+    return trace.bind(graph), meter, trace
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -42,17 +67,20 @@ def main(argv: list[str] | None = None) -> None:
     args.db.parent.mkdir(parents=True, exist_ok=True)
 
     with sqlite3.connect(args.db, check_same_thread=False) as conn:
-        saver = SqliteSaver(conn, serde=SERDE)
-        graph = build_graph(
-            build_models(settings), max_attempts=settings.max_attempts, checkpointer=saver
-        )
+        graph, _, trace = open_graph(settings, conn)
         thread = base if args.answer else next_thread(graph, base)
         if thread is None:
             print(f"{base} is paused for a person: answer with --thread {base} --answer '...'")
             return
         config: RunnableConfig = {"configurable": {"thread_id": thread}}
         payload: Any = Command(resume=args.answer) if args.answer else {"event": event}
-        result = graph.invoke(payload, config)
+        try:
+            result = graph.invoke(payload, config)
+        except BudgetExceeded as stop:
+            print(f"stopped: token budget reached: {stop.reason}")
+            return
+        finally:
+            trace.flush()
 
     if paused := result.get("__interrupt__"):
         print(json.dumps(paused[0].value, indent=2))

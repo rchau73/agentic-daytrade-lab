@@ -54,6 +54,11 @@ rag-embed = [
 rag-eval = [
     "ragas>=0.4",
 ]
+# Langfuse traces of the orchestrator's runs (#32): optional, off unless ADL_LANGFUSE_* keys are
+# set. Not installed in CI: the tests check that nothing is sent without it.
+langfuse = [
+    "langfuse>=5,<6",
+]
 
 [project.scripts]
 adl-orchestrate = "agentic_daytrade_lab.orchestrator.cli:main"
@@ -63,6 +68,7 @@ adl-flow = "agentic_daytrade_lab.data.cli:flow_main"
 adl-history = "agentic_daytrade_lab.data.chain_history:main"
 adl-develop = "agentic_daytrade_lab.orchestrator.develop:main"
 adl-poll = "agentic_daytrade_lab.orchestrator.poll:main"
+adl-schedule = "agentic_daytrade_lab.orchestrator.schedule:main"
 adl-rag = "agentic_daytrade_lab.rag.cli:main"
 adl-monitor = "agentic_daytrade_lab.monitor.cli:main"
 
