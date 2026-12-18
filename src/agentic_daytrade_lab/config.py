@@ -11,6 +11,9 @@ Provider = Literal["ollama", "groq", "gemini"]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="ADL_", env_file=".env", extra="ignore")
 
+    # One asset per bot (PRD v3.11): the Deribit currency whose options this bot reads.
+    asset: str = "BTC"
+
     ollama_model: str = "qwen2.5-coder:7b"
     ollama_base_url: str = "http://localhost:11434"
     # Groq retired Llama 3.3 70B in 2026; gpt-oss-120b is its strongest open model now.
