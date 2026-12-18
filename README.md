@@ -102,6 +102,9 @@ scripts/deploy.sh status              # containers, health, and how old each rec
 scripts/deploy.sh logs walls --follow # one service's logs (all of them without a name)
 scripts/deploy.sh up --tag <sha>      # run the image CI pushed for that commit; an older sha = rollback
 scripts/deploy.sh down                # stop the stack; the data volume is kept
+scripts/deploy.sh start-bot           # the owner only: start the bot on Deribit testnet (#109)
+scripts/deploy.sh stop-bot            # no new entries; resting entries cancelled, stops kept
+scripts/deploy.sh stop-bot --flatten  # the kill switch (C11): cancel everything, flatten, idle
 ```
 
 | Service | Process | Healthy when |
@@ -112,17 +115,20 @@ scripts/deploy.sh down                # stop the stack; the data volume is kept
 | `retention` | `adl-candles retain`, at start and then every 24 h | (no check: it sleeps) |
 | `monitor` | `adl-monitor` (the live chart page, http://127.0.0.1:8000; `ADL_MONITOR_PORT` changes the port) | the server answers `/api/health` |
 | `books` | `adl-books` (#106): at 00:00 UTC the margin balance, the DVOL band and B under `books/<ASSET>/<day>.parquet`; deposits and withdrawals flagged | (no check: a book is written once a day) |
+| `bot` | `adl-bot run` (#109): the playbook on Deribit testnet. Not started by `up` (compose profile `bot`); the owner starts it with `start-bot` | (no check: it journals every tick's outcome under `journal/<ASSET>/<day>.jsonl` in the `bot` volume) |
 
 - [Dockerfile](Dockerfile): Python 3.13 slim, the package installed, a non-root user; [.dockerignore](.dockerignore) lets in only the package, so no `.env`, `data/` or `.git` can reach the image.
 - [compose.yaml](compose.yaml): `restart: unless-stopped`, logs capped at 30 MB a service, data in the named volume `adl-<asset>_data` (set `ADL_DATA_DIR=./data` to use a host folder instead; on Linux, `chown 10001 data` first, the image's user).
   The recorders get only the `ADL_*` settings, read from the shell or `.env` at start: they use public data, so the API keys never enter their containers.
   The monitor also gets `DERIBIT_READ_CLIENT_ID`, `DERIBIT_READ_CLIENT_SECRET` and `DERIBIT_ENV`: its own read-only testnet key (scope `account:read`) for the top bar's balance (#30), never the trading key. Without it the bar says "account not connected"; a key that can trade is refused ("read-only key needed").
   The `books` service gets the same three names, to read the balance at 00:00 UTC; without them it records nothing and the bar says why.
+  Only the `bot` service gets the trading key, `DERIBIT_CLIENT_ID` and `DERIBIT_CLIENT_SECRET` (the bot's own testnet sub-account), with `DERIBIT_ENV` fixed to `testnet`: the order client refuses anything else. It mounts the data read only and writes only its `bot` volume (the journal and the stop switch), which the monitor mounts read only to draw the trades.
+- The bot (#109): each 30-second close (from the stored candles, never a forming one) runs the entries and exit 5, each 5-minute close the exits and the decision; a slice is B ÷ 5 of margin at `ADL_BOT_LEVERAGE` (default 5, 1 to 10) in 10 USD contracts; every order passes `check_order`, and `close_all_due` flattens. Every intent is journaled before its order is sent, and labels are never reused, so a restart resumes the open trade from the journal and the exchange and sends nothing twice; an account holding anything the journal does not name is refused (exit code 3). `adl-bot status` prints the switch and the open trade.
 - The health checks (`python -m agentic_daytrade_lab.data.health`) read what each recorder last wrote; `adl-candles age`, `adl-walls age` and `adl-flow age` print the same.
 - CI ([image workflow](.github/workflows/image.yml)) builds the image on every pull request and, on a merge to main, pushes `ghcr.io/rchau73/agentic-daytrade-lab:<sha>` and `:main` (amd64 and arm64).
 - To copy the data out of the volume: `docker run --rm -v adl-btc_data:/data -v "$PWD":/out alpine cp -r /data /out/data-copy`.
 - The monitor has no login yet: its port is published on the host's 127.0.0.1 only, and it mounts the data read-only.
-- Later service (not built yet): the orchestrator, which will be the only one given the API keys.
+- Later service (not built yet): the orchestrator.
 
 ## Agent skills
 

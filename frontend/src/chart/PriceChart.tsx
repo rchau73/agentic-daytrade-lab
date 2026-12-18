@@ -46,6 +46,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     const sync = () => {
       chart.sync(store.get(tf));
       chart.syncLevels(store.levels);
+      chart.syncTrades(store.trades);
     };
     sync();
     const unsubscribe = store.subscribe(sync);
@@ -72,6 +73,7 @@ export function PriceChart({ store, tf, switches, panes, className }: Props) {
     hasWalls && switches.wallRanges && "their ranges",
     hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
+    switches.trades && "the bot's signals, entries, exits and stops",
   ].filter(Boolean);
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +

@@ -81,6 +81,13 @@ class FakeDeribit:
     connections: list[FakeConnection] = field(default_factory=list)
     refuse: dict[str, Error] = field(default_factory=dict)
     """method -> the error Deribit answers it with."""
+    now_ms: int = NOW_MS
+    """The exchange's clock: the time its trades carry (a test moves it)."""
+    balance_usd: float = 1_000.0
+    """The account's margin balance in USD (`private/get_account_summary`, #109)."""
+    index_price: float = 44_000.0
+    market_price: float = 44_000.0
+    """Where a market order fills."""
     _ids: Any = field(default_factory=lambda: count(1000))
 
     async def connect(self, url: str) -> FakeConnection:
@@ -121,6 +128,14 @@ class FakeDeribit:
             }
         if method in ("public/set_heartbeat", "public/test"):
             return "ok"
+        if method == "private/get_account_summary":
+            return {
+                "currency": params.get("currency", "BTC"),
+                "margin_balance": self.balance_usd / self.index_price,
+                "initial_margin": 0.0 if self.position == 0 else 0.001,
+            }
+        if method == "public/get_index_price":
+            return {"index_price": self.index_price}
         if method == "private/subscribe":
             return params["channels"]
         if method == "private/get_position":
@@ -179,7 +194,9 @@ class FakeDeribit:
             "label": params.get("label", ""),
         }
         if kind == "market":
-            trade = self.trade(order_id, order["label"], direction, params["amount"], 44_000.0)
+            trade = self.trade(
+                order_id, order["label"], direction, params["amount"], self.market_price
+            )
             order.update(order_state="filled", filled_amount=params["amount"])
             return {"order": order, "trades": [trade]}
         self.open[order_id] = order
@@ -199,7 +216,7 @@ class FakeDeribit:
             "direction": direction,
             "amount": amount,
             "price": price,
-            "timestamp": NOW_MS,
+            "timestamp": self.now_ms,
             "order_type": "limit",
             "state": "open",
         }

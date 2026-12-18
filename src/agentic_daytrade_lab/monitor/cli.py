@@ -15,7 +15,8 @@ The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own 
 DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
 without one it says "account not connected" and the rest of the page works. B, the DVOL band and
 the day and week P&L come from the books `adl-books` writes under `--root` (#106). The gamma card
-reads the walls recorder's latest row under `--root`.
+reads the walls recorder's latest row under `--root`. The bot's trades (#109) come from its
+journal under `--journal-root` (default `--root`), read only: the monitor never gets its key.
 """
 
 import argparse
@@ -55,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--root", default="data", help="the recorders' stores: candles, walls, sigma (Parquet)"
     )
+    parser.add_argument(
+        "--journal-root",
+        default=None,
+        help="the bot's journal (<journal-root>/journal/<ASSET>/<day>.jsonl); default --root",
+    )
     parser.add_argument("--static", default="frontend/dist", help="the built page")
     parser.add_argument(
         "--backfill-hours",
@@ -70,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
     from agentic_daytrade_lab.monitor.levels import Levels
+    from agentic_daytrade_lab.monitor.trades import TradeJournal
 
     settings = Settings()
     asset = settings.asset
@@ -95,8 +102,14 @@ def main(argv: list[str] | None = None) -> int:
         return source.messages()
 
     flow = FlowService(Flow(asset), flow_feed, kind=lambda: source.kind)
+    journal_root = Path(args.journal_root) if args.journal_root else root
     service = MarketService(
-        market, feed, ages, levels=Levels(root, asset), flow_feed=lambda: source.kind
+        market,
+        feed,
+        ages,
+        levels=Levels(root, asset),
+        flow_feed=lambda: source.kind,
+        trades=TradeJournal(journal_root, asset),
     )
     reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
     if isinstance(reader, str):

@@ -23,6 +23,10 @@ export const tokens = {
   wallBand: "#8B95A3",
   flip: "#22D3EE",
   sigma: "#B48CFF",
+  // #109: the bot's trades (handoff "Design tokens": entry / exit / stop)
+  entry: "#4DA3FF",
+  exit: "#FF9F43",
+  stop: "#FF5C5C",
 } as const;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */

@@ -7,8 +7,11 @@ import {
   type FreshnessData,
   type IndicatorData,
   type MarketMessage,
+  type OpenTradeData,
   type RankedWallData,
   type SigmaData,
+  type TradeEventData,
+  type TradeStopData,
   type WallsData,
 } from "../schema";
 
@@ -29,8 +32,8 @@ export function parseMessage(text: string): Parsed {
   if (raw.v !== SCHEMA_VERSION) {
     return { ok: false, reason: "version", detail: `schema version ${String(raw.v)}` };
   }
-  // `sigma` alone may carry `data: null` (a day with no IV).
-  const nullData = raw.type === "sigma" && raw.data === null;
+  // `sigma` (a day with no IV) and `open_trade` (no open trade) may carry `data: null`.
+  const nullData = (raw.type === "sigma" || raw.type === "open_trade") && raw.data === null;
   if (typeof raw.asset !== "string" || typeof raw.ts !== "string" || !(isObject(raw.data) || nullData)) {
     return { ok: false, reason: "malformed", detail: "no asset, ts or data" };
   }
@@ -52,8 +55,15 @@ export function parseMessage(text: string): Parsed {
       if (nullData) return { ok: true, message: { v: 1, type: "sigma", asset: raw.asset, ts: raw.ts, data: null } };
       if (!isSigma(data)) return bad("sigma");
       return { ok: true, message: { v: 1, type: "sigma", asset: raw.asset, ts: raw.ts, data } };
+    case "trade_event":
+      if (!isTradeEvent(data)) return bad("trade_event");
+      return { ok: true, message: { v: 1, type: "trade_event", asset: raw.asset, ts: raw.ts, data } };
+    case "open_trade":
+      if (nullData) return { ok: true, message: { v: 1, type: "open_trade", asset: raw.asset, ts: raw.ts, data: null } };
+      if (!isOpenTrade(data)) return bad("open_trade");
+      return { ok: true, message: { v: 1, type: "open_trade", asset: raw.asset, ts: raw.ts, data } };
     default:
-      // A type this page does not draw yet (trade events... in later stories): ignored.
+      // A type this page does not draw: ignored.
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
   }
 }
@@ -127,6 +137,45 @@ function isSigma(d: Record<string, unknown>): d is Record<string, unknown> & Sig
     ["open", "iv", "sd"].every((k) => num(d[k])) &&
     isObject(d.levels) &&
     Object.values(d.levels).every(num)
+  );
+}
+
+const strOrNull = (v: unknown): boolean => v === null || typeof v === "string";
+
+function isStop(s: unknown): s is TradeStopData {
+  return isObject(s) && num(s.price) && num(s.amount);
+}
+
+const SIDES = new Set(["buy", "sell"]);
+
+function isTradeEvent(d: Record<string, unknown>): d is Record<string, unknown> & TradeEventData {
+  return (
+    ["signal", "entry", "exit", "stop"].includes(d.kind as string) &&
+    typeof d.time === "string" &&
+    numOrNull(d.price) &&
+    SIDES.has(d.side as string) &&
+    typeof d.label === "string" &&
+    strOrNull(d.trade_id) &&
+    numOrNull(d.amount) &&
+    Array.isArray(d.stops) &&
+    d.stops.every(isStop) &&
+    strOrNull(d.reason)
+  );
+}
+
+function isOpenTrade(d: Record<string, unknown>): d is Record<string, unknown> & OpenTradeData {
+  return (
+    typeof d.trade_id === "string" &&
+    ["watching", "building", "open"].includes(d.status as string) &&
+    SIDES.has(d.side as string) &&
+    typeof d.decided_at === "string" &&
+    typeof d.as_of === "string" &&
+    ["range_low", "range_high", "slices", "max_slices", "filled", "open"].every((k) => num(d[k])) &&
+    numOrNull(d.average_entry) &&
+    Array.isArray(d.stops) &&
+    d.stops.every(isStop) &&
+    Array.isArray(d.exits) &&
+    d.exits.every(num)
   );
 }
 

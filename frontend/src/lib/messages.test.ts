@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { candle, freshness, indicator, message, sigma, sigmaMessage, walls, wallsMessage } from "./fixtures";
+import {
+  candle,
+  freshness,
+  indicator,
+  message,
+  openTrade,
+  openTradeMessage,
+  sigma,
+  sigmaMessage,
+  tradeEvent,
+  tradeEventMessage,
+  walls,
+  wallsMessage,
+} from "./fixtures";
 import { parseMessage, toTime } from "./messages";
 
 describe("parseMessage", () => {
@@ -34,8 +47,28 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(nullWalls))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
-  it("ignores the types later stories add", () => {
-    const event = { v: 1, type: "trade_event", asset: "BTC", ts: "x", data: {} };
+  it("reads the bot's trade events and its open trade, or none (#109)", () => {
+    const stop = tradeEvent({ kind: "stop", label: "Stop", stops: [{ price: 99_700, amount: 400 }] });
+    const signal = tradeEvent({ kind: "signal", label: "Look to buy", trade_id: null, amount: null });
+    for (const m of [
+      tradeEventMessage(tradeEvent()),
+      tradeEventMessage(stop),
+      tradeEventMessage(signal),
+      openTradeMessage(openTrade()),
+      openTradeMessage(null),
+    ]) {
+      expect(parseMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+    }
+    const badKind = { ...tradeEventMessage(tradeEvent()), data: { ...tradeEvent(), kind: "fill" } };
+    expect(parseMessage(JSON.stringify(badKind))).toMatchObject({ ok: false, reason: "malformed" });
+    const badStops = { ...tradeEventMessage(stop), data: { ...stop, stops: [{ price: 1 }] } };
+    expect(parseMessage(JSON.stringify(badStops))).toMatchObject({ ok: false, reason: "malformed" });
+    const nullEvent = { ...tradeEventMessage(tradeEvent()), data: null };
+    expect(parseMessage(JSON.stringify(nullEvent))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
+  it("ignores a type it does not know", () => {
+    const event = { v: 1, type: "news", asset: "BTC", ts: "x", data: {} };
     expect(parseMessage(JSON.stringify(event))).toMatchObject({ ok: false, reason: "unknown-type" });
   });
 });

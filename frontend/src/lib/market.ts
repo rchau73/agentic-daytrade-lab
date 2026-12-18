@@ -9,8 +9,10 @@ import type {
   FreshnessData,
   IndicatorData,
   MarketMessage,
+  OpenTradeData,
   SigmaData,
   Timeframe,
+  TradeEventData,
   WallsData,
   WallsHistory,
 } from "../schema";
@@ -51,6 +53,17 @@ export interface Levels {
   revision: number;
 }
 
+export interface Trades {
+  /** The bot's trade events (#109), oldest first: the chart's markers and stop lines. */
+  events: TradeEventData[];
+  /** The open trade; null: none; undefined until the server said. */
+  open: OpenTradeData | null | undefined;
+  revision: number;
+}
+
+/** At most this many trade events are kept (the charts show a few days). */
+export const MAX_TRADE_EVENTS = 5000;
+
 /** At most this many walls rows are kept (two days of minutes): the history the charts show. */
 export const MAX_WALL_ROWS = 2 * 24 * 60;
 
@@ -77,6 +90,7 @@ export class MarketStore {
   /** Bumped when the freshness or the link changes. */
   statusRevision = 0;
   levels: Levels = { walls: [], wallsKnown: false, sigma: undefined, revision: 0 };
+  trades: Trades = { events: [], open: undefined, revision: 0 };
 
   constructor() {
     for (const tf of TIMEFRAMES) {
@@ -131,6 +145,20 @@ export class MarketStore {
     }
     if (message.type === "sigma") {
       this.levels = { ...this.levels, sigma: message.data, revision: this.levels.revision + 1 };
+      this.emit();
+      return;
+    }
+    if (message.type === "trade_event") {
+      this.trades = {
+        ...this.trades,
+        events: mergeTradeEvents(this.trades.events, message.data),
+        revision: this.trades.revision + 1,
+      };
+      this.emit();
+      return;
+    }
+    if (message.type === "open_trade") {
+      this.trades = { ...this.trades, open: message.data, revision: this.trades.revision + 1 };
       this.emit();
       return;
     }
@@ -202,4 +230,20 @@ export function mergeWalls(old: readonly WallsData[], added: readonly WallsData[
     .sort(([a], [b]) => a - b)
     .map(([, row]) => row)
     .slice(-MAX_WALL_ROWS);
+}
+
+function eventKey(e: TradeEventData): string {
+  return `${e.kind}|${e.time}|${e.label}|${e.trade_id ?? ""}`;
+}
+
+/** The events with `added` in time order; an event sent again (a reconnect's snapshot) is kept once. */
+export function mergeTradeEvents(old: readonly TradeEventData[], added: TradeEventData): TradeEventData[] {
+  const key = eventKey(added);
+  if (old.some((e) => eventKey(e) === key)) return old as TradeEventData[];
+  const out = [...old, added];
+  const last = old.at(-1);
+  if (last && toTime(added.time) < toTime(last.time)) {
+    out.sort((a, b) => toTime(a.time) - toTime(b.time));
+  }
+  return out.slice(-MAX_TRADE_EVENTS);
 }

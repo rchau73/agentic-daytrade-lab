@@ -358,6 +358,8 @@ def test_the_recorder_writes_raw_and_features_and_the_age(tmp_path: Path) -> Non
     )
     assert recorded == expected  # the live path and the batch path agree
     assert store.age(INSTRUMENT, end) == end - expected[-1].end
+    # the bot's view (#109): the last rows, rewritten every second, not once a minute
+    assert store.read_recent(INSTRUMENT) == expected[-120:]
     with store.connect(INSTRUMENT) as db:
         assert db.execute("SELECT count(*) FROM flow_features").fetchall() == [(len(expected),)]
         assert db.execute("SELECT count(*) FROM flow_raw").fetchall() == [(len(messages),)]
@@ -384,6 +386,7 @@ def test_the_recorder_subscribes_again_after_a_book_gap(tmp_path: Path) -> None:
 
 
 def test_no_flow_recorded_has_no_age(tmp_path: Path) -> None:
+    assert FlowStore(tmp_path).read_recent(INSTRUMENT) == []
     assert FlowStore(tmp_path).age(INSTRUMENT, at(0)) is None
     assert FlowStore(tmp_path).read_features(INSTRUMENT, at(0), at(1)) == []
     assert FlowStore(tmp_path).read_raw(INSTRUMENT, at(0).date()) == []

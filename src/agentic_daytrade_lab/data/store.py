@@ -310,6 +310,9 @@ class FlowStore:
     - `<root>/flow/features/instrument=BTC-PERPETUAL/date=2026-12-18/part-<...>.parquet`
     - `<root>/flow/features/instrument=BTC-PERPETUAL/latest.json`: the last row's end, rewritten
       every second, so another process can read the flow's age for C10.
+    - `<root>/flow/features/instrument=BTC-PERPETUAL/recent.parquet`: the last `RECENT` rows,
+      rewritten every second with `latest.json`, so the bot (#109) reads the flow of the 30 s
+      before a close as soon as it closed; the day's parts arrive only once a minute.
 
     A day is many small files because Parquet cannot be appended to: the recorder writes one part
     per flush (a minute) instead of rewriting a day that grows to millions of book messages. Each
@@ -386,6 +389,25 @@ class FlowStore:
                     f"read_parquet('{path}', hive_partitioning = false)"
                 )
         return db
+
+    def write_recent(self, instrument: str, rows: Sequence[FlowRow]) -> None:
+        """Replace the recent rows (written whole, then renamed: a reader never sees half)."""
+        path = self._dir(instrument, "features", None) / "recent.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        pq.write_table(pa.Table.from_pylist([row_to_dict(r) for r in rows], FLOW_SCHEMA), tmp)
+        os.replace(tmp, path)
+
+    def read_recent(self, instrument: str) -> list[FlowRow]:
+        """The rows of the last couple of minutes, oldest first; empty when none were written."""
+        path = self._dir(instrument, "features", None) / "recent.parquet"
+        if not path.exists():
+            return []
+        out = []
+        for raw in pq.read_table(path).to_pylist():
+            raw["time"] = raw["time"].astimezone(UTC)
+            out.append(row_from_dict(raw))
+        return out
 
     def write_latest(self, instrument: str, last_end: datetime) -> None:
         path = self._dir(instrument, "features", None) / "latest.json"

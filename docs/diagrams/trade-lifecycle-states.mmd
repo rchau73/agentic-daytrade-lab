@@ -1,5 +1,5 @@
-%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21), the build (#107) and the exits (#108); the live loop is #109.
-%% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
+%% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21), the build (#107), the exits (#108) and the live loop on testnet (#109); re-entries not yet.
+%% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing), bot/trader.py (the clock, the journal, restart); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
 %% Reviewed: 2026-12-18
 stateDiagram-v2
     [*] --> Flat
@@ -13,6 +13,8 @@ stateDiagram-v2
         Slices --> Slices: slice not filled within its candle, cancelled
     }
     Building --> Managing: close beyond the range (the build stops, no chasing) or 5 slices in
+    Building --> Managing: owner's stop-bot, resting entry cancelled, stops kept
+    Watching --> Flat: owner's stop-bot, or another decision with no slice filled
 
     state Managing {
         state "Waiting for exit 1" as W1
@@ -26,9 +28,9 @@ stateDiagram-v2
         W3 --> W4: exit 3, 20 % at X4 (swing)
         W4 --> Runner: exit 4, 20 % at X5 (the next wall range)
         Runner --> [*]: exit 5, 25 % trailed at the last impulsive candle's open
-        W2 --> W2: re-entry, one slice on a pullback to EMA 9, SMA 20 or VWAP + flow
-        W3 --> W3: re-entry
-        W4 --> W4: re-entry
+        W2 --> W2: re-entry (not built yet), one slice on a pullback to EMA 9, SMA 20 or VWAP + flow
+        W3 --> W3: re-entry (not built yet)
+        W4 --> W4: re-entry (not built yet)
     }
 
     Building --> Stopped: stop hit
@@ -48,4 +50,7 @@ stateDiagram-v2
     note right of Flat
         00:00 UTC resets the books (B, day P&L, limits),
         not the trade: an open trade carries over (C8).
+        A restart resumes the open trade from the journal
+        and the exchange; anything else on the account
+        refuses the start. Labels are never sent twice.
     end note

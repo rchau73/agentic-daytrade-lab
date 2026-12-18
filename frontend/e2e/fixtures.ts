@@ -234,7 +234,7 @@ export interface AccountServer {
 
 /** Mock the API; returns the open market sockets, newest last, as the page connects. The flow
  * sockets go to `flow`: each opens with 3 trades, the day's delta and a book, as the server's welcome. The market
- * socket opens with the age, the latest walls and the day's σ of `levels`; `GET /api/walls`
+ * socket opens with the age, the latest walls and the day's σ of `levels`, and no open trade; `GET /api/walls`
  * answers with the walls before it. `/ws/account` follows `accountServer`. */
 export async function fakeServer(
   page: Page,
@@ -268,6 +268,7 @@ export async function fakeServer(
     ws.send(freshness());
     ws.send(envelope("walls", levels.walls.at(-1) ?? NO_WALLS));
     ws.send(envelope("sigma", levels.sigma));
+    ws.send(envelope("open_trade", null)); // #109: the bot's open trade, none
   });
   return sockets;
 }

@@ -4,8 +4,10 @@ import type {
   FreshnessData,
   IndicatorData,
   MarketMessage,
+  OpenTradeData,
   RankedWallData,
   SigmaData,
+  TradeEventData,
   WallsData,
 } from "../schema";
 
@@ -101,4 +103,47 @@ export function wallsMessage(data: WallsData): MarketMessage {
 
 export function sigmaMessage(data: SigmaData | null): MarketMessage {
   return { v: 1, type: "sigma", asset: "BTC", ts: T0, data };
+}
+
+export function tradeEvent(over: Partial<TradeEventData> = {}): TradeEventData {
+  return {
+    kind: "entry",
+    time: "2026-12-18T12:00:40.000Z",
+    price: 100_000,
+    side: "buy",
+    label: "E1",
+    trade_id: "5941000",
+    amount: 200,
+    stops: [],
+    reason: null,
+    ...over,
+  };
+}
+
+export function tradeEventMessage(data: TradeEventData): MarketMessage {
+  return { v: 1, type: "trade_event", asset: "BTC", ts: T0, data };
+}
+
+export function openTrade(over: Partial<OpenTradeData> = {}): OpenTradeData {
+  return {
+    trade_id: "5941000",
+    status: "building",
+    side: "buy",
+    decided_at: T0,
+    range_low: 99_750,
+    range_high: 100_250,
+    average_entry: 100_000,
+    slices: 2,
+    max_slices: 5,
+    filled: 400,
+    open: 400,
+    stops: [{ price: 99_700, amount: 400 }],
+    exits: [],
+    as_of: T0,
+    ...over,
+  };
+}
+
+export function openTradeMessage(data: OpenTradeData | null): MarketMessage {
+  return { v: 1, type: "open_trade", asset: "BTC", ts: T0, data };
 }

@@ -1,0 +1,118 @@
+"""`adl-bot`: the bot on Deribit testnet (#109), for the bot's asset (`ADL_ASSET`).
+
+adl-bot run                 # reconcile, then trade: the 5-minute decision, 30 s entries, exits
+adl-bot stop                # the owner's stop: no new entries, the open position keeps its stops
+adl-bot stop --flatten      # the kill switch (C11): cancel, flatten, stay idle
+adl-bot start               # entries allowed again (the running bot sees it within a second)
+adl-bot status              # stopped or not, and the open trade the journal holds
+
+`--root` is where the recorders' stores are (read only: candles, walls, flow, books);
+`--journal-root` is the bot's own: `<journal-root>/journal/<ASSET>/<day>.jsonl` and the owner's
+switch `<journal-root>/control/<ASSET>/stop`. The trading key is the bot's sub-account's,
+DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET with DERIBIT_ENV=testnet; the order client refuses
+anything else. Placing orders, even on testnet, is the owner's to start (docs/process.md).
+
+Exit codes of `run`: 2 no usable key or not testnet, 3 the account holds what the journal does
+not name (refused, nothing sent).
+"""
+
+import argparse
+import asyncio
+import contextlib
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+
+from agentic_daytrade_lab.bot.control import Control, Mode
+from agentic_daytrade_lab.bot.journal import BOT, BotJournal
+from agentic_daytrade_lab.bot.stores import Stores
+from agentic_daytrade_lab.bot.trader import Bot
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.execution.client import StartupRefused, order_client
+
+log = logging.getLogger(__name__)
+
+TICK = 0.25  # seconds between ticks: a fill reaches the journal, and the page, within a second
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="adl-bot", description="The bot on Deribit testnet.")
+    parser.add_argument("--root", default="data", help="the recorders' stores (read only)")
+    parser.add_argument(
+        "--journal-root", default=None, help="the bot's journal and switch (default: --root)"
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("run", help="reconcile with the exchange, then trade")
+    stop = sub.add_parser("stop", help="no new entries; the open position keeps its stops")
+    stop.add_argument("--flatten", action="store_true", help="the kill switch: cancel, flatten")
+    sub.add_parser("start", help="entries allowed again")
+    sub.add_parser("status", help="stopped or not, and the open trade")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+    settings = Settings()
+    asset = settings.asset
+    root = Path(args.root)
+    journal_root = Path(args.journal_root) if args.journal_root else root
+    control = Control(journal_root, asset)
+    journal = BotJournal(journal_root, asset)
+    if args.command == "stop":
+        mode: Mode = "flatten" if args.flatten else "pause"
+        control.stop(mode)
+        print(f"bot {asset}: stopped ({mode}); the running bot acts on it within a second")
+        return 0
+    if args.command == "start":
+        control.start()
+        print(f"bot {asset}: entries allowed")
+        return 0
+    if args.command == "status":
+        trade = journal.open_trade(datetime.now(UTC))
+        print(f"bot {asset}: {control.read() or 'trading'}")
+        print(
+            "open trade: none"
+            if trade is None
+            else f"open trade {trade.trade} ({trade.direction}, run {trade.run}), "
+            f"{len(trade.slices)} slice order(s), build {trade.ended or 'open'}"
+        )
+        return 0
+    return asyncio.run(run(settings, root, journal, control))
+
+
+async def run(settings: Settings, root: Path, journal: BotJournal, control: Control) -> int:
+    asset = settings.asset
+    instrument = f"{asset}-PERPETUAL"
+    now = datetime.now(UTC)
+    open_trade = journal.open_trade(now)
+    made = order_client(settings, instrument, run=open_trade.run if open_trade else None)
+    if isinstance(made, str):
+        log.error("not trading: %s", made)
+        journal.write(now, BOT, status="refused", reason=made)
+        return 2
+    bot = Bot(
+        made,
+        Stores(root, asset, instrument),
+        journal,
+        control,
+        leverage=settings.bot_leverage,
+    )
+    try:
+        await bot.start(now)
+    except StartupRefused as refused:
+        log.error("not trading: %s", refused)
+        return 3
+    log.info("bot %s running as run %s (leverage %g)", asset, made.state.run, bot.leverage)
+    try:
+        while True:
+            try:
+                await bot.tick(datetime.now(UTC))
+            except Exception:  # one bad tick must not stop the protection of the position
+                log.exception("tick failed; the next one reads everything again")
+            await asyncio.sleep(TICK)
+    finally:
+        with contextlib.suppress(Exception):
+            journal.write(datetime.now(UTC), BOT, status="stopped", reason="process ended")
+        await made.close()  # the orders on the exchange stay: the stops keep protecting
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
