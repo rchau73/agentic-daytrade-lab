@@ -197,12 +197,13 @@ function tag(price: number, text: string, color: string): LevelTag {
 const SIGMA_STYLE: readonly { key: string; name: string; width: 1 | 2; dash: Dash; alpha: number }[] = [
   { key: "2", name: "+2σ", width: 1, dash: "dashed", alpha: 0.5 },
   { key: "1", name: "+1σ", width: 2, dash: "solid", alpha: 0.5 },
-  { key: "0", name: "Open", width: 1, dash: "dotted", alpha: 0.3 },
+  { key: "0", name: "Open", width: 2, dash: "dotted", alpha: 1 },
   { key: "-1", name: "−1σ", width: 2, dash: "solid", alpha: 0.5 },
   { key: "-2", name: "−2σ", width: 1, dash: "dashed", alpha: 0.5 },
 ];
 
-/** Today's σ lines, from 00:00 UTC: ±1σ solid 2 px, ±2σ dashed 1 px, the open dotted at 30 %.
+/** Today's σ lines, from 00:00 UTC: ±1σ solid 2 px, ±2σ dashed 1 px; the day's open in its own
+ * yellow, dotted 2 px at full opacity, so it stands out (owner, 2026-12-18).
  * The open's label names its time in BRT, "Open 21:00 BRT" (#114). A late σ (#119) names when
  * its IV was taken on the σ labels: "+1σ · IV at 11:04 BRT". */
 function sigmaDrawing(sigma: SigmaData): { segment: Segment; tags: LevelTag[] } {
@@ -213,8 +214,9 @@ function sigmaDrawing(sigma: SigmaData): { segment: Segment; tags: LevelTag[] } 
   for (const style of SIGMA_STYLE) {
     const price = sigma.levels[style.key];
     if (price === undefined) continue;
-    lines.push({ price, color: withAlpha(tokens.sigma, style.alpha), width: style.width, dash: style.dash });
-    tags.push(tag(price, sigmaLabel(style.key, style.name, from, late), tokens.sigma));
+    const color = style.key === "0" ? tokens.open : tokens.sigma;
+    lines.push({ price, color: withAlpha(color, style.alpha), width: style.width, dash: style.dash });
+    tags.push(tag(price, sigmaLabel(style.key, style.name, from, late), color));
   }
   return { segment: { from, to: null, bands: [], lines, main: [] }, tags };
 }

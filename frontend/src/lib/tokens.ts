@@ -23,6 +23,8 @@ export const tokens = {
   wallBand: "#8B95A3",
   flip: "#22D3EE",
   sigma: "#B48CFF",
+  // The day's open (owner, 2026-12-18): a brighter yellow than the wall line and SMA 20.
+  open: "#FFE14D",
   // #109: the bot's trades (handoff "Design tokens": entry / exit / stop)
   entry: "#4DA3FF",
   exit: "#FF9F43",
