@@ -8,7 +8,7 @@
 #   scripts/deploy.sh build              build the image only (allowed while busy: nothing restarts)
 #   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, a trade)
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
-#   scripts/deploy.sh status             containers, health, and the age of each recorder's data
+#   scripts/deploy.sh status             containers, health, image ids (an old one flagged), data age
 #   scripts/deploy.sh logs [service] [--follow]
 #   scripts/deploy.sh start-bot          the OWNER ONLY: allow entries and start the bot (testnet)
 #   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
@@ -16,7 +16,8 @@
 #
 # The bot's asset is ADL_ASSET (from the shell, else .env, else BTC); the stack is named after it
 # (adl-btc), so a second asset is a second stack with its own data. ADL_DEPLOY_WAIT sets how many
-# seconds `up` waits for the recorders to be healthy (default 120). `up` never starts the bot.
+# seconds `up` waits for the recorders to be healthy (default 120). `up` never starts a stopped
+# bot; a running bot is recreated on the new image with the rest (#133).
 # Before `up` restarts a running stack it asks adl-guard (#124): busy when the price is within one
 # range width of a main wall range, the bot has a trade open or the data is stale; then it refuses.
 # A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
@@ -29,7 +30,7 @@ MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
 
 usage() {
-    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -69,10 +70,16 @@ known_service() {
     esac
 }
 
+# The id of a service's container ("" when there is none); the bot's profile is named so the bot
+# counts too (naming it starts nothing).
+container_of() {
+    compose --profile bot ps -q "$1" 2>/dev/null | head -n 1
+}
+
 # "running healthy", "running starting", "restarting", "exited", "missing"...
 state_of() {
     local id
-    id="$(compose ps -q "$1" 2>/dev/null | head -n 1)"
+    id="$(container_of "$1")"
     if [ -z "$id" ]; then
         echo "missing"
         return
@@ -80,12 +87,33 @@ state_of() {
     docker inspect -f '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}' "$id"
 }
 
+short_id() {
+    local id="${1#sha256:}"
+    printf '%s' "${id:0:12}"
+}
+
+# The image a service's container runs, and "OLD IMAGE" when its tag (ghcr...:local, or the --tag
+# sha) now names a newer one: the container was not recreated after the last build or pull (#133).
+image_of() {
+    local id running ref current
+    id="$(container_of "$1")"
+    [ -n "$id" ] || return 0
+    running="$(docker inspect -f '{{.Image}}' "$id" 2>/dev/null || true)"
+    ref="$(docker inspect -f '{{.Config.Image}}' "$id" 2>/dev/null || true)"
+    [ -n "$running" ] || return 0
+    printf 'image %s' "$(short_id "$running")"
+    current="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"
+    if [ -n "$current" ] && [ "$current" != "$running" ]; then
+        printf '  OLD IMAGE: %s is now %s' "$ref" "$(short_id "$current")"
+    fi
+}
+
 print_status() {
     compose ps
     echo
     local service
     for service in $SERVICES; do
-        printf '%-10s %s\n' "$service" "$(state_of "$service")"
+        printf '%-10s %-18s %s\n' "$service" "$(state_of "$service")" "$(image_of "$service")"
     done
     echo
     # The same checks Docker runs: what each recorder last wrote, and how long ago.
@@ -119,6 +147,11 @@ wait_healthy() {
         sleep 5
         waited=$((waited + 5))
     done
+}
+
+# Is the bot's container running? `up` then recreates it on the new image (#133).
+bot_running() {
+    [ -n "$(compose --profile bot ps -q --status running bot 2>/dev/null)" ]
 }
 
 # Is any container of the stack running (the bot's too)? None: nothing is at risk.
@@ -211,7 +244,21 @@ case "$cmd" in
         fi
         # The build or pull may run while busy; the restart may not (#124).
         guard_before_restart "$wait_quiet" "$force"
+        # A running bot follows the deploy (#133): left alone it keeps the old image and can crash
+        # on what the new one writes. The guard refused while it had a trade open; a stopped bot
+        # stays stopped (only the owner's start-bot starts it).
+        bot_follows=0
+        if bot_running; then
+            bot_follows=1
+            if [ "$force" = 1 ]; then
+                echo "deploy.sh: --force: the bot restarts on the new image and resumes its trade from the journal and the exchange" >&2
+            fi
+        fi
         compose up -d --no-build --remove-orphans
+        if [ "$bot_follows" = 1 ]; then
+            echo "recreating the running bot on the new image"
+            compose --profile bot up -d --no-build --no-deps bot
+        fi
         status=0
         wait_healthy || status=1
         echo

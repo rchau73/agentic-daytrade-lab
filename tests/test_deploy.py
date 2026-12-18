@@ -281,8 +281,26 @@ case "$*" in
       1) echo "busy: price 45,300.0 inside the call range 45,272.5-45,727.5" ;;
     esac
     exit "$code" ;;
+  *" up -d "*)
+    # Remember what was (re)created: "all" for the whole stack, else the service named last.
+    last="${*: -1}"
+    case "$last" in -*) last=all ;; esac
+    touch "$DOCKER_CALLS.up.$last" ;;
+  *"--status running bot"*) [ -n "${FAKE_BOT_RUNNING:-}" ] && echo "c0ffee-bot" ;;
   *"--status running"*) [ -n "${FAKE_DOWN:-}" ] || echo "c0ffee" ;;
-  *" ps -q "*) echo "c0ffee" ;;
+  *" ps -q "*) echo "c0ffee-${*: -1}" ;;
+  *"{{.Image}}"*)
+    # A service in $FAKE_OLD runs the old image until it is recreated; `up` without a service
+    # name recreates every service but the bot (its profile is not named).
+    service="${*: -1}"; service="${service#c0ffee-}"
+    if [[ " ${FAKE_OLD:-} " == *" $service "* ]] && [ ! -e "$DOCKER_CALLS.up.$service" ] \
+        && { [ "$service" = bot ] || [ ! -e "$DOCKER_CALLS.up.all" ]; }; then
+      echo "sha256:01d0000000000000000000"
+    else
+      echo "sha256:4e3000000000000000000000"
+    fi ;;
+  *"{{.Config.Image}}"*) echo "ghcr.io/rchau73/agentic-daytrade-lab:${ADL_IMAGE_TAG:-local}" ;;
+  "image inspect"*) echo "sha256:4e3000000000000000000000" ;;
   inspect*) echo "${FAKE_STATE:-running healthy}" ;;
 esac
 exit 0
@@ -305,6 +323,8 @@ def run_deploy(
     docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
     calls = tmp_path / "calls.log"
     calls.write_text("")
+    for marker in tmp_path.glob("calls.log.up.*"):
+        marker.unlink()
     base = {k: v for k, v in os.environ.items() if not k.startswith("ADL_")}
     result = subprocess.run(
         ["bash", str(DEPLOY), *args],
@@ -487,6 +507,81 @@ def test_up_never_starts_the_bot(tmp_path: Path) -> None:
     # only the read-only `ps` (is anything running, the bot included?) names the bot's profile
     assert not any("--profile bot" in c for c in calls if " ps -q " not in c)
     assert not any(" up " in c and c.endswith(" bot") for c in calls)
+
+
+# --- the bot follows the deploy (#133) --------------------------------------------------------
+
+
+def bot_line(out: str) -> str:
+    """The bot's line of the status table `up` prints at the end."""
+    return next(line for line in out.splitlines() if line.startswith("bot "))
+
+
+def test_a_running_bot_follows_the_deploy(tmp_path: Path) -> None:
+    """Given the bot is running on an older image, when deploy.sh up restarts the stack, then
+    the bot runs the new image."""
+    code, out, calls = run_deploy(
+        tmp_path, "up", FAKE_BOT_RUNNING="1", FAKE_OLD="recorder walls bot", ADL_ASSET="BTC"
+    )
+    assert code == 0, out
+    assert restarts(calls) == [
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc up -d --no-build "
+        "--remove-orphans",
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc --profile bot up -d "
+        "--no-build --no-deps bot",
+    ]
+    # after the guard, never before it
+    assert calls.index(guard_calls(calls)[-1]) < calls.index(restarts(calls)[0])
+    assert "recreating the running bot on the new image" in out
+    assert "image 4e3000000000" in bot_line(out) and "OLD IMAGE" not in out
+
+
+def test_a_running_bot_follows_a_pulled_tag(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(
+        tmp_path, "up", "--tag", "abc1234", FAKE_BOT_RUNNING="1", ADL_ASSET="BTC"
+    )
+    assert code == 0, out
+    assert restarts(calls)[1].startswith("ADL_IMAGE_TAG=abc1234 ")
+    assert restarts(calls)[1].endswith("--profile bot up -d --no-build --no-deps bot")
+
+
+def test_a_stopped_bot_stays_stopped(tmp_path: Path) -> None:
+    """Given the bot is not running, when deploy.sh up runs, then the bot is not started."""
+    code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert len(restarts(calls)) == 1 and not restarts(calls)[0].endswith(" bot")
+    assert "recreating the running bot" not in out
+
+
+def test_a_refused_deploy_leaves_the_running_bot_alone(tmp_path: Path) -> None:
+    """The guard refuses while the bot has a trade open: nothing restarts, the bot neither."""
+    code, _, calls = run_deploy(tmp_path, "up", guard=(1,), FAKE_BOT_RUNNING="1", ADL_ASSET="BTC")
+    assert code == 1 and restarts(calls) == []
+
+
+def test_force_says_the_bot_restarts_and_resumes_from_its_journal(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(
+        tmp_path, "up", "--force", guard=(1,), FAKE_BOT_RUNNING="1", ADL_ASSET="BTC"
+    )
+    assert code == 0, out
+    assert "WARNING: --force" in out
+    assert "the bot restarts on the new image and resumes its trade from the journal" in out
+    assert restarts(calls)[-1].endswith("--profile bot up -d --no-build --no-deps bot")
+    # no bot running: nothing to say about it
+    _, out, _ = run_deploy(tmp_path, "up", "--force", guard=(1,), ADL_ASSET="BTC")
+    assert "the bot restarts" not in out
+
+
+def test_status_shows_an_old_image(tmp_path: Path) -> None:
+    """Given a service running an older image, then deploy.sh status flags it."""
+    code, out, _ = run_deploy(tmp_path, "status", FAKE_OLD="walls", ADL_ASSET="BTC")
+    assert code == 0, out
+    lines = {line.split()[0]: line for line in out.splitlines() if line.split()}
+    assert "image 01d000000000" in lines["walls"]  # the id shortened, "sha256:" dropped
+    old = "OLD IMAGE: ghcr.io/rchau73/agentic-daytrade-lab:local is now 4e3000000000"
+    assert old in lines["walls"]
+    for service in ("recorder", "flow", "monitor", "bot"):
+        assert "image 4e3000000000" in lines[service] and "OLD IMAGE" not in lines[service]
 
 
 def test_stop_bot_writes_the_switch_and_keeps_the_stops(tmp_path: Path) -> None:
