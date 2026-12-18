@@ -88,3 +88,55 @@ def test_the_poll_time_is_kept_and_first_run_looks_back_an_hour(tmp_path: Path):
     assert read_last_poll(state, NOW) == NOW - timedelta(hours=1)
     poll_once(FakeGraph(PLANNED), FakeShell([]), state, NOW)
     assert read_last_poll(state, NOW + timedelta(days=1)) == NOW
+
+
+class ReplyShell(FakeShell):
+    """A `needs-human` issue #9 whose comments are given; no new issues."""
+
+    def __init__(self, comments: list[str]) -> None:
+        super().__init__([])
+        self.comments = comments
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[2] == "list" and "--label" in cmd:
+            self.calls.append(list(cmd))
+            return json.dumps([{"number": 9}])
+        if cmd[2] == "view":
+            self.calls.append(list(cmd))
+            return json.dumps({"comments": [{"body": b} for b in self.comments]})
+        return super().__call__(cmd, cwd, env)
+
+
+class ResumeGraph:
+    def __init__(self, result: dict[str, Any]) -> None:
+        self.result = result
+        self.resumed: list[tuple[Any, str]] = []
+
+    def invoke(self, payload: Any, config: dict[str, Any]) -> dict[str, Any]:
+        self.resumed.append((payload.resume, config["configurable"]["thread_id"]))
+        return self.result
+
+
+def test_the_owner_answers(tmp_path: Path):
+    shell = ReplyShell(["🤖 **Orchestrator**\nNeeds the owner", "Use 10 minutes"])
+    graph = ResumeGraph(PLANNED)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 1
+    assert graph.resumed == [("Use 10 minutes", "issue-9")]
+    assert "write the test" in shell.posted("comment")[0][-1]
+    assert shell.posted("edit")[0][-2:] == ["--remove-label", "needs-human"]
+
+
+def test_no_reply_yet_runs_nothing(tmp_path: Path):
+    shell = ReplyShell(["Earlier note", "🤖 **Orchestrator**\nNeeds the owner"])
+    graph = ResumeGraph(PLANNED)
+    assert poll_once(graph, shell, tmp_path / "poll.json", NOW) == 0
+    assert graph.resumed == [] and not shell.posted("comment") and not shell.posted("edit")
+
+
+def test_a_run_that_pauses_again_keeps_the_label(tmp_path: Path):
+    shell = ReplyShell(["🤖 first", "maybe"])
+    poll_once(ResumeGraph(PAUSED), shell, tmp_path / "poll.json", NOW)
+    assert "Needs the owner" in shell.posted("comment")[0][-1]
+    assert not shell.posted("edit")
