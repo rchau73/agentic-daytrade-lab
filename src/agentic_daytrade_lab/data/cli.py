@@ -3,6 +3,7 @@
 adl-candles backfill --instrument BTC-PERPETUAL --start 2026-12-16 --end 2026-12-17
 adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
+adl-candles retain [--dry-run]   # once a day: roll old candles up, delete past 2 years
 """
 
 import argparse
@@ -10,7 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from agentic_daytrade_lab.config import Settings
@@ -23,6 +24,7 @@ from agentic_daytrade_lab.data.candles import (
     ohlc_mismatches,
 )
 from agentic_daytrade_lab.data.deribit import DeribitPublic, live_trades
+from agentic_daytrade_lab.data.retention import apply, retention_plan
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
@@ -41,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
         return backfill(store, args.instrument, _day(args.start), _day(args.end))
     if args.command == "check":
         return check(args.instrument, args.hours)
+    if args.command == "retain":
+        return retain(store, datetime.now(UTC).date(), args.dry_run)
     asyncio.run(record(store, args.instrument))
     return 0
 
@@ -59,6 +63,20 @@ def backfill(store: CandleStore, instrument: str, start: datetime, end: datetime
             "%s %s: %d trades → %d candles", instrument, day.date(), len(trades), len(candles)
         )
         day = until
+    return 0
+
+
+def retain(store: CandleStore, today: date, dry_run: bool) -> int:
+    """Apply the retention ladder to every instrument in the store (or only print the plan)."""
+    for instrument in store.instruments():
+        plan = retention_plan(store.days(instrument), today)
+        for action in plan:
+            into = f" into {action.into}" if action.into else ""
+            logging.info(
+                "%s %s %s %s%s", instrument, action.kind, action.interval, action.day, into
+            )
+        if not dry_run:
+            apply(store, instrument, plan)
     return 0
 
 
@@ -148,6 +166,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="adl-candles", description=__doc__.splitlines()[0])
     parser.add_argument("--root", default="data", help="where Parquet files go (gitignored)")
     sub = parser.add_subparsers(dest="command", required=True)
+    retain_cmd = sub.add_parser("retain", help="roll candles up by age and delete past 2 years")
+    retain_cmd.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     for name in ("backfill", "check", "record"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--instrument", default="BTC-PERPETUAL")

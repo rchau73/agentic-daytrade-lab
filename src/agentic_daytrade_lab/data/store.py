@@ -4,6 +4,7 @@ Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/pa
 Writing a day again replaces it, so a backfill can be re-run safely.
 """
 
+import shutil
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -67,6 +68,27 @@ class CandleStore:
             for s, o, h, low, c, b, sv, n, bv in rows
         ]
 
+    def instruments(self) -> list[str]:
+        """Every instrument with at least one candle file, sorted."""
+        found = {p.name.removeprefix("instrument=") for p in self._glob("instrument=*")}
+        return sorted(found)
+
+    def days(self, instrument: str) -> dict[timedelta, list[date]]:
+        """The UTC days on disk per interval, oldest first: what retention plans from."""
+        out: dict[timedelta, list[date]] = {}
+        for path in self._glob(f"instrument={instrument}/date=*"):
+            interval = _parse_label(path.parent.parent.name.removeprefix("interval="))
+            day = date.fromisoformat(path.name.removeprefix("date="))
+            out.setdefault(interval, []).append(day)
+        return {interval: sorted(days) for interval, days in out.items()}
+
+    def delete_day(self, instrument: str, interval: timedelta, day: date) -> None:
+        """Remove one day's files at one interval (a day that is not there is fine)."""
+        shutil.rmtree(self._dir(instrument, interval, day), ignore_errors=True)
+
+    def _glob(self, pattern: str) -> list[Path]:
+        return sorted((self.root / "candles").glob(f"interval=*/{pattern}"))
+
     def _dir(self, instrument: str, interval: timedelta, day: date | None) -> Path:
         base = self.root / "candles" / f"interval={_label(interval)}" / f"instrument={instrument}"
         return base if day is None else base / f"date={day.isoformat()}"
@@ -75,6 +97,12 @@ class CandleStore:
 def _label(interval: timedelta) -> str:
     seconds = int(interval.total_seconds())
     return f"{seconds // 60}m" if seconds % 60 == 0 else f"{seconds}s"
+
+
+def _parse_label(label: str) -> timedelta:
+    """The inverse of `_label`: '30s' → 30 seconds, '15m' → 15 minutes."""
+    number, unit = int(label[:-1]), label[-1]
+    return timedelta(seconds=number) if unit == "s" else timedelta(minutes=number)
 
 
 def _table(candles: Sequence[Candle]) -> pa.Table:
