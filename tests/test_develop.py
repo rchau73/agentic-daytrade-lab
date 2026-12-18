@@ -83,7 +83,7 @@ def test_models_follow_the_heavy_tier_and_skip_providers_without_a_key(monkeypat
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     s = settings(groq_api_key="g", google_api_key="k")
     assert aider_models(s) == (
-        "gemini/gemini-2.5-flash",
+        "gemini/gemini-flash-latest",
         "groq/openai/gpt-oss-120b",
         "ollama_chat/qwen2.5-coder:7b",
     )
@@ -249,5 +249,5 @@ def test_groq_gets_a_smaller_repo_map():
     d = developer(FakeShell())
     groq = d.aider("groq/openai/gpt-oss-120b", "m")
     assert groq[groq.index("--map-tokens") + 1] == "1024"
-    gemini = d.aider("gemini/gemini-2.5-flash", "m")
+    gemini = d.aider("gemini/gemini-flash-latest", "m")
     assert gemini[gemini.index("--map-tokens") + 1] == "4096"

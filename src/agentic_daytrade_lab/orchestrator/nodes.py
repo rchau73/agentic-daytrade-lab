@@ -27,7 +27,7 @@ def parse_reply[T: BaseModel](message: BaseMessage, model: type[T]) -> T:
     Raises ValueError when no reading gives a valid object, which the graph counts as a
     failed attempt.
     """
-    text = message.content if isinstance(message.content, str) else str(message.content)
+    text = message.text  # joins the text blocks: Gemini 3 replies with a list of blocks
     text = text.strip()
     candidates = [text]
     if outer := _OUTER_FENCE.match(text):

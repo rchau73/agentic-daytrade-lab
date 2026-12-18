@@ -69,12 +69,12 @@ def test_parse_reply_rejects_invalid_answers(text):
         parse_reply(AIMessage(content=text), Plan)
 
 
-def test_gemini_is_built_without_a_temperature():
-    # Gemini 2.5 uses fixed sampling and warns on every call when a temperature is passed.
+def test_gemini_is_built_with_temperature_zero():
+    # An alias (gemini-flash-latest) would otherwise get the client's default of 0.7.
     from agentic_daytrade_lab.llm import build_chat_model
 
     model = build_chat_model("gemini", settings(google_api_key="test-key"))
-    assert getattr(model, "temperature", None) is None
+    assert getattr(model, "temperature", None) == 0
 
 
 def test_a_failing_provider_is_logged_before_the_fallback_answers(caplog):
@@ -95,3 +95,13 @@ def test_a_failing_provider_is_logged_before_the_fallback_answers(caplog):
 
 def test_the_default_groq_model_is_one_groq_still_serves():
     assert settings().groq_model == "openai/gpt-oss-120b"
+
+
+def test_the_default_gemini_model_is_the_moving_alias():
+    assert settings().gemini_model == "gemini-flash-latest"
+
+
+def test_parse_reply_reads_a_reply_made_of_content_blocks():
+    # Gemini 3 replies with a list of blocks; its Python repr is not JSON.
+    blocks = [{"type": "text", "text": '{"steps": ["a"], "confidence": 0.9}'}]
+    assert parse_reply(AIMessage(content=blocks), Plan).steps == ["a"]

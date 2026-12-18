@@ -6,6 +6,7 @@ A cloud provider without an API key is left out; Ollama needs no key.
 """
 
 import logging
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,9 +64,12 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     assert settings.google_api_key is not None
-    # No temperature: Gemini 2.5 and later use fixed sampling and warn when one is passed.
+    # Temperature 0 for repeatable plans. Models with fixed sampling (Gemini 2.5 and later)
+    # ignore it and the client warns on every call; that one warning is silenced. Without a
+    # value, an alias such as gemini-flash-latest would get the client's default of 0.7.
+    warnings.filterwarnings("ignore", message=".*uses fixed sampling defaults.*")
     return ChatGoogleGenerativeAI(
-        model=settings.gemini_model, google_api_key=settings.google_api_key
+        model=settings.gemini_model, google_api_key=settings.google_api_key, temperature=0
     )
 
 
