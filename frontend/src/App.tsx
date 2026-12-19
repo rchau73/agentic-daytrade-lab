@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { DayRangeCard } from "./components/DayRangeCard";
 import { DetailPage } from "./components/DetailPage";
@@ -9,6 +9,7 @@ import { OpenTradeCard } from "./components/OpenTradeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
 import { LevelsBanner } from "./components/LevelsBanner";
+import { PanelGrid } from "./components/PanelGrid";
 import { PhoneSwitch } from "./components/PhoneSwitch";
 import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
@@ -16,6 +17,7 @@ import { TopBar } from "./components/TopBar";
 import { MarketConnection } from "./lib/connection";
 import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
 import { useMediaQuery, useNow } from "./lib/hooks";
+import { clearLayouts, loadLayouts, saveLayouts, type Breakpoint, type Layout, type PanelId } from "./lib/layout";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { useLocation } from "./lib/route";
 import { streamView } from "./lib/status";
@@ -105,16 +107,44 @@ function useMarket(): MarketStore {
   return store;
 }
 
+/** The width's layout (#156): md 768–1199 px, xl 1200–1599 px, 3xl from 1600 px; null on a phone. */
+function useBreakpoint(): Breakpoint | null {
+  const md = useMediaQuery("(min-width: 768px)");
+  const xl = useMediaQuery("(min-width: 1200px)");
+  const wide = useMediaQuery("(min-width: 1600px)");
+  return wide ? "3xl" : xl ? "xl" : md ? "md" : null;
+}
+
+/** The Overview's panel layouts (#156), one per desktop width, saved on this device. */
+function useLayouts() {
+  const [layouts, setLayouts] = useState(() => loadLayouts(window.localStorage));
+  const onLayout = useCallback((bp: Breakpoint, layout: Layout, commit: boolean) => {
+    setLayouts((current) => {
+      const next = { ...current, [bp]: layout };
+      if (commit) saveLayouts(window.localStorage, next);
+      return next;
+    });
+  }, []);
+  const reset = useCallback(() => setLayouts(clearLayouts(window.localStorage)), []);
+  return { layouts, onLayout, reset };
+}
+
 /** The page (#154): the menu bar, then Overview, Detail, Performance or Settings (#166) by the URL. The Overview
- * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches) and its
- * streams are as the owner left them on return. */
+ * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches), its
+ * streams and its panel layout (#156) are as the owner left them on return. */
 export function App() {
   const { route, search } = useLocation();
+  const breakpoint = useBreakpoint();
+  const { layouts, onLayout, reset } = useLayouts();
   return (
     <div className="mx-auto flex min-h-screen flex-col gap-2 p-2">
-      <MenuBar current={route} />
+      <MenuBar current={route} onResetLayout={route === "overview" && breakpoint ? reset : undefined} />
       <div hidden={route !== "overview"} data-testid="overview">
-        <Overview />
+        <Overview
+          breakpoint={breakpoint}
+          layout={breakpoint ? layouts[breakpoint] : null}
+          onLayout={(layout, commit) => breakpoint && onLayout(breakpoint, layout, commit)}
+        />
       </div>
       {route === "detail" && <DetailPage search={search} />}
       {route === "performance" && <PerformancePage search={search} />}
@@ -123,8 +153,17 @@ export function App() {
   );
 }
 
-/** Today's live page (handoff "Layout"): the top bar, the charts, the flow column and the DOM. */
-function Overview() {
+/** Today's live page (handoff "Layout"): the top bar, then the charts, the flow panels and the
+ * DOM, on a grid the owner arranges (#156); on a phone, stacked. */
+function Overview({
+  breakpoint,
+  layout,
+  onLayout,
+}: {
+  breakpoint: Breakpoint | null;
+  layout: Layout | null;
+  onLayout: (layout: Layout, commit: boolean) => void;
+}) {
   const store = useMarket();
   const flowStore = useFlow();
   const accountStore = useAccount();
@@ -155,13 +194,11 @@ function Overview() {
       return next;
     });
   }, []);
-  const phone = !useMediaQuery("(min-width: 768px)");
-  // The live tapes and the DOM are mounted once, where the width puts them (not hidden copies).
-  const xl = useMediaQuery("(min-width: 1200px)");
-  const wide = useMediaQuery("(min-width: 1600px)");
+  const phone = breakpoint === null;
   const stale = view.state === "lost" || view.state === "closed";
 
-  const chart = (tf: Timeframe, panes: boolean, height: string) => (
+  // On the grid a chart fills its panel; on the phone it keeps the handoff's heights.
+  const chart = (tf: Timeframe, panes: boolean, height: string, grip?: ReactNode) => (
     <PriceChart
       store={store}
       tf={tf}
@@ -169,15 +206,10 @@ function Overview() {
       panes={panes}
       signals={SIGNAL_TIMEFRAMES.includes(tf)}
       className={height}
+      grip={grip}
     />
   );
-  const higher = (
-    <>
-      {chart("15m", false, "h-[260px]")}
-      {chart("1h", false, "h-[260px]")}
-    </>
-  );
-  const aggression = (
+  const aggression = (grip?: ReactNode) => (
     <AggressionMeter
       store={flowStore}
       minBtc={aggressionMin(filters)}
@@ -185,9 +217,10 @@ function Overview() {
       onHalfLife={(halfLife) => onFlowSetting({ halfLife })}
       aggregate={flowSettings.aggregate}
       onAggregate={(aggregate) => onFlowSetting({ aggregate })}
+      grip={grip}
     />
   );
-  const bigTape = (
+  const bigTape = (grip?: ReactNode) => (
     <TapeTable
       store={flowStore}
       minBtc={filters.big}
@@ -196,9 +229,10 @@ function Overview() {
       rows={BIG_ROWS}
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
+      grip={grip}
     />
   );
-  const oneTape = (
+  const oneTape = (grip?: ReactNode) => (
     <TapeTable
       store={flowStore}
       minBtc={filters.small}
@@ -207,70 +241,79 @@ function Overview() {
       rows={SMALL_ROWS}
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("small", btc)}
+      grip={grip}
     />
   );
-  const ladder = (depth: number, className?: string) => (
+  const ladder = (depth: number, className?: string, grip?: ReactNode) => (
     <BookColumn
       store={flowStore}
       depth={depth}
       autoCenter={flowSettings.autoCenter}
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
       className={className}
+      grip={grip}
     />
   );
-  const flow = (
-    <>
-      <DayRangeCard store={store} />
-      <OpenTradeCard store={store} />
-      {aggression}
-      {bigTape}
-      {oneTape}
-    </>
-  );
-  const dom = ladder(20, "h-full");
+  const FILL = "min-h-0 flex-1";
+  const panel = (id: PanelId, grip: ReactNode): ReactNode => {
+    switch (id) {
+      case "chart5m":
+        return chart("5m", true, FILL, grip);
+      case "chart30s":
+        return chart("30s", true, FILL, grip);
+      case "chart15m":
+        return chart("15m", false, FILL, grip);
+      case "chart1h":
+        return chart("1h", false, FILL, grip);
+      case "range":
+        return (
+          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
+            <DayRangeCard store={store} grip={grip} />
+            <OpenTradeCard store={store} />
+          </div>
+        );
+      case "aggression":
+        return aggression(grip);
+      case "big":
+        return bigTape(grip);
+      case "small":
+        return oneTape(grip);
+      case "dom":
+        return ladder(20, undefined, grip);
+    }
+  };
 
   return (
-    <div className="grid gap-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
-      <main className="flex min-w-0 flex-col gap-2">
-        <TopBar asset={store.asset} view={view} account={accountStore} />
-        <StreamBanner view={view} />
-        <LevelsBanner store={store} />
-        <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
-          <IndicatorSwitches switches={switches} onToggle={onToggle} />
-          <div className="grid min-w-0 gap-2 md:grid-cols-2">
-            {chart("5m", true, phone ? "h-[420px]" : "h-[480px]")}
-            {chart("30s", true, phone ? "h-[420px]" : "h-[480px]")}
-          </div>
-          {phone ? (
-            <>
-              {aggression}
-              <PhoneSwitch
-                labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
-                panels={{
-                  big: bigTape,
-                  one: oneTape,
-                  book: ladder(14),
-                  higher,
-                }}
-              />
-            </>
-          ) : (
-            <>
-              <div className="grid min-w-0 gap-2 md:grid-cols-2">{higher}</div>
-              {/* under 1600 px the middle column drops under the charts */}
-              {!wide && <div className="grid gap-2 md:grid-cols-2 3xl:hidden">{flow}</div>}
-              {/* under 1200 px the DOM drops under everything */}
-              {!xl && <div className="xl:hidden">{dom}</div>}
-            </>
-          )}
-        </div>
-      </main>
-      {!phone && (
-        <>
-          {wide && <aside className={`hidden flex-col gap-2 3xl:flex ${stale ? "opacity-45" : ""}`}>{flow}</aside>}
-          {xl && <aside className={`hidden xl:block ${stale ? "opacity-45" : ""}`}>{dom}</aside>}
-        </>
-      )}
-    </div>
+    <main className="flex min-w-0 flex-col gap-2">
+      <TopBar asset={store.asset} view={view} account={accountStore} />
+      <StreamBanner view={view} />
+      <LevelsBanner store={store} />
+      <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
+        <IndicatorSwitches switches={switches} onToggle={onToggle} />
+        {phone || !layout ? (
+          <>
+            {chart("5m", true, "h-[420px]")}
+            {chart("30s", true, "h-[420px]")}
+            {aggression()}
+            <PhoneSwitch
+              labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
+              panels={{
+                big: bigTape(),
+                one: oneTape(),
+                book: ladder(14),
+                higher: (
+                  <>
+                    {chart("15m", false, "h-[260px]")}
+                    {chart("1h", false, "h-[260px]")}
+                  </>
+                ),
+              }}
+            />
+          </>
+        ) : (
+          <PanelGrid layout={layout} onChange={onLayout} render={panel} />
+        )}
+      </div>
+    </main>
   );
 }

@@ -39,11 +39,14 @@ function Card({
   children,
   testId,
   control,
+  grip,
 }: {
   title: string;
   children: ReactNode;
   testId: string;
   control?: ReactNode;
+  /** The panel's move handle on the Overview's grid (#156). */
+  grip?: ReactNode;
 }) {
   return (
     <section
@@ -55,7 +58,10 @@ function Card({
         <h2 className="text-[13px] font-semibold" data-testid={`${testId}-title`}>
           {title}
         </h2>
-        {control}
+        <div className="flex items-center gap-1">
+          {control}
+          {grip}
+        </div>
       </div>
       {children}
     </section>
@@ -102,6 +108,7 @@ export function AggressionMeter({
   onHalfLife,
   aggregate,
   onAggregate,
+  grip,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -109,6 +116,7 @@ export function AggressionMeter({
   onHalfLife: (h: HalfLife) => void;
   aggregate: boolean;
   onAggregate: (on: boolean) => void;
+  grip?: ReactNode;
 }) {
   useRevision(store);
   const m = meter(store.prints, minBtc, halfLife, store.serverNow);
@@ -126,6 +134,7 @@ export function AggressionMeter({
     <Card
       title={`Aggression ≥ ${formatThreshold(minBtc)} BTC`}
       testId="aggression"
+      grip={grip}
       control={
         <div className="flex items-center gap-1" role="group" aria-label="Half-life">
           <span className="mr-0.5 text-[12px] text-muted">Half-life</span>
@@ -300,6 +309,7 @@ export function TapeTable({
   rows,
   aggregate,
   onChange,
+  grip,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -309,6 +319,7 @@ export function TapeTable({
   rows: number;
   aggregate: boolean;
   onChange: (btc: number) => void;
+  grip?: ReactNode;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -326,6 +337,7 @@ export function TapeTable({
     <Card
       title={title}
       testId={testId}
+      grip={grip}
       control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>

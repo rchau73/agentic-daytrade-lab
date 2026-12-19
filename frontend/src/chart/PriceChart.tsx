@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Timeframe } from "../schema";
 import type { MarketStore } from "../lib/market";
 import type { Switches } from "../lib/switches";
@@ -24,12 +24,14 @@ interface Props {
   panes: boolean;
   /** The bot's signals, entries, exits and stop lines (#136): the 5 min and 30 s charts. */
   signals: boolean;
-  /** Tailwind height classes. */
+  /** Tailwind height classes ("min-h-0 flex-1" to fill a panel of the grid, #156). */
   className: string;
+  /** The panel's move handle (#156), at the end of the header. */
+  grip?: ReactNode;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
-export function PriceChart({ store, tf, switches, panes, signals, className }: Props) {
+export function PriceChart({ store, tf, switches, panes, signals, className, grip }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -126,6 +128,7 @@ export function PriceChart({ store, tf, switches, panes, signals, className }: P
             <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
           </span>
         )}
+        {grip && <span className="ml-auto self-start">{grip}</span>}
       </header>
       <div className={`relative overflow-hidden rounded-[var(--radius-chart)] ${className}`}>
         <div ref={box} className="absolute inset-0" role="img" aria-label={label} />

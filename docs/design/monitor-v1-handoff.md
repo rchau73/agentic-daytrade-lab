@@ -18,6 +18,21 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 | < 1200 px | The DOM drops under everything, full width. |
 | < 768 px (phone) | One column: the top bar with the gamma card, the switches, the 5 min chart, the 30 s chart, aggression, then one switch for **≥ 1 BTC · ≥ 0.1 BTC · Book · 15 m and 1 h** (the tabs show the tapes' thresholds). |
 
+### Movable and resizable panels (#156)
+
+From 768 px the owner arranges the Overview: the top bar, the banners and the Show switches stay across the page's top, and the nine panels under them sit on a grid the owner can change. The widths above are the **default** layouts; the phone keeps its stacked layout, with no handles.
+
+- **The panels:** the 5 min, 30 s, 15 min and 1 h charts; the day's range with the open trade under it (one panel); aggression; Big players; Times & Trades; the DOM. The DOM's default is the full height of the panels (from the switches down), not of the page.
+- **The grid:** 24 columns over the page's width, rows of 20 px, 8 px between them. One layout per width (768–1199, 1200–1599, from 1600 px), each changed on its own.
+- **Move:** the handle **⠿** at the right end of each panel's header (`<button>` "Move the 5 min chart", 24 px, `muted`, `cursor: grab`). Drag it, or focus it and press an arrow key: one column or one row a press.
+- **Resize:** the corner at each panel's bottom right (`<button>` "Resize the 5 min chart", 20 px, two diagonal strokes, `cursor: nwse-resize`). Drag it, or focus it: ← → change the width, ↑ ↓ the height, one cell a press. Each panel has a minimum (charts 4 columns × 8 rows, 6 for the 15 min and 1 h; the flow panels and the DOM 3 columns).
+- **Placement is free:** a panel goes exactly where it is put, gaps allowed. A panel it lands on moves down under it, and so on down the page; nothing floats up by itself, so one key press is always one cell.
+- **While dragging** the panel snaps cell by cell and the others make room; it has an `info` outline. Escape puts it back where the drag started.
+- **Charts follow their panel** (the library's `ResizeObserver` → `resize`, `autoSize`): the same series, levels, markers, zoom and pan, redrawn at the new size. A panel whose content is taller than it scrolls inside.
+- **Remembered on the device:** `localStorage` key `adl.monitor.layout.v1` (`{version: 1, layouts: {md, xl, 3xl}}`), saved when a drag ends or a key moves a panel, never sent to the server. A saved layout that is not whole and sound (a panel missing or twice, off the grid, under its minimum, on another panel, an unknown panel, an older version) is not used: that width gets its default.
+- **Reset layout:** a button at the right of the menu bar, on the Overview from 768 px only. It removes the saved layout and puts every width back to its default; no confirmation, its tooltip says so: "Puts the Overview's panels back where they start, at this width and every other; saved on this device only."
+- **Navigation:** the Overview stays mounted (#154), so the layout, like the charts, is as the owner left it on return.
+
 ## Charts (TradingView Lightweight Charts)
 
 - **Zoom and pan:** wheel or pinch, drag; time axis and crosshair in BRT (see [Times](#times)), with seconds on the 30 s chart. They open on the last 6 h (5 min), 1 h (30 s), 1 day (15 min) and 5 days (1 h).
@@ -269,7 +284,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `SettingsPage` (`WidthsForm`, `PreviewCard`; #166), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
+`MenuBar` (#154; "Reset layout", #156), `PanelGrid` (#156: the grid, the move handles and the resize corners), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `SettingsPage` (`WidthsForm`, `PreviewCard`; #166), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 
@@ -291,6 +306,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 - Focus ring: `info`, 2 px. The live dot's pulse and the new rows' flash stop under `prefers-reduced-motion`.
 - The half-life, Aggregate prints, ⟳ Center and Auto-center controls are `<button>`s, the switches with `aria-pressed`; the meter has an `aria-label` with buy, sell, net and speed; the ladder's last price carries "◀" besides its highlight.
 - Each chart has an `aria-label` that names what it draws.
+- The panels' move handles and resize corners (#156) are `<button>`s named for their panel ("Move the DOM", "Resize the 5 min chart"), described by one hidden line ("Drag, or press the arrow keys: one column or one row per press. Panels in the way move down."). After each move or resize a polite live region says where the panel is: "30 s chart moved: column 9, row 3, 6 columns by 20 rows." The panels keep one DOM order whatever their place (so a chart is never re-mounted); Tab follows that order, not the visual one.
 
 ## Acceptance criteria
 
@@ -369,6 +385,22 @@ Scenario: the ladder recenters near the edge (#113)
 Scenario: phone layout
   Given a 390 px wide screen
   Then the charts are under the top bar and the two tapes, the DOM and the 15 m and 1 h charts are behind one switch
+  And there are no move handles, resize corners or "Reset layout"
+
+Scenario: resize a chart (#156)
+  When the owner drags the 5 min chart's corner
+  Then the chart redraws at the new size and keeps its levels and markers
+
+Scenario: the layout is remembered (#156)
+  Given the DOM moved to the left
+  When the page reloads
+  Then the DOM is still on the left; "Reset layout" restores the default
+
+Scenario: move and resize from the keyboard (#156)
+  Given the focus on "Resize the 30 s chart"
+  When the owner presses ← and ↓
+  Then the chart is one column narrower and one row taller, the 1 h chart under it moves down a row
+  And a screen reader hears "30 s chart resized: column 8, row 1, 6 columns by 20 rows."
 ```
 
 Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); the results by period are the Performance page (#155, above).

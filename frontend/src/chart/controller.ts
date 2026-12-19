@@ -59,6 +59,8 @@ export interface ChartProbe {
   point(time: number, price: number): { x: number; y: number } | null;
   pixel(x: number, y: number): number[];
   paneWidth(): number;
+  /** The chart's drawn size in px (#156: it follows its panel). */
+  size(): { width: number; height: number };
   levels(): LevelsModel;
   /** The edge markers the last frame drew. */
   edges(): string[];
@@ -149,6 +151,8 @@ export class ChartController {
 
   constructor(container: HTMLElement, private readonly setup: ChartSetup) {
     this.chart = createChart(container, {
+      // The library's own ResizeObserver → resize: the chart follows its box, and so its panel
+      // on the Overview's grid (#156), keeping its series, levels and markers.
       autoSize: true,
       layout: {
         background: { color: tokens.chart },
@@ -249,6 +253,10 @@ export class ChartController {
         return data ? [...data.data] : [];
       },
       paneWidth: () => this.chart.paneSize(PRICE_PANE).width,
+      size: () => {
+        const host = this.chart.chartElement();
+        return { width: host.clientWidth, height: host.clientHeight };
+      },
       levels: () => this.levels.drawn(),
       edges: () => this.levels.edges(),
       priceRange: () => {
