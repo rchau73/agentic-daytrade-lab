@@ -13,6 +13,9 @@ export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
 export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed";
 export type TradeStatus = "open" | "closed";
+export type PerformancePeriod = "1h" | "4h" | "8h" | "12h" | "1d" | "2d" | "3d" | "1w" | "1M" | "all";
+export type PerformanceUnit = "btc" | "usd";
+export type PointSource = "book" | "snapshot";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -413,6 +416,79 @@ export interface JournalDay {
   events: JournalEventData[];
   last_line: string | null;
   as_of: string;
+}
+
+/** One point of the accumulated P&L line: the last equity reading of its bucket, at its own */
+export interface PerformancePoint {
+  time: string;
+  pnl: number;
+  balance: number;
+  source: PointSource;
+}
+
+/** A closed trade of the period, for a marker: `closed_at` is its last fill, `at` the chart */
+export interface PerformanceTrade {
+  trade_id: string;
+  side: TradeSide;
+  closed_at: string;
+  at: string;
+  day: string;
+  pnl_usd: number | null;
+  pnl_btc: number | null;
+  pnl_b_pct: number | null;
+}
+
+/** The day's or the week's P&L against the books' target and drawdown (C3-C5), as the top */
+export interface LimitProgress {
+  pnl_usd: number | null;
+  pnl_b_pct: number | null;
+  target_pct: number;
+  drawdown_pct: number;
+  target_usd: number | null;
+  drawdown_usd: number | null;
+  to_target_usd: number | null;
+  to_drawdown_usd: number | null;
+  of_target_pct: number | null;
+  of_drawdown_pct: number | null;
+  limit_reached: boolean | null;
+}
+
+/** The summary tiles. The period P&L in the coin, USD and % of today's B; the closed trades */
+export interface PerformanceTiles {
+  pnl_btc: number | null;
+  pnl_usd: number | null;
+  pnl_b_pct: number | null;
+  b: number | null;
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  max_drawdown_btc: number | null;
+  max_drawdown_usd: number | null;
+  today: LimitProgress;
+  week: LimitProgress;
+}
+
+/** `GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and */
+export interface PerformanceData {
+  asset: string;
+  period: PerformancePeriod;
+  unit: PerformanceUnit;
+  as_of: string;
+  start: string | null;
+  bucket_s: number;
+  points: PerformancePoint[];
+  trades: PerformanceTrade[];
+  tiles: PerformanceTiles;
+  books_found: boolean;
+  snapshots_found: boolean;
+  first_book: string | null;
+  first_snapshot: string | null;
+  last_snapshot: string | null;
+  age_s: number | null;
+  stale: boolean;
+  stale_after_s: number;
+  missing: string[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

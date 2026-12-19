@@ -24,7 +24,10 @@ the initial-margin rate, B and the day's limits, and the day and week P&L; a lat
   time is never replaced, and no book is ever rewritten.
 - **Every minute**: the coin balance is compared with the minute before. A jump with no position
   open at either reading is a deposit or a withdrawal, not P&L. It is written to
-  `<root>/books/<ASSET>/transfers/<day>.parquet` and flagged on the monitor's top bar.
+  `<root>/books/<ASSET>/transfers/<day>.parquet` and flagged on the monitor's top bar. The same
+  reading is stored as the minute's equity snapshot (#155: equity and balance in the coin, the
+  index, the open P&L) under `<root>/account/<ASSET>/date=<day>/`, for the Performance page:
+  no extra call to Deribit, and the monitor, which mounts the data read only, cannot write it.
 
 The monitor and the bot read the books (`books_state`) with their own live balance: day P&L =
 balance now - the day's start, week P&L = balance now - Monday's start, both less the deposits
@@ -53,6 +56,7 @@ import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.deribit import MAINNET, from_ms, to_ms
+from agentic_daytrade_lab.data.store import AccountStore, EquitySnapshot
 from agentic_daytrade_lab.monitor.account import (
     AccountInputs,
     AccountReading,
@@ -215,6 +219,11 @@ class BooksStore:
     def transfers_path(self, asset: str, day: date) -> Path:
         return self.root / "books" / asset / "transfers" / f"{day.isoformat()}.parquet"
 
+    def days(self, asset: str) -> list[date]:
+        """The UTC days with a book, oldest first."""
+        found = (self.root / "books" / asset).glob("*.parquet")
+        return sorted(date.fromisoformat(p.stem) for p in found)
+
     def log_path(self, asset: str, day: date) -> Path:
         return self.root / "books" / asset / "log" / f"{day.isoformat()}.jsonl"
 
@@ -367,6 +376,23 @@ def last_rate(store: "BooksStore", asset: str, day: date, days: int = RATE_LOOKB
                 earlier.im_rate, f"last book {earlier.day.isoformat()} (get_margins failed)"
             )
     return None
+
+
+def snapshot_of(reading: AccountReading) -> EquitySnapshot:
+    """The minute's equity snapshot (#155) from an account reading: the balance is the equity
+    less the open position's floating P&L; the index is the one read, else the USD balance's own
+    price."""
+    open_coin = reading.open_pnl_coin
+    index = reading.index_usd if reading.index_usd else _coin_price(reading)
+    return EquitySnapshot(
+        time=reading.as_of,
+        currency=reading.currency,
+        equity_coin=reading.balance_coin,
+        balance_coin=round(reading.balance_coin - (open_coin or 0.0), 10),
+        index_usd=index,
+        open_pnl_coin=open_coin,
+        open_pnl_usd=reading.open_pnl_usd,
+    )
 
 
 def _coin_price(*readings: AccountReading) -> float | None:
@@ -551,8 +577,10 @@ class BooksRecorder:
         config: ConstitutionConfig | None = None,
         grace: timedelta = BOOKS_GRACE,
         poll_every: float = POLL_EVERY,
+        snapshots: AccountStore | None = None,
     ) -> None:
         self.store = store
+        self.snapshots = snapshots
         self.asset = asset
         self._reader = reader
         self._dvol = dvol
@@ -578,7 +606,17 @@ class BooksRecorder:
             log.warning("books: account read failed (%s: %s)", type(error).__name__, error)
             return
         self._watch(reading)
+        self._snapshot(reading)
         await self._settle(now, reading)
+
+    def _snapshot(self, reading: AccountReading) -> None:
+        """Store the minute's equity snapshot (#155); a failed write never stops the books."""
+        if self.snapshots is None:
+            return
+        try:
+            self.snapshots.append(self.asset, snapshot_of(reading))
+        except (OSError, ValueError) as error:
+            log.warning("books %s: equity snapshot not written (%s)", self.asset, error)
 
     def _watch(self, reading: AccountReading) -> None:
         transfer = transfer_between(self._last, reading)
@@ -666,7 +704,10 @@ class BooksRecorder:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="adl-books",
-        description="The books at 00:00 UTC (or late): balance, DVOL band, B; transfers flagged.",
+        description=(
+            "The books at 00:00 UTC (or late): balance, DVOL band, B; transfers flagged; "
+            "the equity snapshot every minute."
+        ),
     )
     parser.add_argument("--root", default="data", help="where the books are written (Parquet)")
     args = parser.parse_args(argv)
@@ -678,7 +719,10 @@ def main(argv: list[str] | None = None) -> int:
     reader = account_reader(settings, http, currency=asset)
     if isinstance(reader, str):
         log.error("books: %s; nothing is recorded", reader)
-    recorder = BooksRecorder(BooksStore(Path(args.root)), asset, reader, deribit_dvol(http, asset))
+    root = Path(args.root)
+    recorder = BooksRecorder(
+        BooksStore(root), asset, reader, deribit_dvol(http, asset), snapshots=AccountStore(root)
+    )
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(recorder.run())
     return 0

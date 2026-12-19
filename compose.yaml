@@ -76,7 +76,8 @@ services:
       start_period: 30m
       start_interval: 5s
 
-  # Retention, once a day: roll old candles and walls up, delete raw flow past 5 days. A sleep
+  # Retention, once a day: roll old candles and walls up, delete raw flow past 5 days and the
+  # account's equity snapshots (#155) past 2 years. A sleep
   # loop rather than cron: the slim image has no cron daemon (and cron wants root); the job is
   # idempotent, so running it at every start and then every 24 h is enough, and Docker restarts
   # the loop if it dies. The trap makes `down` stop it at once instead of waiting out the sleep.
@@ -131,6 +132,8 @@ services:
   # inputs whether or not anyone watches the page. A step every minute; it writes the day's book
   # within 10 minutes of 00:00 UTC or not at all. It reads the account with the monitor's own
   # read-only testnet key (the same three names), never the trading key; the DVOL is public.
+  # The same minute's reading is stored as the equity snapshot the Performance page draws
+  # (#155, <data>/account/<ASSET>/): the monitor mounts the data read-only, so it cannot.
   books:
     <<: *recorder
     command: ["adl-books"]

@@ -107,7 +107,7 @@ class JournalReader:
         lines = list(self._lines(day))
         of_day = [line.record for line in lines if line.day == day]
         last = max((t for r in of_day if (t := _time(r)) is not None), default=None)
-        trades, loose = _rows(lines, day)
+        trades, loose = _rows(lines, {day})
         return JournalDay(
             asset=self.asset,
             day=day.isoformat(),
@@ -118,6 +118,19 @@ class JournalReader:
             last_line=last,
             as_of=now,
         )
+
+    def trades(self, first: date, last: date) -> list[JournalTradeData]:
+        """The trades with a line from `first` to `last` (UTC days), by decision time: the
+        Performance page's closed trades (#155). Each file is read once."""
+        days = {first + timedelta(days=n) for n in range((last - first).days + 1)}
+        lines = [
+            _Line(each, record)
+            for n in range(-1, (last - first).days + 2)
+            for each in [first + timedelta(days=n)]
+            for record in self.journal.lines(each)
+        ]
+        trades, _ = _rows(lines, days)
+        return [self._trade(t) for t in trades]
 
     def _lines(self, day: date) -> Iterator[_Line]:
         for each in (day - timedelta(days=1), day, day + timedelta(days=1)):
@@ -186,8 +199,9 @@ def figures(trade: _Trade, b: float | None) -> JournalTradeData:
 # --- the rows ----------------------------------------------------------------------------------
 
 
-def _rows(lines: list[_Line], day: date) -> tuple[list[_Trade], list[JournalEventData]]:
-    """The day's trades, by decision time, and the rows outside any trade."""
+def _rows(lines: list[_Line], days: set[date]) -> tuple[list[_Trade], list[JournalEventData]]:
+    """The trades with a line on `days` (or decided on one), by decision time, and the rows of
+    those days outside any trade."""
     decisions: dict[datetime, dict[str, Any]] = {}
     trades: dict[int, _Trade] = {}
     for line in lines:  # first pass: the decisions and the trades (a mark comes before its trade)
@@ -216,9 +230,9 @@ def _rows(lines: list[_Line], day: date) -> tuple[list[_Trade], list[JournalEven
             continue
         if trade is not None:
             trade.rows.append(row)
-        elif line.day == day:
+        elif line.day in days:
             loose.append(row)
-    shown = [t for t in trades.values() if day in t.days or t.decided_at.date() == day]
+    shown = [t for t in trades.values() if days & t.days or t.decided_at.date() in days]
     for trade in shown:
         trade.rows = [_stops_together(r, trade) for r in trade.rows]
     return sorted(shown, key=lambda t: t.decided_at), sorted(loose, key=lambda r: r.time)

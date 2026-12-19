@@ -95,9 +95,10 @@ test("Scenario: navigation", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Swings" })).toHaveAttribute("aria-pressed", "false");
   expect(candleRequests).toBe(before);
 
-  // Back and Forward move between the pages; Performance waits for #155
+  // Back and Forward move between the pages
   await page.goBack();
   await expect(page).toHaveURL(/\/detail$/);
+  await page.route("**/api/performance?*", (route) => route.fulfill({ status: 503 }));
   await page.getByTestId("nav-performance").click();
-  await expect(page.getByTestId("performance-page")).toContainText("Coming in #155");
+  await expect(page.getByTestId("performance-page")).toContainText("Performance");
 });

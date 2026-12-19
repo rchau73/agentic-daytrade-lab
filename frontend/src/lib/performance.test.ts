@@ -1,0 +1,158 @@
+// The Performance page's words and series (#155), on the server's own answers
+// (performance.fixture.json: tests/test_monitor_performance.py checks it is what the server
+// sends): snapshots every minute for 3 days up to 2026-12-22 21:00 UTC, books from 2026-12-18,
+// and trade 5992083 of 2026-12-18.
+import { describe, expect, it } from "vitest";
+import type { PerformanceData } from "../schema";
+import {
+  bucketWords,
+  chartLabel,
+  choiceFrom,
+  choiceUrl,
+  emptyState,
+  formatCoin,
+  formatPnl,
+  lineStart,
+  lineWindow,
+  periodTiles,
+  progress,
+  series,
+  staleState,
+  tradeLine,
+  tradeMarkers,
+  tradesAt,
+} from "./performance";
+import fixture from "./performance.fixture.json";
+
+const EIGHT = fixture["8h"] as PerformanceData;
+const EIGHT_USD = fixture["8h_usd"] as PerformanceData;
+const ALL = fixture.all as PerformanceData;
+
+describe("Scenario: the period switch", () => {
+  it("8h shows the last 8 hours", () => {
+    expect(lineWindow(EIGHT)).toBe("22/12 10:00 to 22/12 18:00 BRT");
+    const lines = series(EIGHT);
+    expect(lines.pnl[0]).toEqual({ time: Date.UTC(2026, 11, 22, 13) / 1000, value: 0 });
+    expect(lines.pnl.at(-1)!.time - lines.pnl[0]!.time).toBe(8 * 3600);
+    expect(bucketWords(EIGHT.bucket_s)).toBe("one point per 2 min");
+  });
+
+  it("the tile shows that period's P&L in BTC and USD", () => {
+    const [pnl] = periodTiles(EIGHT);
+    expect(pnl!.label).toBe("P&L · the last 8 hours");
+    expect(pnl!.value).toBe("+0.00001060 BTC");
+    expect(pnl!.detail).toBe("+0.82 USD · +0.18 % of B");
+    expect(pnl!.tone).toBe("gain");
+  });
+});
+
+describe("Scenario: from the start", () => {
+  it("All starts at the first book row (2026-12-18) at 0", () => {
+    expect(ALL.points[0]!.pnl).toBe(0);
+    expect(lineStart(ALL)).toBe("Starts at 0 on 17/12 21:00 BRT, the book of 2026-12-18 (UTC)");
+    expect(series(ALL).pnl[0]!.time).toBe(Date.UTC(2026, 11, 18) / 1000);
+  });
+
+  it("puts trade 5992083 on the line as a loss marker with its tooltip", () => {
+    const [marker] = tradeMarkers(ALL);
+    expect(marker).toEqual({
+      time: Date.UTC(2026, 11, 19) / 1000,
+      position: "belowBar",
+      shape: "arrowDown",
+      tone: "loss",
+      text: "−43.06",
+      id: "5992083",
+    });
+    const [trade] = tradesAt(ALL, marker!.time);
+    expect(tradeLine(trade!)).toBe(
+      "Trade 5992083 · ▲ Long · closed 18/12 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)",
+    );
+    expect(tradesAt(ALL, marker!.time + 60)).toEqual([]);
+  });
+
+  it("counts the trades and the win rate", () => {
+    const [, trades, drawdown] = periodTiles(ALL);
+    expect(trades!.value).toBe("1 trade");
+    expect(trades!.detail).toBe("0 % won · 0 won, 1 lost");
+    expect(drawdown!.value).toBe("−0.00000501 BTC");
+    expect(drawdown!.detail).toBe("−0.43 USD");
+    expect(drawdown!.tone).toBe("loss");
+  });
+});
+
+describe("the unit switch", () => {
+  it("the line is in the unit asked for; the tiles keep both", () => {
+    expect(series(EIGHT_USD).pnl.at(-1)!.value).toBe(8.2e-1);
+    expect(series(EIGHT).pnl.at(-1)!.value).toBe(1.06e-5);
+    expect(formatPnl(0.82, "usd")).toBe("+0.82 USD");
+    expect(formatPnl(1.06e-5, "btc")).toBe("+0.00001060 BTC");
+    expect(periodTiles(EIGHT_USD)).toEqual(periodTiles(EIGHT));
+    expect(chartLabel(EIGHT_USD)).toContain("Accumulated P&L in USD over the last 8 hours");
+    expect(chartLabel(EIGHT)).toContain("Accumulated P&L in BTC");
+  });
+
+  it("reads and writes the choice in the URL", () => {
+    expect(choiceFrom("")).toEqual({ period: "1d", unit: "btc" });
+    expect(choiceFrom("?period=8h&unit=usd")).toEqual({ period: "8h", unit: "usd" });
+    expect(choiceFrom("?period=5h&unit=eur")).toEqual({ period: "1d", unit: "btc" });
+    expect(choiceUrl("1d", "btc")).toBe("/performance");
+    expect(choiceUrl("all", "usd")).toBe("/performance?period=all&unit=usd");
+  });
+});
+
+describe("today and this week against the limits", () => {
+  it("shows the P&L, the share of the target and the distances", () => {
+    const today = progress(EIGHT.tiles.today, "day");
+    expect(today.label).toBe("Today · target +1 %, drawdown −0.5 % of B");
+    expect(today.value).toBe("+1.71 USD · +0.38 % of B");
+    expect(today.state).toBe("38 % of the daily target");
+    expect(today.distances).toBe("2.81 USD to the target · 3.97 USD to the drawdown");
+    const week = progress(EIGHT.tiles.week, "week");
+    expect(week.label).toBe("This week · goal +3 %, drawdown −1.5 % of B");
+    expect(week.state).toBe("19 % of the weekly goal");
+  });
+
+  it("warns from 75 % of the drawdown and at the limit", () => {
+    const base = EIGHT.tiles.today;
+    const losing = { ...base, pnl_usd: -1.8, of_target_pct: null, of_drawdown_pct: 79.6 };
+    expect(progress(losing, "day").state).toBe("⚠ 80 % of the daily drawdown");
+    expect(progress(losing, "day").warn).toBe(true);
+    expect(progress({ ...losing, limit_reached: true }, "day").state).toBe("Daily loss limit reached");
+    expect(progress({ ...base, pnl_usd: null }, "day").value).toBe("–");
+  });
+});
+
+describe("the states", () => {
+  it("empty history", () => {
+    const none: PerformanceData = {
+      ...EIGHT,
+      points: [],
+      trades: [],
+      books_found: false,
+      snapshots_found: false,
+      first_book: null,
+      first_snapshot: null,
+      last_snapshot: null,
+      age_s: null,
+    };
+    expect(emptyState(none)).toMatch(/^No history yet: the books service writes the day's book at 21:00 BRT \(00:00 UTC\)/);
+    expect(emptyState({ ...EIGHT, points: [] })).toBe(
+      "No equity reading in the last 8 hours. The last snapshot is from 22/12 18:00 BRT. Pick a longer period.",
+    );
+    expect(emptyState(EIGHT)).toBeNull();
+  });
+
+  it("stale data shows its age", () => {
+    expect(staleState(EIGHT)).toBeNull();
+    const stale = { ...EIGHT, stale: true, age_s: 612 };
+    expect(staleState(stale)).toBe(
+      "The last equity snapshot is 10 min 12 s old (18:00:00 BRT): the books service stores one a minute, so it is not writing. Showing the data as it is; the line ends there.",
+    );
+  });
+
+  it("formats a coin amount with its sign", () => {
+    expect(formatCoin(-0.00094715)).toBe("−0.00094715 BTC");
+    expect(formatCoin(0)).toBe("0.00000000 BTC");
+    expect(formatCoin(null)).toBe("–");
+  });
+});

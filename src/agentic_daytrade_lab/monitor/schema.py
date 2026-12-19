@@ -668,3 +668,119 @@ JOURNAL_EXPORTED: tuple[type[BaseModel], ...] = (
     JournalDay,
 )
 """The Detail page's models, declared after `ACCOUNT_EXPORTED`."""
+
+
+# --- the Performance page (#155) -----------------------------------------------------------------
+
+PerformancePeriod = Literal["1h", "4h", "8h", "12h", "1d", "2d", "3d", "1w", "1M", "all"]
+PerformanceUnit = Literal["btc", "usd"]
+PointSource = Literal["book", "snapshot"]
+"""Where a point's equity comes from: a day's book (00:00 UTC, before the snapshots begin) or
+the minute's equity snapshot."""
+
+
+class PerformancePoint(_Model):
+    """One point of the accumulated P&L line: the last equity reading of its bucket, at its own
+    time. `pnl` is in the request's unit, from the period's first point (0 there); `balance` is
+    the coin balance (the equity less the open P&L; a book's balance has it in)."""
+
+    time: UtcTime
+    pnl: float
+    balance: float
+    source: PointSource
+
+
+class PerformanceTrade(_Model):
+    """A closed trade of the period, for a marker: `closed_at` is its last fill, `at` the chart
+    point its marker sits on (the first point at or after the close). P&L before fees, from the
+    journal (`JournalTradeData`)."""
+
+    trade_id: str
+    side: TradeSide
+    closed_at: UtcTime
+    at: UtcTime
+    day: str
+    pnl_usd: float | None
+    pnl_btc: float | None
+    pnl_b_pct: float | None
+
+
+class LimitProgress(_Model):
+    """The day's or the week's P&L against the books' target and drawdown (C3-C5), as the top
+    bar computes them (`account.account_data`). `of_target_pct`: the share of the target reached
+    by a gain; `of_drawdown_pct`: the share of the drawdown used by a loss; null otherwise or
+    when unknown. `target_pct` and `drawdown_pct` are the constitution's sizes in % of B (1 and
+    0.5 for the day: +1 % and -0.5 %); the USD drawdown is negative."""
+
+    pnl_usd: float | None
+    pnl_b_pct: float | None
+    target_pct: float
+    drawdown_pct: float
+    target_usd: float | None
+    drawdown_usd: float | None
+    to_target_usd: float | None
+    to_drawdown_usd: float | None
+    of_target_pct: float | None
+    of_drawdown_pct: float | None
+    limit_reached: bool | None
+
+
+class PerformanceTiles(_Model):
+    """The summary tiles. The period P&L in the coin, USD and % of today's B; the closed trades
+    of the period and the share of winners; the largest drawdown (peak to trough of the line, a
+    negative number or 0) in the coin and USD."""
+
+    pnl_btc: float | None
+    pnl_usd: float | None
+    pnl_b_pct: float | None
+    b: float | None
+    trades: int
+    wins: int
+    losses: int
+    win_rate_pct: float | None
+    max_drawdown_btc: float | None
+    max_drawdown_usd: float | None
+    today: LimitProgress
+    week: LimitProgress
+
+
+class PerformanceData(_Model):
+    """`GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and
+    the closed trades of a period, bucketed on the server (ADR 0008).
+
+    `start` is where the line starts (the period's first point; for `all` the first book). The
+    points are the equity snapshots, one a minute, and before the first snapshot the daily books
+    (`source`). `bucket_s` is the bucket the points were thinned to. `last_snapshot` and `age_s`
+    say how old the newest snapshot is; `stale` is true past `stale_after_s`. `books_found` and
+    `snapshots_found` tell an empty history from an empty period; `missing` says what is not
+    known and why.
+    """
+
+    asset: str
+    period: PerformancePeriod
+    unit: PerformanceUnit
+    as_of: UtcTime
+    start: UtcTime | None
+    bucket_s: int
+    points: list[PerformancePoint]
+    trades: list[PerformanceTrade]
+    tiles: PerformanceTiles
+    books_found: bool
+    snapshots_found: bool
+    first_book: str | None
+    first_snapshot: UtcTime | None
+    last_snapshot: UtcTime | None
+    age_s: float | None
+    stale: bool
+    stale_after_s: float
+    missing: list[str]
+
+
+PERFORMANCE_EXPORTED: tuple[type[BaseModel], ...] = (
+    PerformancePoint,
+    PerformanceTrade,
+    LimitProgress,
+    PerformanceTiles,
+    PerformanceData,
+)
+"""The Performance page's models (#155), declared after `JOURNAL_EXPORTED`."""

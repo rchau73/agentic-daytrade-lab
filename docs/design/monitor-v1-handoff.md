@@ -115,7 +115,7 @@ The owner reads the screen in Brasília time; the bot's rules stay in UTC (#114,
 - Client-side routes `/`, `/detail` (`/detail?date=YYYY-MM-DD`) and `/performance`; the server answers each with `index.html`, so a reload or a shared link opens the same page. Back and Forward move between them.
 - Real links (`<a href>`): Tab and Enter reach them, a middle click opens a new tab. The current page has `aria-current="page"`, an `info` underline and bold text (not colour alone).
 - **The Overview stays mounted while another page shows** (hidden), so its charts keep their zoom, pan, switches and streams, and nothing reloads on return.
-- Performance is a placeholder until #155: "Coming in #155: the bot's results by day and week, against B and the limits."
+- Performance is the bot's results by period (#155, below).
 
 **Layout of Detail** (one column, every width; the table scrolls sideways under 960 px):
 1. **Header card:** "Detail · the bot's journal", the line "Every decision with the evidence the bot had at that moment. Read only: nothing here sends an order.", and the day: ◀ (the day before), a date picker "Day (UTC)", ▶ (the day after; off on today). Under it the day's window in BRT and when it was read: "17/12 21:00 to 18/12 21:00 BRT (00:00 to 24:00 UTC) · read at 18:00:05 BRT · last line 17:45:00 BRT" (exact UTC in the tooltip). The journal's files are UTC days (#114), so the picker is a UTC day.
@@ -157,6 +157,53 @@ Scenario: navigation
   Then the URL is /detail and Overview's charts keep their state on return
 ```
 
+## The Performance page (#155)
+
+**Task and goal.** The owner opens Performance and, within 10 seconds, can say how much the bot made or lost over the last hours, days, week or since it started, in BTC and in USD, how deep the worst fall was, and where today and this week stand against the target and the drawdown. Read only.
+
+**Data (server, ADR 0008).** The books service (`adl-books`) already reads the account every minute with the monitor's read-only key; it stores that reading as the minute's **equity snapshot** (time, equity BTC, balance BTC, index USD, open P&L) under `<data>/account/<ASSET>/date=YYYY-MM-DD/part.parquet` (`data/store.py`, `AccountStore`). The monitor mounts the data read only, so it reads them and never writes; retention deletes a day past two years (`retention.clean_account`). Before the first snapshot, each day's book (00:00 UTC, or late) is one point. `GET /api/performance?period=1h|4h|8h|12h|1d|2d|3d|1w|1M|all&unit=btc|usd` (`PerformanceData`, `monitor/performance.py`) returns:
+- **the points:** the P&L from the period's first point (0 there; for `all` the first book), thinned to the finest bucket that leaves at most 400 points (1 min for 1h, 2 min for 8h, 15 min for 3d, 2 h for a month), each the last reading of its bucket at its own time; each carries the BTC balance and its source (book or snapshot). Deposits the books keep out of the P&L are taken out. **USD** is the equity in USD, as the books measure the day (C3–C5): it carries the BTC price move on the balance; **BTC** does not;
+- **the trades:** the journal's closed trades whose last fill is in the period, each on the chart point at or after its close;
+- **the tiles:** the period's P&L in BTC, USD and % of today's B; the trades and the win rate; the largest drawdown (peak to trough on every point, not the buckets); today's and this week's P&L against the books' target and drawdown, as the top bar computes them;
+- **the age:** the last snapshot, its age and `stale` past 3 minutes; what is not known, and why (`missing`).
+
+**Layout** (one column, every width):
+1. **Header card:** "Performance · the bot's accumulated P&L", one line on what it shows, the **period buttons** "1h 4h 8h 12h · 1d 2d 3d · Week · Month · All" (default 1d) and the **unit switch** "BTC | USD" (default BTC). The choice is in the URL (`/performance?period=8h&unit=usd`), so a reload or a shared link opens the same view; the defaults are left out.
+2. **Tiles** (five, in a row from 1280 px, two a row below): **P&L · the last 8 hours** "+0.00001060 BTC" with "+0.82 USD · +0.18 % of B" under it (`up-text` / `down-text`, same size and weight; the tooltip says USD carries the BTC price move and which B); **Trades · win rate** "3 trades" with "67 % won · 2 won, 1 lost"; **Largest drawdown** "−0.00000476 BTC" with "−0.11 USD"; **Today · target +1 %, drawdown −0.5 % of B** "+1.71 USD · +0.38 % of B", "38 % of the daily target", "2.81 USD to the target · 3.97 USD to the drawdown"; **This week · goal +3 %, drawdown −1.5 % of B** the same for the week. From 75 % of a drawdown the state reads "⚠ 80 % of the daily drawdown" in `warn` with a `warn` border; at the limit "Daily loss limit reached".
+3. **The chart** (Lightweight Charts, 420 px): header "Accumulated P&L in BTC · BRT · 22/12 10:00 to 22/12 18:00 BRT · Starts at 0 on 22/12 10:00 BRT, the period's first equity snapshot · one point per 2 min", and a legend "━/━ P&L above / below 0 · ┄ BTC balance (left scale)".
+   - **P&L:** a baseline line at 0, `up` above and `down` below with a light fill, 2 px; the 0 is a dashed `muted` price line labelled "0". BTC to 8 decimals, USD to 2.
+   - **Balance:** `info`, dotted 1 px, on the left scale (8 decimals), drawn under the P&L.
+   - **Trades:** one marker per closed trade on the line: a gain ▲ above it, a loss ▼ below it, the signed USD as its text ("−43.06"), so colour is never the only signal. Hovering a marker's time shows a tooltip: "Trade 5992083 · ▲ Long · closed 18/12 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)".
+   - Time axis and crosshair in BRT (time.ts), as the other charts.
+4. **Closed trades** (a real `<table>`, `scope="col"`): Trade · Closed, side and P&L (before fees) · Detail, with the link "Open 2026-12-18 in Detail" (`/detail?date=…`). The table is the markers' keyboard and screen-reader way in.
+5. **Not known** (when there is): the server's reasons, e.g. "No equity snapshots yet: the books service stores one a minute; until then the line is the daily books (00:00 UTC)".
+6. A footer: "Read at 18:00:05 BRT · last snapshot 18:00:00 BRT · books since 2026-12-18 (UTC)".
+
+**States**
+
+| State | What the page shows |
+|---|---|
+| Loading | "Reading the equity snapshots and the books…" (`role="status"`). Switching the period or unit keeps the last view at 45 % opacity until the new one comes. |
+| Empty history | In place of the chart: "No history yet: the books service writes the day's book at 21:00 BRT (00:00 UTC) and an equity snapshot every minute; nothing is recorded yet." |
+| Empty period | "No equity reading in the last hour. The last snapshot is from 22/12 18:00 BRT. Pick a longer period." |
+| Stale | The last snapshot is older than 3 minutes: an amber banner "The last equity snapshot is 10 min 12 s old (18:00:00 BRT): the books service stores one a minute, so it is not writing. Showing the data as it is; the line ends there.", the rest at 45 % opacity. |
+| Error | "Could not read the performance: GET /api/performance: 500." and "Retrying in 60 s. Retry now" (`role="alert"`). A failed refresh with data shown keeps it greyed under an amber banner, as Detail. |
+
+The page reads again every 60 s (a snapshot a minute).
+
+**Accessibility.** The period and unit buttons are `<button>`s with `aria-pressed`, in groups named "Period" and "Unit", 32 px tall; Tab and Enter or Space work, the focus ring is `info`. The chart has an `aria-label` naming the unit, the period, the zero baseline, the balance and the number of trades; the trades are also in the table. Gains and losses carry their sign and ▲/▼, never colour alone.
+
+```gherkin
+Scenario: the period switch
+  Given snapshots every minute for 3 days
+  When the owner picks 8h
+  Then the chart shows the last 8 hours and the tile shows that period's P&L in BTC and USD
+
+Scenario: from the start
+  When the owner picks All
+  Then the line starts at the first book row (2026-12-18) at 0
+```
+
 ## Design tokens
 
 | Token | Value | Use |
@@ -183,7 +230,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (placeholder, #155), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
+`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 
@@ -285,4 +332,4 @@ Scenario: phone layout
   Then the charts are under the top bar and the two tapes, the DOM and the 15 m and 1 h charts are behind one switch
 ```
 
-Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); Performance is #155.
+Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); the results by period are the Performance page (#155, above).

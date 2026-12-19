@@ -17,7 +17,9 @@ without one it says "account not connected" and the rest of the page works. B, t
 the day and week P&L come from the books `adl-books` writes under `--root` (#106). The gamma card
 reads the walls recorder's latest row under `--root`. The bot's trades (#109) and the Detail
 page's day (#154, `GET /api/journal`) come from its journal under `--journal-root` (default
-`--root`), read only: the monitor never gets its key.
+`--root`), read only: the monitor never gets its key. The Performance page (#155,
+`GET /api/performance`) reads the books, the equity snapshots the books service stores every
+minute under `--root` (`account/<ASSET>/`) and the journal, all read only.
 """
 
 import argparse
@@ -38,7 +40,7 @@ from agentic_daytrade_lab.data.deribit import (
     StreamState,
     live_trades,
 )
-from agentic_daytrade_lab.data.store import CandleStore
+from agentic_daytrade_lab.data.store import AccountStore, CandleStore
 from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
 from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
@@ -78,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
+    from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.trades import TradeJournal
 
     settings = Settings()
@@ -123,7 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         walls=wall_source(root, asset),
     )
     journal = JournalReader(journal_root, asset, BooksStore(root))  # the Detail page (#154)
-    app = create_app(service, Path(args.static), flow, account, journal)
+    performance = Performance(  # the Performance page (#155): books, snapshots, journal
+        asset, books=BooksStore(root), snapshots=AccountStore(root), journal=journal
+    )
+    app = create_app(service, Path(args.static), flow, account, journal, performance)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

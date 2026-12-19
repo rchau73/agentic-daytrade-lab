@@ -6,7 +6,7 @@ adl-candles record --instrument BTC-PERPETUAL
 adl-candles age --instrument BTC-PERPETUAL   # health: exit 0 when the last candle is < 2 min old
 adl-candles retain [--dry-run]   # once a day: record the past days' wall touches, roll old
                                  # candles and walls up, delete past 2 years, and delete raw
-                                 # flow past 5 days
+                                 # flow past 5 days and equity snapshots past 2 years
 adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
 adl-walls age                    # health: exit 0 when the last wall row is < 3 min old
 adl-walls touches --days 7       # the walls' touch records of the last 7 UTC days (today so far)
@@ -61,6 +61,7 @@ from agentic_daytrade_lab.data.retention import (
     Action,
     apply,
     apply_walls,
+    clean_account,
     clean_flow,
     retention_plan,
 )
@@ -77,6 +78,7 @@ from agentic_daytrade_lab.data.sigma import (
 )
 from agentic_daytrade_lab.data.store import (
     ONE_MINUTE,
+    AccountStore,
     CandleStore,
     FlowStore,
     RawMessage,
@@ -138,7 +140,8 @@ def retain(
     """Apply the retention ladder to every instrument's candles and every asset's walls (or only
     print the plan).
 
-    The same daily run deletes raw flow past 5 days, so one scheduled job keeps the disk bounded.
+    The same daily run deletes raw flow past 5 days and the account's equity snapshots past two
+    years (#155), so one scheduled job keeps the disk bounded.
     It first records the touch statistics of every ended day that has none yet (#104), before
     the walls' 1-minute rows are rolled up.
     """
@@ -154,6 +157,8 @@ def retain(
                     touches.write(asset, day, found)
     for kind, instrument, day in clean_flow(flow, today, dry_run):
         logging.info("%s flow %s %s delete", instrument, kind, day)
+    for asset, day in clean_account(AccountStore(store.root), today, dry_run):
+        logging.info("%s equity snapshots %s delete", asset, day)
     for instrument in store.instruments():
         plan = retention_plan(store.days(instrument), today)
         _log_plan(instrument, plan)

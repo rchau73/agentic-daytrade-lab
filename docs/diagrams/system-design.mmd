@@ -28,7 +28,7 @@ flowchart LR
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits; re-entries not yet]:::built
         bot[Bot - #109<br/>adl-bot run: the clock, B/5 slices, testnet only<br/>restart takeover, owner's stop switch]:::built
         const[Constitution - E3<br/>check_order, close_all_due, margin band, B,<br/>limits in % of B, the drawdown cap - #152]:::built
-        books[(Books at 00:00 UTC - #106, #152<br/>collateral, margin band, IM rate, B, limits;<br/>Monday starts the week<br/>missed 00:00: a late book - #123<br/>transfers flagged; Parquet, adl-books)]:::built
+        books[(Books at 00:00 UTC - #106, #152<br/>collateral, margin band, IM rate, B, limits;<br/>Monday starts the week<br/>missed 00:00: a late book - #123<br/>transfers flagged; Parquet, adl-books<br/>equity snapshot every minute - #155)]:::built
         exec[Execution - #100<br/>own Deribit order client, testnet only<br/>reduce-only stop on every fill, reconciliation<br/>execution/, ADR 0007]:::built
         journal[(Journal - #109<br/>JSONL per asset and UTC day: decisions, orders,<br/>fills, stops, marks, the open trade)]:::built
         deribit -- trades: WebSocket + history --> candles
@@ -64,7 +64,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built;<br/>menu bar: Overview, Detail - the journal's decisions with their evidence - #154]:::built
+    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built;<br/>menu bar: Overview, Detail - the journal's decisions with their evidence - #154,<br/>Performance - accumulated P&L and BTC balance by period - #155]:::built
 
     journal -. later .-> rag
     data --> harness
@@ -81,7 +81,7 @@ flowchart LR
     deribit -- trades, book: WebSocket, raw with a mainnet read-only key, else 100 ms --> monitor
     deribit -- account summary: read-only key, testnet --> monitor
     const -- B, limits: day_budget, close_all_due --> monitor
-    books -- book of the day and Monday's, transfers --> monitor
+    books -- book of the day and Monday's, transfers, equity snapshots --> monitor
     candles -- stored 30 s candles --> monitor
     ind --> monitor
     monitor --> owner
