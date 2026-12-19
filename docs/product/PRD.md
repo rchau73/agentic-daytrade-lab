@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.21 (draft) · 2026-12-19 · owner: PM · status: approved on merge
+Version 3.22 (draft) · 2026-12-19 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -71,7 +71,7 @@ For a trader who reads gamma walls, the system builds positions inside the wall 
 
 ## 7. Metrics
 
-All figures are net of fees and slippage, in multiples of the **day budget B** (E3), R, coin and USD.
+All figures are net of fees and slippage, in multiples of the **day budget B** (E3), R, coin and USD. **The books count in BTC** (the goal is to accumulate BTC); USD is a reference only (decided 2026-12-19).
 
 | Metric | Definition | Target |
 |---|---|---|
@@ -152,10 +152,10 @@ Win rate is reported for context only.
 | # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
 | C1 | **Day budget B** = the full trade's position (USD notional) whose **initial margin** is the DVOL band's share of the collateral: **5 %** at DVOL ≤ 45, **10 %** at 45–70, **15 %** above 70 (daily close). B = band × collateral ÷ the exchange's initial-margin rate (quoted at the 00:00 book) | 22,979 USD collateral, DVOL 65.6, rate 3.09 % → B ≈ 74.4K USD (decided 2026-12-19, `decisions/2026-12-19-budget-from-margin-bands.md`; replaces 20–50 % of the margin balance) |
-| C2 | **A trade** = up to **5 equal slices of B ÷ 5** notional each (2026-12-19). **Every slice is capped by the drawdown left:** placed only if the loss with all filled slices and this one stopped at the trade's stop (fees and one tick included) fits in the smaller of the day's and the week's drawdown left; otherwise it is made smaller, or not placed. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
-| C3 | **Daily drawdown −0.5 % of B** (realized and open, net): reached → flat, no entries until the next 00:00 UTC | decided 2026-12-19 (was −1 B) |
-| C4 | **Daily target +1 % of B** (decided 2026-12-19, was +2 B): reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
-| C5 | **Weekly drawdown −1.5 % of B:** reached → no entries until Monday 00:00 UTC. Weekly goal **+3 % of B** (a goal, not a limit). | decided 2026-12-19 (was −3 B / +3 B) |
+| C2 | **A trade** = up to **5 equal slices of B ÷ 5** notional each (2026-12-19). **Every slice is capped by the drawdown left:** placed only if the loss in BTC (the inverse contract's: amount × |1/entry − 1/stop|) with all filled slices and this one stopped at the trade's stop (fees and one tick included) fits in the smaller of the day's and the week's drawdown left; otherwise it is made smaller, or not placed. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
+| C3 | **Daily drawdown −0.5 % of B, in BTC** (the day's equity in BTC, realized and open, net, vs the day's start in BTC; B fixed in BTC at the book: B ÷ the index at 00:00): reached → flat, no entries until the next 00:00 UTC | decided 2026-12-19 (was −1 B) |
+| C4 | **Daily target +1 % of B, in BTC** (decided 2026-12-19, was +2 B): reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
+| C5 | **Weekly drawdown −1.5 % of B, in BTC:** reached → no entries until Monday 00:00 UTC. Weekly goal **+3 % of B** (a goal, not a limit). | decided 2026-12-19 (was −3 B / +3 B) |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
 | C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). **A missed 00:00** (the bot was down): the day's book is recorded at the first run that day, marked late, and the day's P&L counts from it (decided 2026-12-18). | decided 2026-12-17 (replaces "flat before 00:00"); late book 2026-12-18 |
