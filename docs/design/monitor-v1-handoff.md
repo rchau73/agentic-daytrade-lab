@@ -107,6 +107,56 @@ The owner reads the screen in Brasília time; the bot's rules stay in UTC (#114,
 - **Rules give both zones:** "Books reset 21:00 BRT (00:00 UTC)", "0DTE expiry 05:00 BRT (08:00 UTC)", "flat until 21:00 BRT (00:00 UTC)", "no entries until Sunday 21:00 BRT (Monday 00:00 UTC)", the aggression card's "Since 21:00 BRT (00:00 UTC)".
 - Text written by the server (the balance card's flags and "why unavailable" lines) keeps the UTC it names.
 
+## Menu bar and the Detail page (#154)
+
+**Task and goal.** After a trade, the owner opens Detail and, within a minute, can say why the bot took it: the decision, every slice and exit, and the evidence the bot had at each moment (the candle, the indicators, the swings, the range, the regime, the flow, the stop, the money). Read only: nothing on the page can send an order.
+
+**Menu bar** (top of every page, above the top bar): **Overview · Detail · Performance**.
+- Client-side routes `/`, `/detail` (`/detail?date=YYYY-MM-DD`) and `/performance`; the server answers each with `index.html`, so a reload or a shared link opens the same page. Back and Forward move between them.
+- Real links (`<a href>`): Tab and Enter reach them, a middle click opens a new tab. The current page has `aria-current="page"`, an `info` underline and bold text (not colour alone).
+- **The Overview stays mounted while another page shows** (hidden), so its charts keep their zoom, pan, switches and streams, and nothing reloads on return.
+- Performance is a placeholder until #155: "Coming in #155: the bot's results by day and week, against B and the limits."
+
+**Layout of Detail** (one column, every width; the table scrolls sideways under 960 px):
+1. **Header card:** "Detail · the bot's journal", the line "Every decision with the evidence the bot had at that moment. Read only: nothing here sends an order.", and the day: ◀ (the day before), a date picker "Day (UTC)", ▶ (the day after; off on today). Under it the day's window in BRT and when it was read: "17/12 21:00 to 18/12 21:00 BRT (00:00 to 24:00 UTC) · read at 18:00:05 BRT · last line 17:45:00 BRT" (exact UTC in the tooltip). The journal's files are UTC days (#114), so the picker is a UTC day.
+2. **The table** (a real `<table>`, `scope="col"`): **Time BRT · Event · Side · Price · USD · BTC · Stop · Rule and reason**. Times to the second in BRT, the exact UTC time in the row's tooltip. BTC is the USD amount at the event's price, from the server.
+   - **One trade is one group** (`<tbody>`), collapsed by default. Its header row is one button (`aria-expanded`): "▸ Trade 5992083 · ▲ Long · decided 17:15 BRT · range 45,363.5–45,636.5 · avg entry 45,595.8 · slices 2 · 14,670 USD · −43.06 USD (−0.000947 BTC · −0.11 % of B) · duration 24 min 40 s · closed". The P&L is `up-text` for a gain and `down-text` for a loss, the same size and weight (PRD §10); an open trade reads "–" and "open".
+   - **One row per event:** the look-to decision ("Look to buy/sell"), E1–E5 (each slice's first fill, re-entries included), "Capped by the drawdown left" (a slice placed smaller or refused by C2) and other refusals, "Stop placed" (each slice's protective stop), "Stop moved" (break-even and other moves), "Stop" (protective stops filled, one row for the stops of one second and price, their USD summed), X1–X5 and "Close" (exits), "Build ended", "Close-all" / "Close" (C3, C9, C11 or a playbook close), "Continuation confirmed / pullback / ended", "Trade closed". Event colours follow the chart markers: signal `info`, entries `entry`, exits `exit`, stops and refusals `stop`, the rest `muted`; each row keeps its words, so colour is never the only signal.
+   - Rows outside any trade (a signal that opened none, a continuation) sit in a last group, "Outside a trade".
+3. **The evidence panel:** a signal, entry or exit row's event is a button ("Look to buy ▸ evidence", `aria-expanded`); it opens a panel under the row, a `<dl>` in columns of 260 px:
+   - **5 min close** "45,621.5 · 17:15 BRT" (the 5-minute close before the event), **EMA 9**, **SMA 20**, **VWAP**, **RSI 14**;
+   - **Swing high (5/5)** and **Swing low (5/5)** with their pivot candle's time, "45,462.0 · 16:50 BRT";
+   - **Range** "Put 45,363.5–45,636.5 · zone 45,363.5–45,773.0 · stop edge 45,227.0";
+   - **Regime** "▲ Positive gamma · flip 45,120.0";
+   - **Flow gate** "✓ go · ours 412,300 vs theirs 198,700 USD · net +213,600 USD" (the decayed aggressor volume; the gate's reason with the half-life in the tooltip), "× no-go" otherwise;
+   - **Stop** "45,462.0 · swing low 16:50 BRT", or "· the edge", or the rule's reason (the full reason in the tooltip);
+   - **B · slice · drawdown left** "39,550 · 7,910 · 197.75 USD".
+   - A value the journal did not hold then reads "not journaled" (lines from before #154 carry no indicators; the gate then comes from the trade's last slice line, B from the day's book).
+
+**States**
+
+| State | What the page shows |
+|---|---|
+| Loading | In place of the table: "Reading the bot's journal for 2026-12-18 (UTC)…" (`role="status"`). |
+| Empty day | "No decisions on 2026-12-18 (UTC): no look-to signal, entry or exit. The bot watched; every 5-minute close was "nothing"." With no file that day: "No journal for 2026-12-18 (UTC): the bot wrote nothing that day. It was not running, or the day has not started." With no journal at all: "No journal found: the monitor reads the bot's journal volume read only, and it is empty or not mounted (--journal-root)." |
+| Error | "Could not read the journal: GET /api/journal: 500." and "Retrying in 30 s. Retry now" (`role="alert"`). |
+| Stale | Today's journal is read again every 30 s. When a read fails with rows shown, the rows stay at 45 % opacity under an amber banner: "Could not refresh the journal at 18:01:05 BRT (…). Showing it as read at 18:00:35 BRT, greyed; retrying in 30 s. Retry now". An earlier day is read once (again only after a failure). |
+
+**Server** (ADR 0008: the browser does no trading arithmetic): `GET /api/journal?date=YYYY-MM-DD` (`JournalDay`, `monitor/journal_day.py`) reads the journal read only and returns the rows with their evidence, and per trade the average entry (harmonic, inverse), the P&L in USD, BTC and % of B (before fees), the duration (first entry fill to the last fill) and the stop's basis. A bad date is a 422; a day with no file is an empty day. The bot adds the evidence to its signal, entry and exit `mark` lines (`bot/evidence.py`) and the zone and edge to its `trade` line.
+
+```gherkin
+Scenario: the decision's evidence
+  Given trade 5992083 of 2026-12-18
+  When the owner opens Detail for 2026-12-18 and expands it
+  Then the "Look to buy" row shows close 45,621.5, the put range 45,363.5–45,636.5, positive gamma, the flow gate, EMA 9, SMA 20, RSI and the swing used
+  And E1 shows buy 7,910 USD (BTC amount) at 45,626.5 with its stop
+
+Scenario: navigation
+  Given the Overview page
+  When the owner clicks Detail
+  Then the URL is /detail and Overview's charts keep their state on return
+```
+
 ## Design tokens
 
 | Token | Value | Use |
@@ -127,13 +177,13 @@ The owner reads the screen in Brasília time; the bot's rules stay in UTC (#114,
 | `flip` | `#22D3EE` at 60 % | gamma flip; positive regime |
 | `entry` / `exit` / `stop` | `#4DA3FF` / `#FF9F43` / `#FF5C5C` | trade markers and stop |
 | `warn` | `#FF9F43` | 75 % of a limit; negative gamma |
-| `info` | `#7AB8FF` | RSI, signals, notices, focus ring |
+| `info` | `#7AB8FF` | RSI, signals, notices, focus ring, the current page in the menu bar |
 
 Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&L and regime figures. Radius: 10 px cards, 6 px charts, 999 px switches.
 
 ## Components
 
-`TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
+`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (placeholder, #155), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 
@@ -235,4 +285,4 @@ Scenario: phone layout
   Then the charts are under the top bar and the two tapes, the DOM and the 15 m and 1 h charts are behind one switch
 ```
 
-Out of scope: building the page (#27–#30); a journal view of past trades (E9 later).
+Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); Performance is #155.

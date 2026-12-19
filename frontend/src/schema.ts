@@ -11,6 +11,8 @@ export type Regime = "positive" | "negative" | "neutral";
 export type FlowFeed = "raw" | "100ms";
 export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
+export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed";
+export type TradeStatus = "open" | "closed";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -324,6 +326,93 @@ export interface RegimeMessage {
   ts: string;
   type: "regime";
   data: RegimeData;
+}
+
+/** What the bot saw at that moment, as it journaled it (null: not journaled then). */
+export interface JournalEvidence {
+  candle_time: string | null;
+  close: number | null;
+  ema9: number | null;
+  sma20: number | null;
+  vwap: number | null;
+  rsi14: number | null;
+  swing_high: number | null;
+  swing_high_time: string | null;
+  swing_low: number | null;
+  swing_low_time: string | null;
+  range_side: "put" | "call" | null;
+  range_low: number | null;
+  range_high: number | null;
+  zone_low: number | null;
+  zone_high: number | null;
+  edge: number | null;
+  regime: string | null;
+  flip: number | null;
+  gate: boolean | null;
+  gate_reason: string | null;
+  our_volume: number | null;
+  their_volume: number | null;
+  net_volume: number | null;
+  stop: number | null;
+  stop_reason: string | null;
+  stop_basis: "swing" | "edge" | "other" | null;
+  stop_swing_time: string | null;
+  b: number | null;
+  slice_usd: number | null;
+  drawdown_left: number | null;
+}
+
+/** One row of the Detail page: one journal event (#154). */
+export interface JournalEventData {
+  time: string;
+  kind: JournalRowKind;
+  label: string;
+  side: TradeSide | null;
+  price: number | null;
+  amount_usd: number | null;
+  amount_btc: number | null;
+  stop: number | null;
+  rule: string | null;
+  reason: string | null;
+  evidence: JournalEvidence | null;
+}
+
+/** One trade of the day, its rows and its figures, computed on the server (ADR 0008). */
+export interface JournalTradeData {
+  trade_id: string;
+  side: TradeSide;
+  status: TradeStatus;
+  rule: string | null;
+  decided_at: string;
+  range_low: number;
+  range_high: number;
+  stop: number | null;
+  stop_reason: string | null;
+  slices: number;
+  filled_usd: number;
+  filled_btc: number | null;
+  exited_usd: number;
+  average_entry: number | null;
+  pnl_usd: number | null;
+  pnl_btc: number | null;
+  pnl_b_pct: number | null;
+  b: number | null;
+  first_fill: string | null;
+  last_fill: string | null;
+  duration_s: number | null;
+  events: JournalEventData[];
+}
+
+/** `GET /api/journal?date=YYYY-MM-DD`: the bot's journal of one UTC day, read only (#154). */
+export interface JournalDay {
+  asset: string;
+  day: string;
+  journal_found: boolean;
+  day_found: boolean;
+  trades: JournalTradeData[];
+  events: JournalEventData[];
+  last_line: string | null;
+  as_of: string;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

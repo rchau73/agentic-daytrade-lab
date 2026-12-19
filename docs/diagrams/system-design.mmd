@@ -64,7 +64,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built]:::built
+    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built;<br/>menu bar: Overview, Detail - the journal's decisions with their evidence - #154]:::built
 
     journal -. later .-> rag
     data --> harness
@@ -74,7 +74,7 @@ flowchart LR
     gh -- merged --> owner
     owner -- answers, approvals --> gh
     orch -. escalation .-> owner
-    journal -- trade_event, open_trade: read only --> monitor
+    journal -- trade_event, open_trade, GET /api/journal: read only --> monitor
     owner -- deploy.sh start-bot / stop-bot --> bot
     data -- stored walls and day σ, re-read each minute --> monitor
     flow -- flow age, C10 --> monitor

@@ -15,8 +15,9 @@ The top bar (`/ws/account`, #30) reads the Deribit testnet account with its own 
 DERIBIT_READ_CLIENT_ID / DERIBIT_READ_CLIENT_SECRET (DERIBIT_ENV=testnet), never the trading key;
 without one it says "account not connected" and the rest of the page works. B, the DVOL band and
 the day and week P&L come from the books `adl-books` writes under `--root` (#106). The gamma card
-reads the walls recorder's latest row under `--root`. The bot's trades (#109) come from its
-journal under `--journal-root` (default `--root`), read only: the monitor never gets its key.
+reads the walls recorder's latest row under `--root`. The bot's trades (#109) and the Detail
+page's day (#154, `GET /api/journal`) come from its journal under `--journal-root` (default
+`--root`), read only: the monitor never gets its key.
 """
 
 import argparse
@@ -75,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn  # the monitor extra; imported here so --help works without it
 
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
+    from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.trades import TradeJournal
 
@@ -120,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         inputs=books_inputs(BooksStore(root), asset),
         walls=wall_source(root, asset),
     )
-    app = create_app(service, Path(args.static), flow, account)
+    journal = JournalReader(journal_root, asset, BooksStore(root))  # the Detail page (#154)
+    app = create_app(service, Path(args.static), flow, account, journal)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

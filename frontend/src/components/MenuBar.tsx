@@ -1,0 +1,35 @@
+import type { MouseEvent } from "react";
+import { navigate, ROUTES, type RouteId } from "../lib/route";
+
+/** The menu bar (#154): Overview · Detail · Performance. Real links, so Tab, Enter, a middle
+ * click and "open in a new tab" all work; a plain click changes the page without a reload. The
+ * current page is marked with `aria-current` and an underline, not by colour alone. */
+export function MenuBar({ current }: { current: RouteId }) {
+  const onClick = (path: string) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(path);
+  };
+  return (
+    <nav aria-label="Pages" className="flex items-center gap-1 rounded-[var(--radius-card)] border border-line bg-surface px-2">
+      <span className="mr-2 text-[12px] font-semibold text-muted">ADL monitor</span>
+      {ROUTES.map((route) => {
+        const here = route.id === current;
+        return (
+          <a
+            key={route.id}
+            href={route.path}
+            onClick={onClick(route.path)}
+            aria-current={here ? "page" : undefined}
+            data-testid={`nav-${route.id}`}
+            className={`inline-flex min-h-[36px] items-center border-b-2 px-3 text-[13px] ${
+              here ? "border-info font-semibold text-text" : "border-transparent text-muted hover:text-text"
+            }`}
+          >
+            {route.label}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}

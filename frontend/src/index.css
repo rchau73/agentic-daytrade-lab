@@ -22,6 +22,10 @@
   --color-flip: #22d3ee;
   --color-warn: #ff9f43;
   --color-info: #7ab8ff;
+  /* #154: the bot's events on the Detail page, as its markers on the charts */
+  --color-entry: #4da3ff;
+  --color-exit: #ff9f43;
+  --color-stop: #ff5c5c;
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 10px;
   --radius-chart: 6px;
