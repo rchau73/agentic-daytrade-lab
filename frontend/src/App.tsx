@@ -4,6 +4,7 @@ import { DayRangeCard } from "./components/DayRangeCard";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
+import { SettingsPage } from "./components/SettingsPage";
 import { OpenTradeCard } from "./components/OpenTradeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
@@ -104,7 +105,7 @@ function useMarket(): MarketStore {
   return store;
 }
 
-/** The page (#154): the menu bar, then Overview, Detail or Performance by the URL. The Overview
+/** The page (#154): the menu bar, then Overview, Detail, Performance or Settings (#166) by the URL. The Overview
  * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches) and its
  * streams are as the owner left them on return. */
 export function App() {
@@ -117,6 +118,7 @@ export function App() {
       </div>
       {route === "detail" && <DetailPage search={search} />}
       {route === "performance" && <PerformancePage search={search} />}
+      {route === "settings" && <SettingsPage />}
     </div>
   );
 }

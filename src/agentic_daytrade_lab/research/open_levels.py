@@ -12,8 +12,8 @@ The event study, in four steps:
    the candle's high (from below) or low (from above) reaches it. The touch is then followed,
    candle by candle, until one of:
    - **reversal**: a later candle goes back the other way by at least the day's range
-     half-width (`half_width_pct` of the walls row known at the touch, else the day type's
-     default), measured from the level;
+     half-width (the walls row known at the touch: its call width for a touch from below, its
+     put width from above (#166); else the day type's default), measured from the level;
    - **break**: a 5-minute close beyond the level (the touch candle's own close counts);
    - the end of the UTC day: **unresolved**, counted but left out of the rates.
    A candle's high and low come before its close, so a candle that reaches the reversal and
@@ -143,7 +143,9 @@ def _level_touches(day: DayData, level: Level, fallback: float) -> list[Touch]:
             continue
         c = candles[i]
         row = known_walls(day.walls, c.start)
-        width = row.half_width_pct if row and row.half_width_pct else fallback
+        # a level reached from below is met like a call range, from above like a put range (#166)
+        known = row.width_pct("call" if side == "below" else "put") if row else None
+        width = known or fallback
         outcome, j = resolve(candles, i, level.price, side, level.price * width / 100)
         out.append(
             Touch(

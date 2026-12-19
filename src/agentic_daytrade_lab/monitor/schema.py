@@ -784,3 +784,121 @@ PERFORMANCE_EXPORTED: tuple[type[BaseModel], ...] = (
     PerformanceData,
 )
 """The Performance page's models (#155), declared after `JOURNAL_EXPORTED`."""
+# --- the Settings page (#166): the wall ranges' widths per side and day type --------------------
+
+RangeSide = Literal["call", "put"]
+DayType = Literal["quiet", "normal", "high"]
+WidthSource = Literal["file", "env"]
+WidthField = Literal["quiet", "normal", "high", "order"]
+
+
+class RangeWidthsData(_Model):
+    """One side's half-widths in percent, by day type (quiet, normal, high)."""
+
+    quiet: float
+    normal: float
+    high: float
+
+
+class SideRangeWidths(_Model):
+    """The call ranges' widths and the put ranges' (also the body of the PUT and the preview).
+
+    The body of `PUT /api/settings/ranges` and `POST /api/settings/ranges/preview`: these widths
+    only, any other key is refused."""
+
+    call: RangeWidthsData
+    put: RangeWidthsData
+
+
+class RangeProblem(_Model):
+    """Why one width is refused: `field` is the day type, or "order" (quiet <= normal <= high)."""
+
+    side: RangeSide
+    field: WidthField
+    message: str
+
+
+class PreviewRange(_Model):
+    """One ranked wall's range with the widths asked, beside the range its wall row recorded.
+
+    `changed` is true when the two differ by 0.1 USD or more (null recorded range: true)."""
+
+    side: RangeSide
+    rank: int
+    wall: float
+    low: float
+    high: float
+    recorded_low: float | None
+    recorded_high: float | None
+    changed: bool
+
+
+class RangesPreview(_Model):
+    """The ranges the widths would give today for the latest wall row, computed on the server.
+
+    `day` and `day_type` are today's (UTC); `call_pct` and `put_pct` the half-widths each side
+    would use today (null when that side's widths are refused). `walls_at` is the wall row's time
+    (null: no wall row today yet, and `ranges` is empty). `problems` is empty for valid widths.
+    """
+
+    day: str
+    day_type: DayType
+    call_pct: float | None
+    put_pct: float | None
+    walls_at: UtcTime | None
+    ranges: list[PreviewRange]
+    problems: list[RangeProblem]
+
+
+class RangeChange(_Model):
+    """One change of the widths: when, by whom, old -> new and each one's source."""
+
+    at: UtcTime
+    by: str
+    old: SideRangeWidths
+    old_source: WidthSource
+    new: SideRangeWidths
+    new_source: WidthSource
+
+
+class RangeSettingsView(_Model):
+    """`GET /api/settings/ranges`, and the answer to a `PUT`: the active widths and their source.
+
+    `source` "file" is `settings/wall_ranges.json` (`changed_at`, `by`); "env" is
+    `ADL_WALL_HALF_WIDTH_PCT_*`, else the defaults (`defaults` holds those). `problem` says why a
+    file that exists was ignored. `writable` is false when the monitor cannot write the settings
+    folder (it is not mounted writable): the page then shows the values and cannot save.
+    `max_pct` is the largest width accepted.
+    """
+
+    asset: str
+    active: SideRangeWidths
+    source: WidthSource
+    changed_at: UtcTime | None
+    by: str | None
+    problem: str | None
+    defaults: SideRangeWidths
+    max_pct: float
+    writable: bool
+    preview: RangesPreview
+    history: list[RangeChange]
+
+
+class RangeRefusal(_Model):
+    """The `detail` of a 422 from `PUT /api/settings/ranges`: why, and nothing was written."""
+
+    message: str
+    problems: list[RangeProblem]
+
+
+SETTINGS_EXPORTED: tuple[type[BaseModel], ...] = (
+    RangeWidthsData,
+    SideRangeWidths,
+    RangeProblem,
+    PreviewRange,
+    RangesPreview,
+    RangeChange,
+    RangeSettingsView,
+    RangeRefusal,
+)
+"""The Settings page's models (#166), declared after `PERFORMANCE_EXPORTED`."""

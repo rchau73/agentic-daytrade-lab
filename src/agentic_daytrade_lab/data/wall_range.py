@@ -8,13 +8,14 @@
 
 Quiet wins over high: a holiday Friday is quiet. The owner's experiment of 2026-12-18 (narrower
 ranges, #139), until the volatility study (E5 M2) calibrates them. They change at runtime, with
-no deploy: `data.range_widths` reads `<root>/settings/wall_ranges.json` each minute.
+no deploy: `data.range_widths` reads `settings/wall_ranges.json` each minute. Since #166 the call
+and put ranges may have their own widths (`PerSide`); by default they share them.
 """
 
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from agentic_daytrade_lab.config import (
     DEFAULT_WALL_HALF_WIDTH_PCT_HIGH,
@@ -24,6 +25,7 @@ from agentic_daytrade_lab.config import (
 )
 
 DayType = Literal["quiet", "high", "normal"]
+RangeSide = Literal["call", "put"]
 
 FRIDAY = 4
 SATURDAY = 5
@@ -40,6 +42,18 @@ class RangeSettings(Protocol):
     def wall_half_width_pct_high(self) -> float: ...
     @property
     def holidays(self) -> Collection[date]: ...
+
+
+@runtime_checkable
+class PerSide(Protocol):
+    """A rule with its own widths for the call ranges and the put ranges (#166)."""
+
+    def for_side(self, side: RangeSide) -> RangeSettings: ...
+
+
+def side_rule(rule: RangeSettings | PerSide, side: RangeSide) -> RangeSettings:
+    """The rule of one side's ranges: its own with `PerSide`, else the one rule for both."""
+    return rule.for_side(side) if isinstance(rule, PerSide) else rule
 
 
 @dataclass(frozen=True)

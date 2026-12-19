@@ -22,6 +22,7 @@ from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.cli import record_walls, show_ranges, walls_main
 from agentic_daytrade_lab.data.range_widths import (
     RuntimeRanges,
+    SideWidths,
     Widths,
     active_rule,
     read_file,
@@ -54,6 +55,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]
     for name in ("QUIET", "NORMAL", "HIGH"):
         monkeypatch.delenv(f"ADL_WALL_HALF_WIDTH_PCT_{name}", raising=False)
     monkeypatch.delenv("ADL_HOLIDAYS", raising=False)
+    monkeypatch.delenv("ADL_SETTINGS_DIR", raising=False)
     monkeypatch.setenv("ADL_ASSET", "BTC")
     monkeypatch.chdir(tmp_path)
     yield
@@ -121,8 +123,10 @@ def test_the_new_defaults(tmp_path: Path, clean_env: None) -> None:
     45,363.5 - 45,636.5 for 45,500."""
     rule = active_rule(tmp_path, Settings())
     assert rule.source == "env"
-    assert rule.widths == Widths(0.10, 0.20, 0.30)
-    assert wall_range(45_500, half_width_pct(FRIDAY, rule)) == pytest.approx((45_363.5, 45_636.5))
+    assert rule.widths == SideWidths.both(Widths(0.10, 0.20, 0.30))
+    assert wall_range(45_500, half_width_pct(FRIDAY, rule.for_side("put"))) == pytest.approx(
+        (45_363.5, 45_636.5)
+    )
 
 
 # --- the file: read, validated, written atomically, deleted ---------------------------------
@@ -132,7 +136,7 @@ def test_a_missing_file_means_the_env_widths(tmp_path: Path) -> None:
     env = RangeRule(wall_half_width_pct_normal=0.22)
     rule = active_rule(tmp_path, env)
     assert (rule.source, rule.problem) == ("env", None)
-    assert rule.widths == Widths(0.10, 0.22, 0.30)
+    assert rule.widths == SideWidths.both(Widths(0.10, 0.22, 0.30))
 
 
 def test_a_valid_file_overrides_the_env(tmp_path: Path) -> None:
@@ -140,18 +144,18 @@ def test_a_valid_file_overrides_the_env(tmp_path: Path) -> None:
     write_file(tmp_path, Widths(0.05, 0.15, 0.25), THURSDAY)
     rule = active_rule(tmp_path, env)
     assert rule.source == "file"
-    assert rule.widths == Widths(0.05, 0.15, 0.25)
+    assert rule.widths == SideWidths.both(Widths(0.05, 0.15, 0.25))
     assert rule.holidays == [date(2026, 12, 16)]  # the holidays still come from the settings
-    assert half_width_pct(date(2026, 12, 16), rule) == 0.05  # a holiday: quiet
+    assert half_width_pct(date(2026, 12, 16), rule.for_side("call")) == 0.05  # a holiday: quiet
 
 
 def test_the_file_overrides_the_env_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clean_env: None
 ) -> None:
     monkeypatch.setenv("ADL_WALL_HALF_WIDTH_PCT_NORMAL", "0.25")
-    assert active_rule(tmp_path, Settings()).wall_half_width_pct_normal == 0.25
+    assert active_rule(tmp_path, Settings()).call.normal == 0.25
     write_file(tmp_path, Widths(0.10, 0.15, 0.30), THURSDAY)
-    assert active_rule(tmp_path, Settings()).wall_half_width_pct_normal == 0.15
+    assert active_rule(tmp_path, Settings()).call.normal == 0.15
 
 
 @pytest.mark.parametrize(
@@ -175,7 +179,7 @@ def test_a_bad_file_is_refused_with_its_reason(tmp_path: Path, body: Any, why: s
     widths, problem = read_file(tmp_path)
     assert widths is None and problem is not None and why in problem
     rule = active_rule(tmp_path, ENV)
-    assert (rule.source, rule.widths) == ("env", Widths(0.10, 0.20, 0.30))
+    assert (rule.source, rule.widths) == ("env", SideWidths.both(Widths(0.10, 0.20, 0.30)))
 
 
 def test_an_unparsable_file_is_refused(tmp_path: Path) -> None:
@@ -188,7 +192,7 @@ def test_an_unparsable_file_is_refused(tmp_path: Path) -> None:
 
 def test_two_percent_is_the_largest_width_accepted(tmp_path: Path) -> None:
     write_file(tmp_path, Widths(2.0, 2.0, 2.0), THURSDAY)
-    assert read_file(tmp_path) == (Widths(2.0, 2.0, 2.0), None)
+    assert read_file(tmp_path) == (SideWidths.both(Widths(2.0, 2.0, 2.0)), None)
 
 
 @pytest.mark.parametrize(
@@ -209,7 +213,7 @@ def test_the_file_is_written_atomically(tmp_path: Path, monkeypatch: pytest.Monk
 
     def spy(src: str, dst: str) -> None:
         renames.append((src, str(dst)))
-        assert json.loads(Path(src).read_text())["normal"] == 0.15  # complete before the rename
+        assert json.loads(Path(src).read_text())["put"]["normal"] == 0.15  # complete, then renamed
         real_replace(src, dst)
 
     monkeypatch.setattr(range_widths.os, "replace", spy)
@@ -218,9 +222,8 @@ def test_the_file_is_written_atomically(tmp_path: Path, monkeypatch: pytest.Monk
     assert Path(src).parent == path.parent and dst == str(path)
     saved = json.loads(path.read_text())
     assert saved == {
-        "quiet": 0.10,
-        "normal": 0.15,
-        "high": 0.30,
+        "call": {"quiet": 0.10, "normal": 0.15, "high": 0.30},
+        "put": {"quiet": 0.10, "normal": 0.15, "high": 0.30},
         "changed_at": THURSDAY.isoformat(),
         "by": "owner",
     }
@@ -231,7 +234,7 @@ def test_the_file_is_written_atomically(tmp_path: Path, monkeypatch: pytest.Monk
     monkeypatch.setattr(range_widths.os, "replace", broken)
     with pytest.raises(OSError):
         write_file(tmp_path, Widths(0.10, 0.12, 0.30), THURSDAY)
-    assert json.loads(path.read_text())["normal"] == 0.15  # the old file stands
+    assert json.loads(path.read_text())["call"]["normal"] == 0.15  # the old file stands
     assert [p.name for p in path.parent.iterdir()] == ["wall_ranges.json"]
 
 
@@ -301,14 +304,13 @@ def test_ranges_set_show_and_reset(
     assert "no BTC wall row today yet" in out
 
     assert walls_main(["ranges", "set", "--high", "0.25", *root]) == 0  # keeps normal 0.15
-    assert read_file(tmp_path) == (Widths(0.10, 0.15, 0.25), None)
+    assert read_file(tmp_path) == (SideWidths.both(Widths(0.10, 0.15, 0.25)), None)
     capsys.readouterr()
 
     assert walls_main(["ranges", "reset", *root]) == 0
-    assert "file removed; the env widths apply: quiet 0.10 %" in capsys.readouterr().out
+    assert "back to the env widths: quiet 0.10 %" in capsys.readouterr().out
     assert not settings_path(tmp_path).exists()
-    assert walls_main(["ranges", "reset", *root]) == 0
-    assert "no file to remove" in capsys.readouterr().out
+    assert walls_main(["ranges", "reset", *root]) == 0  # nothing to remove: still fine
 
 
 def test_ranges_set_refuses_bad_widths(
@@ -316,7 +318,7 @@ def test_ranges_set_refuses_bad_widths(
 ) -> None:
     root = ["--root", str(tmp_path)]
     assert walls_main(["ranges", "set", "--normal", "5.0", *root]) == 2
-    assert "refused, nothing written: normal 5 %" in capsys.readouterr().err
+    assert "refused, nothing written: call normal 5 %" in capsys.readouterr().err
     assert walls_main(["ranges", "set", "--quiet", "0.25", *root]) == 2  # above normal 0.20
     assert "not quiet <= normal <= high" in capsys.readouterr().err
     assert not settings_path(tmp_path).exists()
