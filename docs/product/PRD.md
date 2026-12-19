@@ -174,6 +174,7 @@ Win rate is reported for context only.
   - Example: put wall 40,000 → put range 39,920–40,080 on a normal day.
   - The width is ± a percentage of the wall's price, set by the **type of day** (UTC): **0.10 %** on weekends and holidays, **0.20 %** on normal days, **0.30 %** on high-volatility days (Friday, the month's last business day, options expiry) (decided 2026-12-18, narrowed the same day; under test).
   - While they are tested, the widths are **adjustable at runtime** without a deploy, and each wall row records the width it used.
+  - The widths can be set **separately for call and put ranges** (per day type), from a **Settings page in the monitor** as well as the command line; by default call and put share the same values (decided 2026-12-19).
   - These are starting values. The volatility study (E5 M2) calibrates them, including by session and around outside events.
 - **Every ranked wall is traded:** the three walls on each side (ranked by gamma exposure) each have a range, and the playbook trades whichever range the 5-minute close is in or rejects at the edge of (the nearer wall if two overlap), not only rank 1 (decided 2026-12-19, `decisions/2026-12-19-trade-all-three-walls.md`).
 - **New trades open only inside a wall range, or on a rejection at its edge** (§2, decided 2026-12-18). **Between the walls**, an open trade travels to its exits, and a pullback may re-enter slices already exited (§7 re-entries). It never opens a new 5-slice trade there (decided 2026-12-18).
