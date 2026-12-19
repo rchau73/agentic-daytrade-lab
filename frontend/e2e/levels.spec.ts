@@ -241,8 +241,10 @@ test("Scenario: a restart after 00:00", async ({ page }) => {
     }
     expect(below.length).toBeGreaterThan(0);
     for (const p of below.slice(-4)) {
-      const [r, g, b] = await pixel(page, tf, p.x + 2, p.y);
-      expect(r! > 50 && b! > g!, `${tf}: the σ line over ${p.start}: ${[r, g, b]}`).toBe(true);
+      // beside the bar, either side: one of the two can fall on a vertical grid line (`line`)
+      const sides = [await pixel(page, tf, p.x + 2, p.y), await pixel(page, tf, p.x - 2, p.y)];
+      const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
+      expect(purple, `${tf}: the σ line over ${p.start}: ${sides.map(String).join(" / ")}`).toBe(true);
     }
     const badge = page.getByTestId(`late-sigma-${tf}`);
     await expect(badge).toHaveText("σ · IV at 11:04 BRT");
