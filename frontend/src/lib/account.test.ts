@@ -4,8 +4,11 @@ import {
   AccountStore,
   balanceView,
   dayMeter,
+  approxUsd,
+  formatBtc,
   formatCompact,
   formatPct,
+  formatPnlBtc,
   formatPnlUsd,
   formatPrice,
   formatUsd,
@@ -53,31 +56,52 @@ function account(over: Partial<AccountData> = {}): AccountData {
     book_late: false,
     book_taken_at: null,
     as_of: "2026-12-18T14:00:00.000Z",
+    b_btc: B_BTC,
+    index_usd: INDEX,
+    day_pnl_btc: 0,
+    week_pnl_btc: 0,
+    open_pnl_btc: null,
+    realized_pnl_btc: null,
+    day_limit_btc: -0.00813632,
+    day_target_btc: 0.01627265,
+    week_limit_btc: -0.02440897,
+    week_goal_btc: 0.04881794,
+    to_day_target_btc: 0.01627265,
+    to_day_limit_btc: 0.00813632,
+    to_week_goal_btc: 0.04881794,
+    to_week_limit_btc: 0.02440897,
     ...over,
   };
 }
 
-const B = 74_366;
-const round = (v: number) => Math.round(v * 100) / 100;
+// B = 74,366 USD fixed at 1.62726477 BTC at the index 45,700 (#168): the limits in BTC are the
+// day's −0.00813632 and +0.01627265, the week's −0.02440897 and +0.04881794.
+const B_BTC = 1.62726477;
+const INDEX = 45_700;
+const sat = (v: number) => Math.round(v * 1e8) / 1e8;
+const cents = (v: number) => Math.round(v * 100) / 100;
 
-/** The day's P&L as the server sends it (#152): USD, its % of B = 74,366, the distances. */
-function day(usd: number, over: Partial<AccountData> = {}): AccountData {
+/** The day's P&L as the server sends it (#168): BTC, its USD reference, its % of B, the
+ * distances in BTC. */
+function day(btc: number, over: Partial<AccountData> = {}): AccountData {
   return account({
-    day_pnl: usd,
-    day_pnl_pct: (usd / B) * 100,
-    to_day_target: round(Math.max(0, 743.66 - usd)),
-    to_day_limit: round(Math.max(0, usd + 371.83)),
+    day_pnl_btc: btc,
+    day_pnl: cents(btc * INDEX),
+    day_pnl_pct: (btc / B_BTC) * 100,
+    to_day_target_btc: sat(Math.max(0, 0.01627265 - btc)),
+    to_day_limit_btc: sat(Math.max(0, btc + 0.00813632)),
     ...over,
   });
 }
 
 /** The week's, the same way. */
-function week(usd: number, over: Partial<AccountData> = {}): AccountData {
+function week(btc: number, over: Partial<AccountData> = {}): AccountData {
   return account({
-    week_pnl: usd,
-    week_pnl_pct: (usd / B) * 100,
-    to_week_goal: round(Math.max(0, 2230.98 - usd)),
-    to_week_limit: round(Math.max(0, usd + 1115.49)),
+    week_pnl_btc: btc,
+    week_pnl: cents(btc * INDEX),
+    week_pnl_pct: (btc / B_BTC) * 100,
+    to_week_goal_btc: sat(Math.max(0, 0.04881794 - btc)),
+    to_week_limit_btc: sat(Math.max(0, btc + 0.02440897)),
     ...over,
   });
 }
@@ -106,6 +130,15 @@ describe("formatting", () => {
     expect(signed(-0.4844)).toBe("−0.48");
   });
 
+  it("BTC to 5 decimals, signed; USD as a reference", () => {
+    expect(formatPnlBtc(-0.0061023)).toBe("−0.00610 BTC");
+    expect(formatPnlBtc(0.016139)).toBe("+0.01614 BTC");
+    expect(formatPnlBtc(0)).toBe("0.00000 BTC");
+    expect(formatPnlBtc(-0.000001)).toBe("0.00000 BTC"); // no "−0.00000"
+    expect(formatBtc(0.00203402)).toBe("0.00203 BTC");
+    expect(approxUsd(-278.88)).toBe("≈ −278.88 USD");
+  });
+
   it("prices and balances group thousands", () => {
     expect(formatPrice(99_100)).toBe("99,100");
     expect(formatUsd(1034.5)).toBe("1,034.50 USD");
@@ -119,59 +152,81 @@ describe("formatting", () => {
 });
 
 describe("Scenario: the day against its limits", () => {
-  it("B = 74,366 USD and a day P&L of −278.88 USD: −0.38 % of B, amber at 75 % of the −0.5 % drawdown, the distances", () => {
-    const view = dayMeter(day(-278.88));
-    expect(view.usd).toBe("−278.88 USD");
+  it("B = 1.62726477 BTC and a day P&L of −0.0061023 BTC: −0.38 % of B, amber at 75 % of the −0.5 % drawdown, the distances in BTC", () => {
+    const view = dayMeter(day(-0.0061023));
+    expect(view.btc).toBe("−0.00610 BTC");
+    expect(view.usd).toBe("≈ −278.88 USD");
     expect(view.pct).toBe("−0.38 % of B");
     expect(view.state).toBe("warn");
     expect(view.text).toBe("⚠ 75 % of the daily drawdown");
-    expect(view.distance).toBe("1,022.54 USD to the target · 92.95 USD to the drawdown");
+    expect(view.distance).toBe("0.02237 BTC to the target · 0.00203 BTC to the drawdown");
     expect(view.minLabel).toBe("drawdown −0.5 %");
     expect(view.maxLabel).toBe("target +1 %");
+    expect(view.ariaLabel).toContain("Day P&L −0.00610 BTC (≈ −278.88 USD), −0.38 % of B");
     expect(view.ariaLabel).toContain("⚠ 75 % of the daily drawdown");
-    expect(view.ariaLabel).toContain("92.95 USD to the drawdown");
+    expect(view.ariaLabel).toContain("0.00203 BTC to the drawdown");
+  });
+});
+
+describe("#168: a rally is not a profit", () => {
+  it("the BTC balance unchanged: 0 BTC, 0 % of the target, whatever the USD balance did", () => {
+    const view = dayMeter(day(0, { balance: 23_465 }));
+    expect(view.btc).toBe("0.00000 BTC");
+    expect(view.usd).toBe("≈ 0.00 USD");
+    expect(view.pct).toBe("0.00 % of B");
+    expect(view.state).toBe("gain");
+    expect(view.text).toBe("0 % of the daily target");
+  });
+
+  it("the shares come from the BTC figures, not the USD ones", () => {
+    // a USD reference that alone would read as past the target: the meter follows BTC
+    const view = dayMeter(day(0.0034173, { day_pnl: 800, day_target_usd: 743.66 }));
+    expect(view.text).toBe("21 % of the daily target");
   });
 });
 
 describe("the day meter's states", () => {
   it("a small loss is red, with its share of the drawdown", () => {
-    const view = dayMeter(day(-111.55));
+    const view = dayMeter(day(-0.0024409));
     expect(view.state).toBe("loss");
     expect(view.text).toBe("30 % of the daily drawdown");
   });
 
   it("just under 75 % is not amber yet, and never reads 75 %", () => {
-    const view = dayMeter(day(-278.87));
+    const view = dayMeter(day(-0.0061022));
     expect(view.state).toBe("loss");
     expect(view.text).toBe("74 % of the daily drawdown");
   });
 
   it("at the drawdown: flat until 21:00 BRT (00:00 UTC)", () => {
-    const hit = dayMeter(day(-371.83, { day_limit_reached: true }));
+    const hit = dayMeter(day(-0.00813632, { day_limit_reached: true }));
     expect(hit.text).toBe("Daily drawdown reached: flat until 21:00 BRT (00:00 UTC)");
     expect(hit.state).toBe("limit");
-    expect(hit.distance).toBe("1,115.49 USD to the target · 0.00 USD to the drawdown");
+    expect(hit.distance).toBe("0.02441 BTC to the target · 0.00000 BTC to the drawdown");
   });
 
   it("a gain shows its share of the daily target, and the target when reached", () => {
-    const gain = dayMeter(day(156.17));
+    const gain = dayMeter(day(0.0034173));
     expect(gain.state).toBe("gain");
     expect(gain.text).toBe("21 % of the daily target");
     expect(gain.pct).toBe("+0.21 % of B");
-    expect(dayMeter(day(743.66)).state).toBe("target");
-    expect(dayMeter(day(743.66)).text).toBe("Daily target reached: no new trades today");
+    expect(dayMeter(day(0.01627265)).state).toBe("target");
+    expect(dayMeter(day(0.01627265)).text).toBe("Daily target reached: no new trades today");
   });
 
   it("the meter runs from −0.5 % to +1 % of B with zero a third of the way", () => {
-    const view = dayMeter(day(-278.88));
+    const view = dayMeter(day(-0.0061023));
     expect(view.zero).toBeCloseTo(1 / 3);
     expect(view.position).toBeCloseTo(0.125 / 1.5, 3);
-    expect(dayMeter(day(-1000)).position).toBe(0); // clamped
+    expect(dayMeter(day(-0.05)).position).toBe(0); // clamped
   });
 
   it("without B or the P&L the meter says it is unavailable", () => {
-    const view = dayMeter(account({ b: null, day_pnl: null, day_pnl_pct: null, to_day_limit: null, to_day_target: null }));
+    const view = dayMeter(
+      account({ b: null, b_btc: null, day_pnl: null, day_pnl_btc: null, day_pnl_pct: null, to_day_limit_btc: null, to_day_target_btc: null }),
+    );
     expect(view.state).toBe("unavailable");
+    expect(view.btc).toBeNull();
     expect(view.usd).toBeNull();
     expect(view.distance).toBeNull();
     expect(view.text).toBe("Unavailable: no day P&L in % of B yet");
@@ -179,50 +234,58 @@ describe("the day meter's states", () => {
   });
 });
 
+const SPLIT = {
+  open_pnl_btc: 0.000724,
+  realized_pnl_btc: -0.000271,
+  open_pnl_usd: 33.1,
+  realized_pnl_usd: -12.4,
+  open_pnl_pct: 0.0445,
+  realized_pnl_pct: -0.0167,
+};
+
 describe("Scenario: the split", () => {
-  it("Day P&L +20.70 USD and an open short with +33.10 USD unrealized: Realized −12.40 USD · Open +33.10 USD", () => {
-    const view = pnlSplit(
-      day(20.7, { open_pnl_usd: 33.1, realized_pnl_usd: -12.4, open_pnl_pct: 0.0445, realized_pnl_pct: -0.0167 }),
-    );
-    expect(view?.text).toBe("Realized −12.40 USD · Open +33.10 USD");
-    expect(view?.realized).toBe("Realized −12.40 USD");
-    expect(view?.open).toBe("Open +33.10 USD");
+  it("in BTC (#168): Realized −0.00027 BTC · Open +0.00072 BTC", () => {
+    const view = pnlSplit(day(0.000453, SPLIT));
+    expect(view?.text).toBe("Realized −0.00027 BTC · Open +0.00072 BTC");
+    expect(view?.realized).toBe("Realized −0.00027 BTC");
+    expect(view?.open).toBe("Open +0.00072 BTC");
   });
-  it("the tooltip gives the shares of B and why realized moves with the BTC price", () => {
-    const view = pnlSplit(
-      day(20.7, { open_pnl_usd: 33.1, realized_pnl_usd: -12.4, open_pnl_pct: 0.0445, realized_pnl_pct: -0.0167 }),
+  it("the tooltip gives the USD references, the shares of B and how the parts are counted", () => {
+    const view = pnlSplit(day(0.000453, SPLIT));
+    expect(view?.note).toContain(
+      "Realized −0.00027 BTC (≈ −12.40 USD, −0.02 % of B) · Open +0.00072 BTC (≈ +33.10 USD, +0.04 % of B).",
     );
-    expect(view?.note).toContain("Realized −12.40 USD (−0.02 % of B) · Open +33.10 USD (+0.04 % of B).");
-    expect(view?.note).toContain("also carries the BTC price move on the balance");
+    expect(view?.note).toContain("a move of the BTC price on the balance is in neither");
   });
 });
 
 describe("Scenario: flat", () => {
-  it("no open position: Open 0.00 USD and Realized equals Day P&L", () => {
-    const view = pnlSplit(day(20.7, { open_pnl_usd: 0, realized_pnl_usd: 20.7, open_pnl_pct: 0, realized_pnl_pct: 0.0278 }));
-    expect(view?.text).toBe("Realized +20.70 USD · Open 0.00 USD");
+  it("no open position: Open 0.00000 BTC and Realized equals Day P&L", () => {
+    const flat = { open_pnl_btc: 0, realized_pnl_btc: 0.000453, open_pnl_usd: 0, realized_pnl_usd: 20.7 };
+    expect(pnlSplit(day(0.000453, flat))?.text).toBe("Realized +0.00045 BTC · Open 0.00000 BTC");
   });
   it("no split while either part is unknown", () => {
     expect(pnlSplit(null)).toBeNull();
-    expect(pnlSplit(day(20.7, { open_pnl_usd: null, realized_pnl_usd: null }))).toBeNull();
-    expect(pnlSplit(account({ day_pnl: null, open_pnl_usd: 0, realized_pnl_usd: null }))).toBeNull();
+    expect(pnlSplit(day(0.000453, { open_pnl_btc: null, realized_pnl_btc: null }))).toBeNull();
+    expect(pnlSplit(account({ day_pnl_btc: null, open_pnl_btc: 0, realized_pnl_btc: null }))).toBeNull();
   });
 });
 
 describe("the week meter", () => {
-  it("runs from −1.5 % to +3 % of B, warns at 75 % of the weekly drawdown, and shows the distances", () => {
-    const view = weekMeter(week(-836.62));
+  it("runs from −1.5 % to +3 % of B, warns at 75 % of the weekly drawdown, and shows the distances in BTC", () => {
+    const view = weekMeter(week(-0.0183068));
     expect(view.minLabel).toBe("drawdown −1.5 %");
     expect(view.maxLabel).toBe("goal +3 %");
     expect(view.state).toBe("warn");
     expect(view.text).toBe("⚠ 75 % of the weekly drawdown");
     expect(view.pct).toBe("−1.13 % of B");
-    expect(view.distance).toBe("3,067.60 USD to the goal · 278.87 USD to the drawdown");
-    expect(weekMeter(week(-1115.49)).text).toBe(
+    expect(view.btc).toBe("−0.01831 BTC");
+    expect(view.distance).toBe("0.06712 BTC to the goal · 0.00610 BTC to the drawdown");
+    expect(weekMeter(week(-0.02440897)).text).toBe(
       "Weekly drawdown reached: no entries until Sunday 21:00 BRT (Monday 00:00 UTC)",
     );
-    expect(weekMeter(week(446.2)).text).toBe("20 % of the weekly goal");
-    expect(weekMeter(week(2230.98)).text).toBe("Weekly goal reached");
+    expect(weekMeter(week(0.00976359)).text).toBe("20 % of the weekly goal");
+    expect(weekMeter(week(0.04881794)).text).toBe("Weekly goal reached");
   });
 });
 
@@ -250,7 +313,8 @@ describe("the balance card", () => {
     expect(`${view.b} · ${view.band}`).toBe("B 74.4K · 10 % band");
     expect(view.bNote).toBe(
       "B 74,366.00 USD: the full trade's notional, sized so its initial margin is 10 % of the collateral " +
-        "at the exchange's 3.09 % rate; a slice is B ÷ 5.",
+        "at the exchange's 3.09 % rate; a slice is B ÷ 5. Fixed at 1.62726477 BTC at the 00:00 book: " +
+        "the targets and drawdowns are in % of it, in BTC.",
     );
     expect(balanceView(account({ margin_band_pct: null })).band).toBe("band unavailable");
     expect(balanceView(account()).late).toBeNull();
@@ -317,6 +381,7 @@ describe("parseAccountMessage", () => {
     expect(parseAccountMessage(wrap("account", account(), 2))).toMatchObject({ ok: false, reason: "version" });
     expect(parseAccountMessage(wrap("account", { ...account(), day_limit: 0 }))).toMatchObject({ ok: false, reason: "malformed" });
     expect(parseAccountMessage(wrap("account", { ...account(), to_day_limit: "92.95" }))).toMatchObject({ ok: false, reason: "malformed" });
+    expect(parseAccountMessage(wrap("account", { ...account(), day_pnl_btc: "0" }))).toMatchObject({ ok: false, reason: "malformed" });
     expect(parseAccountMessage(wrap("regime", { ...regime(), regime: "sideways" }))).toMatchObject({ ok: false });
     expect(parseAccountMessage(wrap("orders", {}))).toMatchObject({ ok: false, reason: "unknown-type" });
     expect(parseAccountMessage(wrap("day_range", {}))).toMatchObject({ ok: false, reason: "unknown-type" });

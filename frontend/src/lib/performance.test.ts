@@ -41,7 +41,7 @@ describe("Scenario: the period switch", () => {
     const [pnl] = periodTiles(EIGHT);
     expect(pnl!.label).toBe("P&L · the last 8 hours");
     expect(pnl!.value).toBe("+0.00001060 BTC");
-    expect(pnl!.detail).toBe("+0.82 USD · +0.18 % of B");
+    expect(pnl!.detail).toBe("+0.82 USD · +0.11 % of B"); // % of B in BTC (#168): 0.0000106 of 0.01006385
     expect(pnl!.tone).toBe("gain");
   });
 });
@@ -101,15 +101,16 @@ describe("the unit switch", () => {
 });
 
 describe("today and this week against the limits", () => {
-  it("shows the P&L, the share of the target and the distances", () => {
+  it("shows the P&L in BTC first (#168), the share of the target and the distances in BTC", () => {
     const today = progress(EIGHT.tiles.today, "day");
     expect(today.label).toBe("Today · target +1 %, drawdown −0.5 % of B");
-    expect(today.value).toBe("+1.71 USD · +0.38 % of B");
-    expect(today.state).toBe("38 % of the daily target");
-    expect(today.distances).toBe("2.81 USD to the target · 3.97 USD to the drawdown");
+    expect(today.value).toBe("+0.00001871 BTC · +0.19 % of B · ≈ +0.84 USD");
+    expect(today.state).toBe("19 % of the daily target");
+    expect(today.distances).toBe("0.00008184 BTC to the target · 0.00006898 BTC to the drawdown");
+    expect(today.tone).toBe("gain");
     const week = progress(EIGHT.tiles.week, "week");
     expect(week.label).toBe("This week · goal +3 %, drawdown −1.5 % of B");
-    expect(week.state).toBe("19 % of the weekly goal");
+    expect(week.state).toBe("18 % of the weekly goal");
   });
 
   it("warns from 75 % of the drawdown and at the limit", () => {
@@ -118,7 +119,7 @@ describe("today and this week against the limits", () => {
     expect(progress(losing, "day").state).toBe("⚠ 80 % of the daily drawdown");
     expect(progress(losing, "day").warn).toBe(true);
     expect(progress({ ...losing, limit_reached: true }, "day").state).toBe("Daily loss limit reached");
-    expect(progress({ ...base, pnl_usd: null }, "day").value).toBe("–");
+    expect(progress({ ...base, pnl_btc: null }, "day").value).toBe("–");
   });
 });
 

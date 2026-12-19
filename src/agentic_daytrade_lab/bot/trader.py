@@ -27,9 +27,10 @@ second. Nothing is read ahead of `now` (`stores.py`).
 
 **Before every order** the rules call `check_order` (entries), and the constitution's
 `close_all_due` runs every tick. A slice is B ÷ 5 of notional (`sizing.py`), B and the day's
-limits read back from the day's book (#152), and the drawdown cap (`constitution.cap_slice`)
-may make it smaller each time it is placed or moved; the taker fee is the exchange's quote from
-the account summary, else the constitution's. 00:00 UTC changes the books, the journal file and
+limits read back from the day's book (#152; the limits and the day's and week's P&L in BTC,
+#168), and the drawdown cap (`constitution.cap_slice`, in BTC) may make it smaller each time it
+is placed or moved; the taker fee is the exchange's quote from the account summary, else the
+constitution's. 00:00 UTC changes the books, the journal file and
 B for the next slices, never the trade: it carries over with its stops (C8).
 
 **One trade at a time.** A look-to decision opens a trade only when none is open and the owner
@@ -81,7 +82,7 @@ from agentic_daytrade_lab.execution.client import (
     TradingHalted,
 )
 from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
-from agentic_daytrade_lab.monitor.account import AccountReading
+from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state
 from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exits, playbook
 from agentic_daytrade_lab.trading.constitution import (
@@ -414,9 +415,10 @@ class Bot:
         fresh = self.reading is not None and now - self.reading.as_of <= ACCOUNT_STALE
         return AccountState(
             b=inputs.b or 0.0,
+            b_btc=inputs.b_btc or 0.0,
             limits=inputs.limits,
-            day_pnl=inputs.day_pnl or 0.0,
-            week_pnl=inputs.week_pnl or 0.0,
+            day_pnl_btc=inputs.day_pnl_btc or 0.0,
+            week_pnl_btc=inputs.week_pnl_btc or 0.0,
             open_slices=len(self._open_slices()),
             data_age=ages,
             building_trade=trade is not None
@@ -425,6 +427,10 @@ class Bot:
             connection_ok=self.client.ready.is_set() and self.client.halted is None and fresh,
             kill_switch=self.mode is not None,
         )
+
+    def _index(self) -> float | None:
+        """The coin's index from the last account reading: the USD references' rate (#168)."""
+        return index_now(self.reading)
 
     def _new_closes(self, now: datetime) -> list[Candle]:
         """The 30 s candles closed since the last one handled, once the flow caught up."""
@@ -1045,6 +1051,7 @@ class Bot:
                     b,
                     slice_size(b, self.config).amount,
                     drawdown_room(state, self.config) if b is not None else None,
+                    self._index(),
                 )
             )
         except Exception as error:  # recorded only, as above

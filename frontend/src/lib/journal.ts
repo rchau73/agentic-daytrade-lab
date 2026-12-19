@@ -251,12 +251,17 @@ export function evidenceItems(e: JournalEvidence): EvidenceItem[] {
     value: e.stop === null ? no : `${price(e.stop)}${stopWhy(e) ? ` · ${stopWhy(e)}` : ""}`,
     title: e.stop_reason ?? undefined,
   });
+  // The drawdown left is in BTC since #168 (USD at the index beside it); older lines have USD only.
+  const left =
+    e.drawdown_left_btc !== null
+      ? `${grouped(e.drawdown_left_btc, 8)} BTC` + (e.drawdown_left === null ? "" : ` (≈ ${grouped(e.drawdown_left, 2)} USD)`)
+      : e.drawdown_left === null
+        ? DASH
+        : `${grouped(e.drawdown_left, 2)} USD`;
   items.push({
     label: "B · slice · drawdown left",
-    value:
-      e.b === null
-        ? no
-        : `${usd(e.b)} · ${usd(e.slice_usd)} · ${e.drawdown_left === null ? DASH : grouped(e.drawdown_left, 2)} USD`,
+    value: e.b === null ? no : `${usd(e.b)} · ${usd(e.slice_usd)} · ${left}`,
+    title: "B and the slice in USD notional; the drawdown left in BTC, as the constitution counts it (#168)",
   });
   return items;
 }

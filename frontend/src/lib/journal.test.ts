@@ -46,7 +46,17 @@ describe("Scenario: the decision's evidence", () => {
     expect(shown["RSI 14"]).toBe("38.6");
     expect(shown["Swing low (5/5)"]).toBe("45,462.0 · 16:50 BRT");
     expect(shown.Stop).toBe("45,462.0 · swing low 16:50 BRT");
-    expect(shown["B · slice · drawdown left"]).toBe("39,550 · 7,910 · 197.75 USD");
+    expect(shown["B · slice · drawdown left"]).toBe("39,550 · 7,910 · 197.75 USD"); // a line from before #168
+  });
+
+  it("since #168 the drawdown left is in BTC, its USD at the index beside it", () => {
+    const evidence = { ...row("Look to buy").evidence!, drawdown_left_btc: 0.00433457, drawdown_left: 197.75 };
+    const shown = Object.fromEntries(evidenceItems(evidence).map((i) => [i.label, i.value]));
+    expect(shown["B · slice · drawdown left"]).toBe("39,550 · 7,910 · 0.00433457 BTC (≈ 197.75 USD)");
+    const btcOnly = { ...evidence, drawdown_left: null };
+    expect(evidenceItems(btcOnly).find((i) => i.label === "B · slice · drawdown left")?.value).toBe(
+      "39,550 · 7,910 · 0.00433457 BTC",
+    );
   });
 
   it("E1 shows buy 7,910 USD (its BTC) at 45,626.5 with its stop", () => {

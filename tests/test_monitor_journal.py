@@ -166,12 +166,15 @@ def strip_evidence(root: Path, only: str | None = None) -> None:
 
 
 def test_b_comes_from_the_day_s_book_when_the_lines_carry_none(root: Path) -> None:
-    """A trade journaled before #154 has no `evidence`: its B is the day's book's."""
+    """A trade journaled before #154 has no `evidence`: its B is the day's book's. Its % of B is
+    in BTC (#168): the P&L in BTC over the book's B_btc."""
     strip_evidence(root)
-    BooksStore(root).write(book(DAY, b=40_000.0))
+    written = book(DAY, b=40_000.0)
+    BooksStore(root).write(written)
     [trade] = JournalReader(root, "BTC", BooksStore(root)).day(DAY, NOW).trades
-    assert trade.b == 40_000.0
-    assert trade.pnl_usd is not None and trade.pnl_b_pct == round(trade.pnl_usd / 400, 3)
+    assert trade.b == 40_000.0 and written.b_btc is not None
+    assert trade.pnl_btc is not None
+    assert trade.pnl_b_pct == round(trade.pnl_btc / written.b_btc * 100, 3)
     signal = trade.events[0].evidence
     assert signal is not None and signal.close == 45_621.5 and signal.ema9 is None
 

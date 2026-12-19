@@ -32,7 +32,7 @@ from agentic_daytrade_lab.execution.client import DeribitOrderClient, StartupRef
 from agentic_daytrade_lab.monitor.books import BooksStore, DayBook, week_start
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.trades import TradeJournal
-from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, day_limits
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc, day_limits
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 
 THIRTY_S = timedelta(seconds=30)
@@ -44,7 +44,7 @@ PUT = (43_300.0, 43_700.0)
 CALLS = [(45_300.0, 45_700.0), (46_300.0, 46_700.0)]
 B = 1_000.0  # the day's B (#152): 5 % of 1,000 USD of collateral at a 5 % initial-margin rate
 SLICE = 20 * 10.0  # B / 5 = 200 USD of notional: 20 contracts
-CAPPED = 80.0  # `open_trade`'s 3rd slice, made smaller by the drawdown cap (#152)
+CAPPED = 70.0  # `open_trade`'s 3rd slice, made smaller by the drawdown cap (#152, in BTC #168)
 
 
 @pytest.fixture(autouse=True)
@@ -153,8 +153,11 @@ def wall_row(at: datetime) -> WallRow:
 
 
 def book(day: date, balance: float = 1_000.0, b: float = B) -> DayBook:
-    """The day's book as the recorder writes it (#152): B and the limits in % of B."""
-    limits = day_limits(b, ConstitutionConfig())
+    """The day's book as the recorder writes it (#152, #168): B and the limits in % of B, in USD
+    and fixed in BTC at the fake's index, 44,000."""
+    limits = day_limits(b, ConstitutionConfig(), places=2)
+    b_btc = b_in_btc(b, 44_000.0)
+    limits_btc = day_limits(b_btc, ConstitutionConfig())
     return DayBook(
         asset="BTC",
         day=day,
@@ -173,6 +176,13 @@ def book(day: date, balance: float = 1_000.0, b: float = B) -> DayBook:
         daily_drawdown_usd=limits.daily_drawdown,
         weekly_goal_usd=limits.weekly_goal,
         weekly_drawdown_usd=limits.weekly_drawdown,
+        index_usd=44_000.0,
+        day_start_equity_btc=balance / 44_000.0,
+        b_btc=b_btc,
+        daily_target_btc=limits_btc.daily_target,
+        daily_drawdown_btc=limits_btc.daily_drawdown,
+        weekly_goal_btc=limits_btc.weekly_goal,
+        weekly_drawdown_btc=limits_btc.weekly_drawdown,
     )
 
 
@@ -325,8 +335,9 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         trade = bot.trade
         assert trade is not None and trade.trade == trade_number(NOON)
         # slices of B / 5: 20 contracts each, a stop-limit at the last close; the 3rd is capped
-        # by the drawdown left (#152): -0.5 % of B = 5 USD of room, slices 1 and 2 at the stop
-        # 43,100 lose 4.16 USD (fees and a tick included), so 80 USD fit at 43,490, not 200
+        # by the drawdown left (#152, in BTC #168): -0.5 % of B_btc (1,000 / 44,000) is
+        # 0.00011364 BTC of room, slices 1 and 2 at the stop 43,100 lose about 0.0000956 BTC
+        # (fees and a tick included), so 70 USD fit at 43,490, not 200
         entries = world.entry_calls()
         assert [(p["type"], p["amount"], p["trigger_price"]) for p in entries] == [
             ("stop_limit", SLICE, 43_607.5),
@@ -334,7 +345,8 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
             ("stop_limit", CAPPED, 43_490.0),
         ]
         [capped] = [x for x in world.events("slice") if x["capped"]]
-        assert "capped by the drawdown left: room 5.00 USD, needs 6.17 USD" in capped["reason"]
+        reason = "capped by the drawdown left: room 0.00011364 BTC, needs 0.00014186 BTC"
+        assert reason in capped["reason"]
         assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
         [edit] = entry_edits(world)  # slice 1 moved to the next close
         assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
@@ -728,7 +740,9 @@ def test_the_marks_carry_their_evidence_for_the_detail_page(tmp_path: Path) -> N
             assert evidence["gate"] is True and evidence["net_volume"] > 0
             assert evidence["gate_reason"].startswith("go: decayed buy")
             assert evidence["b"] == B and evidence["slice_usd"] == SLICE
-            assert evidence["drawdown_left"] == pytest.approx(5.0)  # 0.5 % of B, flat so far
+            # 0.5 % of B_btc, flat so far (#168), and its USD reference at the index
+            assert evidence["drawdown_left_btc"] == 0.00011364
+            assert evidence["drawdown_left"] == pytest.approx(5.0)
         day = JournalReader(tmp_path, "BTC").day(DAY, NOON + timedelta(minutes=2))
         [trade] = day.trades
         assert [e.label for e in trade.events if e.kind == "entry"] == ["E1", "E2"]

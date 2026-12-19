@@ -48,6 +48,7 @@ from agentic_daytrade_lab.trading.constitution import (
     Intent,
     Order,
     Refused,
+    b_in_btc,
     check_order,
     day_limits,
 )
@@ -166,9 +167,12 @@ def reading(when: datetime, coin: float, margin: float | None = 0.0) -> AccountR
 
 
 def book(day: date, start: float, band: float = 0.05, rate: float = RATE) -> DayBook:
-    """A book as the recorder writes it (#152): B = band x start / rate, the limits in % of B."""
+    """A book as the recorder writes it (#152, #168): B = band x start / rate, the limits in % of
+    B, and B and the limits in BTC at the index PRICE."""
     b = float(round(band * start / rate))
-    limits = day_limits(b, CFG)
+    limits = day_limits(b, CFG, places=2)
+    b_btc = b_in_btc(b, PRICE)
+    limits_btc = day_limits(b_btc, CFG)
     return DayBook(
         asset="BTC",
         day=day,
@@ -187,6 +191,13 @@ def book(day: date, start: float, band: float = 0.05, rate: float = RATE) -> Day
         daily_drawdown_usd=limits.daily_drawdown,
         weekly_goal_usd=limits.weekly_goal,
         weekly_drawdown_usd=limits.weekly_drawdown,
+        index_usd=PRICE,
+        day_start_equity_btc=start / PRICE,
+        b_btc=b_btc,
+        daily_target_btc=limits_btc.daily_target,
+        daily_drawdown_btc=limits_btc.daily_drawdown,
+        weekly_goal_btc=limits_btc.weekly_goal,
+        weekly_drawdown_btc=limits_btc.weekly_drawdown,
     )
 
 
@@ -208,17 +219,24 @@ def test_b_at_00_00(tmp_path: Path) -> None:
     assert (written.daily_target_usd, written.daily_drawdown_usd) == (10.0, -5.0)
     assert (written.weekly_goal_usd, written.weekly_drawdown_usd) == (30.0, -15.0)
     assert written.band_pct is None and written.b is None  # the pre-#152 fields: history only
+    # #168: B fixed in BTC at the index read with the balance, the limits in BTC
+    assert written.index_usd == PRICE and written.day_start_equity_btc == 0.01
+    assert written.b_btc == 0.01
+    assert (written.daily_target_btc, written.daily_drawdown_btc) == (0.0001, -0.00005)
+    assert (written.weekly_goal_btc, written.weekly_drawdown_btc) == (0.0003, -0.00015)
     assert (tmp_path / "books" / "BTC" / "2026-12-18.parquet").exists()
     # and the monitor's top bar shows it
     inputs = books_state(BooksStore(tmp_path), "BTC", at(FRIDAY, 9), reading(at(FRIDAY, 9), 0.01))
     data = account_data(None, inputs, at(FRIDAY, 9), CFG)
-    assert data.b == 1_000.0 and data.margin_band_pct == 0.05 and data.day_pnl == 0.0
+    assert data.b == 1_000.0 and data.margin_band_pct == 0.05 and data.day_pnl_btc == 0.0
+    assert data.b_btc == 0.01
 
 
 def test_the_day_against_its_limits(tmp_path: Path) -> None:
-    """Scenario: the day against its limits (#152 numbers). Given B = 1,000 USD and the balance
-    3.75 USD below the day's start, then the top bar shows -3.75 USD, -0.375 % of B (amber at
-    75 % of the -0.5 % drawdown: the page), 1.25 USD left to the drawdown."""
+    """Scenario: the day against its limits (#152 numbers, in BTC since #168). Given B = 1,000
+    USD (0.01 BTC) and the equity 0.0000375 BTC below the day's start, then the top bar shows
+    -0.0000375 BTC (-3.75 USD at the index), -0.375 % of B (amber at 75 % of the -0.5 %
+    drawdown: the page), 0.0000125 BTC (1.25 USD) left to the drawdown."""
     store = BooksStore(tmp_path)
     store.write(book(MONDAY, 1_000.0))
     store.write(book(TUESDAY, 1_000.0))
@@ -227,7 +245,10 @@ def test_the_day_against_its_limits(tmp_path: Path) -> None:
     service = AccountService("BTC", reader(fake, clock), books_inputs(store, "BTC"), clock=clock)
     asyncio.run(service.poll())
     data = service.messages()[0].data
-    assert data.b == 1_000.0
+    assert data.b == 1_000.0 and data.b_btc == 0.01 and data.index_usd == PRICE
+    assert data.day_pnl_btc == -0.0000375 and data.week_pnl_btc == -0.0000375
+    assert data.day_limit_btc == -0.00005 and data.day_target_btc == 0.0001
+    assert data.to_day_limit_btc == 0.0000125 and data.to_day_target_btc == 0.0001375
     assert data.day_pnl == -3.75 and data.day_pnl_pct == pytest.approx(-0.375)
     assert data.week_pnl == -3.75 and data.week_goal == 3.0 and data.week_goal_usd == 30.0
     assert data.day_limit == 0.5 and data.day_limit_usd == -5.0
@@ -245,21 +266,22 @@ def test_the_week_starts_on_monday(tmp_path: Path) -> None:
     store.write(book(date(2026, 12, 14), 2_000.0))  # last week's Monday: a bad week since
     store.write(book(SUNDAY, 1_400.0))
     sunday = books_state(store, "BTC", at(SUNDAY, 23, 59), reading(at(SUNDAY, 23, 59), 0.0125))
-    assert sunday.week_pnl == pytest.approx(-750.0)  # 1,250 now against last Monday's 2,000
+    assert sunday.week_pnl_btc == pytest.approx(-0.0075)  # 0.0125 against last Monday's 0.02
 
     clock = Clock(at(MONDAY, 0, 0, 5))
     asyncio.run(recorder(tmp_path, FakeAccount(coin=0.0125), clock).step())
     monday = store.read("BTC", MONDAY)
     assert monday is not None and monday.week_start == MONDAY and monday.b_usd == 1_250.0
-    assert monday.weekly_drawdown_usd == -18.75
+    assert monday.weekly_drawdown_usd == -18.75 and monday.weekly_drawdown_btc == -0.0001875
     now = at(MONDAY, 0, 1)
     inputs = books_state(store, "BTC", now, reading(now, 0.0125))
-    assert inputs.week_pnl == 0.0 and inputs.day_pnl == 0.0  # the week resets
-    # The weekly drawdown is -1.5 % of Monday's B (1,250 USD): -18.75 USD.
+    assert inputs.week_pnl_btc == 0.0 and inputs.day_pnl_btc == 0.0  # the week resets
+    # The weekly drawdown is -1.5 % of Monday's B (0.0125 BTC): -0.0001875 BTC.
     state = AccountState(
         b=1_250.0,
-        day_pnl=-1.0,
-        week_pnl=-18.75,
+        b_btc=0.0125,
+        day_pnl_btc=-0.00001,
+        week_pnl_btc=-0.0001875,
         open_slices=0,
         data_age={},
         limits=monday.limits,
@@ -366,7 +388,7 @@ def test_a_restart_after_00_00(tmp_path: Path, caplog: pytest.LogCaptureFixture)
     now = at(FRIDAY, 15)
     inputs = books_state(store, "BTC", now, reading(now, 0.0100))
     assert inputs.day_start_balance == pytest.approx(1_050.0) and inputs.margin_band_pct == 0.05
-    assert inputs.day_pnl == pytest.approx(-50.0)
+    assert inputs.day_pnl_btc == pytest.approx(-0.0005)
     assert inputs.book_late is True and inputs.book_taken_at == at(FRIDAY, 14, 39, 2)
     assert not any("No book for" in m for m in inputs.missing or ())
     data = account_data(None, inputs, now, CFG)
@@ -409,14 +431,15 @@ def test_a_late_monday(tmp_path: Path) -> None:
     assert monday.day_start_balance == pytest.approx(1_200.0)
     now = at(MONDAY, 12)
     inputs = books_state(store, "BTC", now, reading(now, 0.0125))
-    assert inputs.week_pnl == pytest.approx(50.0) and inputs.day_pnl == pytest.approx(50.0)
+    assert inputs.week_pnl_btc == pytest.approx(0.0005)
+    assert inputs.day_pnl_btc == pytest.approx(0.0005)
     clock.now = at(TUESDAY, 0, 0, 5)  # Tuesday on time: still Monday's week
     asyncio.run(books.step())
     tuesday = store.read("BTC", TUESDAY)
     assert tuesday is not None and not tuesday.late and tuesday.week_start == MONDAY
     now = at(TUESDAY, 12)
     inputs = books_state(store, "BTC", now, reading(now, 0.013))
-    assert inputs.week_pnl == pytest.approx(100.0)  # from Monday's late 1,200, not Sunday's
+    assert inputs.week_pnl_btc == pytest.approx(0.001)  # from Monday's late 0.012, not Sunday's
 
 
 def test_a_late_book_is_retried_each_minute_until_written(tmp_path: Path) -> None:
@@ -480,7 +503,7 @@ def test_a_deposit_after_a_late_book_is_still_flagged_and_kept_out(tmp_path: Pat
     assert late is not None and late.late and late.day_start_balance == pytest.approx(500.0)
     now = at(FRIDAY, 15)
     inputs = books_state(store, "BTC", now, reading(now, 0.0099))
-    assert inputs.day_pnl == pytest.approx(-10.0)  # not +490: the deposit is not P&L
+    assert inputs.day_pnl_btc == pytest.approx(-0.0001)  # not +0.0049: the deposit is not P&L
     (flag,) = inputs.flags
     assert flag.startswith("Deposit of +0.005000 BTC") and "kept out of the P&L" in flag
 
@@ -537,8 +560,8 @@ def test_a_deposit_is_flagged_and_kept_out_of_the_pnl(tmp_path: Path) -> None:
     assert deposit.amount_coin == pytest.approx(0.01)
     assert deposit.amount_usd == pytest.approx(1_000.0) and deposit.excluded
     now = at(FRIDAY, 14)
-    inputs = books_state(store, "BTC", now, reading(now, 0.0195))  # then -50 USD of trading
-    assert inputs.day_pnl == pytest.approx(-50.0)  # not +950: the deposit is not P&L
+    inputs = books_state(store, "BTC", now, reading(now, 0.0195))  # then -0.0005 of trading
+    assert inputs.day_pnl_btc == pytest.approx(-0.0005)  # not +0.0095: the deposit is not P&L
     (flag,) = inputs.flags
     assert flag.startswith("Deposit of +0.010000 BTC (+1,000.00 USD)")
     assert "kept out of the P&L" in flag
@@ -567,7 +590,7 @@ def test_a_deposit_before_the_book_is_in_the_start_not_subtracted(tmp_path: Path
     store.write(book(FRIDAY, 2_000.0))  # recorded at 00:00:05, the deposit already in it
     store.add_transfer("BTC", Transfer(at(FRIDAY, 0, 0, 1), "BTC", 0.01, 1_000.0))
     inputs = books_state(store, "BTC", at(FRIDAY, 9), reading(at(FRIDAY, 9), 0.02))
-    assert inputs.day_pnl == 0.0
+    assert inputs.day_pnl_btc == 0.0
 
 
 # --- Monday rollover --------------------------------------------------------------------------
@@ -594,8 +617,8 @@ def test_monday_rollover(tmp_path: Path) -> None:
     assert tuesday is not None and tuesday.week_start == MONDAY
     now = at(TUESDAY, 12)
     inputs = books_state(store, "BTC", now, reading(now, 0.0125))
-    assert inputs.day_pnl == pytest.approx(50.0)  # from Tuesday's 1,200
-    assert inputs.week_pnl == pytest.approx(150.0)  # from Monday's 1,100, not Sunday's
+    assert inputs.day_pnl_btc == pytest.approx(0.0005)  # from Tuesday's 0.012
+    assert inputs.week_pnl_btc == pytest.approx(0.0015)  # from Monday's 0.011, not Sunday's
     assert store.transfers("BTC", MONDAY) == []  # P&L with a position open is not a transfer
 
 

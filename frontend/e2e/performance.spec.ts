@@ -52,8 +52,9 @@ test("Scenario: the period switch", async ({ page }) => {
   const tiles = page.getByTestId("performance-tiles");
   await expect(tiles).toContainText("P&L · the last 8 hours");
   await expect(tiles).toContainText("+0.00001060 BTC");
-  await expect(tiles).toContainText("+0.82 USD · +0.18 % of B");
-  await expect(page.getByTestId("tile-today")).toContainText("38 % of the daily target");
+  await expect(tiles).toContainText("+0.82 USD · +0.11 % of B");
+  await expect(page.getByTestId("tile-today")).toContainText("+0.00001871 BTC · +0.19 % of B · ≈ +0.84 USD");
+  await expect(page.getByTestId("tile-today")).toContainText("19 % of the daily target");
   await expect(page.getByTestId("performance-no-trades")).toBeVisible();
 });
 

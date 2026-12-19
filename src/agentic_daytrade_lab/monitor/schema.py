@@ -445,9 +445,16 @@ class AccountData(_Model):
     null with no book, or for a book recorded before #123.
     `open_pnl_usd` (#136): the open position's floating P&L (Deribit's `floating_profit_loss`,
     in BTC for the inverse perpetual, valued at the index), 0.0 with no position, null when the
-    position was not read. `realized_pnl_usd` = `day_pnl` - `open_pnl_usd`: the closed trades'
-    P&L plus the BTC price move on the balance; null when either is. `open_pnl_pct` and
-    `realized_pnl_pct` are their shares of B, in %.
+    position was not read. `realized_pnl_usd` = `day_pnl` - `open_pnl_usd`; null when either is.
+    `open_pnl_pct` and `realized_pnl_pct` are their shares of B, in %.
+
+    **The books count in BTC (#168).** `b_btc` is B fixed in BTC at the book (B / the index at
+    00:00). `day_pnl_btc` and `week_pnl_btc` are the equity in BTC (realized and open) less the
+    day's and Monday's start in BTC and the deposits; `open_pnl_btc` and `realized_pnl_btc` split
+    the day's. `day_limit_btc`, `day_target_btc`, `week_limit_btc` and `week_goal_btc` are the
+    book's limits in BTC, and `to_*_btc` the distances to them: these are what the constitution
+    compares, and every `*_pct` is of B_btc. The USD figures (`day_pnl`, `week_pnl`, `*_usd`,
+    `to_day_target`...) are only a reference: the BTC figure x `index_usd`, the index now.
     """
 
     connected: bool
@@ -485,6 +492,20 @@ class AccountData(_Model):
     book_late: bool
     book_taken_at: UtcTime | None
     as_of: UtcTime | None
+    b_btc: float | None = None
+    index_usd: float | None = None
+    day_pnl_btc: float | None = None
+    week_pnl_btc: float | None = None
+    open_pnl_btc: float | None = None
+    realized_pnl_btc: float | None = None
+    day_limit_btc: float | None = None
+    day_target_btc: float | None = None
+    week_limit_btc: float | None = None
+    week_goal_btc: float | None = None
+    to_day_target_btc: float | None = None
+    to_day_limit_btc: float | None = None
+    to_week_goal_btc: float | None = None
+    to_week_limit_btc: float | None = None
 
 
 class RegimeData(_Model):
@@ -549,8 +570,9 @@ class JournalEvidence(_Model):
     stop's farthest `edge`; the regime and the flip; the flow gate (go or no-go, why, the decayed
     aggressor volumes in USD on our side and theirs, and the net); the stop and why (`stop_basis`:
     at a 5-minute swing, whose pivot candle started at `stop_swing_time`, at the edge, or another
-    rule's, e.g. a continuation's); B, the slice before the drawdown cap and the drawdown left
-    (USD).
+    rule's, e.g. a continuation's); B and the slice before the drawdown cap (USD), and the
+    drawdown left: in BTC since #168 (`drawdown_left_btc`), in USD in older lines
+    (`drawdown_left`).
     """
 
     candle_time: UtcTime | None = None
@@ -583,6 +605,7 @@ class JournalEvidence(_Model):
     b: float | None = None
     slice_usd: float | None = None
     drawdown_left: float | None = None
+    drawdown_left_btc: float | None = None
 
 
 class JournalEventData(_Model):
@@ -710,7 +733,9 @@ class LimitProgress(_Model):
     bar computes them (`account.account_data`). `of_target_pct`: the share of the target reached
     by a gain; `of_drawdown_pct`: the share of the drawdown used by a loss; null otherwise or
     when unknown. `target_pct` and `drawdown_pct` are the constitution's sizes in % of B (1 and
-    0.5 for the day: +1 % and -0.5 %); the USD drawdown is negative."""
+    0.5 for the day: +1 % and -0.5 %); the drawdowns are negative. In BTC since #168 (`*_btc`,
+    what the shares and `pnl_b_pct` are computed from); the USD figures are a reference at the
+    index now."""
 
     pnl_usd: float | None
     pnl_b_pct: float | None
@@ -723,12 +748,17 @@ class LimitProgress(_Model):
     of_target_pct: float | None
     of_drawdown_pct: float | None
     limit_reached: bool | None
+    pnl_btc: float | None = None
+    target_btc: float | None = None
+    drawdown_btc: float | None = None
+    to_target_btc: float | None = None
+    to_drawdown_btc: float | None = None
 
 
 class PerformanceTiles(_Model):
-    """The summary tiles. The period P&L in the coin, USD and % of today's B; the closed trades
-    of the period and the share of winners; the largest drawdown (peak to trough of the line, a
-    negative number or 0) in the coin and USD."""
+    """The summary tiles. The period P&L in the coin, USD and % of today's B (the coin's, of
+    `b_btc`, #168); the closed trades of the period and the share of winners; the largest
+    drawdown (peak to trough of the line, a negative number or 0) in the coin and USD."""
 
     pnl_btc: float | None
     pnl_usd: float | None
@@ -742,6 +772,7 @@ class PerformanceTiles(_Model):
     max_drawdown_usd: float | None
     today: LimitProgress
     week: LimitProgress
+    b_btc: float | None = None
 
 
 class PerformanceData(_Model):

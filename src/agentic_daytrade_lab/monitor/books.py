@@ -29,13 +29,26 @@ the initial-margin rate, B and the day's limits, and the day and week P&L; a lat
   index, the open P&L) under `<root>/account/<ASSET>/date=<day>/`, for the Performance page:
   no extra call to Deribit, and the monitor, which mounts the data read only, cannot write it.
 
+**The books count in BTC** (#168, `docs/product/decisions/2026-12-19-targets-in-btc.md`): the
+goal is to accumulate BTC, so a rally with no BTC earned is not a profit and a fall with the bot
+flat is not a loss. A book fixes B in BTC at its index (`b_btc` = `b_usd` / `index_usd`), keeps
+the day's start in BTC (`day_start_equity_btc`: the margin balance in the coin, open P&L
+included) and writes the four limits in BTC beside the USD ones, which stay as a reference.
+
 The monitor and the bot read the books (`books_state`) with their own live balance: day P&L =
-balance now - the day's start, week P&L = balance now - Monday's start, both less the deposits
-seen since. Each day's start is the day before's end, so the week's P&L is the sum of its days in
-USD (C5); its limit is the current day's book's.
+the equity in BTC now - the day's start in BTC, week P&L = the equity now - Monday's start, both
+less the deposits (in BTC) seen since. Each day's start is the day before's end, so the week's P&L
+is the sum of its days in BTC (C5); its limit is the current day's book's.
 A withdrawal is flagged but stays counted: with no journal yet (E4) the books cannot tell it from
 a quick losing round trip, and counting it can only bring the loss limits closer, never hide a
 loss from them.
+
+**A book written before #168** has no BTC fields. `BooksStore.read` derives them at read time,
+never writing the file back (`with_btc`): the book's index is `day_start_balance` /
+`balance_coin`, the USD balance over the coin balance of the same reading (the recorder valued
+the coin balance at the Deribit index, so this is that index); `day_start_equity_btc` is
+`balance_coin`; `b_btc` = `b_usd` / that index; and each limit in BTC is the USD limit the book
+wrote / that index, so the day keeps the limits it was sized with.
 """
 
 import argparse
@@ -45,7 +58,7 @@ import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -67,8 +80,11 @@ from agentic_daytrade_lab.monitor.account import (
     account_reader,
 )
 from agentic_daytrade_lab.trading.constitution import (
+    BTC_PLACES,
+    USD_PLACES,
     ConstitutionConfig,
     Limits,
+    b_in_btc,
     day_budget,
     day_limits,
     margin_band,
@@ -100,13 +116,16 @@ class DvolError(Exception):
 
 @dataclass(frozen=True)
 class DayBook:
-    """One UTC day's book, written once at 00:00 UTC, or late (#123) (C8). Money in USD.
+    """One UTC day's book, written once at 00:00 UTC, or late (#123) (C8).
 
     Since #152 B comes from the DVOL margin band: `b_usd` = `margin_band_pct` x the collateral
-    (`day_start_balance`) / `im_rate`, and the day's four limits in USD are written with it, so
-    a restart reads back what the day was sized with. `band_pct` and `b` are the books before
-    #152 (B = 20-50 % of the balance): kept for history, None in new books, nothing sizes from
-    them.
+    (`day_start_balance`) / `im_rate`, and the day's four limits are written with it, so a
+    restart reads back what the day was sized with. Since #168 the books count in BTC: B is fixed
+    in BTC at the book's index (`b_btc`), the day starts from `day_start_equity_btc`, and the
+    limits the constitution compares are the `*_btc` ones; the USD ones are a reference. A book
+    from before #168 gets its BTC fields at read time (`with_btc`). `band_pct` and `b` are the
+    books before #152 (B = 20-50 % of the balance): kept for history, None in new books, nothing
+    sizes from them.
     """
 
     asset: str
@@ -131,20 +150,76 @@ class DayBook:
     weekly_drawdown_usd: float | None = None  # C5: -1.5 % of B (negative)
     band_pct: float | None = None  # before #152: B's share of the balance (history only)
     b: float | None = None  # before #152: B in margin USD (history only)
+    # #168: the books in BTC. None in a file from before #168: `with_btc` derives them on read.
+    index_usd: float | None = None  # the coin's index at the book
+    day_start_equity_btc: float | None = None  # the margin balance in the coin, open P&L in it
+    b_btc: float | None = None  # B fixed in BTC: b_usd / index_usd
+    daily_target_btc: float | None = None  # C4: +1 % of B_btc
+    daily_drawdown_btc: float | None = None  # C3: -0.5 % of B_btc (negative)
+    weekly_goal_btc: float | None = None  # C5: +3 % of B_btc
+    weekly_drawdown_btc: float | None = None  # C5: -1.5 % of B_btc (negative)
 
     @property
     def limits(self) -> Limits | None:
-        """The day's limits as written (#152); None in a book from before them."""
-        values = (
+        """The day's limits in BTC (#168), what the constitution compares; None in a book with no
+        B (from before #152)."""
+        return _limits(
+            self.daily_target_btc,
+            self.daily_drawdown_btc,
+            self.weekly_goal_btc,
+            self.weekly_drawdown_btc,
+        )
+
+    @property
+    def limits_usd(self) -> Limits | None:
+        """The day's limits in USD as written (#152): a reference since #168."""
+        return _limits(
             self.daily_target_usd,
             self.daily_drawdown_usd,
             self.weekly_goal_usd,
             self.weekly_drawdown_usd,
         )
-        if any(v is None for v in values):
-            return None
-        target, drawdown, goal, weekly = (float(v) for v in values if v is not None)
-        return Limits(target, drawdown, goal, weekly)
+
+
+def _limits(*values: float | None) -> Limits | None:
+    if any(v is None for v in values):
+        return None
+    target, drawdown, goal, weekly = (float(v) for v in values if v is not None)
+    return Limits(target, drawdown, goal, weekly)
+
+
+def book_index(book: DayBook) -> float | None:
+    """The coin's index at the book: the one it recorded, else (a book from before #168) its USD
+    balance over its coin balance, which the recorder valued at that index."""
+    if book.index_usd is not None and book.index_usd > 0:
+        return book.index_usd
+    if book.balance_coin > 0 and book.day_start_balance > 0:
+        return book.day_start_balance / book.balance_coin
+    return None
+
+
+def with_btc(book: DayBook) -> DayBook:
+    """The book with its BTC fields (#168). A book written with them is returned as it is; one
+    from before gets them derived from its own figures (see the module's doc), never written."""
+    if book.b_btc is not None and book.day_start_equity_btc is not None:
+        return book
+    index = book_index(book)
+    if index is None:
+        return replace(book, day_start_equity_btc=book.balance_coin)
+
+    def btc(usd: float | None) -> float | None:
+        return None if usd is None else round(usd / index, BTC_PLACES)
+
+    return replace(
+        book,
+        index_usd=index,
+        day_start_equity_btc=book.balance_coin,
+        b_btc=None if book.b_usd is None else b_in_btc(book.b_usd, index),
+        daily_target_btc=btc(book.daily_target_usd),
+        daily_drawdown_btc=btc(book.daily_drawdown_usd),
+        weekly_goal_btc=btc(book.weekly_goal_usd),
+        weekly_drawdown_btc=btc(book.weekly_drawdown_usd),
+    )
 
 
 @dataclass(frozen=True)
@@ -158,8 +233,9 @@ class Transfer:
 
     @property
     def excluded(self) -> bool:
-        """Kept out of the P&L: a deposit with a known USD value."""
-        return self.amount_coin > 0 and self.amount_usd is not None
+        """Kept out of the P&L: a deposit. The books count in BTC (#168), so its coin amount is
+        all they need; a withdrawal stays counted (see the module's doc)."""
+        return self.amount_coin > 0
 
 
 BOOK_SCHEMA = pa.schema(
@@ -185,6 +261,13 @@ BOOK_SCHEMA = pa.schema(
         ("weekly_drawdown_usd", pa.float64()),
         ("band_pct", pa.float64()),
         ("b", pa.float64()),
+        ("index_usd", pa.float64()),
+        ("day_start_equity_btc", pa.float64()),
+        ("b_btc", pa.float64()),
+        ("daily_target_btc", pa.float64()),
+        ("daily_drawdown_btc", pa.float64()),
+        ("weekly_goal_btc", pa.float64()),
+        ("weekly_drawdown_btc", pa.float64()),
     ]
 )
 TRANSFER_SCHEMA = pa.schema(
@@ -241,7 +324,7 @@ class BooksStore:
         raw = pq.read_table(path).to_pylist()[0]
         taken_at = raw.get("taken_at")  # books before #123 have neither `late` nor `taken_at`
         known = {f.name for f in fields(DayBook)}
-        return DayBook(
+        book = DayBook(
             **{
                 **{k: v for k, v in raw.items() if k in known},
                 "recorded_at": raw["recorded_at"].astimezone(UTC),
@@ -249,6 +332,7 @@ class BooksStore:
                 "taken_at": taken_at.astimezone(UTC) if taken_at is not None else None,
             }
         )
+        return with_btc(book)  # books before #168 have no BTC fields
 
     def add_log(self, asset: str, when: datetime, event: str, **fields: Any) -> Path:
         """One JSON line in the day's books log."""
@@ -331,7 +415,9 @@ def open_book(
     On time (within the grace) the balance is the 00:00 one; `late` (#123) it is the balance at
     `now`. Either way the band is the last DVOL daily close completed by `now` (past 00:00 the
     same as at 00:00: today's candle is still forming), and B and the limits are computed as at
-    00:00 (#152): B = band x collateral / rate, the limits in % of B."""
+    00:00 (#152): B = band x collateral / rate, the limits in % of B. B is fixed in BTC at the
+    index read with the balance (#168; else the balance's own USD / coin price), and the limits
+    are written in BTC, what the constitution compares, and in USD, the reference."""
     if reading.balance_usd is None:
         return "no USD margin balance in the account reading"
     if not closes:
@@ -342,7 +428,12 @@ def open_book(
     b = day_budget(band, reading.balance_usd, rate.value)
     if b <= 0:
         return f"no B from a balance of {reading.balance_usd:.2f} USD"
-    limits = day_limits(b, config)
+    index = reading.index_usd if reading.index_usd else _coin_price(reading)
+    if index is None or index <= 0:
+        return "no index to fix B in BTC: the coin balance is 0"
+    b_btc = b_in_btc(b, index)
+    limits = day_limits(b, config, places=USD_PLACES)
+    limits_btc = day_limits(b_btc, config)
     return DayBook(
         asset=asset,
         day=now.date(),
@@ -363,6 +454,13 @@ def open_book(
         daily_drawdown_usd=limits.daily_drawdown,
         weekly_goal_usd=limits.weekly_goal,
         weekly_drawdown_usd=limits.weekly_drawdown,
+        index_usd=index,
+        day_start_equity_btc=reading.balance_coin,
+        b_btc=b_btc,
+        daily_target_btc=limits_btc.daily_target,
+        daily_drawdown_btc=limits_btc.daily_drawdown,
+        weekly_goal_btc=limits_btc.weekly_goal,
+        weekly_drawdown_btc=limits_btc.weekly_drawdown,
     )
 
 
@@ -434,8 +532,6 @@ def transfer_flag(transfer: Transfer) -> str:
     usd = "" if transfer.amount_usd is None else f" ({transfer.amount_usd:+,.2f} USD)"
     if transfer.excluded:
         effect = "kept out of the P&L"
-    elif transfer.amount_coin > 0:
-        effect = "counted in the P&L: no USD value to take out"
     else:
         effect = "counted in the P&L: the books cannot tell it from a losing trade"
     return (
@@ -477,13 +573,14 @@ def no_week(monday: date) -> str:
     )
 
 
-NO_BALANCE = "Day and week P&L: no USD balance read from the account"
+NO_BALANCE = "Day and week P&L: no balance read from the account"
 
 
 def books_state(
     store: BooksStore, asset: str, now: datetime, reading: AccountReading | None
 ) -> AccountInputs:
-    """The constitution's inputs from the books and the balance read now."""
+    """The constitution's inputs from the books and the balance read now, in BTC (#168): the
+    equity in the coin now less the day's (Monday's) start in the coin and the deposits since."""
     day = now.date()
     monday = week_start(day)
     book = store.read(asset, day)
@@ -493,17 +590,16 @@ def books_state(
         for n in range((day - monday).days + 1)
         for t in store.transfers(asset, monday + n * ONE_DAY)
     ]
-    balance = None if reading is None else reading.balance_usd
+    equity = None if reading is None else reading.balance_coin
 
     def less_deposits(start: DayBook) -> float | None:
-        if balance is None:
+        if equity is None or start.day_start_equity_btc is None:
             return None
         deposits = sum(
-            t.amount_usd or 0.0 for t in transfers if t.excluded and t.time > start.recorded_at
+            t.amount_coin for t in transfers if t.excluded and t.time > start.recorded_at
         )
-        # To the cent: a coin balance valued at an index carries float noise (850.0000000000001),
-        # and -150.00 USD against B = 200 must read as 75 % of the loss limit, not 74.99... %.
-        return round(balance - start.day_start_balance - deposits, 2)
+        # To the satoshi: float noise (0.00807000000001) must not move a limit's edge.
+        return round(equity - start.day_start_equity_btc - deposits, BTC_PLACES)
 
     missing: list[str] = []
     flags = [transfer_flag(t) for t in transfers]
@@ -515,17 +611,19 @@ def books_state(
         flags.append(fallback_flag(book))
     if week_book is None:
         missing.append(no_week(monday))
-    if balance is None and (book is not None or week_book is not None):
+    if equity is None and (book is not None or week_book is not None):
         missing.append(NO_BALANCE)
     sized = book is not None and book.b_usd is not None
     return AccountInputs(
         day_start_balance=None if book is None else book.day_start_balance,
+        day_start_equity_btc=None if book is None else book.day_start_equity_btc,
         b=book.b_usd if sized and book is not None else None,
+        b_btc=book.b_btc if sized and book is not None else None,
         margin_band_pct=None if book is None else book.margin_band_pct,
         im_rate=None if book is None else book.im_rate,
         limits=None if book is None else book.limits,
-        day_pnl=None if book is None else less_deposits(book),
-        week_pnl=None if week_book is None else less_deposits(week_book),
+        day_pnl_btc=None if book is None else less_deposits(book),
+        week_pnl_btc=None if week_book is None else less_deposits(week_book),
         missing=tuple(missing),
         flags=tuple(flags),
         book_late=book is not None and book.late,
@@ -647,7 +745,7 @@ class BooksRecorder:
         self._settled = day
         log.info(
             "books %s %s: collateral %.2f USD, DVOL %.2f, band %.0f %%, rate %.4f (%s), "
-            "B %.0f USD%s%s",
+            "B %.0f USD (%.8f BTC at %.2f)%s%s",
             self.asset,
             day,
             book.day_start_balance,
@@ -656,6 +754,8 @@ class BooksRecorder:
             book.im_rate or 0.0,
             book.im_rate_source,
             book.b_usd or 0.0,
+            book.b_btc or 0.0,
+            book.index_usd or 0.0,
             " (late)" if late else "",
             "; the week starts" if book.week_start == day else "",
         )

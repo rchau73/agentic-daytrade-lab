@@ -154,7 +154,7 @@ def test_stale_features() -> None:
         if flow is not None:
             ages["flow"] = flow
         state = AccountState(
-            b=74_366, day_pnl=0, week_pnl=0, open_slices=0, data_age=ages,
+            b=74_366, b_btc=1.6, day_pnl_btc=0, week_pnl_btc=0, open_slices=0, data_age=ages,
         )  # fmt: skip
         return check_order(state, Order(Intent.ENTRY, amount=10), now, ConstitutionConfig())
 

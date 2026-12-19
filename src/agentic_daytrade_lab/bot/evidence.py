@@ -61,6 +61,18 @@ def gate_fields(gate: Gate) -> dict[str, Any]:
     }
 
 
-def money(b: float | None, slice_usd: float | None, drawdown_left: float | None) -> dict[str, Any]:
-    """B, the slice before the drawdown cap and the drawdown left, in USD (None: unknown)."""
-    return {"b": _round(b), "slice_usd": slice_usd, "drawdown_left": _round(drawdown_left)}
+def money(
+    b: float | None,
+    slice_usd: float | None,
+    drawdown_left_btc: float | None,
+    index: float | None = None,
+) -> dict[str, Any]:
+    """B and the slice before the drawdown cap in USD, and the drawdown left in BTC (#168) with
+    its USD reference at `index` (None: unknown)."""
+    usd = None if drawdown_left_btc is None or not index else drawdown_left_btc * index
+    return {
+        "b": _round(b),
+        "slice_usd": slice_usd,
+        "drawdown_left_btc": _round(drawdown_left_btc, 8),
+        "drawdown_left": _round(usd),
+    }

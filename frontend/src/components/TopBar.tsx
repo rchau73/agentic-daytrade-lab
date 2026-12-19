@@ -36,7 +36,7 @@ const FILL: Record<MeterState, string> = {
   limit: "bg-down",
 };
 
-/** "−150.00 USD" → the figure large and its unit small, on one line. */
+/** "−0.00610 BTC" → the figure large and its unit small, on one line. */
 function Figure({ text, size, testId }: { text: string; size: string; testId?: string }) {
   const cut = text.lastIndexOf(" ");
   const [value, unit] = cut < 0 ? [text, ""] : [text.slice(0, cut), text.slice(cut)];
@@ -172,11 +172,20 @@ function PnlMeter({
     >
       <div className="text-[11px] text-muted">{title}</div>
       <div className={`flex flex-wrap items-baseline gap-x-2 ${FIGURE[view.state]}`}>
-        <Figure text={view.usd ?? "–"} size="text-[20px]" testId={`${testId}-usd`} />
+        <Figure text={view.btc ?? "–"} size="text-[20px]" testId={`${testId}-btc`} />
         <span className="whitespace-nowrap text-[14px] font-semibold" data-testid={`${testId}-pct`}>
           {view.pct ?? ""}
         </span>
       </div>
+      {view.usd && (
+        <div
+          className="text-[12px] text-muted"
+          data-testid={`${testId}-usd`}
+          title="A reference only: the BTC figure at the index now. The books, targets and drawdowns count in BTC."
+        >
+          {view.usd}
+        </div>
+      )}
       {split && (
         <div
           className="flex flex-wrap gap-x-1 text-[12px] text-muted"

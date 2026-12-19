@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { account, fakeServer, LEVELS, regime } from "./fixtures";
 
-// B = 74,366 USD (#152: 10 % of 22,979 USD at a 3.09 % initial-margin rate); the day −278.88 USD
+// B = 74,366 USD (#152: 10 % of 22,979 USD at a 3.09 % initial-margin rate), fixed at 1.62726477 BTC
+// at the index 45,700 (#168); the day −0.0061023 BTC (−278.88 USD at the index)
 const DAY = {
   connected: true,
   status: null,
@@ -23,6 +24,18 @@ const DAY = {
   to_day_limit: 92.95,
   to_week_goal: 2509.86,
   to_week_limit: 836.61,
+  b_btc: 1.62726477,
+  index_usd: 45_700,
+  day_pnl_btc: -0.0061023,
+  week_pnl_btc: -0.0061023,
+  day_limit_btc: -0.00813632,
+  day_target_btc: 0.01627265,
+  week_limit_btc: -0.02440897,
+  week_goal_btc: 0.04881794,
+  to_day_target_btc: 0.02237495,
+  to_day_limit_btc: 0.00203402,
+  to_week_goal_btc: 0.05492024,
+  to_week_limit_btc: 0.01830667,
   day_limit_reached: false,
   missing: [],
   flags: [],
@@ -31,31 +44,36 @@ const DAY = {
 const NEGATIVE = { regime: "negative" as const, flip: 99_100, spot: 98_620, distance: -480, distance_pct: -0.4844, reason: null };
 
 test("Scenario: the day against its limits", async ({ page }) => {
-  // Given B = 74,366 USD and a day P&L of −278.88 USD
+  // Given B = 74,366 USD (1.62726477 BTC) and a day P&L of −0.0061023 BTC
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
-  // Then the bar shows −278.88 USD, −0.38 % of B, amber, "drawdown −0.5 %", and the distances
+  // Then the bar shows −0.00610 BTC first, ≈ −278.88 USD, −0.38 % of B, amber, "drawdown −0.5 %",
+  // and the distances in BTC (#168)
   const card = page.getByTestId("day-pnl");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
+  await expect(page.getByTestId("day-pnl-btc")).toHaveText("−0.00610 BTC");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("≈ −278.88 USD");
   await expect(page.getByTestId("day-pnl-pct")).toHaveText("−0.38 % of B");
   await expect(card).toHaveAttribute("data-state", "warn");
   await expect(page.getByTestId("day-pnl-text")).toHaveText("⚠ 75 % of the daily drawdown");
-  await expect(page.getByTestId("day-pnl-distance")).toHaveText("1,022.54 USD to the target · 92.95 USD to the drawdown");
+  await expect(page.getByTestId("day-pnl-distance")).toHaveText("0.02237 BTC to the target · 0.00203 BTC to the drawdown");
   await expect(card).toContainText("drawdown −0.5 %");
   // amber: the warn token, #FF9F43
   await expect(page.getByTestId("day-pnl-text")).toHaveCSS("color", "rgb(255, 159, 67)");
   await expect(page.getByTestId("budget")).toHaveText("B 74.4K · 10 % band");
-  await expect(page.getByTestId("week-pnl-distance")).toHaveText("2,509.86 USD to the goal · 836.61 USD to the drawdown");
-  await expect(page.getByRole("meter", { name: /Day P&L −278.88 USD/ })).toBeVisible();
+  await expect(page.getByTestId("week-pnl-distance")).toHaveText("0.05492 BTC to the goal · 0.01831 BTC to the drawdown");
+  await expect(page.getByRole("meter", { name: /Day P&L −0.00610 BTC \(≈ −278.88 USD\)/ })).toBeVisible();
 });
 
 test("Scenario: the split", async ({ page }) => {
-  // Given Day P&L +20.70 USD and an open short with +33.10 USD unrealized
+  // Given Day P&L +0.000453 BTC and an open short with +0.000724 BTC unrealized (#168: in BTC)
   const split = {
     ...DAY,
+    day_pnl_btc: 0.000453,
     day_pnl: 20.7,
     day_pnl_pct: 0.0278,
+    open_pnl_btc: 0.000724,
+    realized_pnl_btc: -0.000271,
     open_pnl_usd: 33.1,
     realized_pnl_usd: -12.4,
     open_pnl_pct: 0.0445,
@@ -63,21 +81,30 @@ test("Scenario: the split", async ({ page }) => {
   };
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(split), regime(NEGATIVE)] });
   await page.goto("/");
-  // Then the top bar shows Realized −12.40 USD · Open +33.10 USD under the total
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("+20.70 USD");
+  // Then the top bar shows Realized −0.00027 BTC · Open +0.00072 BTC under the total
+  await expect(page.getByTestId("day-pnl-btc")).toHaveText("+0.00045 BTC");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("≈ +20.70 USD");
   const line = page.getByTestId("day-pnl-split");
-  await expect(line).toHaveText("Realized −12.40 USD · Open +33.10 USD");
-  await expect(line).toHaveAttribute("title", /Realized −12\.40 USD \(−0\.02 % of B\) · Open \+33\.10 USD \(\+0\.04 % of B\)/);
-  await expect(line).toHaveAttribute("title", /BTC price move on the balance/);
+  await expect(line).toHaveText("Realized −0.00027 BTC · Open +0.00072 BTC");
+  await expect(line).toHaveAttribute("title", /Realized −0\.00027 BTC \(≈ −12\.40 USD, −0\.02 % of B\) · Open \+0\.00072 BTC/);
+  await expect(line).toHaveAttribute("title", /BTC price on the balance is in neither/);
 });
 
 test("Scenario: flat", async ({ page }) => {
   // Given no open position
-  const flat = { ...DAY, open_pnl_usd: 0, realized_pnl_usd: -278.88, open_pnl_pct: 0, realized_pnl_pct: -0.375 };
+  const flat = {
+    ...DAY,
+    open_pnl_btc: 0,
+    realized_pnl_btc: -0.0061023,
+    open_pnl_usd: 0,
+    realized_pnl_usd: -278.88,
+    open_pnl_pct: 0,
+    realized_pnl_pct: -0.375,
+  };
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(flat), regime(NEGATIVE)] });
   await page.goto("/");
-  // Then Open shows 0.00 USD and Realized equals Day P&L
-  await expect(page.getByTestId("day-pnl-split")).toHaveText("Realized −278.88 USD · Open 0.00 USD");
+  // Then Open shows 0.00000 BTC and Realized equals Day P&L
+  await expect(page.getByTestId("day-pnl-split")).toHaveText("Realized −0.00610 BTC · Open 0.00000 BTC");
 });
 
 test("a deposit seen in the balance is flagged on the bar, with the weekly goal", async ({ page }) => {
@@ -147,7 +174,18 @@ test("Scenario: the gamma regime", async ({ page }) => {
 
 test("bad day: at the drawdown, flat until 21:00 BRT (00:00 UTC)", async ({ page }) => {
   await fakeServer(page, [], LEVELS, undefined, {
-    welcome: [account({ ...DAY, day_pnl: -371.83, day_pnl_pct: -0.5, to_day_limit: 0, day_limit_reached: true }), regime()],
+    welcome: [
+      account({
+        ...DAY,
+        day_pnl_btc: -0.00813632,
+        day_pnl: -371.83,
+        day_pnl_pct: -0.5,
+        to_day_limit_btc: 0,
+        to_day_limit: 0,
+        day_limit_reached: true,
+      }),
+      regime(),
+    ],
   });
   await page.goto("/");
   await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily drawdown reached: flat until 21:00 BRT (00:00 UTC)");
@@ -158,7 +196,7 @@ test("desktop: the top bar's six cards in one row, the range and open-trade card
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
+  await expect(page.getByTestId("day-pnl-btc")).toHaveText("−0.00610 BTC");
   const tops = await page
     .getByTestId("top-bar")
     .locator(":scope > section")
@@ -182,7 +220,7 @@ test("phone: the top bar with the gamma card, no horizontal scroll", async ({ pa
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
   await expect(page.getByTestId("regime")).toHaveText("▼ NEGATIVE");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
+  await expect(page.getByTestId("day-pnl-btc")).toHaveText("−0.00610 BTC");
   const widths = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
   const bar = await page.getByTestId("top-bar").boundingBox();
