@@ -9,6 +9,7 @@ write them. The credentials are made up.
 import asyncio
 import json
 import math
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
@@ -455,6 +456,40 @@ def test_a_restart_mid_trade(tmp_path: Path) -> None:
         assert last["amount"] == 10.0  # one contract is all the drawdown left still holds
         await world.client.close()
 
+    run(scenario)
+
+
+def test_a_trade_keeps_its_range_when_the_ranks_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#164: a trade decided at Put 1 (43,300-43,700) keeps that range when a new walls row ranks
+    another strike first (42,000) and the old wall second: the build, its zone and the journal
+    stay on the range it was decided on."""
+
+    def reranked(at: datetime) -> WallRow:
+        row = original(at)
+        puts = [RankedWall(1, 42_000.0, 41_800.0, 42_200.0), RankedWall(2, 43_500.0, *PUT)]
+        return replace(row, put_wall=42_000.0, put_low=41_800.0, put_high=42_200.0, put_walls=puts)
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        bot = await open_trade(world)
+        trade = bot.trade
+        assert trade is not None and (trade.build.range_low, trade.build.range_high) == PUT
+        monkeypatch.setattr(sys.modules[__name__], "wall_row", reranked)
+        await world.close(43_480.0, low=43_470.0)  # the recorder now writes the new ranks
+        assert WallStore(tmp_path).read("BTC", DAY)[-1].put_wall == 42_000.0
+        kept = bot.trade
+        assert kept is not None and kept.trade == trade.trade
+        assert (kept.build.range_low, kept.build.range_high) == PUT
+        assert kept.build.zone == trade.build.zone
+        assert world.events("trade")[-1]["range"] == list(PUT)
+        pending = kept.build.pending
+        assert pending is not None and pending.trigger == 43_480.0  # still moved in its zone
+        assert world.client is not None
+        await world.client.close()
+
+    original = wall_row
     run(scenario)
 
 

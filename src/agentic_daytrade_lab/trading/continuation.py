@@ -33,8 +33,9 @@ for the call range; the put range mirrors every line:
   gate (`entries.flow_gate`) go for our side at the close.
 - **Gamma:** any regime.
 
-The ranges are the main walls (rank 1), as the playbook's decision; overlapping put and call
-ranges are nothing, as there.
+The ranges are every ranked wall's (ranks 1-3 a side, #164), as the playbook's decision: the
+call range whose zone holds the close (the nearer wall when two do), else the put range; one
+that overlaps a range of the other side is nothing, as there.
 
 **The continuation stands** (a `Watch`) from its confirming close until a 5-minute close leaves
 the range and both its edges, EMA 9 stops being above SMA 20 (below, a sell), or `max_wait`
@@ -76,7 +77,15 @@ from agentic_daytrade_lab.trading.entries import (
     EntrySettings,
     flow_gate,
 )
-from agentic_daytrade_lab.trading.playbook import FIVE_MINUTES, Action, Decision, Rule
+from agentic_daytrade_lab.trading.playbook import (
+    FIVE_MINUTES,
+    Action,
+    Decision,
+    Rule,
+    SelectedWall,
+    nearest,
+    ranked_walls,
+)
 
 REASON = "trend continuation"
 """The journal's reason when an open trade on the other side closes at once (answer 7)."""
@@ -250,21 +259,44 @@ def confirm(
     settings: ContinuationSettings = DEFAULT_CONTINUATION,
     entry_settings: EntrySettings = DEFAULT_ENTRY_SETTINGS,
 ) -> Check | None:
-    """Every condition at candle `i` of `ind`, or None when its close is at no range."""
-    if walls is None:
+    """Every condition at candle `i` of `ind`, or None when its close is at no range.
+
+    Every ranked wall counts (#164). A close in the zone of a call range (a buy) and of a put
+    range (a sell) at once is checked both ways: only one side can have the trend, and the
+    confirmed one is taken (else the one the trend points to, else the call range's)."""
+    puts, calls = ranked_walls(walls, "put"), ranked_walls(walls, "call")
+    if not puts or not calls:
         return None
-    put = _bounds(walls.put_low, walls.put_high)
-    call = _bounds(walls.call_low, walls.call_high)
-    if put is None or call is None or (put[0] <= call[1] and call[0] <= put[1]):
-        return None
+    close = ind.candles[i].close
+    candidates: list[tuple[Direction, SelectedWall]] = []
+    call = _at(close, "buy", calls)
+    if call is not None and not any(_overlap(call.bounds, w.bounds) for w in puts):
+        candidates.append(("buy", call))
+    put = _at(close, "sell", puts)
+    if put is not None and not any(_overlap(put.bounds, w.bounds) for w in calls):
+        candidates.append(("sell", put))
+    ema9, sma20 = ind.ema9[i], ind.sma20[i]
+    if ema9 is not None and sma20 is not None and ema9 < sma20:
+        candidates.reverse()  # a downtrend: the sell at the put range first
+    checks = [
+        _check(ind, i, direction, wall.bounds, flow, now, settings, entry_settings)
+        for direction, wall in candidates
+    ]
+    return next((c for c in checks if c.confirmed), checks[0] if checks else None)
+
+
+def _check(
+    ind: IndicatorSet,
+    i: int,
+    direction: Direction,
+    bounds: tuple[float, float],
+    flow: Sequence[FlowRow],
+    now: datetime,
+    settings: ContinuationSettings,
+    entry_settings: EntrySettings,
+) -> Check:
+    """Every condition at candle `i` for a continuation `direction` at the range `bounds`."""
     candle = ind.candles[i]
-    direction: Direction
-    if _in(candle.close, _confirm_zone("buy", call)):
-        direction, bounds = "buy", call
-    elif _in(candle.close, _confirm_zone("sell", put)):
-        direction, bounds = "sell", put
-    else:
-        return None
     buy = direction == "buy"
     sign = 1 if buy else -1
 
@@ -495,8 +527,13 @@ def _confirm_zone(direction: Direction, bounds: tuple[float, float]) -> tuple[fl
     return (bounds[0] - half, bounds[1]) if direction == "buy" else (bounds[0], bounds[1] + half)
 
 
-def _bounds(low: float | None, high: float | None) -> tuple[float, float] | None:
-    return None if low is None or high is None else (low, high)
+def _at(close: float, direction: Direction, walls: Sequence[SelectedWall]) -> SelectedWall | None:
+    """The ranked wall whose confirm zone holds the close; the nearer wall when several do."""
+    return nearest([w for w in walls if _in(close, _confirm_zone(direction, w.bounds))], close)
+
+
+def _overlap(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return a[0] <= b[1] and b[0] <= a[1]
 
 
 def _in(price: float, bounds: tuple[float, float]) -> bool:

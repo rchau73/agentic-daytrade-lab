@@ -44,7 +44,9 @@ The rules as implemented (a long; a short mirrors every comparison):
 - **A step too small to round to one contract** cannot rest: it is taken, with size 0, at the
   first 5-minute close at or past its level (`on_close_5m`), so the ladder moves on.
 - **Step 4 (X5)** is taken only by the 30-second exception, inside the next wall range on the
-  trade's side (the call walls for a long): the nearest one whose far edge price has not passed.
+  trade's side (the call walls for a long, ranks 1-3): the nearest one whose far edge price has
+  not passed and that lies wholly beyond the trade's own range (#164: a trade decided at Call 2
+  may be a continuation buy there; its X5 is the next call range above Call 2's, never its own).
   The sell signal is the entries' trigger mirrored: a 30-second candle closed higher than the one
   before, inside the range, and the next 30-second candle traded below its low (where the
   sell-stop would have filled). X5 takes every step not yet taken up to 4, at market, so at the
@@ -616,9 +618,20 @@ def last_impulsive(
 
 
 def x5_range(
-    ranges: Sequence[tuple[float, float]], side: Side, price: float
+    ranges: Sequence[tuple[float, float]],
+    side: Side,
+    price: float,
+    trade_range: tuple[float, float] | None = None,
 ) -> tuple[float, float] | None:
-    """The next wall range: the nearest on the trade's side whose far edge price has not passed."""
+    """The next wall range: the nearest on the trade's side whose far edge price has not passed,
+    beyond the trade's own range when it is given (#164): above its top for a long, below its
+    bottom for a short."""
+    if trade_range is not None:
+        ranges = [
+            r
+            for r in ranges
+            if (r[0] > trade_range[1] if side == "long" else r[1] < trade_range[0])
+        ]
     if side == "long":
         ahead = sorted(r for r in ranges if r[1] >= price)
         return ahead[0] if ahead else None
@@ -663,10 +676,12 @@ def on_close_30s(
     candles_30s: Sequence[Candle],
     ranges: Sequence[tuple[float, float]],
     settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
+    trade_range: tuple[float, float] | None = None,
 ) -> ExitDecision:
     """X5 at a 30-second close: every step not yet taken up to 4, and the runner's target.
 
-    `ranges` are the wall ranges on the trade's side (`wall_ranges`).
+    `ranges` are the wall ranges on the trade's side (`wall_ranges`); `trade_range` is the range
+    the trade was decided on (its build's), so X5 is a range beyond it (#164).
     """
     if not candles_30s:
         raise ValueError("no 30-second candle")
@@ -675,7 +690,7 @@ def on_close_30s(
     nothing = ExitDecision(last.end, side, (), (), position, ())
     if position.size <= EPSILON or position.steps_taken >= LAST_LEVEL_STEP:
         return nothing
-    x5 = x5_range(ranges, side, last.close)
+    x5 = x5_range(ranges, side, last.close, trade_range)
     if x5 is None or not _beyond(side, x5[0] if side == "long" else x5[1], position.average_entry):
         return replace(nothing, notes=("no wall range ahead of the trade",))
     price = x5_signal(candles_30s, x5, side)

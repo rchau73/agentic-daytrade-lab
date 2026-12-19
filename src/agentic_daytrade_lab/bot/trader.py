@@ -700,9 +700,10 @@ class Bot:
         """X5's 30-second exception: the resting exits are cancelled first, so nothing sells
         twice, then the steps left up to 4 go at market."""
         ranges = exits.wall_ranges(walls, trade.side)
+        own = (trade.build.range_low, trade.build.range_high)  # the range it was decided on
         position = self.position()
         assert position is not None
-        decision = exits.on_close_30s(position, recent, ranges, self.exit_settings)
+        decision = exits.on_close_30s(position, recent, ranges, self.exit_settings, own)
         if not decision.steps:
             return
         if self._my_resting_exits(trade):
@@ -714,7 +715,7 @@ class Bot:
             position = self.position()
             if position is None or position.size <= EPSILON:
                 return
-            decision = exits.on_close_30s(position, recent, ranges, self.exit_settings)
+            decision = exits.on_close_30s(position, recent, ranges, self.exit_settings, own)
         await self._apply_exits(decision, now)
 
     def _my_resting_exits(self, trade: OpenTrade) -> dict[str, exit_orders.Resting]:

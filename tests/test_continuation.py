@@ -28,6 +28,7 @@ from agentic_daytrade_lab.trading import entries
 from agentic_daytrade_lab.trading.continuation import ContinuationSettings, Step, Watch
 from agentic_daytrade_lab.trading.entries import PlaceSlice
 from agentic_daytrade_lab.trading.playbook import (
+    REJECTED_AT_BOTH,
     SELL_REJECTED_POSITIVE,
     Action,
     Decision,
@@ -69,7 +70,13 @@ def _load() -> tuple[list[Candle], WallRow]:
     return candles, _replay_walls(data["walls"][0], data["asset"])
 
 
-CANDLES, WALLS = _load()
+CANDLES, ALL_WALLS = _load()
+WALLS = replace(ALL_WALLS, call_walls=[], put_walls=[])
+"""#143 was decided and replayed when only the main walls (rank 1) were traded. #164 trades every
+ranked wall, and in this row Put 2 (45,500: 45,272.5-45,727.5) sits just under Call 1's range,
+so the 15:00 BRT candle is rejected at both (`test_every_ranked_wall_at_15_00`). The
+continuation's own rules are tested on the main walls they were decided with: a row with no
+ranked walls is read as its main walls, rank 1."""
 
 
 def brt(hhmm: str) -> datetime:
@@ -123,7 +130,8 @@ def test_continuation_instead_of_defence_at_the_second_call_range() -> None:
     assert seen[-1].close == 45_740.0
     assert (WALLS.call_low, WALLS.call_high) == CALL_RANGE
     defence = decide(seen[-1], WALLS, [], seen[-1].end)
-    assert (defence.action, defence.reason) == (Action.LOOK_TO_SELL, SELL_REJECTED_POSITIVE)
+    rejected = SELL_REJECTED_POSITIVE.format(wall="Call 1 (46,000)")
+    assert (defence.action, defence.reason) == (Action.LOOK_TO_SELL, rejected)
 
     step, decision = at("15:00")
     check = step.check
@@ -149,9 +157,35 @@ def test_continuation_instead_of_defence_at_the_second_call_range() -> None:
     later, after = at("15:05", step.watch)
     assert later.watch is not None
     assert after.action is Action.NOTHING
-    assert after.reason == (
-        f"trend continuation stands at the call range: not taken ({SELL_REJECTED_POSITIVE})"
+    assert after.reason == (f"trend continuation stands at the call range: not taken ({rejected})")
+
+
+def test_every_ranked_wall_at_15_00() -> None:
+    """#164 on the real row: Put 2 (45,272.5-45,727.5) lies just under Call 1 (45,770-46,230).
+    The 15:00 BRT candle (low 45,612.5, high 45,787, close 45,740) is rejected at both: the
+    defence does nothing. The continuation still confirms at Call 1: its trend is up, so of
+    the two zones holding the close (Call 1's buy, Put 2's sell) only the buy can confirm."""
+    seen = upto("15:00")
+    defence = decide(seen[-1], ALL_WALLS, [], seen[-1].end)
+    assert (defence.action, defence.reason) == (Action.NOTHING, REJECTED_AT_BOTH)
+    step, decision = at("15:00", walls=ALL_WALLS)
+    check = step.check
+    assert check is not None and check.confirmed and check.direction == "buy"
+    assert (check.range_low, check.range_high) == CALL_RANGE
+    assert (decision.action, decision.rule) == (Action.LOOK_TO_BUY, Rule.CONTINUATION)
+    # 15:05: a close inside Put 2 is a buy, the continuation's own side: it stands
+    later, after = at("15:05", step.watch, walls=ALL_WALLS)
+    assert later.watch is not None
+    assert (after.action, after.reason) == (
+        Action.LOOK_TO_BUY,
+        "close inside Put 2 (45,500), positive gamma",
     )
+    # the mirror: Call 2 (44,500) just above Put 1; the trend is down, so the sell confirms
+    mirrored = [mirror(c) for c in CANDLES]
+    step, _ = at("15:00", candles=mirrored, walls=mirror_walls(ALL_WALLS), side=SELLERS)
+    check = step.check
+    assert check is not None and check.confirmed and check.direction == "sell"
+    assert (check.range_low, check.range_high) == (2 * PIVOT - 46_230.0, 2 * PIVOT - 45_770.0)
 
 
 def test_no_pullback_no_entry() -> None:
