@@ -154,10 +154,9 @@ def test_stale_features() -> None:
         if flow is not None:
             ages["flow"] = flow
         state = AccountState(
-            day_start_balance=1000, band_pct=0.2, day_pnl=0, week_pnl=0, open_slices=0,
-            data_age=ages,
+            b=74_366, day_pnl=0, week_pnl=0, open_slices=0, data_age=ages,
         )  # fmt: skip
-        return check_order(state, Order(Intent.ENTRY, margin=10), now, ConstitutionConfig())
+        return check_order(state, Order(Intent.ENTRY, amount=10), now, ConstitutionConfig())
 
     refused = entry(age)
     assert isinstance(refused, Refused) and refused.rule == "C10"

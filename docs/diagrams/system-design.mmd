@@ -27,8 +27,8 @@ flowchart LR
         data[Data platform - E1<br/>walls per minute, macro calendar]:::planned
         play[Playbook - E4<br/>5-minute decision, 30-second entries,<br/>5-step exits; re-entries not yet]:::built
         bot[Bot - #109<br/>adl-bot run: the clock, B/5 slices, testnet only<br/>restart takeover, owner's stop switch]:::built
-        const[Constitution - E3<br/>check_order, close_all_due, DVOL band]:::built
-        books[(Books at 00:00 UTC - #106<br/>balance, DVOL band, B; Monday starts the week<br/>missed 00:00: a late book - #123<br/>transfers flagged; Parquet, adl-books)]:::built
+        const[Constitution - E3<br/>check_order, close_all_due, margin band, B,<br/>limits in % of B, the drawdown cap - #152]:::built
+        books[(Books at 00:00 UTC - #106, #152<br/>collateral, margin band, IM rate, B, limits;<br/>Monday starts the week<br/>missed 00:00: a late book - #123<br/>transfers flagged; Parquet, adl-books)]:::built
         exec[Execution - #100<br/>own Deribit order client, testnet only<br/>reduce-only stop on every fill, reconciliation<br/>execution/, ADR 0007]:::built
         journal[(Journal - #109<br/>JSONL per asset and UTC day: decisions, orders,<br/>fills, stops, marks, the open trade)]:::built
         deribit -- trades: WebSocket + history --> candles

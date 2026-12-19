@@ -5,7 +5,8 @@
 - the walls (`adl-walls record`, a row a minute): the newest row computed by `now`;
 - the flow (`adl-flow record`): the last 2 minutes of one-second rows, rewritten every second
   (`recent.parquet`), and the end of the last row (`latest.json`, its age for C10);
-- the books (`adl-books`, at 00:00 UTC): the day's start balance, the DVOL band and B.
+- the books (`adl-books`, at 00:00 UTC): the collateral, the margin band, B and the day's
+  limits (#152).
 
 Every read filters on `now`, so a test (or a replay) that writes the future into the stores
 still never shows it to a decision.

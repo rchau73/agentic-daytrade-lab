@@ -424,11 +424,16 @@ EXPORTED: tuple[type[BaseModel], ...] = (
 class AccountData(_Model):
     """The money, as the constitution computes it (`trading/constitution.py`), every 5 s.
 
-    Money in USD; `b` is the day's budget B (`day_budget`), `band_pct` its DVOL band; the P&L in
-    B is the P&L divided by B. `day_limit`, `day_target`, `week_limit` and `week_goal` are in B,
-    from `ConstitutionConfig`. A value the server cannot compute yet is None, and `missing` says
-    why, one line each. `connected` false: no account was read (`status` says why: no key, not
-    testnet, or Deribit refused); the rest of the page works without it.
+    Money in USD. `b` is the day's budget B (#152, C1): the full trade's notional whose initial
+    margin is `margin_band_pct` of the collateral at the exchange's initial-margin rate
+    `im_rate`, both from the day's book. The P&L in % of B is `*_pct` (-0.5 is -0.5 % of B).
+    `day_limit`, `day_target`, `week_limit` and `week_goal` are the constitution's in % of B
+    (0.5, 1, 1.5, 3); `*_usd` are the same in USD as the day's book wrote them (the limits
+    negative: `day_limit_usd` -371.83); `to_day_target`, `to_day_limit`, `to_week_goal` and
+    `to_week_limit` are what the P&L still needs to reach the target or may still lose before
+    the drawdown (USD, 0 once reached). A value the server cannot compute yet is None, and
+    `missing` says why, one line each. `connected` false: no account was read (`status` says
+    why: no key, not testnet, or Deribit refused); the rest of the page works without it.
     `day_limit_reached` is the constitution's own C3 test (`close_all_due`). `flags`: what the
     owner should check, one line each, e.g. a deposit seen in the balance and kept out of the P&L.
     `book_late` (#123): the books service missed 00:00 UTC, so the day's book (B, the day-start
@@ -437,8 +442,8 @@ class AccountData(_Model):
     `open_pnl_usd` (#136): the open position's floating P&L (Deribit's `floating_profit_loss`,
     in BTC for the inverse perpetual, valued at the index), 0.0 with no position, null when the
     position was not read. `realized_pnl_usd` = `day_pnl` - `open_pnl_usd`: the closed trades'
-    P&L plus the BTC price move on the balance; null when either is. `open_pnl_b` and
-    `realized_pnl_b` are their shares of B.
+    P&L plus the BTC price move on the balance; null when either is. `open_pnl_pct` and
+    `realized_pnl_pct` are their shares of B, in %.
     """
 
     connected: bool
@@ -448,19 +453,28 @@ class AccountData(_Model):
     balance_coin: float | None
     currency: str
     b: float | None
-    band_pct: float | None
+    margin_band_pct: float | None
+    im_rate: float | None
     day_pnl: float | None
     week_pnl: float | None
-    day_pnl_b: float | None
-    week_pnl_b: float | None
+    day_pnl_pct: float | None
+    week_pnl_pct: float | None
     open_pnl_usd: float | None
     realized_pnl_usd: float | None
-    open_pnl_b: float | None
-    realized_pnl_b: float | None
+    open_pnl_pct: float | None
+    realized_pnl_pct: float | None
     day_limit: float
     day_target: float
     week_limit: float
-    week_goal: float | None
+    week_goal: float
+    day_limit_usd: float | None
+    day_target_usd: float | None
+    week_limit_usd: float | None
+    week_goal_usd: float | None
+    to_day_target: float | None
+    to_day_limit: float | None
+    to_week_goal: float | None
+    to_week_limit: float | None
     day_limit_reached: bool | None
     missing: list[str]
     flags: list[str]

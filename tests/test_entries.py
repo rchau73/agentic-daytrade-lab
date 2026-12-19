@@ -56,7 +56,7 @@ CALL_RANGE = (45_272.5, 45_727.5)  # 2026-12-18's call range: half-width 227.5, 
 PUT_RANGE = (43_282.5, 43_717.5)  # its put range: half-width 217.5, edge 43,935
 SELL_STOP = 45_955.0  # no swing known (#149): the stop at the edge, the top + 227.5
 BUY_STOP = 43_065.0  # the bottom - 217.5
-SIZE = SliceSize(amount=100.0, margin=40.0)  # B = 1,000 x 20 % = 200; B ÷ 5 = 40
+SIZE = SliceSize(amount=100.0)  # below B ÷ 5 = 20,000: the drawdown cap never binds here
 
 
 # --- builders -----------------------------------------------------------------------------------
@@ -181,8 +181,7 @@ BUYERS = {"buy": 2.0, "sell": 1.0}
 
 def account(**changes: Any) -> AccountState:
     state = AccountState(
-        day_start_balance=1_000.0,
-        band_pct=0.20,
+        b=100_000.0,  # daily target +1,000, daily drawdown -500 (#152)
         day_pnl=0.0,
         week_pnl=0.0,
         open_slices=0,
@@ -534,8 +533,9 @@ def test_a_new_high_above_the_range_does_not_move_the_stop() -> None:
 
 
 def test_the_constitution_refuses_and_the_close_is_used_up() -> None:
-    """C3: no slice at -1 B; the refusal is journaled and the next second does not retry it."""
-    state = account(day_pnl=-200.0)
+    """C3: no slice at -0.5 % of B; the refusal is journaled and the next second does not retry
+    it."""
+    state = account(day_pnl=-500.0)
     step = second(sell_build(), DECIDED, state=state)
     assert not placed(step) and kinds(step) == [GATE, REFUSED]
     assert step.events[-1].data["rule"] == "C3" and step.build.last_close is None
@@ -543,8 +543,9 @@ def test_the_constitution_refuses_and_the_close_is_used_up() -> None:
 
 
 def test_the_daily_target_lets_the_trade_being_built_finish() -> None:
-    """C4: after +2 B a new trade is refused, but the trade being built finishes its slices."""
-    target = account(day_pnl=400.0)
+    """C4: after +1 % of B a new trade is refused, but the trade being built finishes its
+    slices."""
+    target = account(day_pnl=1_000.0)
     first = second(sell_build(), DECIDED, state=target)
     assert not placed(first) and first.events[-1].data["rule"] == "C4"
     step = second(sell_build(), DECIDED)

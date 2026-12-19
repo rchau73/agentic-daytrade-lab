@@ -20,7 +20,7 @@ from pydantic import SecretStr
 
 from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.journal import BotJournal
-from agentic_daytrade_lab.bot.sizing import Sizing
+from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot, trade_number
 from agentic_daytrade_lab.data.candles import Candle, aggregate
@@ -31,6 +31,7 @@ from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.execution.client import DeribitOrderClient, StartupRefused
 from agentic_daytrade_lab.monitor.books import BooksStore, DayBook, week_start
 from agentic_daytrade_lab.monitor.trades import TradeJournal
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, day_limits
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 
 THIRTY_S = timedelta(seconds=30)
@@ -40,8 +41,9 @@ NOON = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 RUN = "1218115950"
 PUT = (43_300.0, 43_700.0)
 CALLS = [(45_300.0, 45_700.0), (46_300.0, 46_700.0)]
-B = 200.0
-SLICE = 20 * 10.0  # B / 5 = 40 USD of margin at leverage 5: 200 USD, 20 contracts
+B = 1_000.0  # the day's B (#152): 5 % of 1,000 USD of collateral at a 5 % initial-margin rate
+SLICE = 20 * 10.0  # B / 5 = 200 USD of notional: 20 contracts
+CAPPED = 80.0  # `open_trade`'s 3rd slice, made smaller by the drawdown cap (#152)
 
 
 @pytest.fixture(autouse=True)
@@ -149,7 +151,9 @@ def wall_row(at: datetime) -> WallRow:
     )
 
 
-def book(day: date, balance: float = 1_000.0) -> DayBook:
+def book(day: date, balance: float = 1_000.0, b: float = B) -> DayBook:
+    """The day's book as the recorder writes it (#152): B and the limits in % of B."""
+    limits = day_limits(b, ConstitutionConfig())
     return DayBook(
         asset="BTC",
         day=day,
@@ -158,10 +162,16 @@ def book(day: date, balance: float = 1_000.0) -> DayBook:
         balance_coin=balance / 44_000.0,
         day_start_balance=balance,
         dvol=45.0,
-        band_pct=0.20,
-        b=balance * 0.20,
         week_start=week_start(day),
-        config_version="2026-12-18",
+        config_version="2026-12-19",
+        margin_band_pct=0.05,
+        im_rate=0.05 * balance / b,
+        im_rate_source="get_margins",
+        b_usd=b,
+        daily_target_usd=limits.daily_target,
+        daily_drawdown_usd=limits.daily_drawdown,
+        weekly_goal_usd=limits.weekly_goal,
+        weekly_drawdown_usd=limits.weekly_drawdown,
     )
 
 
@@ -215,7 +225,6 @@ class World:
             Stores(self.root, "BTC", INSTRUMENT),
             BotJournal(self.root, "BTC"),
             Control(self.root, "BTC"),
-            leverage=5.0,
         )
         self.fake.now_ms = ms(now)
         await self.bot.start(now)
@@ -314,13 +323,17 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         bot = await open_trade(world)
         trade = bot.trade
         assert trade is not None and trade.trade == trade_number(NOON)
-        # slices of B / 5 at leverage 5: 20 contracts each, a stop-limit at the last close
+        # slices of B / 5: 20 contracts each, a stop-limit at the last close; the 3rd is capped
+        # by the drawdown left (#152): -0.5 % of B = 5 USD of room, slices 1 and 2 at the stop
+        # 43,100 lose 4.16 USD (fees and a tick included), so 80 USD fit at 43,490, not 200
         entries = world.entry_calls()
         assert [(p["type"], p["amount"], p["trigger_price"]) for p in entries] == [
             ("stop_limit", SLICE, 43_607.5),
             ("stop_limit", SLICE, 43_500.0),
-            ("stop_limit", SLICE, 43_490.0),
+            ("stop_limit", CAPPED, 43_490.0),
         ]
+        [capped] = [x for x in world.events("slice") if x["capped"]]
+        assert "capped by the drawdown left: room 5.00 USD, needs 6.17 USD" in capped["reason"]
         assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
         [edit] = entry_edits(world)  # slice 1 moved to the next close
         assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
@@ -422,9 +435,11 @@ def test_a_restart_mid_trade(tmp_path: Path) -> None:
         labels = [p["label"] for p in world.entry_calls()]
         assert len(labels) == len(set(labels)) == 3
         assert world.fake.called("private/edit")[-1]["trigger_price"] == 43_460.0
-        await world.fill_entry(3, 43_461.0)
+        await world.fill_entry(3, 43_461.0, CAPPED)
         await world.close(43_450.0)  # slice 3 counted; slice 4 at this close, below 43,461
-        assert [p["label"] for p in world.entry_calls()][-1] == f"adl-{RUN}-{trade.trade}-4"
+        last = world.entry_calls()[-1]
+        assert last["label"] == f"adl-{RUN}-{trade.trade}-4"
+        assert last["amount"] == 10.0  # one contract is all the drawdown left still holds
         await world.client.close()
 
     run(scenario)
@@ -575,18 +590,18 @@ def test_an_open_trade_carries_over_00_00(tmp_path: Path) -> None:
     run(scenario)
 
 
-def test_the_daily_loss_limit_stops_entries(tmp_path: Path) -> None:
-    """C3: at -1 B the bot goes flat, and no entry is placed for the rest of the day."""
+def test_the_daily_drawdown_stops_entries(tmp_path: Path) -> None:
+    """C3: at -0.5 % of B the bot goes flat, and no entry is placed for the rest of the day."""
 
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
         bot = await open_trade(world)
-        world.fake.balance_usd = 1_000.0 - B - 10  # the day is down 1.05 B
+        world.fake.balance_usd = 1_000.0 - 6.0  # the day is down 6 USD: past -0.5 % of B (-5)
         world.fake.market_price = 43_400.0
         await world.tick(world.candles[-1].end + timedelta(seconds=11))
         assert world.fake.position == 0
         assert world.fake.called("private/cancel_all_by_instrument")
-        assert [x["reason"] for x in world.events("close all")] == ["C3: daily loss limit"]
+        assert [x["reason"] for x in world.events("close all")] == ["C3: daily drawdown"]
         await world.close(43_480.0)
         assert bot.trade is None
         entries = len(world.entry_calls())
@@ -596,7 +611,7 @@ def test_the_daily_loss_limit_stops_entries(tmp_path: Path) -> None:
         assert len(world.entry_calls()) == entries
         [opened] = world.events("trade")[1:]
         ended = [x for x in world.events("build ended") if x["trade"] == opened["trade"]]
-        assert [x["reason"] for x in ended] == ["close-all: C3: daily loss limit"]
+        assert [x["reason"] for x in ended] == ["close-all: C3: daily drawdown"]
         assert len(world.events("close all")) == 1, "flat once; nothing left to close after"
         await world.client.close()  # type: ignore[union-attr]
 
@@ -614,19 +629,20 @@ def test_the_bot_sizes_from_a_late_book(tmp_path: Path) -> None:
         BooksStore(tmp_path).write(late)
         bot = await open_trade(world)
         assert bot.trade is not None
-        assert {p["amount"] for p in world.entry_calls()} == {SLICE}  # B = 200: B / 5
+        assert {p["amount"] for p in world.entry_calls()} == {SLICE, CAPPED}  # B = 1,000: B / 5
         await world.client.close()  # type: ignore[union-attr]
 
     run(scenario)
 
 
-def test_a_slice_is_b_over_5_of_margin_in_contracts() -> None:
-    assert Sizing(200.0, 5, 5.0).slice().amount == 200.0
-    assert Sizing(200.0, 5, 5.0).slice().margin == 40.0
-    assert Sizing(203.0, 5, 5.0).slice().amount == 200.0  # rounded down to the contract
-    tiny = Sizing(5.0, 5, 1.0).slice()  # 1 USD of margin: no contract
-    assert tiny.amount == 0 and tiny.margin == 10.0  # the constitution refuses it (C2)
-    assert Sizing(None, 5, 5.0).slice().amount == 0
+def test_a_slice_is_b_over_5_of_notional_in_contracts() -> None:
+    """#152: no leverage: B is already the full trade's notional."""
+    config = ConstitutionConfig()
+    assert slice_size(1_000.0, config).amount == 200.0
+    assert slice_size(1_015.0, config).amount == 200.0  # rounded down to the contract
+    assert slice_size(74_366.0, config).amount == 14_870.0
+    assert slice_size(40.0, config).amount == 0  # 8 USD: no contract; nothing is placed
+    assert slice_size(None, config).amount == 0
 
 
 def test_a_restart_keeps_the_rule_and_reads_old_journal_lines(tmp_path: Path) -> None:

@@ -26,9 +26,11 @@ recorder has written the second that ended with it (or 2 s later): the gate and 
 second. Nothing is read ahead of `now` (`stores.py`).
 
 **Before every order** the rules call `check_order` (entries), and the constitution's
-`close_all_due` runs every tick. A slice is B ÷ 5 of margin at the owner's leverage
-(`sizing.py`), B from the day's book. 00:00 UTC changes the books, the journal file and B for
-the next slices, never the trade: it carries over with its stops (C8).
+`close_all_due` runs every tick. A slice is B ÷ 5 of notional (`sizing.py`), B and the day's
+limits read back from the day's book (#152), and the drawdown cap (`constitution.cap_slice`)
+may make it smaller each time it is placed or moved; the taker fee is the exchange's quote from
+the account summary, else the constitution's. 00:00 UTC changes the books, the journal file and
+B for the next slices, never the trade: it carries over with its stops (C8).
 
 **One trade at a time.** A look-to decision opens a trade only when none is open and the owner
 has not stopped the bot. Its build ends at the next 5-minute close that is not the same look-to
@@ -66,7 +68,7 @@ from typing import Any
 from agentic_daytrade_lab.bot import journal as bj
 from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
-from agentic_daytrade_lab.bot.sizing import Sizing
+from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import Swing, by_timeframe, indicator_set
@@ -85,7 +87,6 @@ from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
     close_all_due,
-    day_budget,
 )
 from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
@@ -105,6 +106,19 @@ SIGNAL_LABELS = {Action.LOOK_TO_BUY: "Look to buy", Action.LOOK_TO_SELL: "Look t
 CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
 """The 5-minute signal of a confirmed trend continuation (#143)."""
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
+
+
+def perpetual_taker_fee(summary: dict[str, Any]) -> float | None:
+    """The perpetual's taker fee from `get_account_summary` (`extended`: its `fees` list), or
+    None when it is not there: the drawdown cap then uses the constitution's (#152)."""
+    for fee in summary.get("fees") or ():
+        if not isinstance(fee, dict) or fee.get("instrument_type") != "perpetual":
+            continue
+        with contextlib.suppress(KeyError, TypeError, ValueError):
+            value = float(fee["taker_fee"])
+            if 0 <= value < 0.01:
+                return value
+    return None
 
 
 def trade_number(decision_time: datetime) -> int:
@@ -180,7 +194,6 @@ class Bot:
         journal: BotJournal,
         control: Control,
         *,
-        leverage: float,
         constitution: ConstitutionConfig | None = None,
         entry_settings: EntrySettings | None = None,
         exit_settings: exits.ExitSettings | None = None,
@@ -191,7 +204,6 @@ class Bot:
         self.journal = journal
         self.control = control
         self.asset = stores.asset
-        self.leverage = leverage
         self.config = constitution or ConstitutionConfig()
         self.entry_settings = entry_settings or entries.DEFAULT_SETTINGS
         self.exit_settings = exit_settings or exits.DEFAULT_EXIT_SETTINGS
@@ -202,6 +214,8 @@ class Bot:
         self.trade: OpenTrade | None = None
         self.mode: Mode | None = None
         self.reading: AccountReading | None = None
+        self.taker_fee: float | None = None
+        """The perpetual's taker fee as the account summary quoted it (None: not quoted)."""
         self.account_at: datetime | None = None
         self.last_30s: datetime | None = None
         self.flow_seen: datetime | None = None  # the flow second the gate last read
@@ -246,7 +260,6 @@ class Bot:
             run=self.client.state.run,
             trade=journaled.trade if journaled else None,
             stopped=self.mode,
-            leverage=self.leverage,
             reason=(
                 f"took over trade {journaled.trade} from the journal and the exchange"
                 if journaled
@@ -370,6 +383,7 @@ class Bot:
             if usd is None:
                 usd = coin * await self.client.index_price(self.asset)
             margin = summary.get("initial_margin")
+            self.taker_fee = perpetual_taker_fee(summary)
             self.reading = AccountReading(
                 as_of=now,
                 currency=str(summary.get("currency", self.asset)),
@@ -395,8 +409,8 @@ class Bot:
         trade = self.trade
         fresh = self.reading is not None and now - self.reading.as_of <= ACCOUNT_STALE
         return AccountState(
-            day_start_balance=inputs.day_start_balance or 0.0,
-            band_pct=inputs.band_pct or 0.0,
+            b=inputs.b or 0.0,
+            limits=inputs.limits,
             day_pnl=inputs.day_pnl or 0.0,
             week_pnl=inputs.week_pnl or 0.0,
             open_slices=len(self._open_slices()),
@@ -444,9 +458,8 @@ class Bot:
 
     def _context(self, now: datetime) -> Context:
         state = self.account_state(now)
-        b = day_budget(state, self.config) if state.day_start_balance > 0 else None
-        size = Sizing(b, self.config.slices_per_trade, self.leverage).slice()
-        return Context(state, size, self.entry_settings, self.config)
+        size = slice_size(state.b if state.b > 0 else None, self.config)
+        return Context(state, size, self.entry_settings, self.config, self.taker_fee)
 
     async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
         step = entries.on_close(

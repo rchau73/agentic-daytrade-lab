@@ -67,7 +67,7 @@ function Balance({ store }: { store: AccountStore }) {
         </div>
       )}
       {view.coin && <div className="text-[12px] text-muted">{view.coin}</div>}
-      <div className="text-[12px]" data-testid="budget">
+      <div className="text-[12px]" data-testid="budget" title={view.bNote ?? undefined}>
         {view.b} <span className="text-muted">· {view.band}</span>
       </div>
       {view.late && (
@@ -173,8 +173,8 @@ function PnlMeter({
       <div className="text-[11px] text-muted">{title}</div>
       <div className={`flex flex-wrap items-baseline gap-x-2 ${FIGURE[view.state]}`}>
         <Figure text={view.usd ?? "–"} size="text-[20px]" testId={`${testId}-usd`} />
-        <span className="whitespace-nowrap text-[14px] font-semibold" data-testid={`${testId}-b`}>
-          {view.b ?? ""}
+        <span className="whitespace-nowrap text-[14px] font-semibold" data-testid={`${testId}-pct`}>
+          {view.pct ?? ""}
         </span>
       </div>
       {split && (
@@ -208,6 +208,11 @@ function PnlMeter({
       <div className={`text-[12px] ${view.state === "unavailable" ? "text-muted" : FIGURE[view.state]}`} data-testid={`${testId}-text`}>
         {view.text}
       </div>
+      {view.distance && (
+        <div className="text-[11px] text-muted" data-testid={`${testId}-distance`}>
+          {view.distance}
+        </div>
+      )}
     </section>
   );
 }

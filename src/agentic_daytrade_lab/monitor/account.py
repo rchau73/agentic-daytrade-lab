@@ -2,19 +2,20 @@
 
 `WS /ws/account` sends two messages every 5 s (ADR 0008):
 
-- `account`: the balance from Deribit (`private/get_account_summary`), and B, the P&L in B and
-  the limits computed ONLY by `trading/constitution.py` (`AccountState`, `day_budget`,
-  `close_all_due`, `ConstitutionConfig`). The DVOL band, the balance at 00:00 UTC and the day
-  and week P&L come from the books (`monitor/books.py`, #106); what is not there yet (before the
-  first 00:00 UTC, or a missed one) is sent as None, with the reason in `missing`: nothing here
-  makes one up.
+- `account`: the balance from Deribit (`private/get_account_summary`), and B, the P&L in % of B
+  and the limits computed ONLY by `trading/constitution.py` (`AccountState`, `limits_of`,
+  `close_all_due`, `ConstitutionConfig`). B, its margin band, the limits in USD, the balance at
+  00:00 UTC and the day and week P&L come from the books (`monitor/books.py`, #106); what is
+  not there yet (before the first 00:00 UTC, or a missed one) is sent as None, with the reason
+  in `missing`: nothing here makes one up.
 - `regime`: the gamma regime and flip of the latest 0DTE wall row (the walls recorder's), with
   the distance from the row's own spot to the flip, computed here so the browser does none.
   The day's sigma range is #28's `sigma` message on `/ws/market`.
 
 The Deribit key is read only, testnet only for now: any other `DERIBIT_ENV` is refused. Only
 `public/auth`, `private/get_account_summary`, `private/get_position` (the open position's
-floating P&L, #136) and `public/get_index_price` can be called (`ALLOWED_METHODS`); the client
+floating P&L, #136), `private/get_margins` (the initial-margin rate the books size B from, #152)
+and `public/get_index_price` can be called (`ALLOWED_METHODS`); the client
 refuses any other method before it reaches the network, so it can never place, edit or cancel
 an order. The access token stays in this process: never logged, never sent to the browser.
 """
@@ -43,10 +44,13 @@ from agentic_daytrade_lab.monitor.schema import (
     RegimeMessage,
 )
 from agentic_daytrade_lab.trading.constitution import (
+    C3_DRAWDOWN,
     AccountState,
     ConstitutionConfig,
+    Limits,
     close_all_due,
-    day_budget,
+    im_rate,
+    limits_of,
 )
 
 log = logging.getLogger(__name__)
@@ -58,6 +62,7 @@ ALLOWED_METHODS = frozenset(
         "public/auth",
         "private/get_account_summary",
         "private/get_position",  # #136: the open position's floating P&L, read only
+        "private/get_margins",  # #152: the initial-margin rate B is sized from, read only
         "public/get_index_price",
     }
 )
@@ -80,7 +85,7 @@ REAUTH_BEFORE = timedelta(seconds=60)  # get a new token this long before the ol
 
 # The constitution's inputs when no books are wired in: sent as None, with why. With the books
 # (`monitor/books.py`) the reasons are theirs, naming the missing day.
-MISSING_BAND = "DVOL band: no books read, so B is unavailable (C1)"
+MISSING_BAND = "B: no books read: no margin band or initial-margin rate to size it from (C1)"
 MISSING_DAY_START = "Balance at 00:00 UTC: no books read, so B is unavailable (C1, C8)"
 MISSING_DAY_PNL = "Day P&L: no books read: no balance at 00:00 UTC to measure from (C8)"
 MISSING_WEEK_PNL = "Week P&L: no books read: no balance at Monday 00:00 UTC to measure from (C5)"
@@ -194,6 +199,29 @@ class DeribitAccount:
             open_pnl_usd=None if floating is None else floating * (price or 0.0),
         )
 
+    async def margin_rate(self, amount_usd: float) -> float:
+        """The perpetual's initial-margin rate (#152, C1): `private/get_margins` for `amount_usd`
+        at the index, the larger of the buy and sell margins (in the coin) valued at the index,
+        over the amount. Raises `DeribitError` (or a KeyError/ValueError on a bad answer)."""
+        token = await self._valid_token()
+        index = await self._call(
+            "public/get_index_price", {"index_name": f"{self._currency.lower()}_usd"}
+        )
+        price = float(index["index_price"])
+        margins = await self._call(
+            "private/get_margins",
+            {
+                "instrument_name": f"{self._currency}-PERPETUAL",
+                "amount": amount_usd,
+                "price": price,
+            },
+            token=token,
+        )
+        margin = max(float(margins["buy"]), float(margins["sell"]))
+        if margin <= 0 or price <= 0:
+            raise ValueError(f"get_margins: no initial margin ({margin}) at {price}")
+        return im_rate(margin, price, amount_usd)
+
     async def _floating_pnl(self, currency: str, token: SecretStr) -> float | None:
         """The perpetual's open position's floating P&L in the coin (0.0 when flat), or None
         when Deribit does not answer: the balance is still shown, the split is not (#136)."""
@@ -279,16 +307,21 @@ def account_reader(
 
 @dataclass(frozen=True)
 class AccountInputs:
-    """The constitution's `AccountState` inputs from the books (`monitor/books.py`, #106).
+    """The constitution's `AccountState` inputs from the books (`monitor/books.py`, #106, #152).
 
     None: not available. `missing` holds the source's own reasons for its None values; left None,
     the generic ones are used. `flags` are what the owner should look at (a deposit or a
-    withdrawal seen in the balance), shown on the bar. `book_late` (#123): the day's book was
-    taken late, at `book_taken_at`, so B and the day P&L count from then, not from 00:00 UTC.
+    withdrawal seen in the balance, B from a fallback rate), shown on the bar. `book_late`
+    (#123): the day's book was taken late, at `book_taken_at`, so B and the day P&L count from
+    then, not from 00:00 UTC. `b`, `margin_band_pct`, `im_rate` and `limits` are the book's
+    (#152): what the day was sized with, read back as written.
     """
 
     day_start_balance: float | None = None
-    band_pct: float | None = None
+    b: float | None = None
+    margin_band_pct: float | None = None
+    im_rate: float | None = None
+    limits: Limits | None = None
     day_pnl: float | None = None
     week_pnl: float | None = None
     missing: tuple[str, ...] | None = None
@@ -301,6 +334,13 @@ def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
     return AccountInputs()
 
 
+def _pct(value: float | None, b: float | None) -> float | None:
+    """`value` in percent of B: -371.83 of B 74,366 is -0.5."""
+    if value is None or b is None or b <= 0:
+        return None
+    return value / b * 100
+
+
 def account_data(
     reading: AccountReading | None,
     inputs: AccountInputs,
@@ -310,10 +350,11 @@ def account_data(
     environment: str | None = None,
     currency: str = "BTC",
 ) -> AccountData:
-    """The `account` message: B, the P&L in B and the limits, only through the constitution."""
+    """The `account` message: B, the P&L in % of B and the limits, only through the
+    constitution and the day's book."""
     missing = [] if inputs.missing is None else list(inputs.missing)
     if inputs.missing is None:
-        if inputs.band_pct is None:
+        if inputs.b is None:
             missing.append(MISSING_BAND)
         if inputs.day_start_balance is None:
             missing.append(MISSING_DAY_START)
@@ -334,26 +375,26 @@ def account_data(
     if inputs.day_pnl is not None and open_pnl is not None:
         realized = round(inputs.day_pnl - open_pnl, 2)
 
-    b = day_pnl_b = week_pnl_b = open_pnl_b = realized_pnl_b = None
+    b = inputs.b if inputs.b is not None and inputs.b > 0 else None
+    limits = None
     limit_reached = None
-    if inputs.day_start_balance is not None and inputs.band_pct is not None:
+    if b is not None:
         state = AccountState(
-            day_start_balance=inputs.day_start_balance,
-            band_pct=inputs.band_pct,
+            b=b,
             day_pnl=inputs.day_pnl or 0.0,
             week_pnl=inputs.week_pnl or 0.0,
             open_slices=0,
             data_age={},
+            limits=inputs.limits,
         )
-        b = day_budget(state, config)
-        if b > 0:
-            day_pnl_b = None if inputs.day_pnl is None else inputs.day_pnl / b
-            week_pnl_b = None if inputs.week_pnl is None else inputs.week_pnl / b
-            open_pnl_b = None if open_pnl is None else open_pnl / b
-            realized_pnl_b = None if realized is None else realized / b
+        limits = limits_of(state, config)
         if inputs.day_pnl is not None:
-            limit_reached = close_all_due(state, now, config) == "C3: daily loss limit"
+            limit_reached = close_all_due(state, now, config) == C3_DRAWDOWN
 
+    day_target = None if limits is None else limits.daily_target
+    day_limit = None if limits is None else limits.daily_drawdown
+    week_goal = None if limits is None else limits.weekly_goal
+    week_limit = None if limits is None else limits.weekly_drawdown
     return AccountData(
         connected=reading is not None,
         status=status,
@@ -362,19 +403,28 @@ def account_data(
         balance_coin=None if reading is None else reading.balance_coin,
         currency=currency if reading is None else reading.currency,
         b=b,
-        band_pct=inputs.band_pct,
+        margin_band_pct=inputs.margin_band_pct,
+        im_rate=inputs.im_rate,
         day_pnl=inputs.day_pnl,
         week_pnl=inputs.week_pnl,
-        day_pnl_b=day_pnl_b,
-        week_pnl_b=week_pnl_b,
+        day_pnl_pct=_pct(inputs.day_pnl, b),
+        week_pnl_pct=_pct(inputs.week_pnl, b),
         open_pnl_usd=open_pnl,
         realized_pnl_usd=realized,
-        open_pnl_b=open_pnl_b,
-        realized_pnl_b=realized_pnl_b,
-        day_limit=config.daily_loss_b,
-        day_target=config.daily_target_b,
-        week_limit=config.weekly_loss_b,
-        week_goal=config.weekly_goal_b,
+        open_pnl_pct=_pct(open_pnl, b),
+        realized_pnl_pct=_pct(realized, b),
+        day_limit=config.daily_drawdown_pct * 100,
+        day_target=config.daily_target_pct * 100,
+        week_limit=config.weekly_drawdown_pct * 100,
+        week_goal=config.weekly_goal_pct * 100,
+        day_limit_usd=day_limit,
+        day_target_usd=day_target,
+        week_limit_usd=week_limit,
+        week_goal_usd=week_goal,
+        to_day_target=None if day_target is None else _to(day_target, inputs.day_pnl),
+        to_day_limit=None if day_limit is None else _from(day_limit, inputs.day_pnl),
+        to_week_goal=None if week_goal is None else _to(week_goal, inputs.week_pnl),
+        to_week_limit=None if week_limit is None else _from(week_limit, inputs.week_pnl),
         day_limit_reached=limit_reached,
         missing=missing,
         flags=list(inputs.flags),
@@ -382,6 +432,16 @@ def account_data(
         book_taken_at=inputs.book_taken_at,
         as_of=None if reading is None else reading.as_of,
     )
+
+
+def _to(target: float, pnl: float | None) -> float | None:
+    """USD the P&L still needs to reach a target (0 once reached)."""
+    return None if pnl is None else round(max(0.0, target - pnl), 2)
+
+
+def _from(drawdown: float, pnl: float | None) -> float | None:
+    """USD the P&L may still lose before a drawdown (0 once reached)."""
+    return None if pnl is None else round(max(0.0, pnl - drawdown), 2)
 
 
 # --- the gamma regime -------------------------------------------------------

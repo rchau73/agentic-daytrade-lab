@@ -70,6 +70,12 @@ The rules as implemented (a sell; a buy mirrors it):
   close strictly above the previous slice's fill price (a sell; below it for a buy), the
   exchange's average fill, or its trigger before the fill is seen. No fixed step. The zone,
   the edge and the gate stand.
+- **The drawdown cap (C2, 2026-12-19, #152):** before a slice is placed or its working stop
+  moved, `constitution.cap_slice` checks the trade's loss if the filled slices and this one
+  were stopped at the trade's stop (fees and one tick included) against the drawdown left.
+  Too big: the slice is placed smaller, at least one contract; a working stop that no longer
+  fits is cancelled and replaced by a smaller one; nothing fits: no slice, journaled
+  "capped by the drawdown left: room X USD, needs Y USD".
 - **The stop (E4 §4, 2026-12-18, `initial_stop`):** set when the trade is decided, at the last
   5-minute swing high confirmed by then (a fractal of `swing_fractal` candles on each side)
   above the decision's close (a sell), clamped to the edge: never above the call range's top
@@ -104,10 +110,13 @@ from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import SWING_FRACTAL, Swing, SwingKind, known_swings
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
+    Cap,
     ConstitutionConfig,
     Intent,
+    Leg,
     Order,
     Refused,
+    cap_slice,
     check_order,
 )
 from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
@@ -378,10 +387,9 @@ def start_build(decision: Decision, trade: int, *, swings: Sequence[Swing]) -> B
 
 @dataclass(frozen=True)
 class SliceSize:
-    """One slice: B ÷ 5 of margin, and the USD amount the caller sizes from it (#109)."""
+    """One slice: B ÷ 5 of notional (#109, #152), before the drawdown cap."""
 
     amount: float  # USD contracts (Deribit's inverse perpetual: multiples of 10)
-    margin: float  # USD of initial margin, what C2 checks against B ÷ 5
 
 
 @dataclass(frozen=True)
@@ -437,12 +445,14 @@ class Step:
 
 @dataclass(frozen=True)
 class Context:
-    """What placing a slice needs: the account for `check_order`, the slice's size."""
+    """What placing a slice needs: the account for `check_order` and the drawdown cap, the
+    slice's size, and the taker fee the exchange quoted (None: the constitution's)."""
 
     account: AccountState
     size: SliceSize
     settings: EntrySettings = DEFAULT_SETTINGS
     constitution: ConstitutionConfig | None = None
+    taker_fee: float | None = None
 
 
 class _Steps:
@@ -554,8 +564,39 @@ class _Steps:
         offset = settings.limit_offset_ticks * settings.tick
         return trigger + offset if self.build.direction == "buy" else trigger - offset
 
+    def cap(self, price: float, amount: float) -> Cap:
+        """C2's drawdown cap for a slice of `amount` at `price`, with the filled slices, all
+        stopped at the trade's stop."""
+        context = self.context
+        filled = [Leg(s.filled, s.fill) for s in self.build.slices if s.filled > EPSILON]
+        return cap_slice(
+            context.account,
+            filled,
+            Leg(amount, price),
+            self.stop_for(),
+            context.constitution or ConstitutionConfig(),
+            context.taker_fee,
+        )
+
+    def capped_out(self, cap: Cap, signal: str, gate: Gate) -> None:
+        """Nothing fits in the drawdown left: no slice at this close."""
+        self.build = replace(self.build, last_close=None)
+        detail = cap.reason()
+        self.event(
+            REFUSED,
+            f"{signal}; refused by C2: {detail}",
+            rule="C2",
+            detail=detail,
+            room=round(cap.room, 2),
+            needs=round(cap.needs, 2),
+            **_gate_data(gate),
+        )
+
     def place_or_move(self, price: float, gate: Gate, signal: str) -> None:
-        """A stop-limit at `price`: move the working one there, or place the next slice."""
+        """A stop-limit at `price`: move the working one there, or place the next slice.
+
+        The drawdown cap (C2) is checked first, on a move too: a working stop that no longer
+        fits is cancelled and, if a smaller one fits, a new slice of that size is placed."""
         build = self.build
         settings = self.context.settings
         stop = self.stop_for()
@@ -564,25 +605,48 @@ class _Steps:
         if pending is not None:
             if abs(pending.trigger - price) <= EPSILON and abs(pending.stop - stop) <= EPSILON:
                 return
-            self.commands.append(MoveSlice(build.trade, pending.number, price, limit, stop))
-            self.build = replace(
-                build, pending=replace(pending, trigger=price, limit=limit, stop=stop)
-            )
+            cap = self.cap(price, pending.amount)
+            if cap.amount >= pending.amount - EPSILON:
+                self.commands.append(MoveSlice(build.trade, pending.number, price, limit, stop))
+                self.build = replace(
+                    build, pending=replace(pending, trigger=price, limit=limit, stop=stop)
+                )
+                self.event(
+                    MOVED,
+                    f"{signal}: the working {build.direction} stop moves from "
+                    f"{pending.trigger:g} to {price:g}, limit {limit:g}, stop on fill {stop:g}",
+                    pending.number,
+                    trigger=price,
+                    limit=limit,
+                    stop=stop,
+                    **_gate_data(gate),
+                )
+                return
+            self.commands.append(CancelSlice(build.trade, pending.number))
+            self.build = build = replace(build, pending=None)
             self.event(
-                MOVED,
-                f"{signal}: the working {build.direction} stop moves from {pending.trigger:g} "
-                f"to {price:g}, limit {limit:g}, stop on fill {stop:g}",
+                CANCELLED,
+                f"{signal}: {cap.reason()}: the working stop of {pending.amount:g} USD is "
+                "cancelled",
                 pending.number,
-                trigger=price,
-                limit=limit,
-                stop=stop,
+                room=round(cap.room, 2),
+                needs=round(cap.needs, 2),
+            )
+        context = self.context
+        size = context.size.amount
+        if size < (context.constitution or ConstitutionConfig()).contract_usd:
+            self.build = replace(build, last_close=None)
+            self.event(
+                REFUSED,
+                f"{signal}; refused by C2: B / 5 is below one contract (no B today?)",
+                rule="C2",
+                detail="B / 5 is below one contract",
                 **_gate_data(gate),
             )
             return
-        context = self.context
         verdict = check_order(
             context.account,
-            Order(Intent.ENTRY, slices=1, margin=context.size.margin, has_stop=True),
+            Order(Intent.ENTRY, slices=1, amount=size, has_stop=True),
             self.now,
             context.constitution or ConstitutionConfig(),
         )
@@ -596,8 +660,12 @@ class _Steps:
                 **_gate_data(gate),
             )
             return
+        cap = self.cap(price, size)
+        if cap.amount <= 0:
+            self.capped_out(cap, signal, gate)
+            return
         number = build.orders + 1
-        amount = context.size.amount
+        amount = cap.amount
         self.build = replace(
             build,
             pending=Slice(number, price, limit, stop, amount, self.now),
@@ -606,16 +674,20 @@ class _Steps:
         self.commands.append(
             PlaceSlice(build.trade, number, build.direction, amount, price, limit, stop)
         )
+        smaller = f"; {cap.reason()}: {amount:g} USD of {size:g}" if cap.capped else ""
         self.event(
             SLICE,
             f"{signal}: {build.direction} stop-limit for slice {len(build.slices) + 1} of "
-            f"{settings.max_slices}, trigger {price:g}, limit {limit:g}, stop on fill {stop:g}",
+            f"{settings.max_slices}, trigger {price:g}, limit {limit:g}, stop on fill {stop:g}"
+            f"{smaller}",
             number,
             amount=amount,
-            margin=context.size.margin,
             trigger=price,
             limit=limit,
             stop=stop,
+            room=round(cap.room, 2),
+            needs=round(cap.needs, 2),
+            capped=cap.capped,
             **_gate_data(gate),
         )
 

@@ -1,5 +1,6 @@
-"""The books at 00:00 UTC (#106): the DVOL band, the day-start balance and B, the day and week
-P&L, and deposits or withdrawals flagged; a late book when 00:00 UTC was missed (#123).
+"""The books at 00:00 UTC (#106, #152): the DVOL margin band, the collateral, the initial-margin
+rate, B and the limits, the day and week P&L, and deposits or withdrawals flagged; a late book
+when 00:00 UTC was missed (#123).
 
 No network: the account is an `httpx.MockTransport` (the credentials here are made up), and the
 DVOL closes are given or served by a mock of Deribit's public answer.
@@ -19,7 +20,7 @@ import pyarrow.parquet as pq
 import pytest
 from pydantic import SecretStr
 
-from agentic_daytrade_lab.bot.sizing import Sizing
+from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.monitor.account import (
     AccountReading,
     AccountService,
@@ -48,6 +49,7 @@ from agentic_daytrade_lab.trading.constitution import (
     Order,
     Refused,
     check_order,
+    day_limits,
 )
 
 CFG = ConstitutionConfig()
@@ -55,7 +57,8 @@ CLIENT_ID = "fake-books-client-id-41c2"
 SECRET = "fake-books-client-secret-8e0d"
 TOKEN = "fake-books-token-6a17"
 PRICE = 100_000.0  # USD per BTC in the fake account
-NORMAL = [40.0, 42.0, 45.0]  # DVOL daily closes in the normal band
+NORMAL = [40.0, 42.0, 45.0]  # DVOL daily closes: the last, 45, is in the 5 % band
+RATE = 0.05  # the fake's initial-margin rate: at 5 % B is the collateral (5 % / 5 %)
 THURSDAY = date(2026, 12, 17)
 FRIDAY = date(2026, 12, 18)
 SUNDAY = date(2026, 12, 20)
@@ -77,13 +80,24 @@ class Clock:
 
 class FakeAccount:
     """Deribit's account summary for a BTC account: `coin` BTC at `PRICE`, `margin` initial
-    margin (0: no position). `fail` errors that many reads; `scope` is the token's."""
+    margin (0: no position). `fail` errors that many reads; `scope` is the token's. `rate` is
+    the perpetual's initial-margin rate `get_margins` answers with; `margins_fail` makes it err.
+    """
 
-    def __init__(self, coin: float = 0.01, scope: str = "account:read", fail: int = 0) -> None:
+    def __init__(
+        self,
+        coin: float = 0.01,
+        scope: str = "account:read",
+        fail: int = 0,
+        rate: float = RATE,
+        margins_fail: bool = False,
+    ) -> None:
         self.coin = coin
         self.margin = 0.0
         self.scope = scope
         self.fail = fail
+        self.rate = rate
+        self.margins_fail = margins_fail
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -111,6 +125,17 @@ class FakeAccount:
             }
         elif method == "private/get_position":  # #136: flat, no floating P&L
             result = {"instrument_name": "BTC-PERPETUAL", "size": 0.0, "floating_profit_loss": 0.0}
+        elif method == "public/get_index_price":
+            result = {"index_price": PRICE, "estimated_delivery_price": PRICE}
+        elif method == "private/get_margins":  # #152: margins in BTC for `amount` USD at `price`
+            if self.margins_fail:
+                error = {"code": 13021, "message": "forbidden"}
+                return httpx.Response(
+                    400, json={"jsonrpc": "2.0", "id": body["id"], "error": error}
+                )
+            params = body["params"]
+            margin = self.rate * params["amount"] / params["price"]
+            result = {"buy": margin, "sell": margin * 0.99, "min_price": 1.0, "max_price": 2.0}
         else:
             return httpx.Response(400, json={"error": {"code": -32601, "message": "not found"}})
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
@@ -140,7 +165,10 @@ def reading(when: datetime, coin: float, margin: float | None = 0.0) -> AccountR
     return AccountReading(when, "BTC", coin, coin * PRICE, margin)
 
 
-def book(day: date, start: float, band: float = 0.20) -> DayBook:
+def book(day: date, start: float, band: float = 0.05, rate: float = RATE) -> DayBook:
+    """A book as the recorder writes it (#152): B = band x start / rate, the limits in % of B."""
+    b = float(round(band * start / rate))
+    limits = day_limits(b, CFG)
     return DayBook(
         asset="BTC",
         day=day,
@@ -149,10 +177,16 @@ def book(day: date, start: float, band: float = 0.20) -> DayBook:
         balance_coin=start / PRICE,
         day_start_balance=start,
         dvol=45.0,
-        band_pct=band,
-        b=start * band,
         week_start=week_start(day),
         config_version=CFG.version,
+        margin_band_pct=band,
+        im_rate=rate,
+        im_rate_source="get_margins",
+        b_usd=b,
+        daily_target_usd=limits.daily_target,
+        daily_drawdown_usd=limits.daily_drawdown,
+        weekly_goal_usd=limits.weekly_goal,
+        weekly_drawdown_usd=limits.weekly_drawdown,
     )
 
 
@@ -160,43 +194,53 @@ def book(day: date, start: float, band: float = 0.20) -> DayBook:
 
 
 def test_b_at_00_00(tmp_path: Path) -> None:
-    """Scenario: B at 00:00. Given a margin balance of 1,000 USD at 00:00 UTC and DVOL in the
-    normal band, then B is 200 USD for the day."""
+    """Scenario: B at 00:00 (#106, updated by #152). Given a collateral of 1,000 USD at 00:00
+    UTC, DVOL 45 (the 5 % band) and an initial-margin rate of 5 %, then B is 1,000 USD for the
+    day, and the book holds the band, the rate, B and the limits."""
     clock = Clock(at(FRIDAY, 0, 0, 5))
     books = recorder(tmp_path, FakeAccount(coin=0.01), clock)
     asyncio.run(books.step())
     written = BooksStore(tmp_path).read("BTC", FRIDAY)
     assert written is not None
-    assert written.day_start_balance == 1_000.0 and written.band_pct == 0.20 and written.b == 200.0
+    assert written.day_start_balance == 1_000.0 and written.margin_band_pct == 0.05
+    assert written.im_rate == pytest.approx(RATE) and written.im_rate_source == "get_margins"
+    assert written.b_usd == 1_000.0
+    assert (written.daily_target_usd, written.daily_drawdown_usd) == (10.0, -5.0)
+    assert (written.weekly_goal_usd, written.weekly_drawdown_usd) == (30.0, -15.0)
+    assert written.band_pct is None and written.b is None  # the pre-#152 fields: history only
     assert (tmp_path / "books" / "BTC" / "2026-12-18.parquet").exists()
     # and the monitor's top bar shows it
     inputs = books_state(BooksStore(tmp_path), "BTC", at(FRIDAY, 9), reading(at(FRIDAY, 9), 0.01))
     data = account_data(None, inputs, at(FRIDAY, 9), CFG)
-    assert data.b == 200.0 and data.band_pct == 0.20 and data.day_pnl == 0.0
+    assert data.b == 1_000.0 and data.margin_band_pct == 0.05 and data.day_pnl == 0.0
 
 
 def test_the_day_against_its_limits(tmp_path: Path) -> None:
-    """Scenario: the day against its limits. Given B = 200 USD and the balance 150 USD below the
-    day's start, then the top bar shows -150.00 USD, -0.75 B (amber at 75 % of -1 B: the page)."""
+    """Scenario: the day against its limits (#152 numbers). Given B = 1,000 USD and the balance
+    3.75 USD below the day's start, then the top bar shows -3.75 USD, -0.375 % of B (amber at
+    75 % of the -0.5 % drawdown: the page), 1.25 USD left to the drawdown."""
     store = BooksStore(tmp_path)
     store.write(book(MONDAY, 1_000.0))
     store.write(book(TUESDAY, 1_000.0))
     clock = Clock(at(TUESDAY, 14))
-    fake = FakeAccount(coin=0.0085)  # 850 USD
+    fake = FakeAccount(coin=0.0099625)  # 996.25 USD
     service = AccountService("BTC", reader(fake, clock), books_inputs(store, "BTC"), clock=clock)
     asyncio.run(service.poll())
     data = service.messages()[0].data
-    assert data.b == 200.0
-    assert data.day_pnl == -150.0 and data.day_pnl_b == -0.75  # to the cent: exactly 75 %
-    assert data.week_pnl == -150.0 and data.week_goal == 3.0
-    assert -data.day_pnl_b / data.day_limit >= 0.75  # the page's amber threshold
+    assert data.b == 1_000.0
+    assert data.day_pnl == -3.75 and data.day_pnl_pct == pytest.approx(-0.375)
+    assert data.week_pnl == -3.75 and data.week_goal == 3.0 and data.week_goal_usd == 30.0
+    assert data.day_limit == 0.5 and data.day_limit_usd == -5.0
+    assert data.to_day_limit == 1.25 and data.to_day_target == 13.75
+    assert data.day_pnl_pct is not None
+    assert -data.day_pnl_pct / data.day_limit >= 0.75  # the page's amber threshold
     assert data.day_limit_reached is False
     assert data.missing == [] and data.flags == []
 
 
 def test_the_week_starts_on_monday(tmp_path: Path) -> None:
     """Scenario: the week starts on Monday. Given Monday 00:00 UTC, then the week's P&L resets and
-    the weekly loss limit is -3 B of that day's B."""
+    the weekly drawdown is -1.5 % of that day's B (#152)."""
     store = BooksStore(tmp_path)
     store.write(book(date(2026, 12, 14), 2_000.0))  # last week's Monday: a bad week since
     store.write(book(SUNDAY, 1_400.0))
@@ -206,37 +250,39 @@ def test_the_week_starts_on_monday(tmp_path: Path) -> None:
     clock = Clock(at(MONDAY, 0, 0, 5))
     asyncio.run(recorder(tmp_path, FakeAccount(coin=0.0125), clock).step())
     monday = store.read("BTC", MONDAY)
-    assert monday is not None and monday.week_start == MONDAY and monday.b == 250.0
+    assert monday is not None and monday.week_start == MONDAY and monday.b_usd == 1_250.0
+    assert monday.weekly_drawdown_usd == -18.75
     now = at(MONDAY, 0, 1)
     inputs = books_state(store, "BTC", now, reading(now, 0.0125))
     assert inputs.week_pnl == 0.0 and inputs.day_pnl == 0.0  # the week resets
-    # The weekly loss limit is -3 B of Monday's B (250 USD): -750 USD.
+    # The weekly drawdown is -1.5 % of Monday's B (1,250 USD): -18.75 USD.
     state = AccountState(
-        day_start_balance=1_250.0,
-        band_pct=0.20,
-        day_pnl=-100.0,
-        week_pnl=-750.0,
+        b=1_250.0,
+        day_pnl=-1.0,
+        week_pnl=-18.75,
         open_slices=0,
         data_age={},
+        limits=monday.limits,
     )
-    refused = check_order(state, Order(Intent.ENTRY, margin=10.0), now, CFG)
+    refused = check_order(state, Order(Intent.ENTRY, amount=10.0), now, CFG)
     assert isinstance(refused, Refused) and refused.rule == "C5"
 
 
 # --- the band ----------------------------------------------------------------------------------
 
 
-def test_a_band_change_is_confirmed_after_2_daily_closes(tmp_path: Path) -> None:
-    """One close in a higher band does not move B; the second in a row does."""
+def test_the_band_is_the_last_daily_close(tmp_path: Path) -> None:
+    """#152: the band follows the last completed DVOL close, with no confirmation."""
     store = BooksStore(tmp_path)
     clock = Clock(at(THURSDAY, 0, 1))
     asyncio.run(recorder(tmp_path, FakeAccount(coin=0.01), clock, [45.0, 62.0]).step())
     clock.now = at(FRIDAY, 0, 1)
-    asyncio.run(recorder(tmp_path, FakeAccount(coin=0.01), clock, [45.0, 62.0, 65.0]).step())
+    asyncio.run(recorder(tmp_path, FakeAccount(coin=0.01), clock, [45.0, 62.0, 75.0]).step())
     thursday, friday = store.read("BTC", THURSDAY), store.read("BTC", FRIDAY)
-    assert thursday is not None and thursday.band_pct == 0.20 and thursday.b == 200.0
-    assert friday is not None and friday.band_pct == 0.35 and friday.b == 350.0
-    assert friday.dvol == 65.0
+    assert thursday is not None and thursday.margin_band_pct == 0.10
+    assert thursday.b_usd == 2_000.0
+    assert friday is not None and friday.margin_band_pct == 0.15 and friday.b_usd == 3_000.0
+    assert friday.dvol == 75.0
 
 
 def test_dvol_closes_leave_out_the_forming_day() -> None:
@@ -286,7 +332,7 @@ def test_first_run_with_no_books_yet_shows_why_and_does_not_crash(tmp_path: Path
     asyncio.run(service.poll())
     data = service.messages()[0].data
     assert data.connected is True and data.balance == 1_000.0
-    assert data.b is None and data.band_pct is None
+    assert data.b is None and data.margin_band_pct is None
     assert data.day_pnl is None and data.week_pnl is None
     assert any("No book for 2026-12-18" in m for m in data.missing)
     assert any("no book for Monday 2026-12-14" in m for m in data.missing)
@@ -307,8 +353,8 @@ def test_a_restart_after_00_00(tmp_path: Path, caplog: pytest.LogCaptureFixture)
     assert written is not None
     assert written.late is True and written.taken_at == at(FRIDAY, 14, 39, 2)
     assert written.day_start_balance == pytest.approx(1_050.0)
-    assert written.dvol == 45.0 and written.band_pct == 0.20  # the last close: as at 00:00
-    assert written.b == pytest.approx(210.0)
+    assert written.dvol == 45.0 and written.margin_band_pct == 0.05  # the last close
+    assert written.b_usd == 1_050.0
     # The gap is recorded in the books log, and logged.
     (line,) = store.log("BTC", FRIDAY)
     assert line["event"] == LATE_BOOK
@@ -319,15 +365,15 @@ def test_a_restart_after_00_00(tmp_path: Path, caplog: pytest.LogCaptureFixture)
     # The day P&L counts from the late book; B is there to size slices with.
     now = at(FRIDAY, 15)
     inputs = books_state(store, "BTC", now, reading(now, 0.0100))
-    assert inputs.day_start_balance == pytest.approx(1_050.0) and inputs.band_pct == 0.20
+    assert inputs.day_start_balance == pytest.approx(1_050.0) and inputs.margin_band_pct == 0.05
     assert inputs.day_pnl == pytest.approx(-50.0)
     assert inputs.book_late is True and inputs.book_taken_at == at(FRIDAY, 14, 39, 2)
     assert not any("No book for" in m for m in inputs.missing or ())
     data = account_data(None, inputs, now, CFG)
-    assert data.b == pytest.approx(210.0) and data.day_pnl_b == pytest.approx(-50.0 / 210.0)
+    assert data.b == 1_050.0 and data.day_pnl_pct == pytest.approx(-50.0 / 1_050.0 * 100)
     assert data.book_late is True and data.book_taken_at == at(FRIDAY, 14, 39, 2)
-    size = Sizing(data.b, CFG.slices_per_trade, 5.0).slice()  # the bot's sizing (#109)
-    assert size.amount == 210.0 and size.margin == pytest.approx(42.0)  # B / 5 of margin
+    size = slice_size(data.b, CFG)  # the bot's sizing (#109, #152)
+    assert size.amount == 210.0  # B / 5 of notional
 
 
 def test_an_on_time_book_is_never_replaced(tmp_path: Path) -> None:

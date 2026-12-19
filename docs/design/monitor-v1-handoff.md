@@ -83,10 +83,10 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
 | Card | Content |
 |---|---|
 | Instrument | Name, stream state with a dot (live, connecting, lost, closed) |
-| Margin balance | Balance, B and its DVOL band; a late book (#123) adds "B · late, 11:39 BRT" in amber, with why in its tooltip |
+| Margin balance | Balance, B short and its margin band, "B 74.4K · 10 % band" (#152; the tooltip gives B exact, the band and the initial-margin rate); a late book (#123) adds "B · late, 11:39 BRT" in amber, with why in its tooltip |
 | **Gamma regime · 0DTE** | ▲ POSITIVE (cyan) or ▼ NEGATIVE (orange; the card border turns orange too); the flip level; "spot N above or below the flip (±x %)"; one line on what it means. Unknown when there are no walls yet. |
-| Day P&L | USD, B, a meter from −1 B to +2 B, text state ("21 % of the daily target" or "⚠ 75 % of the daily loss limit"). Under the total, the split (#136): "Realized −12.40 USD · Open +33.10 USD", signed, same precision; "Open 0.00 USD" with no position. Open is the open position's floating P&L (Deribit's `floating_profit_loss`, BTC, at the index); Realized is Day P&L − Open, so it also carries the BTC price move on the balance. The tooltip gives both in B and says so in one line. Hidden while either part is unknown. |
-| Week P&L | USD, B, a meter from −3 B to +3 B |
+| Day P&L | USD, its % of B ("−0.38 % of B"), a meter from −0.5 % to +1 % of B (#152), text state ("21 % of the daily target" or "⚠ 75 % of the daily drawdown"), and the distances ("1,022.54 USD to the target · 92.95 USD to the drawdown"). Under the total, the split (#136): "Realized −12.40 USD · Open +33.10 USD", signed, same precision; "Open 0.00 USD" with no position. Open is the open position's floating P&L (Deribit's `floating_profit_loss`, BTC, at the index); Realized is Day P&L − Open, so it also carries the BTC price move on the balance. The tooltip gives both in % of B and says so in one line. Hidden while either part is unknown. |
+| Week P&L | USD, its % of B, a meter from −1.5 % to +3 % of B (the goal reported only), and the distances to the goal and the drawdown |
 | Data age | Candles, walls and flow against the C10 limits: ✓ / ! / ×; and which channels feed the tapes and the DOM, "flow: raw" or "flow: 100 ms" (#102); the server's clock at its last message, "11:00:00 BRT" (#114) |
 
 The balance card adds "Books reset 21:00 BRT (00:00 UTC)" and the gamma card "0DTE expiry 05:00 BRT (08:00 UTC)" (#114).

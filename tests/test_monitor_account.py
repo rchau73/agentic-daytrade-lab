@@ -191,21 +191,31 @@ def wall_row(flip: float | None, spot: float, regime: str | None = "NEGATIVE") -
 
 
 def test_the_day_against_its_limits() -> None:
-    """Scenario: the day against its limits. Given B = 200 USD and a day P&L of -150 USD, then
-    the bar shows -150.00 USD, -0.75 B, amber (75 % of the -1 B loss limit)."""
+    """Scenario: the day against its limits (#152). Given B = 74,366 USD and a day P&L of
+    -278.88 USD, then the bar shows -278.88 USD, -0.375 % of B, amber (75 % of the -0.5 %
+    drawdown), 92.95 USD left to the drawdown and 1,022.54 to the target."""
     inputs = AccountInputs(
-        day_start_balance=1_000.0, band_pct=0.20, day_pnl=-150.0, week_pnl=-150.0
-    )
+        day_start_balance=22_979.0, b=74_366.0, margin_band_pct=0.10, im_rate=0.0309,
+        day_pnl=-278.88, week_pnl=-278.88,
+    )  # fmt: skip
     data = account_data(None, inputs, T0, CFG)
-    assert data.b == 200.0  # the constitution's day_budget: 20 % of 1,000
-    assert data.day_pnl == -150.0
-    assert data.day_pnl_b == -0.75
-    assert data.day_limit == 1.0  # C3, in B: "loss limit -1 B"
-    assert data.day_target == 2.0 and data.week_limit == 3.0
-    assert -data.day_pnl_b / data.day_limit >= 0.75  # the amber threshold the page applies
+    assert data.b == 74_366.0 and data.margin_band_pct == 0.10 and data.im_rate == 0.0309
+    assert data.day_pnl == -278.88
+    assert data.day_pnl_pct == pytest.approx(-0.375, abs=1e-4)
+    assert data.day_limit == 0.5 and data.day_limit_usd == -371.83  # C3: -0.5 % of B
+    assert data.day_target == 1.0 and data.day_target_usd == 743.66  # C4
+    assert data.week_limit == 1.5 and data.week_limit_usd == -1_115.49  # C5
+    assert data.week_goal == 3.0 and data.week_goal_usd == 2_230.98
+    assert data.to_day_limit == 92.95 and data.to_day_target == 1_022.54
+    assert data.to_week_limit == 836.61 and data.to_week_goal == 2_509.86
+    assert data.day_pnl is not None and data.day_limit_usd is not None
+    assert data.day_pnl / data.day_limit_usd >= 0.75  # the amber threshold the page applies
     assert data.day_limit_reached is False
-    reached = account_data(None, AccountInputs(1_000.0, 0.20, -200.0, -200.0), T0, CFG)
+    reached = account_data(
+        None, AccountInputs(22_979.0, 74_366.0, day_pnl=-371.83, week_pnl=-371.83), T0, CFG
+    )
     assert reached.day_limit_reached is True  # the constitution's C3 (close_all_due)
+    assert reached.to_day_limit == 0.0
 
 
 def test_no_key() -> None:
@@ -397,15 +407,15 @@ def test_errors_back_off_and_recover() -> None:
 
 
 def test_the_balance_is_read_but_b_and_the_pnl_are_unavailable_without_their_inputs() -> None:
-    """With no books wired in, the DVOL band, the balance at 00:00 UTC and the P&L are
-    unavailable, with why; the weekly goal is the constitution's own (C5, +3 B)."""
+    """With no books wired in, B, the balance at 00:00 UTC and the P&L are unavailable, with
+    why; the weekly goal is the constitution's own (C5, +3 % of B)."""
     fake = FakeDeribit()
     service = AccountService("BTC", client(fake), clock=Clock())
     asyncio.run(service.poll())
     account = service.messages()[0].data
     assert account.connected is True and account.environment == "testnet"
     assert account.balance == 1_034.5
-    assert account.b is None and account.day_pnl_b is None
+    assert account.b is None and account.day_pnl_pct is None and account.week_goal_usd is None
     assert account.week_goal == 3.0
     assert len(account.missing) == 4 and account.flags == []
 
@@ -447,9 +457,7 @@ def test_a_coin_account_is_valued_at_the_deribit_index() -> None:
 
 # --- #136: the day P&L split into realized and open ---------------------------------------------
 
-SPLIT_INPUTS = AccountInputs(
-    day_start_balance=1_000.0, band_pct=0.20, day_pnl=20.70, week_pnl=20.70
-)
+SPLIT_INPUTS = AccountInputs(day_start_balance=1_000.0, b=1_000.0, day_pnl=20.70, week_pnl=20.70)
 
 
 def reading_with(open_pnl: float | None) -> AccountReading:
@@ -463,9 +471,9 @@ def test_the_split() -> None:
     assert data.day_pnl == 20.70
     assert data.open_pnl_usd == 33.10
     assert data.realized_pnl_usd == -12.40
-    assert data.b == 200.0
-    assert data.open_pnl_b == pytest.approx(0.1655)
-    assert data.realized_pnl_b == pytest.approx(-0.062)
+    assert data.b == 1_000.0
+    assert data.open_pnl_pct == pytest.approx(3.31)  # % of B
+    assert data.realized_pnl_pct == pytest.approx(-1.24)
 
 
 def test_flat() -> None:
