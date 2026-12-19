@@ -132,6 +132,8 @@ class AccountReading:
     open_pnl_usd: float | None = None
     """The open position's floating P&L (#136): Deribit's `floating_profit_loss` (in the coin
     for the inverse perpetual) valued at the index; 0.0 with no position, None when not read."""
+    open_pnl_coin: float | None = None  # the same floating P&L in the coin (#155)
+    index_usd: float | None = None  # the coin's Deribit index, when it was read (#155)
 
 
 class DeribitAccount:
@@ -197,6 +199,8 @@ class DeribitAccount:
             balance_usd=float(usd),
             initial_margin=None if margin is None else float(margin),
             open_pnl_usd=None if floating is None else floating * (price or 0.0),
+            open_pnl_coin=floating,
+            index_usd=price,
         )
 
     async def margin_rate(self, amount_usd: float) -> float:

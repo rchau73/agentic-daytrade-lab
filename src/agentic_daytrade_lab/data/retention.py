@@ -14,6 +14,8 @@ The 0DTE walls follow the same ladder from 1 minute instead of 30 s (`WALL_LADDE
 coarser wall row is the wall row at that candle's close, not an average (`walls_at_close`).
 
 Raw flow (the DOM and Times & Trades messages) is kept 5 days, then deleted (`clean_flow`).
+The account's equity snapshots (#155, one a minute) are kept two years, then deleted
+(`clean_account`), as the per-second flow features.
 
 Age is `today - day` in whole UTC days. `retention_plan` is pure (it takes `today`);
 `apply` does the file work and never deletes a day before its coarser replacement is written.
@@ -25,7 +27,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
 from agentic_daytrade_lab.data.candles import aggregate, bucket_start
-from agentic_daytrade_lab.data.store import ONE_MINUTE, CandleStore, FlowStore, WallStore
+from agentic_daytrade_lab.data.store import (
+    ONE_MINUTE,
+    AccountStore,
+    CandleStore,
+    FlowStore,
+    WallStore,
+)
 from agentic_daytrade_lab.data.walls import WallRow
 
 log = logging.getLogger(__name__)
@@ -152,4 +160,19 @@ def clean_flow(store: FlowStore, today: date, dry_run: bool = False) -> list[tup
                 if not dry_run:
                     store.delete_day(instrument, kind, day)
                 deleted.append((kind, instrument, day))
+    return deleted
+
+
+def clean_account(
+    store: AccountStore, today: date, dry_run: bool = False
+) -> list[tuple[str, date]]:
+    """Delete the equity snapshot days past two years (#155); returns (asset, day) deleted (or,
+    with `dry_run`, that would be). The Performance page reads the books' daily rows for older
+    days, which are kept."""
+    deleted = []
+    for asset in store.assets():
+        for day in expired(store.days(asset), today, MAX_AGE_DAYS):
+            if not dry_run:
+                store.delete_day(asset, day)
+            deleted.append((asset, day))
     return deleted

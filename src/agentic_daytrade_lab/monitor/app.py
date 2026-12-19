@@ -1,6 +1,6 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
-(#154), `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
-routes `/detail` and `/performance` get the same `index.html`).
+(#154), `GET /api/performance` (#155), `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and
+the page at `/` (its client-side routes `/detail` and `/performance` get the same `index.html`).
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
@@ -37,6 +37,7 @@ from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
+from agentic_daytrade_lab.monitor.performance import Performance
 from agentic_daytrade_lab.monitor.schema import (
     CandleHistory,
     FlowFeed,
@@ -44,6 +45,9 @@ from agentic_daytrade_lab.monitor.schema import (
     FreshnessMessage,
     Health,
     JournalDay,
+    PerformanceData,
+    PerformancePeriod,
+    PerformanceUnit,
     Timeframe,
     WallsHistory,
 )
@@ -209,11 +213,15 @@ def create_app(
     flow: "FlowService | None" = None,
     account: AccountService | None = None,
     journal: JournalReader | None = None,
+    performance: Performance | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
-    trade events come from (`service.trades`)."""
+    trade events come from (`service.trades`). `performance` reads the books, the equity
+    snapshots and the journal for the Performance page; by default the journal only."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
+    if performance is None:
+        performance = Performance(service.market.asset, journal=journal)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -294,6 +302,17 @@ def create_app(
                 as_of=now,
             )
         return journal.day(day, now)
+
+    @app.get("/api/performance")
+    def performance_period(
+        period: PerformancePeriod = "1d", unit: PerformanceUnit = "btc"
+    ) -> PerformanceData:
+        """The accumulated P&L, the coin balance and the closed trades of a period, bucketed,
+        with the summary tiles (#155). A period or unit outside the lists is a 422.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        return performance.read(period, unit, service.clock())
 
     @app.websocket("/ws/market")
     async def market(ws: WebSocket) -> None:

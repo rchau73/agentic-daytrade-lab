@@ -116,7 +116,7 @@ export function App() {
         <Overview />
       </div>
       {route === "detail" && <DetailPage search={search} />}
-      {route === "performance" && <PerformancePage />}
+      {route === "performance" && <PerformancePage search={search} />}
     </div>
   );
 }

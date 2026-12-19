@@ -65,7 +65,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-candles backfill --start 2026-12-16 --end 2026-12-17   # Parquet under data/
 .venv/bin/adl-candles check --hours 6      # our 5 m (from 30 s) vs Deribit's own candles
 .venv/bin/adl-candles record               # live, from the trades WebSocket
-.venv/bin/adl-candles retain               # daily: record the ended days' wall touches, roll old candles and walls up, raw flow kept 5 days
+.venv/bin/adl-candles retain               # daily: record the ended days' wall touches, roll old candles and walls up, raw flow kept 5 days, equity snapshots 2 years
 .venv/bin/adl-walls record                 # 0DTE walls a minute; range = wall ± 0.10/0.20/0.30 % by UTC day type (ADL_WALL_HALF_WIDTH_PCT_*, ADL_HOLIDAYS)
 .venv/bin/adl-walls ranges show            # the active half-widths, their source (file or env), today's day type and ranges
 .venv/bin/adl-walls ranges set --normal 0.15   # change them at runtime (#139): the recorder's next minute, no restart
@@ -81,7 +81,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 # top bar (#30): a read-only testnet key in .env, DERIBIT_READ_CLIENT_ID/SECRET + DERIBIT_ENV=testnet
 # every trade live (#102): ADL_FLOW_RAW=true + a MAINNET read-only key, DERIBIT_MAINNET_READ_CLIENT_ID/SECRET (else 100 ms)
 .venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, GET /api/walls, WS /ws/market, WS /ws/flow, WS /ws/account
-# pages (#154): / Overview, /detail the bot's journal (GET /api/journal?date=YYYY-MM-DD, --journal-root), /performance
+# pages (#154): / Overview, /detail the bot's journal (GET /api/journal?date=YYYY-MM-DD, --journal-root), /performance the accumulated P&L and BTC balance by period (GET /api/performance?period=8h&unit=btc, #155)
 (cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
 (cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
 
@@ -126,7 +126,7 @@ scripts/deploy.sh ranges reset        # back to ADL_WALL_HALF_WIDTH_PCT_* (else 
 | `flow` | `adl-flow record` (flow features every second, raw trades and book) | the last row is at most 1 s old (C10); up to 30 min to start, while it reads the day's trades |
 | `retention` | `adl-candles retain`, at start and then every 24 h | (no check: it sleeps) |
 | `monitor` | `adl-monitor` (the live chart page, http://127.0.0.1:8000; `ADL_MONITOR_PORT` changes the port) | the server answers `/api/health` |
-| `books` | `adl-books` (#106, #152): at 00:00 UTC the collateral, the DVOL margin band, the initial-margin rate (`private/get_margins`; the last recorded one if it fails), B and the day's limits under `books/<ASSET>/<day>.parquet` (missed 00:00, e.g. a restart: a late book at its first run that day, #123, its gap in `books/<ASSET>/log/<day>.jsonl`); deposits and withdrawals flagged | (no check: a book is written once a day) |
+| `books` | `adl-books` (#106, #152): at 00:00 UTC the collateral, the DVOL margin band, the initial-margin rate (`private/get_margins`; the last recorded one if it fails), B and the day's limits under `books/<ASSET>/<day>.parquet` (missed 00:00, e.g. a restart: a late book at its first run that day, #123, its gap in `books/<ASSET>/log/<day>.jsonl`); deposits and withdrawals flagged; every minute the account's equity snapshot under `account/<ASSET>/date=<day>/` for the Performance page (#155) | (no check: a book is written once a day) |
 | `bot` | `adl-bot run` (#109): the playbook on Deribit testnet. Not started by `up` (compose profile `bot`); the owner starts it with `start-bot`. Once running, `up` recreates it on the new image (#133) | (no check: it journals every tick's outcome under `journal/<ASSET>/<day>.jsonl` in the `bot` volume) |
 
 - [Dockerfile](Dockerfile): Python 3.13 slim, the package installed, a non-root user; [.dockerignore](.dockerignore) lets in only the package, so no `.env`, `data/` or `.git` can reach the image.

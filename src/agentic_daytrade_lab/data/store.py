@@ -1,7 +1,7 @@
 """Market data on disk: Parquet partitioned by instrument and UTC day, queried with DuckDB.
 
-Candles, walls, the walls' touch records, the day's sigma and flow each have their own store
-below.
+Candles, walls, the walls' touch records, the day's sigma, flow and the account's equity
+snapshots (#155) each have their own store below.
 
 Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/part.parquet`.
 Writing a day again replaces it, so a backfill can be re-run safely.
@@ -460,3 +460,105 @@ class FlowStore:
     def _dir(self, instrument: str, kind: str, day: date | None) -> Path:
         base = self.root / "flow" / kind / f"instrument={instrument}"
         return base if day is None else base / f"date={day.isoformat()}"
+
+
+EQUITY_SCHEMA = pa.schema(
+    [
+        ("time", pa.timestamp("ms", tz="UTC")),
+        ("currency", pa.string()),
+        ("equity_coin", pa.float64()),
+        ("balance_coin", pa.float64()),
+        ("index_usd", pa.float64()),
+        ("open_pnl_coin", pa.float64()),
+        ("open_pnl_usd", pa.float64()),
+    ]
+)
+
+
+@dataclass(frozen=True)
+class EquitySnapshot:
+    """The account at one minute (#155), read with the monitor's read-only key.
+
+    `equity_coin` is Deribit's margin balance (open P&L included); `balance_coin` the same less
+    the open position's floating P&L (equal to it when flat). `index_usd` is the coin's Deribit
+    index at the reading: the equity in USD is `equity_coin` x `index_usd`. None: not read.
+    """
+
+    time: datetime
+    currency: str
+    equity_coin: float
+    balance_coin: float
+    index_usd: float | None
+    open_pnl_coin: float | None
+    open_pnl_usd: float | None
+
+    @property
+    def equity_usd(self) -> float | None:
+        return None if self.index_usd is None else self.equity_coin * self.index_usd
+
+
+class AccountStore:
+    """The account's equity snapshots (#155), one a minute, one Parquet file per asset and UTC day.
+
+    Layout: `<root>/account/BTC/date=2026-12-18/part.parquet`. The day is small (1,440 rows at
+    most): each snapshot rewrites it whole, via a temporary name, so a crash never leaves half a
+    file; a snapshot for a minute already stored replaces it. Retention deletes a day past two
+    years (`retention.clean_account`).
+    """
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def path(self, asset: str, day: date) -> Path:
+        return self.root / "account" / asset / f"date={day.isoformat()}" / "part.parquet"
+
+    def append(self, asset: str, snapshot: EquitySnapshot) -> Path:
+        minute = snapshot.time.replace(second=0, microsecond=0)
+        day = snapshot.time.astimezone(UTC).date()
+        rows = {s.time.replace(second=0, microsecond=0): s for s in self.read_day(asset, day)}
+        rows[minute] = snapshot
+        return self.write_day(asset, day, [rows[t] for t in sorted(rows)])
+
+    def write_day(self, asset: str, day: date, snapshots: Sequence[EquitySnapshot]) -> Path:
+        """Replace one day's file with `snapshots` (written whole, then renamed)."""
+        path = self.path(asset, day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        table = pa.Table.from_pylist([asdict(s) for s in snapshots], schema=EQUITY_SCHEMA)
+        pq.write_table(table, tmp)
+        os.replace(tmp, path)
+        return path
+
+    def read_day(self, asset: str, day: date) -> list[EquitySnapshot]:
+        """The day's snapshots, oldest first; empty when none was taken that day."""
+        path = self.path(asset, day)
+        if not path.exists():
+            return []
+        return [
+            EquitySnapshot(**{**raw, "time": raw["time"].astimezone(UTC)})
+            for raw in pq.read_table(path).to_pylist()
+        ]
+
+    def read(self, asset: str, start: datetime, end: datetime) -> list[EquitySnapshot]:
+        """The snapshots in [start, end), oldest first, reading only the days in between."""
+        out: list[EquitySnapshot] = []
+        for day in self.days(asset):
+            if start.date() <= day <= end.date():
+                out.extend(s for s in self.read_day(asset, day) if start <= s.time < end)
+        return out
+
+    def assets(self) -> list[str]:
+        return sorted(p.name for p in (self.root / "account").glob("*") if p.is_dir())
+
+    def days(self, asset: str) -> list[date]:
+        """The UTC days on disk, oldest first."""
+        found = (self.root / "account" / asset).glob("date=*/part.parquet")
+        return sorted(date.fromisoformat(p.parent.name.removeprefix("date=")) for p in found)
+
+    def delete_day(self, asset: str, day: date) -> None:
+        """Remove one day (a missing day is fine); refuses a path outside `<root>/account`."""
+        target = self.path(asset, day).parent.resolve()
+        base = (self.root / "account").resolve()
+        if target == base or not target.is_relative_to(base):
+            raise ValueError(f"{target} is outside the account store")
+        shutil.rmtree(target, ignore_errors=True)

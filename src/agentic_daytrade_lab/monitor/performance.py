@@ -1,0 +1,385 @@
+"""The Performance page (#155): `GET /api/performance?period=…&unit=btc|usd`.
+
+The bot's accumulated P&L, its coin balance and its closed trades over a period, computed here
+(ADR 0008: the server computes, the browser draws):
+
+- **The equity:** one snapshot a minute (`data/store.py`, `AccountStore`), written by the books
+  service from the minute's account reading (`books.snapshot_of`). Before the first snapshot,
+  each day's book (`books.py`, 00:00 UTC, or late) is one point: its balance in the coin and in
+  USD. So `all` starts at the first book, and any period reaching back before the snapshots is
+  filled in from the books.
+- **The P&L:** the equity at each point less the equity at the period's first point, in the coin
+  or in USD; deposits the books keep out of the P&L (`Transfer.excluded`) are taken out, as the
+  books do. USD is the equity in USD, as the books measure the day (C3-C5): it carries the coin's
+  price move on the balance, the coin does not.
+- **The buckets:** the points are thinned to the finest bucket that leaves at most `MAX_POINTS`
+  (the last point of each bucket, at its own time); the drawdown is taken on every point.
+- **The trades:** the journal's closed trades whose last fill is in the period, as markers.
+- **The tiles:** the period's P&L (coin, USD, % of today's B), the trades and the win rate, the
+  largest drawdown, and today's and this week's P&L against the books' target and drawdown, the
+  top bar's figures (`account.account_data`, through the constitution).
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+from agentic_daytrade_lab.data.candles import bucket_start
+from agentic_daytrade_lab.data.store import AccountStore, EquitySnapshot
+from agentic_daytrade_lab.monitor.account import AccountReading, account_data
+from agentic_daytrade_lab.monitor.books import BooksStore, Transfer, books_state, midnight
+from agentic_daytrade_lab.monitor.journal_day import JournalReader
+from agentic_daytrade_lab.monitor.schema import (
+    AccountData,
+    LimitProgress,
+    PerformanceData,
+    PerformancePeriod,
+    PerformancePoint,
+    PerformanceTiles,
+    PerformanceTrade,
+    PerformanceUnit,
+    PointSource,
+)
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
+
+PERIODS: dict[PerformancePeriod, timedelta | None] = {
+    "1h": timedelta(hours=1),
+    "4h": timedelta(hours=4),
+    "8h": timedelta(hours=8),
+    "12h": timedelta(hours=12),
+    "1d": timedelta(days=1),
+    "2d": timedelta(days=2),
+    "3d": timedelta(days=3),
+    "1w": timedelta(days=7),
+    "1M": timedelta(days=30),
+    "all": None,
+}
+"""Each period's span back from now; `all` from the first book."""
+BUCKETS = tuple(timedelta(minutes=m) for m in (1, 2, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440))
+MAX_POINTS = 400
+"""At most this many buckets on the line: enough for a 1,000 px chart, light to send."""
+STALE_AFTER = timedelta(minutes=3)
+"""A snapshot is taken every minute: older than three, the recorder missed two."""
+
+NO_SNAPSHOTS = (
+    "No equity snapshots yet: the books service stores one a minute; until then the line is the "
+    "daily books (00:00 UTC)"
+)
+NO_TODAY = "Today's P&L: no equity snapshot today to measure it with"
+NO_B = "% of B: no B in today's book"
+
+
+@dataclass(frozen=True)
+class _Equity:
+    time: datetime
+    coin: float
+    usd: float | None
+    balance: float
+    source: PointSource
+
+
+def bucket_for(span: timedelta) -> timedelta:
+    """The finest bucket that leaves at most `MAX_POINTS` on a span."""
+    for bucket in BUCKETS:
+        if span / bucket <= MAX_POINTS:
+            return bucket
+    return BUCKETS[-1]
+
+
+def max_drawdown(values: Sequence[float]) -> float | None:
+    """The largest fall from a peak to a later trough, as a negative number (0: none)."""
+    if not values:
+        return None
+    peak, worst = values[0], 0.0
+    for value in values:
+        peak = max(peak, value)
+        worst = min(worst, value - peak)
+    return worst
+
+
+def thin(times: Sequence[datetime], bucket: timedelta) -> list[int]:
+    """The indexes kept: the first point (the line's 0), then the last point of each bucket."""
+    if not times:
+        return []
+    last: dict[datetime, int] = {}
+    for i in range(1, len(times)):
+        last[bucket_start(times[i], bucket)] = i
+    return [0, *(last[k] for k in sorted(last))]
+
+
+class Performance:
+    """The Performance page's figures for one asset: the books, the equity snapshots and the
+    journal (all read only). A store left None reads as empty."""
+
+    def __init__(
+        self,
+        asset: str,
+        books: BooksStore | None = None,
+        snapshots: AccountStore | None = None,
+        journal: JournalReader | None = None,
+        config: ConstitutionConfig | None = None,
+    ) -> None:
+        self.asset = asset
+        self.books = books
+        self.snapshots = snapshots
+        self.journal = journal
+        self.config = config or ConstitutionConfig()
+
+    def read(
+        self, period: PerformancePeriod, unit: PerformanceUnit, now: datetime
+    ) -> PerformanceData:
+        span = PERIODS[period]
+        since = None if span is None else now - span
+        book_days = self.books.days(self.asset) if self.books is not None else []
+        snap_days = self.snapshots.days(self.asset) if self.snapshots is not None else []
+        first_snap = last_snap = None
+        if self.snapshots is not None and snap_days:
+            first_snap = _edge(self.snapshots.read_day(self.asset, snap_days[0]), first=True)
+            last_snap = _edge(self.snapshots.read_day(self.asset, snap_days[-1]), first=False)
+
+        series = self._books_before(book_days, first_snap, since)
+        if self.snapshots is not None and first_snap is not None:
+            start = since if since is not None else first_snap.time
+            snaps = self.snapshots.read(self.asset, start, now + timedelta(seconds=1))
+            series += [_from_snapshot(s) for s in snaps]
+        series.sort(key=lambda e: e.time)
+
+        missing: list[str] = []
+        if not snap_days and book_days:
+            missing.append(NO_SNAPSHOTS)
+        today_reading = None
+        if last_snap is not None and last_snap.time.date() == now.date():
+            today_reading = _reading(last_snap)
+        elif book_days:
+            missing.append(NO_TODAY)
+        inputs = None
+        account: AccountData | None = None
+        if self.books is not None:
+            inputs = books_state(self.books, self.asset, now, today_reading)
+            account = account_data(today_reading, inputs, now, self.config)
+            missing.extend(m for m in account.missing if m not in missing)
+        b = account.b if account is not None else None
+
+        pnl_coin, pnl_usd = self._pnl(series, now)
+        values = pnl_coin if unit == "btc" else pnl_usd
+        kept = thin([e.time for e in series], self._bucket(span, series, now))
+        points = [
+            PerformancePoint(
+                time=series[i].time,
+                pnl=float(value),
+                balance=round(series[i].balance, 8),
+                source=series[i].source,
+            )
+            for i in kept
+            if (value := values[i]) is not None
+        ]
+        trades = self._trades(series, since, now, points)
+        closed = [t for t in trades if t.pnl_usd is not None]
+        wins = sum(1 for t in closed if (t.pnl_usd or 0.0) > 0)
+        losses = sum(1 for t in closed if (t.pnl_usd or 0.0) < 0)
+        last_coin = pnl_coin[-1] if pnl_coin else None
+        last_usd = pnl_usd[-1] if pnl_usd else None
+        if b is None and book_days:
+            missing.append(NO_B)
+        coin_values = [v for v in pnl_coin if v is not None]
+        usd_values = [v for v in pnl_usd if v is not None]
+        drawdown_coin = max_drawdown(coin_values)
+        drawdown_usd = max_drawdown(usd_values)
+        tiles = PerformanceTiles(
+            pnl_btc=last_coin,
+            pnl_usd=last_usd,
+            pnl_b_pct=None if last_usd is None or not b else round(last_usd / b * 100, 3),
+            b=b,
+            trades=len(trades),
+            wins=wins,
+            losses=losses,
+            win_rate_pct=None if not closed else round(wins / len(closed) * 100, 1),
+            max_drawdown_btc=None if drawdown_coin is None else round(drawdown_coin, 8),
+            max_drawdown_usd=None if drawdown_usd is None else round(drawdown_usd, 2),
+            today=_day_progress(account, self.config),
+            week=_week_progress(account, self.config),
+        )
+        age = None if last_snap is None else (now - last_snap.time).total_seconds()
+        return PerformanceData(
+            asset=self.asset,
+            period=period,
+            unit=unit,
+            as_of=now,
+            start=series[0].time if series else since,
+            bucket_s=int(self._bucket(span, series, now).total_seconds()),
+            points=points,
+            trades=trades,
+            tiles=tiles,
+            books_found=bool(book_days),
+            snapshots_found=bool(snap_days),
+            first_book=book_days[0].isoformat() if book_days else None,
+            first_snapshot=None if first_snap is None else first_snap.time,
+            last_snapshot=None if last_snap is None else last_snap.time,
+            age_s=age,
+            stale=age is not None and age > STALE_AFTER.total_seconds(),
+            stale_after_s=STALE_AFTER.total_seconds(),
+            missing=missing,
+        )
+
+    def _books_before(
+        self, days: list[date], first_snap: EquitySnapshot | None, since: datetime | None
+    ) -> list[_Equity]:
+        """Each book's balance as one point, for the days before the first snapshot."""
+        if self.books is None:
+            return []
+        out = []
+        for day in days:
+            if since is not None and midnight(day) + timedelta(days=1) <= since:
+                continue
+            book = self.books.read(self.asset, day)
+            if book is None:
+                continue
+            at = book.taken_at or midnight(day)
+            if first_snap is not None and at >= first_snap.time:
+                continue
+            if since is not None and at < since:
+                continue
+            out.append(
+                _Equity(at, book.balance_coin, book.day_start_balance, book.balance_coin, "book")
+            )
+        return out
+
+    def _pnl(
+        self, series: list[_Equity], now: datetime
+    ) -> tuple[list[float | None], list[float | None]]:
+        """Each point's P&L from the first, less the deposits kept out of it since then."""
+        if not series:
+            return [], []
+        base = series[0]
+        deposits = [t for t in self._transfers(base.time.date(), now.date()) if t.excluded]
+        deposits = [t for t in deposits if t.time > base.time]
+        coin: list[float | None] = []
+        usd: list[float | None] = []
+        for point in series:
+            before = [t for t in deposits if t.time <= point.time]
+            coin.append(round(point.coin - sum(t.amount_coin for t in before) - base.coin, 8))
+            if point.usd is None or base.usd is None:
+                usd.append(None)
+            else:
+                taken = sum(t.amount_usd or 0.0 for t in before)
+                usd.append(round(point.usd - taken - base.usd, 2))
+        return coin, usd
+
+    def _transfers(self, first: date, last: date) -> list[Transfer]:
+        if self.books is None:
+            return []
+        return [
+            t
+            for n in range((last - first).days + 1)
+            for t in self.books.transfers(self.asset, first + timedelta(days=n))
+        ]
+
+    def _bucket(self, span: timedelta | None, series: list[_Equity], now: datetime) -> timedelta:
+        if span is not None:
+            return bucket_for(span)
+        return bucket_for(now - series[0].time) if series else BUCKETS[0]
+
+    def _trades(
+        self,
+        series: list[_Equity],
+        since: datetime | None,
+        now: datetime,
+        points: list[PerformancePoint],
+    ) -> list[PerformanceTrade]:
+        """The closed trades whose last fill is in the period, each on the chart point at or
+        after its close (the last point when none is)."""
+        start = since if since is not None else (series[0].time if series else None)
+        if self.journal is None or start is None or not points:
+            return []
+        out = []
+        for trade in self.journal.trades(start.date(), now.date()):
+            closed = trade.last_fill
+            if trade.status != "closed" or closed is None or not start <= closed <= now:
+                continue
+            at = next((p.time for p in points if p.time >= closed), points[-1].time)
+            out.append(
+                PerformanceTrade(
+                    trade_id=trade.trade_id,
+                    side=trade.side,
+                    closed_at=closed,
+                    at=at,
+                    day=closed.astimezone(UTC).date().isoformat(),
+                    pnl_usd=trade.pnl_usd,
+                    pnl_btc=trade.pnl_btc,
+                    pnl_b_pct=trade.pnl_b_pct,
+                )
+            )
+        return sorted(out, key=lambda t: t.closed_at)
+
+
+def _edge(snapshots: list[EquitySnapshot], first: bool) -> EquitySnapshot | None:
+    if not snapshots:
+        return None
+    return snapshots[0] if first else snapshots[-1]
+
+
+def _from_snapshot(snapshot: EquitySnapshot) -> _Equity:
+    return _Equity(
+        snapshot.time,
+        snapshot.equity_coin,
+        snapshot.equity_usd,
+        snapshot.balance_coin,
+        "snapshot",
+    )
+
+
+def _reading(snapshot: EquitySnapshot) -> AccountReading:
+    """The latest snapshot as the account reading the books measure the day and week with."""
+    return AccountReading(
+        as_of=snapshot.time,
+        currency=snapshot.currency,
+        balance_coin=snapshot.equity_coin,
+        balance_usd=snapshot.equity_usd,
+        open_pnl_usd=snapshot.open_pnl_usd,
+        open_pnl_coin=snapshot.open_pnl_coin,
+        index_usd=snapshot.index_usd,
+    )
+
+
+def _share(pnl: float | None, limit: float | None, gain: bool) -> float | None:
+    """The share of a limit a P&L has reached: a gain of the target, a loss of the drawdown."""
+    if pnl is None or not limit or (pnl > 0) != gain or pnl == 0:
+        return None
+    return round(pnl / limit * 100, 1)
+
+
+def _day_progress(account: AccountData | None, config: ConstitutionConfig) -> LimitProgress:
+    a = account
+    return LimitProgress(
+        pnl_usd=None if a is None else a.day_pnl,
+        pnl_b_pct=None if a is None else a.day_pnl_pct,
+        target_pct=config.daily_target_pct * 100,
+        drawdown_pct=config.daily_drawdown_pct * 100,
+        target_usd=None if a is None else a.day_target_usd,
+        drawdown_usd=None if a is None else a.day_limit_usd,
+        to_target_usd=None if a is None else a.to_day_target,
+        to_drawdown_usd=None if a is None else a.to_day_limit,
+        of_target_pct=None if a is None else _share(a.day_pnl, a.day_target_usd, True),
+        of_drawdown_pct=None if a is None else _share(a.day_pnl, a.day_limit_usd, False),
+        limit_reached=None if a is None else a.day_limit_reached,
+    )
+
+
+def _week_progress(account: AccountData | None, config: ConstitutionConfig) -> LimitProgress:
+    a = account
+    reached = None
+    if a is not None and a.week_pnl is not None and a.week_limit_usd is not None:
+        reached = a.week_pnl <= a.week_limit_usd
+    return LimitProgress(
+        pnl_usd=None if a is None else a.week_pnl,
+        pnl_b_pct=None if a is None else a.week_pnl_pct,
+        target_pct=config.weekly_goal_pct * 100,
+        drawdown_pct=config.weekly_drawdown_pct * 100,
+        target_usd=None if a is None else a.week_goal_usd,
+        drawdown_usd=None if a is None else a.week_limit_usd,
+        to_target_usd=None if a is None else a.to_week_goal,
+        to_drawdown_usd=None if a is None else a.to_week_limit,
+        of_target_pct=None if a is None else _share(a.week_pnl, a.week_goal_usd, True),
+        of_drawdown_pct=None if a is None else _share(a.week_pnl, a.week_limit_usd, False),
+        limit_reached=reached,
+    )
