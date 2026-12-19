@@ -60,8 +60,8 @@ SWING_SIDES: dict[Timeframe, int] = {
 """Each timeframe's swing fractal (#153): 5 candles on each side on every chart, as the 5-minute
 swing the bot trades by (#149, 2026-12-18), so the markers follow one rule. Only the monitor's
 map: the trading code's 15-minute and 1-hour swings (`HIGHER_SWING_FRACTAL`) are unchanged."""
-KEEP = timedelta(days=5)
-"""How much 30 s history is kept: the 1 h chart opens on the last 5 days."""
+KEEP = timedelta(days=7)
+"""How much 30 s history is kept: the 15 min and 1 h charts load the last 7 days (2026-12-19)."""
 CLOSE_GRACE = timedelta(seconds=1)
 """A 30 s candle is closed by the clock this long after its end, if no later trade closed it
 first: Deribit's 100 ms batches can carry a trade a little after its time."""

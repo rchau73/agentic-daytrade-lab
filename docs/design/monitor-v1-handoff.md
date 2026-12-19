@@ -35,7 +35,7 @@ From 768 px the owner arranges the Overview: the top bar, the banners and the Sh
 
 ## Charts (TradingView Lightweight Charts)
 
-- **Zoom and pan:** wheel or pinch, drag; time axis and crosshair in BRT (see [Times](#times)), with seconds on the 30 s chart. They open on the last 6 h (5 min), 1 h (30 s), 1 day (15 min) and 5 days (1 h).
+- **Zoom and pan:** wheel or pinch, drag; time axis and crosshair in BRT (see [Times](#times)), with seconds on the 30 s chart. They open on the last 6 h (5 min), 1 h (30 s), 1 day (15 min) and 5 days (1 h). Each **loads** more to pan back to (the owner, 2026-12-19): **30 s 2 days, 5 min 3 days, 15 min and 1 h 7 days**.
 - **Panes on the 5 min and 30 s charts:** volume (BTC), RSI 14 with dashed guides at **70, 50 and 30**, and delta (buy − sell aggression, BTC, green above zero, red below).
 - **Drawing order, back to front:**
   1. wall ranges, walls, the gamma flip, the day σ and the VWAP σ bands, all semi-transparent with translucent axis labels;

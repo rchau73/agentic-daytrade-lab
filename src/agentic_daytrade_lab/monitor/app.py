@@ -71,11 +71,12 @@ RAW_PUBLISH_EVERY = 0.05
 """On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
 
 DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
-    # Each chart opens on less (handoff: 1 h, 6 h, 1 day, 5 days); the rest is there to pan to.
-    "30s": timedelta(hours=6),
-    "5m": timedelta(days=2),
-    "15m": timedelta(days=5),
-    "1h": timedelta(days=5),
+    # What each chart loads (the owner, 2026-12-19): 30 s 2 days, 5 min 3 days, 15 min and
+    # 1 h 7 days. Each opens zoomed on less (handoff); the rest is there to pan to.
+    "30s": timedelta(days=2),
+    "5m": timedelta(days=3),
+    "15m": timedelta(days=7),
+    "1h": timedelta(days=7),
 }
 WALLS_WINDOW = timedelta(days=1)
 """`GET /api/walls` without `from`: the last day (the 15 min chart opens on it)."""
