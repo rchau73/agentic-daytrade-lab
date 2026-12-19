@@ -30,6 +30,7 @@ from agentic_daytrade_lab.data.store import CandleStore, FlowStore, WallStore
 from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.execution.client import DeribitOrderClient, StartupRefused
 from agentic_daytrade_lab.monitor.books import BooksStore, DayBook, week_start
+from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, day_limits
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
@@ -706,6 +707,38 @@ def test_the_gate_is_read_every_flow_second(tmp_path: Path) -> None:
         calls = world.entry_calls()
         assert len(calls) == 2 and calls[-1]["trigger_price"] == first["trigger_price"]
         await world.client.close()  # type: ignore[union-attr]
+
+
+def test_the_marks_carry_their_evidence_for_the_detail_page(tmp_path: Path) -> None:
+    """#154: the signal and each fill's mark carry the 5-minute levels, the 5/5 swings, the
+    flow gate, B, the slice and the drawdown left; the trade line its zone and edge. The
+    Detail page reads them back from the same journal."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        await open_trade(world)
+        [opened] = world.events("trade")
+        assert opened["edge"] == 43_100.0 and opened["zone"] == [PUT[0], PUT[1] + 200.0]
+        marks = {m["label"]: m for m in world.events("mark") if m["kind"] != "stop"}
+        signal, e1 = marks["Look to buy"]["evidence"], marks["E1"]["evidence"]
+        for evidence in (signal, e1):
+            assert evidence["candle_time"] == NOON.isoformat()
+            assert {"ema9", "sma20", "vwap", "rsi14", "swing_low", "swing_high"} <= set(evidence)
+            assert evidence["ema9"] is not None and evidence["rsi14"] is not None
+            assert evidence["gate"] is True and evidence["net_volume"] > 0
+            assert evidence["gate_reason"].startswith("go: decayed buy")
+            assert evidence["b"] == B and evidence["slice_usd"] == SLICE
+            assert evidence["drawdown_left"] == pytest.approx(5.0)  # 0.5 % of B, flat so far
+        day = JournalReader(tmp_path, "BTC").day(DAY, NOON + timedelta(minutes=2))
+        [trade] = day.trades
+        assert [e.label for e in trade.events if e.kind == "entry"] == ["E1", "E2"]
+        [row] = [e for e in trade.events if e.label == "E1"]
+        assert row.evidence is not None and row.evidence.stop == 43_100.0
+        assert row.evidence.stop_basis == "edge" and row.evidence.b == B
+        assert row.amount_usd == SLICE and row.amount_btc == round(SLICE / 43_551.0, 6)
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
 
 
 # --- exits on touch (#130) ----------------------------------------------------------------------

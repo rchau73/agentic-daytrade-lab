@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { DayRangeCard } from "./components/DayRangeCard";
+import { DetailPage } from "./components/DetailPage";
+import { MenuBar } from "./components/MenuBar";
+import { PerformancePage } from "./components/PerformancePage";
 import { OpenTradeCard } from "./components/OpenTradeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
@@ -13,6 +16,7 @@ import { MarketConnection } from "./lib/connection";
 import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
 import { useMediaQuery, useNow } from "./lib/hooks";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
+import { useLocation } from "./lib/route";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
@@ -100,7 +104,25 @@ function useMarket(): MarketStore {
   return store;
 }
 
+/** The page (#154): the menu bar, then Overview, Detail or Performance by the URL. The Overview
+ * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches) and its
+ * streams are as the owner left them on return. */
 export function App() {
+  const { route, search } = useLocation();
+  return (
+    <div className="mx-auto flex min-h-screen flex-col gap-2 p-2">
+      <MenuBar current={route} />
+      <div hidden={route !== "overview"} data-testid="overview">
+        <Overview />
+      </div>
+      {route === "detail" && <DetailPage search={search} />}
+      {route === "performance" && <PerformancePage />}
+    </div>
+  );
+}
+
+/** Today's live page (handoff "Layout"): the top bar, the charts, the flow column and the DOM. */
+function Overview() {
   const store = useMarket();
   const flowStore = useFlow();
   const accountStore = useAccount();
@@ -206,7 +228,7 @@ export function App() {
   const dom = ladder(20, "h-full");
 
   return (
-    <div className="mx-auto grid min-h-screen gap-2 p-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
+    <div className="grid gap-2 xl:grid-cols-[minmax(0,1fr)_300px] 3xl:grid-cols-[minmax(0,1fr)_360px_300px]">
       <main className="flex min-w-0 flex-col gap-2">
         <TopBar asset={store.asset} view={view} account={accountStore} />
         <StreamBanner view={view} />

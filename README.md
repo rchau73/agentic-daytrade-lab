@@ -81,6 +81,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 # top bar (#30): a read-only testnet key in .env, DERIBIT_READ_CLIENT_ID/SECRET + DERIBIT_ENV=testnet
 # every trade live (#102): ADL_FLOW_RAW=true + a MAINNET read-only key, DERIBIT_MAINNET_READ_CLIENT_ID/SECRET (else 100 ms)
 .venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, GET /api/walls, WS /ws/market, WS /ws/flow, WS /ws/account
+# pages (#154): / Overview, /detail the bot's journal (GET /api/journal?date=YYYY-MM-DD, --journal-root), /performance
 (cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
 (cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
 

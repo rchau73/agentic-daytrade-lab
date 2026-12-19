@@ -7,6 +7,7 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |----------------|--------------------------------------------------------------------------|
 | `bot`          | started, took over a trade, refused to start, stopped or started by the owner |
 | `trade`        | a look-to decision opens a trade: its number, the run, side and range    |
+|                | (and since #154 its zone and the stop's edge)                            |
 | `exit order`   | just BEFORE an exit order is sent: its label and the slices it closes; a |
 |                | resting exit (#130) also its `action` (place, move, cancel), levels,     |
 |                | level, limit price and amount                                            |
@@ -14,6 +15,8 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `fill`         | a fill of the bot's orders, as the order client linked it: the price it  |
 |                | touched and the exchange's time (`fill_time`)                            |
 | `mark`         | what the monitor draws: signal, entry, exit or stop (`trade_event`)      |
+|                | a signal's, entry's and exit's `evidence` (#154, `evidence.py`): the 5 m |
+|                | levels and swings, the flow gate, B, the slice, the drawdown left        |
 | `open trade`   | the open-trade card: side, average entry, slices, stops, exits taken     |
 | `close all`    | the constitution's close-all (C3, C9, C11) and why                       |
 | `close`        | a playbook rule closes the trade at once: "trend continuation" (#143)    |

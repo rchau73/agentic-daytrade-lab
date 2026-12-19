@@ -30,6 +30,8 @@ ALIASES: dict[str, Any] = {
     "FlowFeed": schema.FlowFeed,
     "TradeEventKind": schema.TradeEventKind,
     "OpenTradeStatus": schema.OpenTradeStatus,
+    "JournalRowKind": schema.JournalRowKind,
+    "TradeStatus": schema.TradeStatus,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -52,7 +54,12 @@ def render() -> str:
         alias_of[values] = name
         lines.append(f"export type {name} = {' | '.join(_quote(v) for v in values)};")
     lines.append("")
-    for model in (*schema.EXPORTED, *schema.FLOW_EXPORTED, *schema.ACCOUNT_EXPORTED):
+    for model in (
+        *schema.EXPORTED,
+        *schema.FLOW_EXPORTED,
+        *schema.ACCOUNT_EXPORTED,
+        *schema.JOURNAL_EXPORTED,
+    ):
         lines.extend(_interface(model, alias_of))
         lines.append("")
     for name, annotated in UNIONS.items():

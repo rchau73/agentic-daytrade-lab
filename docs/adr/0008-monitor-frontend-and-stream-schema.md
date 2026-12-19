@@ -37,6 +37,7 @@ No state library for v1: one store per stream (`useSyncExternalStore`); revisit 
 | `WS /ws/account` | `account`, `regime` (added in #30) | every 5 s |
 
 History for the visible window comes from REST: `GET /api/candles?tf=30s|5m|15m|1h&from=&to=`, `GET /api/walls?from=&to=`.
+The Detail page (#154) reads the bot's journal of one UTC day from REST, `GET /api/journal?date=YYYY-MM-DD` (`JournalDay` in `schema.py`): one row per event with the evidence the bot journaled at that moment, and per trade the average entry, the P&L in USD, BTC and % of B and the duration, all computed on the server. The page has three client-side routes, `/`, `/detail` and `/performance`; the server answers each with `index.html`.
 
 **Messages.** JSON, one object per message, all of this shape:
 

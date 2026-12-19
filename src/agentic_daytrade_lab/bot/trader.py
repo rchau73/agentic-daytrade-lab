@@ -65,6 +65,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agentic_daytrade_lab.bot import evidence
 from agentic_daytrade_lab.bot import journal as bj
 from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
@@ -87,6 +88,7 @@ from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
     close_all_due,
+    drawdown_room,
 )
 from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
@@ -222,6 +224,8 @@ class Bot:
         self.flat_after_close_all = False
         self.market: exits.Market5m | None = None
         """The last 5-minute close's levels: where the resting exits rest (#130)."""
+        self.levels_5m: dict[str, Any] = {}
+        """The same close as the journal's evidence (#154): its indicators and its swings."""
 
     # --- start ------------------------------------------------------------------------------
 
@@ -514,6 +518,7 @@ class Bot:
         fractal = self.entry_settings.swing_fractal
         ind = indicator_set(history, fractal)
         self.market = exits.market_5m(ind, now)  # a trade's exits rest there
+        self.levels_5m = evidence.levels_5m(ind, now)
         if self.trade is not None and position is not None and position.size > EPSILON:
             assert self.market is not None
             closed = exits.on_close_5m(position, self.market, self.exit_settings)
@@ -577,6 +582,7 @@ class Bot:
             label=label,
             trade=number if self.trade is None and self.mode is None else None,
             reason=decision.reason,
+            evidence=self._evidence(now, direction),
         )
         if self.trade is not None or self.mode is not None:
             return
@@ -599,6 +605,8 @@ class Bot:
             rule=decision.rule,
             stop=build.fixed_stop,
             stop_reason=build.stop_reason or None,
+            zone=list(build.zone),
+            edge=build.edge,
         )
         await self._on_flow(now, force=True)  # the gate now: go places a stop at this close
 
@@ -616,6 +624,7 @@ class Bot:
             label=CONTINUATION_LABELS[direction],
             trade=None,
             reason=decision.reason,
+            evidence=self._evidence(now, direction),
         )
         if trade is not None and trade.direction != direction:
             await self._close_trade(
@@ -672,9 +681,12 @@ class Bot:
         """The last 5-minute close's levels from the stores (a restart), or None."""
         try:
             history = self.stores.closed(FIVE_MIN, now - HISTORY, now)
-            return exits.market_5m(indicator_set(history, self.entry_settings.swing_fractal), now)
+            ind = indicator_set(history, self.entry_settings.swing_fractal)
+            market = exits.market_5m(ind, now)
         except ValueError:
             return None
+        self.levels_5m = evidence.levels_5m(ind, now)
+        return market
 
     async def _x5(
         self, trade: OpenTrade, recent: list[Candle], walls: WallRow, now: datetime
@@ -935,7 +947,8 @@ class Bot:
             label = f"E{len(trade.entry_marks) + 1}"
             trade.entry_marks[fill.label] = label
             self._mark(now, "entry", at, fill.price, trade.direction, label, trade.trade,
-                       amount=fill.amount, order=fill.label)  # fmt: skip
+                       amount=fill.amount, order=fill.label,
+                       evidence=self._evidence(now, trade.direction))  # fmt: skip
             return
         if fill.kind == "close":
             key = fill.label
@@ -949,7 +962,8 @@ class Bot:
             return
         trade.marked.add(key)
         self._mark(now, "exit", at, fill.price, trade.direction, label, trade.trade,
-                   amount=fill.amount, order=fill.label, reason=reason)  # fmt: skip
+                   amount=fill.amount, order=fill.label, reason=reason,
+                   evidence=self._evidence(now, trade.direction))  # fmt: skip
 
     def _resting_stops(self, trade: OpenTrade) -> list[dict[str, float]]:
         state = self.client.state
@@ -1010,6 +1024,32 @@ class Bot:
             "steps_taken": trade.meta.steps_taken,
             "build": trade.build.ended,
         }
+
+    def _evidence(self, now: datetime, direction: Direction) -> dict[str, Any]:
+        """What the Detail page shows beside a signal or a fill (#154): the last 5-minute
+        close's indicators and swings, the flow gate now (for `direction`), B, the slice and the
+        drawdown left. Recorded only; a value it cannot read is left out, never an error."""
+        out = dict(self.levels_5m)
+        try:
+            gate = entries.flow_gate(
+                self.stores.flow_rows(now), direction, now, self.entry_settings
+            )
+            out.update(evidence.gate_fields(gate))
+        except Exception as error:  # recorded only: never in the way of a mark or an order
+            log.warning("evidence: no flow gate (%s)", error)
+        try:
+            state = self.account_state(now)
+            b = state.b if state.b > 0 else None
+            out.update(
+                evidence.money(
+                    b,
+                    slice_size(b, self.config).amount,
+                    drawdown_room(state, self.config) if b is not None else None,
+                )
+            )
+        except Exception as error:  # recorded only, as above
+            log.warning("evidence: no B (%s)", error)
+        return out
 
     def _mark(
         self,

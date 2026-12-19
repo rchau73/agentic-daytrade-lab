@@ -526,3 +526,145 @@ ACCOUNT_EXPORTED: tuple[type[BaseModel], ...] = (
     RegimeMessage,
 )
 """The account stream's models, declared after `FLOW_EXPORTED`."""
+
+
+# --- GET /api/journal (#154): the Detail page ---------------------------------------------------
+
+JournalRowKind = Literal[
+    "signal", "entry", "exit", "stop", "build", "refused", "continuation", "close", "closed"
+]
+"""signal: a look-to decision; entry: E1-E5; exit: X1-X5, "Close" or "Stop" (stops filled);
+stop: a stop placed or moved; build: the build ended; refused: a slice refused or capped by the
+drawdown left; continuation: a trend continuation confirmed, its pullback or its end; close: a
+close-all or a playbook close ordered; closed: the trade is flat."""
+TradeStatus = Literal["open", "closed"]
+
+
+class JournalEvidence(_Model):
+    """What the bot saw at that moment, as it journaled it (null: not journaled then).
+
+    The last 5-minute close (`candle_time`, its end) with EMA 9, SMA 20, VWAP and RSI 14, the
+    last confirmed 5/5 swings (a swing's time: its pivot candle's start); the wall range the
+    rule used (`range_side` put or call), the entries' zone (the range and its edge) and the
+    stop's farthest `edge`; the regime and the flip; the flow gate (go or no-go, why, the decayed
+    aggressor volumes in USD on our side and theirs, and the net); the stop and why (`stop_basis`:
+    at a 5-minute swing, whose pivot candle started at `stop_swing_time`, at the edge, or another
+    rule's, e.g. a continuation's); B, the slice before the drawdown cap and the drawdown left
+    (USD).
+    """
+
+    candle_time: UtcTime | None = None
+    close: float | None = None
+    ema9: float | None = None
+    sma20: float | None = None
+    vwap: float | None = None
+    rsi14: float | None = None
+    swing_high: float | None = None
+    swing_high_time: UtcTime | None = None
+    swing_low: float | None = None
+    swing_low_time: UtcTime | None = None
+    range_side: Literal["put", "call"] | None = None
+    range_low: float | None = None
+    range_high: float | None = None
+    zone_low: float | None = None
+    zone_high: float | None = None
+    edge: float | None = None
+    regime: str | None = None
+    flip: float | None = None
+    gate: bool | None = None
+    gate_reason: str | None = None
+    our_volume: float | None = None
+    their_volume: float | None = None
+    net_volume: float | None = None
+    stop: float | None = None
+    stop_reason: str | None = None
+    stop_basis: Literal["swing", "edge", "other"] | None = None
+    stop_swing_time: UtcTime | None = None
+    b: float | None = None
+    slice_usd: float | None = None
+    drawdown_left: float | None = None
+
+
+class JournalEventData(_Model):
+    """One row of the Detail page: one journal event (#154).
+
+    `label` is what the row reads ("Look to buy", "E1", "X2", "Stop moved", "Build ended",
+    "Capped by the drawdown left"...). Amounts in USD, as Deribit counts the inverse perpetual,
+    and in BTC at the event's price (USD ÷ price), both from the server. `stop` is the stop the
+    event names (a slice's, a moved stop's new price). `evidence` is null for an event that
+    carries none.
+    """
+
+    time: UtcTime
+    kind: JournalRowKind
+    label: str
+    side: TradeSide | None
+    price: float | None
+    amount_usd: float | None
+    amount_btc: float | None
+    stop: float | None
+    rule: str | None
+    reason: str | None
+    evidence: JournalEvidence | None
+
+
+class JournalTradeData(_Model):
+    """One trade of the day, its rows and its figures, computed on the server (ADR 0008).
+
+    `average_entry` is the USD-weighted harmonic mean of the entry fills (Deribit's, inverse);
+    `pnl_btc` sums each closing fill's amount x (1/entry - 1/exit) for a long (mirrored for a
+    short), `pnl_usd` each fill's BTC P&L at its exit price, before fees; `pnl_b_pct` is
+    `pnl_usd` in % of the trade's B. `duration_s` from the first entry fill to the last fill
+    (null while open). Null figures: not known (no fill, no B journaled).
+    """
+
+    trade_id: str
+    side: TradeSide
+    status: TradeStatus
+    rule: str | None
+    decided_at: UtcTime
+    range_low: float
+    range_high: float
+    stop: float | None
+    stop_reason: str | None
+    slices: int
+    filled_usd: float
+    filled_btc: float | None
+    exited_usd: float
+    average_entry: float | None
+    pnl_usd: float | None
+    pnl_btc: float | None
+    pnl_b_pct: float | None
+    b: float | None
+    first_fill: UtcTime | None
+    last_fill: UtcTime | None
+    duration_s: float | None
+    events: list[JournalEventData]
+
+
+class JournalDay(_Model):
+    """`GET /api/journal?date=YYYY-MM-DD`: the bot's journal of one UTC day, read only (#154).
+
+    `journal_found` is false when the journal's directory does not exist (a wrong root, or the
+    bot never ran); `day_found` is false when that day has no file. `trades` are the trades with
+    a line that day, by decision time; `events` the rows outside any trade (a signal that opened
+    none). `last_line` is the time of the day's last line; `as_of` when the server read it.
+    """
+
+    asset: str
+    day: str
+    journal_found: bool
+    day_found: bool
+    trades: list[JournalTradeData]
+    events: list[JournalEventData]
+    last_line: UtcTime | None
+    as_of: UtcTime
+
+
+JOURNAL_EXPORTED: tuple[type[BaseModel], ...] = (
+    JournalEvidence,
+    JournalEventData,
+    JournalTradeData,
+    JournalDay,
+)
+"""The Detail page's models, declared after `ACCOUNT_EXPORTED`."""

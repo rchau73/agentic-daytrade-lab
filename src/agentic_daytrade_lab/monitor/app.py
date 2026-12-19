@@ -1,5 +1,6 @@
-"""The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `WS /ws/market`,
-`WS /ws/flow`, `WS /ws/account`, and the page at `/`.
+"""The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
+(#154), `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
+routes `/detail` and `/performance` get the same `index.html`).
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
@@ -18,13 +19,13 @@ import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from agentic_daytrade_lab.data.candles import Trade
@@ -33,6 +34,7 @@ from agentic_daytrade_lab.data.deribit import SubscriptionRefused
 from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.schema import (
@@ -41,6 +43,7 @@ from agentic_daytrade_lab.monitor.schema import (
     FreshnessData,
     FreshnessMessage,
     Health,
+    JournalDay,
     Timeframe,
     WallsHistory,
 )
@@ -71,6 +74,8 @@ DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
 WALLS_WINDOW = timedelta(days=1)
 """`GET /api/walls` without `from`: the last day (the 15 min chart opens on it)."""
 CLOSED = None  # put in a page's queue when the server drops it
+PAGE_ROUTES = ("/detail", "/performance")
+"""The page's client-side routes (#154): the server answers them with `index.html`."""
 
 
 def no_ages(now: datetime) -> tuple[float | None, float | None]:
@@ -203,7 +208,13 @@ def create_app(
     static_dir: Path | None = None,
     flow: "FlowService | None" = None,
     account: AccountService | None = None,
+    journal: JournalReader | None = None,
 ) -> FastAPI:
+    """The app. `journal` reads the bot's journal for the Detail page; by default the one the
+    trade events come from (`service.trades`)."""
+    if journal is None and service.trades is not None:
+        journal = JournalReader(service.trades.root, service.trades.asset)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tasks = [
@@ -263,6 +274,27 @@ def create_app(
         rows = service.levels.history(since, until) if service.levels else []
         return WallsHistory(asset=service.market.asset, walls=rows)
 
+    @app.get("/api/journal")
+    def journal_day(day: Annotated[date, Query(alias="date")]) -> JournalDay:
+        """The bot's journal of one UTC day (`date=YYYY-MM-DD`), its rows and its trades, read
+        only (#154). A day with no file is an empty day, not an error.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        now = service.clock()
+        if journal is None:
+            return JournalDay(
+                asset=service.market.asset,
+                day=day.isoformat(),
+                journal_found=False,
+                day_found=False,
+                trades=[],
+                events=[],
+                last_line=None,
+                as_of=now,
+            )
+        return journal.day(day, now)
+
     @app.websocket("/ws/market")
     async def market(ws: WebSocket) -> None:
         await ws.accept()
@@ -284,6 +316,13 @@ def create_app(
         _account_route(app, account)
 
     if static_dir is not None and static_dir.is_dir():
+        index = static_dir / "index.html"
+
+        async def page() -> FileResponse:
+            return FileResponse(index)
+
+        for route in PAGE_ROUTES:
+            app.add_api_route(route, page, include_in_schema=False)
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="page")
     else:
 
