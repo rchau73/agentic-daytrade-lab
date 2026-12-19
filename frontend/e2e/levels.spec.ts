@@ -241,8 +241,10 @@ test("Scenario: a restart after 00:00", async ({ page }) => {
     }
     expect(below.length).toBeGreaterThan(0);
     for (const p of below.slice(-4)) {
-      // beside the bar, either side: one of the two can fall on a vertical grid line (`line`)
-      const sides = [await pixel(page, tf, p.x + 2, p.y), await pixel(page, tf, p.x - 2, p.y)];
+      // beside the bar, either side, across the 2 px line: a grid line (`line`, 1 px) can fall on
+      // one side of the bar or on the level's price when the scale's ticks meet it
+      const sides = [];
+      for (const dx of [2, -2]) for (const dy of [0, -1, 1]) sides.push(await pixel(page, tf, p.x + dx, p.y + dy));
       const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
       expect(purple, `${tf}: the σ line over ${p.start}: ${sides.map(String).join(" / ")}`).toBe(true);
     }
