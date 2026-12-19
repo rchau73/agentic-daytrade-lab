@@ -9,9 +9,23 @@ pure: the caller passes the account state and `now`, so a backtest replays them 
 - C8: the market never closes. 00:00 UTC closes the books (day P&L, limits, B), not the
   positions: an open trade carries over with its stops.
 
+The budget (2026-12-19, `docs/product/decisions/2026-12-19-budget-from-margin-bands.md`, #152):
+
+- **B** (C1) is the full trade's notional whose initial margin is the DVOL band's share of the
+  collateral: B = band x collateral / the exchange's initial-margin rate (`day_budget`). The
+  books recorder computes it at 00:00 UTC and writes it, with the limits, in the day's book.
+- **A slice** (C2) is B / 5 of notional, rounded down to the 10 USD contract (`slice_amount`).
+- **The limits** (C3-C5, `day_limits`) are in % of that day's B: daily target +1 %, daily
+  drawdown -0.5 %, weekly goal +3 % (reported only), weekly drawdown -1.5 %.
+- **The drawdown cap** (C2, `cap_slice`): before a slice is placed or moved, the trade's loss
+  if every filled slice and this one were stopped at its stop, fees and one tick included,
+  must fit in the smaller of the day's and the week's drawdown left; else the slice shrinks
+  to what fits, at least one contract, or is not placed.
+
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -19,6 +33,10 @@ from enum import StrEnum
 from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
+
+EPSILON = 1e-9
+C3_DRAWDOWN = "C3: daily drawdown"
+"""`close_all_due`'s reason when the day's drawdown is reached: flat until 00:00 UTC."""
 
 
 class Intent(StrEnum):
@@ -30,21 +48,28 @@ class Intent(StrEnum):
 class ConstitutionConfig(BaseModel, frozen=True):
     """Tier 1 values. Changed only by the owner, through a pull request (PRD §2)."""
 
-    version: str = "2026-12-18"
-    max_band_pct: float = Field(default=0.50, gt=0, le=1)  # C1: the highest DVOL band
-    # C1: the DVOL bands (#106). PROPOSED, awaiting the owner: DVOL < 50 -> 20 %, 50-80 -> 35 %,
-    # >= 80 -> 50 % of the margin balance, a new band confirmed after 2 daily closes in it.
-    dvol_mid_from: float = Field(default=50.0, gt=0)  # the mid band starts at this DVOL close
-    dvol_high_from: float = Field(default=80.0, gt=0)  # the high band starts here
-    band_pct_normal: float = Field(default=0.20, gt=0, le=1)
-    band_pct_mid: float = Field(default=0.35, gt=0, le=1)
-    band_pct_high: float = Field(default=0.50, gt=0, le=1)
-    band_confirm_closes: int = Field(default=2, ge=1)  # daily closes in a new band to confirm it
-    slices_per_trade: int = Field(default=5, ge=1)  # C2
-    daily_loss_b: float = Field(default=1.0, gt=0)  # C3: -1 B
-    daily_target_b: float = Field(default=2.0, gt=0)  # C4: +2 B
-    weekly_loss_b: float = Field(default=3.0, gt=0)  # C5: -3 B
-    weekly_goal_b: float = Field(default=3.0, gt=0)  # C5: +3 B, a goal, not a limit
+    version: str = "2026-12-19"
+    # C1 (2026-12-19): B is the full trade's notional whose initial margin is the DVOL band's
+    # share of the collateral: DVOL <= 45 -> 5 %, (45, 70] -> 10 %, > 70 -> 15 %.
+    dvol_mid_above: float = Field(default=45.0, gt=0)  # a DVOL close above this: the mid band
+    dvol_high_above: float = Field(default=70.0, gt=0)  # above this: the high band
+    margin_band_low: float = Field(default=0.05, gt=0, le=1)
+    margin_band_mid: float = Field(default=0.10, gt=0, le=1)
+    margin_band_high: float = Field(default=0.15, gt=0, le=1)
+    max_margin_band: float = Field(default=0.15, gt=0, le=1)  # C1: never above this
+    im_reference_usd: float = Field(default=10_000.0, gt=0)
+    """The amount `private/get_margins` is asked about to quote the initial-margin rate."""
+    slices_per_trade: int = Field(default=5, ge=1)  # C2: slices of B / 5
+    contract_usd: float = Field(default=10.0, gt=0)  # BTC-PERPETUAL's contract: the size step
+    # C3-C5 (2026-12-19), in fractions of B.
+    daily_target_pct: float = Field(default=0.01, gt=0)  # C4: +1 % of B
+    daily_drawdown_pct: float = Field(default=0.005, gt=0)  # C3: -0.5 % of B
+    weekly_goal_pct: float = Field(default=0.03, gt=0)  # C5: +3 % of B, a goal, not a limit
+    weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # C5: -1.5 % of B
+    # C2's drawdown cap: the costs of a stop.
+    taker_fee: float = Field(default=0.0005, ge=0, lt=0.01)
+    """The taker fee when the exchange's own quote was not read (BTC-PERPETUAL: 0.05 %)."""
+    tick: float = Field(default=0.5, gt=0)  # one tick of slippage on the stop
     blackout_before: timedelta = timedelta(minutes=15)  # C9
     blackout_after: timedelta = timedelta(minutes=5)  # C9
     max_data_age: dict[str, timedelta] = {  # C10
@@ -59,12 +84,12 @@ class ConstitutionConfig(BaseModel, frozen=True):
 
     @model_validator(mode="after")
     def _bands_in_order(self) -> Self:
-        if not self.dvol_mid_from < self.dvol_high_from:
-            raise ValueError("dvol_mid_from must be below dvol_high_from")
-        if not self.band_pct_normal <= self.band_pct_mid <= self.band_pct_high:
-            raise ValueError("the band percents must rise with DVOL")
-        if self.band_pct_high > self.max_band_pct:
-            raise ValueError("band_pct_high is above max_band_pct (C1)")
+        if not self.dvol_mid_above < self.dvol_high_above:
+            raise ValueError("dvol_mid_above must be below dvol_high_above")
+        if not self.margin_band_low <= self.margin_band_mid <= self.margin_band_high:
+            raise ValueError("the margin bands must rise with DVOL")
+        if self.margin_band_high > self.max_margin_band:
+            raise ValueError("margin_band_high is above max_margin_band (C1)")
         return self
 
 
@@ -76,26 +101,38 @@ class MacroEvent:
 
 
 @dataclass(frozen=True)
-class AccountState:
-    """What the rules read. Money in USD; P&L net of fees."""
+class Limits:
+    """The day's targets and drawdowns in USD, from that day's B (C3-C5). The drawdowns are
+    negative: the day's P&L at or below `daily_drawdown` is C3."""
 
-    day_start_balance: float  # margin balance at 00:00 UTC, open P&L included: B for the day
-    band_pct: float  # the confirmed DVOL band's margin limit, e.g. 0.20 or 0.50
+    daily_target: float
+    daily_drawdown: float
+    weekly_goal: float
+    weekly_drawdown: float
+
+
+@dataclass(frozen=True)
+class AccountState:
+    """What the rules read. Money in USD; P&L net of fees, realized plus open."""
+
+    b: float  # the day's B (USD notional, C1) from the book; 0: no B, no entry
     day_pnl: float  # marked to market since 00:00 UTC, positions carried over included (C8)
-    week_pnl: float  # the same since Monday 00:00 UTC
+    week_pnl: float  # the sum of the week's days (Monday 00:00 UTC on)
     open_slices: int  # slices open in the current trade
     data_age: dict[str, timedelta]  # age of each live feed
     building_trade: bool = False  # the open trade is still being built: no exit step taken yet
     connection_ok: bool = True
     kill_switch: bool = False
     events: tuple[MacroEvent, ...] = field(default_factory=tuple)
+    limits: Limits | None = None
+    """The day's limits as the book recorded them; None: `day_limits(b)` under the config."""
 
 
 @dataclass(frozen=True)
 class Order:
     intent: Intent
     slices: int = 1
-    margin: float = 0.0  # USD of initial margin the order uses
+    amount: float = 0.0  # USD notional of BTC-PERPETUAL the order adds
     has_stop: bool = True  # a stop is sent to the exchange with it
 
 
@@ -114,41 +151,146 @@ class Refused:
 Decision = Allowed | Refused
 
 
-def day_budget(state: AccountState, config: ConstitutionConfig) -> float:
-    """B: the day's margin budget, the band's limit on the balance at the start of the day."""
-    return state.day_start_balance * state.band_pct
+# --- C1: B from the margin band ------------------------------------------------------------------
 
 
-def dvol_band(dvol: float, config: ConstitutionConfig) -> float:
-    """The band one DVOL daily close falls in: B's share of the margin balance (C1)."""
-    if dvol >= config.dvol_high_from:
-        return config.band_pct_high
-    if dvol >= config.dvol_mid_from:
-        return config.band_pct_mid
-    return config.band_pct_normal
+def margin_band(dvol: float, config: ConstitutionConfig) -> float:
+    """The initial-margin share of the collateral one DVOL daily close gives (C1): <= 45 low,
+    (45, 70] mid, > 70 high."""
+    if dvol > config.dvol_high_above:
+        return config.margin_band_high
+    if dvol > config.dvol_mid_above:
+        return config.margin_band_mid
+    return config.margin_band_low
 
 
-def confirmed_band(closes: Sequence[float], config: ConstitutionConfig) -> float | None:
-    """The confirmed DVOL band after these daily closes, oldest first; None with no closes.
+def im_rate(margin_coin: float, index_price: float, amount_usd: float) -> float:
+    """The exchange's initial-margin rate from `private/get_margins`: the margin it asks (in the
+    coin) for `amount_usd` of the perpetual, valued at the index, over that amount."""
+    if amount_usd <= 0:
+        raise ValueError("the reference amount must be positive")
+    return margin_coin * index_price / amount_usd
 
-    The first close sets the band. A different band is confirmed only after
-    `band_confirm_closes` closes in a row inside it (C1: "confirmed on daily closes"), so one
-    spike or one dip does not move B.
-    """
-    if not closes:
-        return None
-    band = dvol_band(closes[0], config)
-    candidate, run = band, 0
-    for close in closes[1:]:
-        seen = dvol_band(close, config)
-        if seen == band:
-            candidate, run = band, 0
-            continue
-        run = run + 1 if seen == candidate else 1
-        candidate = seen
-        if run >= config.band_confirm_closes:
-            band, run = candidate, 0
-    return band
+
+def day_budget(band: float, collateral_usd: float, rate: float) -> float:
+    """B (C1): the notional whose initial margin is `band` of the collateral, to the dollar.
+
+    B = band x collateral / initial-margin rate. 0 with no collateral or no rate."""
+    if collateral_usd <= 0 or rate <= 0 or band <= 0:
+        return 0.0
+    return float(round(band * collateral_usd / rate))
+
+
+def day_limits(b: float, config: ConstitutionConfig) -> Limits:
+    """C3-C5 in USD from the day's B, to the cent."""
+    return Limits(
+        daily_target=round(config.daily_target_pct * b, 2),
+        daily_drawdown=-round(config.daily_drawdown_pct * b, 2),
+        weekly_goal=round(config.weekly_goal_pct * b, 2),
+        weekly_drawdown=-round(config.weekly_drawdown_pct * b, 2),
+    )
+
+
+def limits_of(state: AccountState, config: ConstitutionConfig) -> Limits:
+    """The book's limits, or the config's on the state's B."""
+    return state.limits if state.limits is not None else day_limits(state.b, config)
+
+
+def slice_amount(b: float, config: ConstitutionConfig) -> float:
+    """C2: one slice, B / 5 of notional, rounded down to the contract (0: below one contract)."""
+    if b <= 0:
+        return 0.0
+    step = config.contract_usd
+    return math.floor(b / config.slices_per_trade / step + EPSILON) * step
+
+
+# --- C2: the drawdown cap on every slice ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Leg:
+    """A slice in the worst case: `amount` USD at `price` (its fill, or its trigger)."""
+
+    amount: float
+    price: float
+
+
+@dataclass(frozen=True)
+class Cap:
+    """The cap's answer for one slice: the amount that fits (0: none), the room left and what
+    the slice asked for would need (USD)."""
+
+    amount: float
+    room: float
+    needs: float
+
+    @property
+    def capped(self) -> bool:
+        return self.needs > self.room + EPSILON
+
+    def reason(self) -> str:
+        return (
+            f"capped by the drawdown left: room {self.room:,.2f} USD, needs {self.needs:,.2f} USD"
+        )
+
+
+def drawdown_room(state: AccountState, config: ConstitutionConfig) -> float:
+    """What a trade may still lose (USD): the smaller of the day's and the week's drawdown left,
+    the P&L realized and open."""
+    limits = limits_of(state, config)
+    return min(state.day_pnl - limits.daily_drawdown, state.week_pnl - limits.weekly_drawdown)
+
+
+def _loss_per_usd(price: float, stop: float, fees: int, fee: float, tick: float) -> float:
+    """A leg's loss at the stop per USD of notional: amount x |price - stop| / stop, the taker
+    fees (`fees` of them) and one tick of slippage."""
+    return abs(price - stop) / stop + fees * fee + tick / stop
+
+
+def worst_case_loss(
+    filled: Sequence[Leg],
+    new: Leg | None,
+    stop: float,
+    config: ConstitutionConfig,
+    taker_fee: float | None = None,
+) -> float:
+    """The trade's loss (USD) if every filled slice and `new` were stopped at `stop`.
+
+    Per leg: amount x |fill or trigger - stop| / stop, plus one tick, plus the taker fee of the
+    stop; `new` also pays its own entry's (the filled slices' entry fees are already in the
+    day's P&L)."""
+    if stop <= 0:
+        raise ValueError("the stop must be a positive price")
+    fee = config.taker_fee if taker_fee is None else taker_fee
+    loss = sum(leg.amount * _loss_per_usd(leg.price, stop, 1, fee, config.tick) for leg in filled)
+    if new is not None:
+        loss += new.amount * _loss_per_usd(new.price, stop, 2, fee, config.tick)
+    return loss
+
+
+def cap_slice(
+    state: AccountState,
+    filled: Sequence[Leg],
+    new: Leg,
+    stop: float,
+    config: ConstitutionConfig,
+    taker_fee: float | None = None,
+) -> Cap:
+    """C2's drawdown cap, before a slice is placed or moved: the largest amount, up to
+    `new.amount`, rounded down to the contract, whose trade still fits in the drawdown left.
+    Below one contract: 0, no slice."""
+    room = drawdown_room(state, config)
+    needs = worst_case_loss(filled, new, stop, config, taker_fee)
+    if needs <= room + EPSILON:
+        return Cap(new.amount, room, needs)
+    fee = config.taker_fee if taker_fee is None else taker_fee
+    base = worst_case_loss(filled, None, stop, config, taker_fee)
+    per_usd = _loss_per_usd(new.price, stop, 2, fee, config.tick)
+    fits = (room - base) / per_usd if per_usd > 0 else 0.0
+    step = config.contract_usd
+    amount = max(0.0, math.floor(fits / step + EPSILON) * step)
+    amount = min(amount, new.amount)
+    return Cap(amount if amount >= step else 0.0, room, needs)
 
 
 def _require_aware(now: datetime) -> None:
@@ -170,12 +312,11 @@ def check_order(
     if state.kill_switch:
         return Refused("C11", "kill switch on: exits only")
 
-    # C1: the budget comes from a valid band on a funded account.
-    if state.day_start_balance <= 0:
-        return Refused("C1", f"no margin balance ({state.day_start_balance:.2f})")
-    if not 0 < state.band_pct <= config.max_band_pct:
-        return Refused("C1", f"band {state.band_pct:.0%} outside 0-{config.max_band_pct:.0%}")
-    b = day_budget(state, config)
+    # C1: the budget comes from the day's book.
+    b = state.b
+    if b <= 0:
+        return Refused("C1", "no B: the day's book has no budget from the margin band")
+    limits = limits_of(state, config)
 
     # C2: at most 5 slices of B/5 open; a re-entry only replaces a realised slice.
     if state.open_slices + order.slices > config.slices_per_trade:
@@ -184,28 +325,32 @@ def check_order(
             f"{state.open_slices} slices open + {order.slices} > {config.slices_per_trade}",
         )
     slice_limit = b / config.slices_per_trade * order.slices * (1 + config.slice_tolerance)
-    if order.margin > slice_limit:
+    if order.amount > slice_limit:
         return Refused(
-            "C2", f"margin {order.margin:.2f} > {slice_limit:.2f} for {order.slices} slice(s)"
+            "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
         )
 
-    # C3, C4, C5: the day's and the week's limits, in multiples of B.
-    if state.day_pnl <= -config.daily_loss_b * b:
+    # C3, C4, C5: the day's and the week's limits, in % of B (the book's USD figures).
+    if state.day_pnl <= limits.daily_drawdown:
         return Refused(
-            "C3", f"daily loss {state.day_pnl:.2f} reached -{config.daily_loss_b:g} B ({b:.2f})"
+            "C3",
+            f"daily drawdown {state.day_pnl:,.2f} reached {limits.daily_drawdown:,.2f} USD "
+            f"(-{config.daily_drawdown_pct:.1%} of B {b:,.0f}): no entries until 00:00 UTC",
         )
     finishing_build = (
         order.intent is Intent.ENTRY and state.building_trade and state.open_slices > 0
     )
-    if state.day_pnl >= config.daily_target_b * b and not finishing_build:
+    if state.day_pnl >= limits.daily_target and not finishing_build:
         return Refused(
             "C4",
-            f"daily target {state.day_pnl:.2f} reached +{config.daily_target_b:g} B: "
+            f"daily target {state.day_pnl:,.2f} reached +{limits.daily_target:,.2f} USD: "
             "no new trades or re-entries; the trade being built and its exits continue",
         )
-    if state.week_pnl <= -config.weekly_loss_b * b:
+    if state.week_pnl <= limits.weekly_drawdown:
         return Refused(
-            "C5", f"weekly loss {state.week_pnl:.2f} reached -{config.weekly_loss_b:g} B"
+            "C5",
+            f"weekly drawdown {state.week_pnl:,.2f} reached {limits.weekly_drawdown:,.2f} USD: "
+            "no entries until Monday 00:00 UTC",
         )
 
     # C7: every slice is protected on the exchange from the moment it fills.
@@ -237,10 +382,8 @@ def close_all_due(state: AccountState, now: datetime, config: ConstitutionConfig
     _require_aware(now)
     if state.kill_switch:
         return "C11: kill switch"
-    if state.day_start_balance > 0 and state.day_pnl <= -config.daily_loss_b * day_budget(
-        state, config
-    ):
-        return "C3: daily loss limit"
+    if state.b > 0 and state.day_pnl <= limits_of(state, config).daily_drawdown:
+        return C3_DRAWDOWN
     for event in state.events:
         if event.high_impact and event.at - config.blackout_before <= now < event.at:
             return f"C9: close before {event.name} at {event.at:%H:%M} UTC"

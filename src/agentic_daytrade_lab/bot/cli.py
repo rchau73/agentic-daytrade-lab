@@ -101,19 +101,13 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         log.error("not trading: %s", made)
         journal.write(now, BOT, status="refused", reason=made)
         return 2
-    bot = Bot(
-        made,
-        Stores(root, asset, instrument),
-        journal,
-        control,
-        leverage=settings.bot_leverage,
-    )
+    bot = Bot(made, Stores(root, asset, instrument), journal, control)
     try:
         await bot.start(now)
     except StartupRefused as refused:
         log.error("not trading: %s", refused)
         return 3
-    log.info("bot %s running as run %s (leverage %g)", asset, made.state.run, bot.leverage)
+    log.info("bot %s running as run %s", asset, made.state.run)
     try:
         while True:
             try:

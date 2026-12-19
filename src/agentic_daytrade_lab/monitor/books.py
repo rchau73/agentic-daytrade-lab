@@ -1,14 +1,19 @@
-"""The books at 00:00 UTC (#106; PRD C1, C3-C5, C8): the DVOL band, the day-start balance and B,
-and the day and week P&L; a late book when 00:00 UTC was missed (#123).
+"""The books at 00:00 UTC (#106, #152; PRD C1, C3-C5, C8): the collateral, the DVOL margin band,
+the initial-margin rate, B and the day's limits, and the day and week P&L; a late book when
+00:00 UTC was missed (#123).
 
 `adl-books` (the `books` compose service) runs once a minute:
 
 - **00:00 UTC** (retried each minute up to `BOOKS_GRACE`): it reads the margin balance in USD,
-  open P&L included, with the monitor's read-only key (`monitor/account.py`: testnet only, read
-  only), and the asset's DVOL daily closes from Deribit's public `get_volatility_index_data`
-  (mainnet, no key). The constitution confirms the band (`confirmed_band`) and computes B
-  (`day_budget`); the day's book is written to `<root>/books/<ASSET>/<day>.parquet`. Monday's book
-  starts the week.
+  open P&L included (the collateral), with the monitor's read-only key (`monitor/account.py`:
+  testnet only, read only); the asset's DVOL daily closes from Deribit's public
+  `get_volatility_index_data` (mainnet, no key); and the perpetual's initial-margin rate from
+  `private/get_margins` (`DeribitAccount.margin_rate`). The constitution gives the band from the
+  last close (`margin_band`: <= 45 -> 5 %, (45, 70] -> 10 %, > 70 -> 15 %), B = band x
+  collateral / rate (`day_budget`) and the limits in % of B (`day_limits`); all of them are
+  written in the day's book, `<root>/books/<ASSET>/<day>.parquet`, so a restart reads back what
+  the day was sized with. If `get_margins` fails, the last rate an earlier book recorded is used
+  and the book says so (`im_rate_source`). Monday's book starts the week.
 - **A late book** (#123, C8): past the grace with no book for the day (the service restarted
   after 00:00, or could not read the account in time), the book is taken at the first run that
   day, on start and then each minute until it is written: the balance read then, open P&L
@@ -21,8 +26,10 @@ and the day and week P&L; a late book when 00:00 UTC was missed (#123).
   open at either reading is a deposit or a withdrawal, not P&L. It is written to
   `<root>/books/<ASSET>/transfers/<day>.parquet` and flagged on the monitor's top bar.
 
-The monitor reads the books (`books_inputs`) with its own live balance: day P&L = balance now -
-the day's start, week P&L = balance now - Monday's start, both less the deposits seen since.
+The monitor and the bot read the books (`books_state`) with their own live balance: day P&L =
+balance now - the day's start, week P&L = balance now - Monday's start, both less the deposits
+seen since. Each day's start is the day before's end, so the week's P&L is the sum of its days in
+USD (C5); its limit is the current day's book's.
 A withdrawal is flagged but stays counted: with no journal yet (E4) the books cannot tell it from
 a quick losing round trip, and counting it can only bring the loss limits closer, never hide a
 loss from them.
@@ -35,7 +42,7 @@ import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -56,10 +63,11 @@ from agentic_daytrade_lab.monitor.account import (
     account_reader,
 )
 from agentic_daytrade_lab.trading.constitution import (
-    AccountState,
     ConstitutionConfig,
-    confirmed_band,
+    Limits,
     day_budget,
+    day_limits,
+    margin_band,
 )
 
 log = logging.getLogger(__name__)
@@ -68,7 +76,8 @@ BOOKS_GRACE = timedelta(minutes=10)
 """How long after 00:00 UTC the day's book is still taken on time (a failed read is retried each
 minute). Later than that the balance is no longer the day's start: the book is taken late."""
 POLL_EVERY = 60.0  # seconds
-DVOL_DAYS = 30  # daily closes read to confirm the band
+DVOL_DAYS = 30  # daily closes read: the last one sets the band
+RATE_LOOKBACK = 30  # days searched back for the last recorded initial-margin rate
 TRANSFER_MIN_SHARE = 0.001
 """A coin-balance move above this share of the balance, with no position open, is a transfer."""
 ONE_DAY = timedelta(days=1)
@@ -87,7 +96,14 @@ class DvolError(Exception):
 
 @dataclass(frozen=True)
 class DayBook:
-    """One UTC day's book, written once at 00:00 UTC, or late (#123) (C8). Money in USD."""
+    """One UTC day's book, written once at 00:00 UTC, or late (#123) (C8). Money in USD.
+
+    Since #152 B comes from the DVOL margin band: `b_usd` = `margin_band_pct` x the collateral
+    (`day_start_balance`) / `im_rate`, and the day's four limits in USD are written with it, so
+    a restart reads back what the day was sized with. `band_pct` and `b` are the books before
+    #152 (B = 20-50 % of the balance): kept for history, None in new books, nothing sizes from
+    them.
+    """
 
     asset: str
     day: date
@@ -96,12 +112,35 @@ class DayBook:
     balance_coin: float
     day_start_balance: float  # USD margin balance at 00:00 (late: at `taken_at`), open P&L in it
     dvol: float  # the last completed DVOL daily close
-    band_pct: float  # the confirmed band (C1)
-    b: float  # day_budget: the band's share of the day-start balance
     week_start: date  # the Monday whose book starts this day's week (C5)
     config_version: str
     late: bool = False  # the service missed 00:00 UTC: the balance is the one at `taken_at`
     taken_at: datetime | None = None  # UTC, when the book was taken; None in books before #123
+    margin_band_pct: float | None = None  # C1: the initial margin's share of the collateral
+    im_rate: float | None = None  # the exchange's initial-margin rate, e.g. 0.0309
+    im_rate_source: str | None = None
+    """`get_margins`, or the book the rate was taken from when the call failed (#152)."""
+    b_usd: float | None = None  # B: the full trade's notional (C1)
+    daily_target_usd: float | None = None  # C4: +1 % of B
+    daily_drawdown_usd: float | None = None  # C3: -0.5 % of B (negative)
+    weekly_goal_usd: float | None = None  # C5: +3 % of B
+    weekly_drawdown_usd: float | None = None  # C5: -1.5 % of B (negative)
+    band_pct: float | None = None  # before #152: B's share of the balance (history only)
+    b: float | None = None  # before #152: B in margin USD (history only)
+
+    @property
+    def limits(self) -> Limits | None:
+        """The day's limits as written (#152); None in a book from before them."""
+        values = (
+            self.daily_target_usd,
+            self.daily_drawdown_usd,
+            self.weekly_goal_usd,
+            self.weekly_drawdown_usd,
+        )
+        if any(v is None for v in values):
+            return None
+        target, drawdown, goal, weekly = (float(v) for v in values if v is not None)
+        return Limits(target, drawdown, goal, weekly)
 
 
 @dataclass(frozen=True)
@@ -128,12 +167,20 @@ BOOK_SCHEMA = pa.schema(
         ("balance_coin", pa.float64()),
         ("day_start_balance", pa.float64()),
         ("dvol", pa.float64()),
-        ("band_pct", pa.float64()),
-        ("b", pa.float64()),
         ("week_start", pa.date32()),
         ("config_version", pa.string()),
         ("late", pa.bool_()),
         ("taken_at", pa.timestamp("ms", tz="UTC")),
+        ("margin_band_pct", pa.float64()),
+        ("im_rate", pa.float64()),
+        ("im_rate_source", pa.string()),
+        ("b_usd", pa.float64()),
+        ("daily_target_usd", pa.float64()),
+        ("daily_drawdown_usd", pa.float64()),
+        ("weekly_goal_usd", pa.float64()),
+        ("weekly_drawdown_usd", pa.float64()),
+        ("band_pct", pa.float64()),
+        ("b", pa.float64()),
     ]
 )
 TRANSFER_SCHEMA = pa.schema(
@@ -184,9 +231,10 @@ class BooksStore:
             return None
         raw = pq.read_table(path).to_pylist()[0]
         taken_at = raw.get("taken_at")  # books before #123 have neither `late` nor `taken_at`
+        known = {f.name for f in fields(DayBook)}
         return DayBook(
             **{
-                **raw,
+                **{k: v for k, v in raw.items() if k in known},
                 "recorded_at": raw["recorded_at"].astimezone(UTC),
                 "late": bool(raw.get("late") or False),
                 "taken_at": taken_at.astimezone(UTC) if taken_at is not None else None,
@@ -248,32 +296,44 @@ def dvol_closes(result: Mapping[str, Any], now: datetime) -> list[float]:
     return [float(row[4]) for row in sorted(done, key=lambda row: int(row[0]))]
 
 
+@dataclass(frozen=True)
+class Rate:
+    """The initial-margin rate a book sizes B with, and where it came from."""
+
+    value: float
+    source: str
+
+
+GET_MARGINS = "get_margins"
+
+
 def open_book(
     asset: str,
     now: datetime,
     reading: AccountReading,
     closes: list[float],
+    rate: Rate | None,
     config: ConstitutionConfig,
     late: bool = False,
 ) -> DayBook | str:
-    """The day's book from the balance read now and the DVOL closes, or why there is none.
+    """The day's book from the balance read now, the DVOL closes and the initial-margin rate,
+    or why there is none.
 
     On time (within the grace) the balance is the 00:00 one; `late` (#123) it is the balance at
-    `now`. Either way the band is confirmed from the closes completed by `now`, which past 00:00
-    are the same as at 00:00 (today's candle is still forming), and B is computed as at 00:00."""
+    `now`. Either way the band is the last DVOL daily close completed by `now` (past 00:00 the
+    same as at 00:00: today's candle is still forming), and B and the limits are computed as at
+    00:00 (#152): B = band x collateral / rate, the limits in % of B."""
     if reading.balance_usd is None:
         return "no USD margin balance in the account reading"
-    band = confirmed_band(closes, config)
-    if band is None:
+    if not closes:
         return "no completed DVOL daily close"
-    state = AccountState(
-        day_start_balance=reading.balance_usd,
-        band_pct=band,
-        day_pnl=0.0,
-        week_pnl=0.0,
-        open_slices=0,
-        data_age={},
-    )
+    if rate is None:
+        return "no initial-margin rate: get_margins failed and no earlier book has one"
+    band = margin_band(closes[-1], config)
+    b = day_budget(band, reading.balance_usd, rate.value)
+    if b <= 0:
+        return f"no B from a balance of {reading.balance_usd:.2f} USD"
+    limits = day_limits(b, config)
     return DayBook(
         asset=asset,
         day=now.date(),
@@ -282,13 +342,31 @@ def open_book(
         balance_coin=reading.balance_coin,
         day_start_balance=reading.balance_usd,
         dvol=closes[-1],
-        band_pct=band,
-        b=day_budget(state, config),
         week_start=week_start(now.date()),
         config_version=config.version,
         late=late,
         taken_at=now,
+        margin_band_pct=band,
+        im_rate=rate.value,
+        im_rate_source=rate.source,
+        b_usd=b,
+        daily_target_usd=limits.daily_target,
+        daily_drawdown_usd=limits.daily_drawdown,
+        weekly_goal_usd=limits.weekly_goal,
+        weekly_drawdown_usd=limits.weekly_drawdown,
     )
+
+
+def last_rate(store: "BooksStore", asset: str, day: date, days: int = RATE_LOOKBACK) -> Rate | None:
+    """The fallback when `get_margins` fails (#152): the newest initial-margin rate an earlier
+    book recorded, within `days`, marked with that book's day."""
+    for back in range(1, days + 1):
+        earlier = store.read(asset, day - back * ONE_DAY)
+        if earlier is not None and earlier.im_rate is not None and earlier.im_rate > 0:
+            return Rate(
+                earlier.im_rate, f"last book {earlier.day.isoformat()} (get_margins failed)"
+            )
+    return None
 
 
 def _coin_price(*readings: AccountReading) -> float | None:
@@ -342,7 +420,7 @@ def transfer_flag(transfer: Transfer) -> str:
 
 def no_book(day: date) -> str:
     return (
-        f"No book for {day}: the books service records the balance at 00:00 UTC, the DVOL band "
+        f"No book for {day}: the books service records the balance at 00:00 UTC, the margin band "
         "and B (C1, C8), or a late book at its first run that day; until it does, B and the day "
         "P&L are unavailable"
     )
@@ -352,6 +430,18 @@ def late_gap(book: DayBook) -> str:
     """The books log's line for a late book (#123): what the day's P&L leaves out."""
     at = book.taken_at or book.recorded_at
     return f"day book late at {at:%H:%M} UTC; 00:00 → {at:%H:%M} not in the day's P&L"
+
+
+def old_book(day: date) -> str:
+    return (
+        f"The book for {day} is from before the margin bands (#152): it has no B or limits to "
+        "size from; the next 00:00 UTC book has them"
+    )
+
+
+def fallback_flag(book: DayBook) -> str:
+    rate = "?" if book.im_rate is None else f"{book.im_rate:.2%}"
+    return f"B sized with the initial-margin rate {rate} of the {book.im_rate_source}"
 
 
 def no_week(monday: date) -> str:
@@ -390,19 +480,28 @@ def books_state(
         return round(balance - start.day_start_balance - deposits, 2)
 
     missing: list[str] = []
+    flags = [transfer_flag(t) for t in transfers]
     if book is None:
         missing.append(no_book(day))
+    elif book.b_usd is None:
+        missing.append(old_book(day))
+    elif book.im_rate_source not in (None, GET_MARGINS):
+        flags.append(fallback_flag(book))
     if week_book is None:
         missing.append(no_week(monday))
     if balance is None and (book is not None or week_book is not None):
         missing.append(NO_BALANCE)
+    sized = book is not None and book.b_usd is not None
     return AccountInputs(
         day_start_balance=None if book is None else book.day_start_balance,
-        band_pct=None if book is None else book.band_pct,
+        b=book.b_usd if sized and book is not None else None,
+        margin_band_pct=None if book is None else book.margin_band_pct,
+        im_rate=None if book is None else book.im_rate,
+        limits=None if book is None else book.limits,
         day_pnl=None if book is None else less_deposits(book),
         week_pnl=None if week_book is None else less_deposits(week_book),
         missing=tuple(missing),
-        flags=tuple(transfer_flag(t) for t in transfers),
+        flags=tuple(flags),
         book_late=book is not None and book.late,
         book_taken_at=None if book is None else book.taken_at,
     )
@@ -501,20 +600,24 @@ class BooksRecorder:
         except (httpx.HTTPError, DvolError, KeyError, ValueError, TypeError, IndexError) as error:
             log.warning("books %s %s: DVOL read failed (%s); retrying", self.asset, day, error)
             return
-        book = open_book(self.asset, now, reading, closes, self.config, late=late)
+        rate = await self._rate(day)
+        book = open_book(self.asset, now, reading, closes, rate, self.config, late=late)
         if isinstance(book, str):
             log.warning("books %s %s: no book yet: %s; retrying", self.asset, day, book)
             return
         self.store.write(book)
         self._settled = day
         log.info(
-            "books %s %s: day start %.2f USD, DVOL %.2f, band %.0f %%, B %.2f USD%s%s",
+            "books %s %s: collateral %.2f USD, DVOL %.2f, band %.0f %%, rate %.4f (%s), "
+            "B %.0f USD%s%s",
             self.asset,
             day,
             book.day_start_balance,
             book.dvol,
-            book.band_pct * 100,
-            book.b,
+            (book.margin_band_pct or 0.0) * 100,
+            book.im_rate or 0.0,
+            book.im_rate_source,
+            book.b_usd or 0.0,
             " (late)" if late else "",
             "; the week starts" if book.week_start == day else "",
         )
@@ -530,6 +633,24 @@ class BooksRecorder:
                 text=gap,
             )
             log.warning("books %s %s: %s", self.asset, day, gap)
+
+    async def _rate(self, day: date) -> Rate | None:
+        """The initial-margin rate from `get_margins`, else the last one a book recorded."""
+        assert not isinstance(self._reader, str)
+        try:
+            value = await self._reader.margin_rate(self.config.im_reference_usd)
+        except (httpx.HTTPError, DeribitError, KeyError, ValueError, TypeError) as error:
+            fallback = last_rate(self.store, self.asset, day)
+            log.warning(
+                "books %s %s: get_margins failed (%s: %s); %s",
+                self.asset,
+                day,
+                type(error).__name__,
+                error,
+                "no earlier rate" if fallback is None else f"using the {fallback.source}",
+            )
+            return fallback
+        return Rate(value, GET_MARGINS)
 
     async def run(self) -> None:
         """A step at the start of every minute (00:00 UTC is a minute's start)."""

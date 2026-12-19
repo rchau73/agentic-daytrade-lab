@@ -1,18 +1,28 @@
 import { expect, test } from "@playwright/test";
 import { account, fakeServer, LEVELS, regime } from "./fixtures";
 
+// B = 74,366 USD (#152: 10 % of 22,979 USD at a 3.09 % initial-margin rate); the day −278.88 USD
 const DAY = {
   connected: true,
   status: null,
   environment: "testnet",
-  balance: 1000,
-  balance_coin: 0.0105,
-  b: 200,
-  band_pct: 0.2,
-  day_pnl: -150,
-  week_pnl: -150,
-  day_pnl_b: -0.75,
-  week_pnl_b: -0.75,
+  balance: 22_700.12,
+  balance_coin: 0.2298,
+  b: 74_366,
+  margin_band_pct: 0.1,
+  im_rate: 0.0309,
+  day_pnl: -278.88,
+  week_pnl: -278.88,
+  day_pnl_pct: -0.37501,
+  week_pnl_pct: -0.37501,
+  day_limit_usd: -371.83,
+  day_target_usd: 743.66,
+  week_limit_usd: -1115.49,
+  week_goal_usd: 2230.98,
+  to_day_target: 1022.54,
+  to_day_limit: 92.95,
+  to_week_goal: 2509.86,
+  to_week_limit: 836.61,
   day_limit_reached: false,
   missing: [],
   flags: [],
@@ -21,21 +31,23 @@ const DAY = {
 const NEGATIVE = { regime: "negative" as const, flip: 99_100, spot: 98_620, distance: -480, distance_pct: -0.4844, reason: null };
 
 test("Scenario: the day against its limits", async ({ page }) => {
-  // Given B = 200 USD and a day P&L of −150 USD
+  // Given B = 74,366 USD and a day P&L of −278.88 USD
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
-  // Then the bar shows −150.00 USD, −0.75 B, amber, "loss limit −1 B"
+  // Then the bar shows −278.88 USD, −0.38 % of B, amber, "drawdown −0.5 %", and the distances
   const card = page.getByTestId("day-pnl");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
-  await expect(page.getByTestId("day-pnl-b")).toHaveText("−0.75 B");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
+  await expect(page.getByTestId("day-pnl-pct")).toHaveText("−0.38 % of B");
   await expect(card).toHaveAttribute("data-state", "warn");
-  await expect(page.getByTestId("day-pnl-text")).toHaveText("⚠ 75 % of the daily loss limit");
-  await expect(card).toContainText("loss limit −1 B");
+  await expect(page.getByTestId("day-pnl-text")).toHaveText("⚠ 75 % of the daily drawdown");
+  await expect(page.getByTestId("day-pnl-distance")).toHaveText("1,022.54 USD to the target · 92.95 USD to the drawdown");
+  await expect(card).toContainText("drawdown −0.5 %");
   // amber: the warn token, #FF9F43
   await expect(page.getByTestId("day-pnl-text")).toHaveCSS("color", "rgb(255, 159, 67)");
-  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
-  await expect(page.getByRole("meter", { name: /Day P&L −150.00 USD/ })).toBeVisible();
+  await expect(page.getByTestId("budget")).toHaveText("B 74.4K · 10 % band");
+  await expect(page.getByTestId("week-pnl-distance")).toHaveText("2,509.86 USD to the goal · 836.61 USD to the drawdown");
+  await expect(page.getByRole("meter", { name: /Day P&L −278.88 USD/ })).toBeVisible();
 });
 
 test("Scenario: the split", async ({ page }) => {
@@ -43,11 +55,11 @@ test("Scenario: the split", async ({ page }) => {
   const split = {
     ...DAY,
     day_pnl: 20.7,
-    day_pnl_b: 0.1035,
+    day_pnl_pct: 0.0278,
     open_pnl_usd: 33.1,
     realized_pnl_usd: -12.4,
-    open_pnl_b: 0.1655,
-    realized_pnl_b: -0.062,
+    open_pnl_pct: 0.0445,
+    realized_pnl_pct: -0.0167,
   };
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(split), regime(NEGATIVE)] });
   await page.goto("/");
@@ -55,27 +67,27 @@ test("Scenario: the split", async ({ page }) => {
   await expect(page.getByTestId("day-pnl-usd")).toHaveText("+20.70 USD");
   const line = page.getByTestId("day-pnl-split");
   await expect(line).toHaveText("Realized −12.40 USD · Open +33.10 USD");
-  await expect(line).toHaveAttribute("title", /Realized −12\.40 USD \(−0\.06 B\) · Open \+33\.10 USD \(\+0\.17 B\)/);
+  await expect(line).toHaveAttribute("title", /Realized −12\.40 USD \(−0\.02 % of B\) · Open \+33\.10 USD \(\+0\.04 % of B\)/);
   await expect(line).toHaveAttribute("title", /BTC price move on the balance/);
 });
 
 test("Scenario: flat", async ({ page }) => {
   // Given no open position
-  const flat = { ...DAY, open_pnl_usd: 0, realized_pnl_usd: -150, open_pnl_b: 0, realized_pnl_b: -0.75 };
+  const flat = { ...DAY, open_pnl_usd: 0, realized_pnl_usd: -278.88, open_pnl_pct: 0, realized_pnl_pct: -0.375 };
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(flat), regime(NEGATIVE)] });
   await page.goto("/");
   // Then Open shows 0.00 USD and Realized equals Day P&L
-  await expect(page.getByTestId("day-pnl-split")).toHaveText("Realized −150.00 USD · Open 0.00 USD");
+  await expect(page.getByTestId("day-pnl-split")).toHaveText("Realized −278.88 USD · Open 0.00 USD");
 });
 
 test("a deposit seen in the balance is flagged on the bar, with the weekly goal", async ({ page }) => {
   const flag = "Deposit of +0.010000 BTC (+980.00 USD) at 2026-12-18 13:05 UTC with no position open: kept out of the P&L";
   await fakeServer(page, [], LEVELS, undefined, {
-    welcome: [account({ ...DAY, week_goal: 3, flags: [flag] }), regime(NEGATIVE)],
+    welcome: [account({ ...DAY, flags: [flag] }), regime(NEGATIVE)],
   });
   await page.goto("/");
   await expect(page.getByTestId("account-flag")).toContainText("kept out of the P&L");
-  await expect(page.getByTestId("week-pnl")).toContainText("goal +3 B");
+  await expect(page.getByTestId("week-pnl")).toContainText("goal +3 %");
 });
 
 test("a late book (#123): B · late, 11:39 BRT, with why in the tooltip", async ({ page }) => {
@@ -86,13 +98,13 @@ test("a late book (#123): B · late, 11:39 BRT, with why in the tooltip", async 
   const late = page.getByTestId("book-late");
   await expect(late).toHaveText("B · late, 11:39 BRT");
   await expect(late).toHaveAttribute("title", /not in the day's P&L/);
-  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
+  await expect(page.getByTestId("budget")).toContainText("B 74.4K");
 });
 
 test("an on-time book shows no late mark", async ({ page }) => {
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
-  await expect(page.getByTestId("budget")).toContainText("B 200.00 USD");
+  await expect(page.getByTestId("budget")).toContainText("B 74.4K");
   await expect(page.getByTestId("book-late")).toHaveCount(0);
 });
 
@@ -133,12 +145,12 @@ test("Scenario: the gamma regime", async ({ page }) => {
   await expect(page.getByTestId("regime-card")).toHaveCSS("border-top-color", "rgb(255, 159, 67)");
 });
 
-test("bad day: at the limit, flat until 21:00 BRT (00:00 UTC)", async ({ page }) => {
+test("bad day: at the drawdown, flat until 21:00 BRT (00:00 UTC)", async ({ page }) => {
   await fakeServer(page, [], LEVELS, undefined, {
-    welcome: [account({ ...DAY, day_pnl: -200, day_pnl_b: -1, day_limit_reached: true }), regime()],
+    welcome: [account({ ...DAY, day_pnl: -371.83, day_pnl_pct: -0.5, to_day_limit: 0, day_limit_reached: true }), regime()],
   });
   await page.goto("/");
-  await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily loss limit reached: flat until 21:00 BRT (00:00 UTC)");
+  await expect(page.getByTestId("day-pnl-text")).toHaveText("Daily drawdown reached: flat until 21:00 BRT (00:00 UTC)");
   await expect(page.getByTestId("day-pnl")).toHaveAttribute("data-state", "limit");
 });
 
@@ -146,7 +158,7 @@ test("desktop: the top bar's six cards in one row, the range and open-trade card
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
   const tops = await page
     .getByTestId("top-bar")
     .locator(":scope > section")
@@ -170,7 +182,7 @@ test("phone: the top bar with the gamma card, no horizontal scroll", async ({ pa
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
   await expect(page.getByTestId("regime")).toHaveText("▼ NEGATIVE");
-  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−150.00 USD");
+  await expect(page.getByTestId("day-pnl-usd")).toHaveText("−278.88 USD");
   const widths = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
   const bar = await page.getByTestId("top-bar").boundingBox();
