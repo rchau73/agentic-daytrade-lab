@@ -38,10 +38,12 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 - **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px. **The day's open (00:00 UTC) is yellow `#FFE14D`, dotted 2 px, at full opacity** (owner, 2026-12-18), brighter than the wall line and SMA 20 so the two never read the same. A σ recorded late (#119, the recorder missed 00:00 UTC) labels ±1σ and ±2σ with the time of its IV, "+1σ · IV at 11:04 BRT", and the chart's header shows "σ · IV at 11:04 BRT" with a tooltip saying the IV was not taken at the open.
 - **VWAP σ bands (#85):** light gray, ±1σ dashed, ±2σ long dashes.
 - **Markers** (swings on every chart; the bot's signal, entries, exits and stop only on the **5 min and 30 s** charts, #136: the 15 min and 1 h charts keep candles, indicators, swings and levels):
-  - swings: small purple dots;
-  - signal: a blue square with its text ("Look to buy" or "Look to sell");
-  - entry slices: blue ▲ E1–E5 under the candle;
-  - exit steps: orange ▼ X1–X5 over the candle;
+  - swings: small purple dots, the **5/5 swing on every chart** (#153: 5 candles on each side on the 30 s, 5 min, 15 min and 1 h charts, as the 5-minute rule of #149; only the monitor's map, the trading rules are unchanged);
+  - signal: a blue square with its text ("Look to buy" or "Look to sell") at the decision's close price, under it for a buy, over it for a sell;
+  - **every entry and exit points at its exact fill price** (#153), not at the candle's high or low: the marker sits at the price (`atPriceBottom` / `atPriceTop`), its tip on the price. A buy is a ▲ under its price, a sell a ▼ over it, so a long's entries are ▲ and its exits ▼, a short's the other way round;
+  - entry slices: blue E1–E5;
+  - exit steps: orange X1–X5 ("Close" for a close-all), red "Stop" when protective stops fire;
+  - hovering an entry or exit names the order: "E2 · buy 14,870 USD (0.3260 BTC) at 45,610.0" (the USD amount, the same in BTC at the fill, the fill price); a signal's tooltip names the rule that fired (#122);
   - stop: a red dashed step line labeled "Stop", which moves to break-even after X1.
 - **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades. Turning off Wall ranges keeps the wall line. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
 

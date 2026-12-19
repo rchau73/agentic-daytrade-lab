@@ -26,7 +26,6 @@ from agentic_daytrade_lab.data.candles import (
 )
 from agentic_daytrade_lab.data.indicators import (
     EMA_PERIOD,
-    HIGHER_SWING_FRACTAL,
     RSI_PERIOD,
     SMA_PERIOD,
     SWING_FRACTAL,
@@ -53,13 +52,14 @@ TIMEFRAMES: dict[Timeframe, timedelta] = {
     "1h": timedelta(hours=1),
 }
 SWING_SIDES: dict[Timeframe, int] = {
-    "30s": HIGHER_SWING_FRACTAL,
+    "30s": SWING_FRACTAL,
     "5m": SWING_FRACTAL,
-    "15m": HIGHER_SWING_FRACTAL,
-    "1h": HIGHER_SWING_FRACTAL,
+    "15m": SWING_FRACTAL,
+    "1h": SWING_FRACTAL,
 }
-"""Each timeframe's swing fractal: 5 candles on each side for the 5-minute swing (2026-12-18),
-the 2-candle fractal for the others."""
+"""Each timeframe's swing fractal (#153): 5 candles on each side on every chart, as the 5-minute
+swing the bot trades by (#149, 2026-12-18), so the markers follow one rule. Only the monitor's
+map: the trading code's 15-minute and 1-hour swings (`HIGHER_SWING_FRACTAL`) are unchanged."""
 KEEP = timedelta(days=5)
 """How much 30 s history is kept: the 1 h chart opens on the last 5 days."""
 CLOSE_GRACE = timedelta(seconds=1)

@@ -35,7 +35,7 @@ import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
-import { signalTooltips, stopLines, tradeMarkers } from "./trades";
+import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 
 export interface ChartSetup {
   /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
@@ -69,7 +69,17 @@ export interface ChartProbe {
   timeLabels(time: number): { crosshair: string; day: string; time: string };
   /** The bot's trade markers and stop lines as drawn (#109): each stop line's priced points. */
   trades(): {
-    markers: { time: number; text: string; shape: string; position: string; color: string }[];
+    markers: {
+      time: number;
+      text: string;
+      shape: string;
+      position: string;
+      color: string;
+      /** The price the marker points at (#153); null for one placed by its bar. */
+      price: number | null;
+      /** Its tooltip, as hovering it shows. */
+      tooltip: string | null;
+    }[];
     stops: { time: number; price: number }[][];
   };
 }
@@ -188,7 +198,7 @@ export class ChartController {
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
     this.markers = createSeriesMarkers(this.candles, []);
-    // A signal marker's tooltip (#122): which rule fired, while the pointer is on the marker.
+    // A marker's tooltip while the pointer is on it: a signal's rule (#122), an order's fill (#153).
     this.chart.subscribeCrosshairMove((param) => {
       const id = param.hoveredInfo?.objectId;
       const text = typeof id === "string" ? this.tooltips.get(id) : undefined;
@@ -266,6 +276,8 @@ export class ChartController {
             shape: m.shape,
             position: m.position,
             color: m.color,
+            price: m.price ?? null,
+            tooltip: (m.id === undefined ? undefined : this.tooltips.get(m.id)) ?? null,
           })),
         stops: this.drawnStops,
       }),
@@ -403,7 +415,7 @@ export class ChartController {
       ...(bot ? tradeMarkers(bot.events, this.setup.step, this.lastBar(), show) : []),
     ].sort((a, b) => (a.time as number) - (b.time as number));
     this.drawnMarkers = markers;
-    this.tooltips = show.signals && this.tradesData ? signalTooltips(this.tradesData.events) : new Map();
+    this.tooltips = this.tradesData ? markerTooltips(this.tradesData.events, show) : new Map();
     this.markers.setMarkers(markers);
   }
 
