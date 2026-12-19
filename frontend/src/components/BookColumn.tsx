@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { belowTick, bucketOf, DEFAULT_GROUP, GROUPS, priceDecimals, type BookSide, type Group } from "../lib/book";
 import type { FlagKind, FlowStore } from "../lib/flow";
 import { formatBtc, formatPrice } from "../lib/tape";
@@ -84,12 +84,15 @@ export function BookColumn({
   autoCenter,
   onAutoCenter,
   className = "",
+  grip,
 }: {
   store: FlowStore;
   depth: number;
   autoCenter: boolean;
   onAutoCenter: (on: boolean) => void;
   className?: string;
+  /** The panel's move handle on the Overview's grid (#156). */
+  grip?: ReactNode;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
   const [group, setGroup] = useState<Group>(DEFAULT_GROUP);
@@ -148,6 +151,7 @@ export function BookColumn({
           >
             Auto-center
           </button>
+          {grip}
         </div>
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Group by (USD)">

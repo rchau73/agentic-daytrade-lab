@@ -229,13 +229,20 @@ test("Scenario: a restart after 00:00", async ({ page }) => {
       "−1σ · IV at 11:04 BRT",
       "−2σ · IV at 11:04 BRT",
     ]);
-    // the +1σ line is painted where no candle reaches it
-    const below = history(tf).candles.filter((c) => c.high < level - 3).slice(-4);
+    // the +1σ line is painted where no candle reaches it, left of the tags at the pane's right edge
+    const width = await page.evaluate((name) => window.__adlCharts?.[name]?.paneWidth() ?? 0, tf);
+    const below: { start: string; x: number; y: number }[] = [];
+    for (const c of history(tf).candles.filter((c) => c.high < level - 3)) {
+      const p = await page.evaluate(
+        ([name, time, price]) => window.__adlCharts?.[name]?.point(time, price) ?? null,
+        [tf, Date.parse(c.start) / 1000, level] as const,
+      );
+      if (p && p.x > 0 && p.x < width - 160) below.push({ start: c.start, ...p });
+    }
     expect(below.length).toBeGreaterThan(0);
-    for (const c of below) {
-      const p = await point(page, tf, Date.parse(c.start) / 1000, level);
+    for (const p of below.slice(-4)) {
       const [r, g, b] = await pixel(page, tf, p.x + 2, p.y);
-      expect(r! > 50 && b! > g!, `${tf}: the σ line over ${c.start}: ${[r, g, b]}`).toBe(true);
+      expect(r! > 50 && b! > g!, `${tf}: the σ line over ${p.start}: ${[r, g, b]}`).toBe(true);
     }
     const badge = page.getByTestId(`late-sigma-${tf}`);
     await expect(badge).toHaveText("σ · IV at 11:04 BRT");

@@ -100,13 +100,13 @@ test("Scenario: phone layout", async ({ page }) => {
 test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", async ({ page }) => {
   await open(page, 1600);
   const dom = await box(page, "dom");
-  const top = await box(page, "stream-state");
   const five = await box(page, "chart-5m");
   const height = await page.evaluate(() => document.documentElement.scrollHeight);
-  // right of the charts and the flow column, from the top of the page to the bottom
+  // right of the charts and the flow column, from the top of the panels to the bottom (#156: the
+  // top bar spans the page above the panels)
   expect(dom.x).toBeGreaterThan(five.x + five.width);
   expect(dom.x + dom.width).toBeGreaterThan(1600 - 20);
-  expect(dom.y).toBeLessThanOrEqual(top.y);
+  expect(dom.y).toBeLessThanOrEqual(five.y);
   expect(dom.y + dom.height).toBeGreaterThan(height - 20);
   await expect(page.getByTestId("ladder-row")).toHaveCount(40);
   // the middle column sits between them
@@ -158,7 +158,7 @@ test("a custom filter from 0.01 to 1000 BTC, and the aggression meter on the low
   await page.getByTestId("tape-small-filter").selectOption("custom");
   const custom = page.getByTestId("tape-small-custom");
   await custom.fill("0.001");
-  await expect(page.getByRole("button", { name: "Set" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Set", exact: true })).toBeDisabled();
   await custom.fill("0.3");
   await custom.press("Enter");
   await expect(page.getByTestId("tape-small-title")).toHaveText("Times & Trades ≥ 0.3 BTC");
