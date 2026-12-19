@@ -135,7 +135,7 @@ services:
       interval: 30s
       timeout: 30s
       retries: 3
-      start_period: 120s        # it reads up to 5 days of 30 s candles and the trades since
+      start_period: 120s        # it reads up to 7 days of 30 s candles and the trades since
       start_interval: 5s
 
   # The books at 00:00 UTC (#106; PRD C1, C8): the margin balance, the DVOL band and B for the

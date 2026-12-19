@@ -372,3 +372,19 @@ def test_nothing_stored_changes_every_time_on_the_wire_stays_utc() -> None:
 def test_the_typescript_schema_is_generated_from_the_pydantic_one() -> None:
     """CI fails when frontend/src/schema.ts drifts from monitor/schema.py (ADR 0008)."""
     assert schema_ts.TARGET.read_text() == schema_ts.render()
+
+
+def test_each_chart_loads_the_owners_window() -> None:
+    """The owner, 2026-12-19: 30 s loads 2 days, 5 min 3 days, 15 min and 1 h 7 days; the
+    monitor keeps enough 30 s history for the longest of them."""
+    from agentic_daytrade_lab.monitor.app import DEFAULT_WINDOW
+    from agentic_daytrade_lab.monitor.market import KEEP
+
+    expected = {
+        "30s": timedelta(days=2),
+        "5m": timedelta(days=3),
+        "15m": timedelta(days=7),
+        "1h": timedelta(days=7),
+    }
+    assert dict(DEFAULT_WINDOW) == expected
+    assert max(DEFAULT_WINDOW.values()) <= KEEP
