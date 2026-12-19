@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.19 (draft) · 2026-12-18 · owner: PM · status: approved on merge
+Version 3.20 (draft) · 2026-12-19 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -75,8 +75,8 @@ All figures are net of fees and slippage, in multiples of the **day budget B** (
 
 | Metric | Definition | Target |
 |---|---|---|
-| **North star: weekly net P&L in B** | Σ net P&L ÷ B, per ISO week | ≥ +3 B (owner's goal, to be checked against research) |
-| Daily net P&L in B | Per UTC day | Target +2 B; limit −1 B (E3) |
+| **North star: weekly net P&L in % of B** | Σ net P&L ÷ B, per ISO week | ≥ +3 % of B (owner's goal, decided 2026-12-19, to be checked against research) |
+| Daily net P&L in % of B | Per UTC day | Target +1 % of B; drawdown −0.5 % of B (E3) |
 | Payoff ratio | Mean winning trade ÷ mean losing trade (a trade = all its tranches) | > (1 − p) ÷ p for the measured win rate p |
 | Expectancy per trade | In R, with its 95 % confidence interval | Lower bound > 0 after ≥ 100 trades |
 | Average entry improvement | Average fill price vs the first tranche's price, in ticks and % of the range | Shows whether 5-step entries earn their extra stops |
@@ -151,11 +151,11 @@ Win rate is reported for context only.
 
 | # | Rule | Value (decided 2026-12-17 unless marked) |
 |---|---|---|
-| C1 | **Day budget B** = the margin limit of the DVOL band: 20 % of the margin balance normally, up to 50 % when DVOL is high (the DVOL bands, confirmed on daily closes) | B is a % of the margin balance: 1,000 USD → B = 200 USD at 20 %. Start with these values and calibrate after the first tests (decided). |
-| C2 | **A trade** = up to **5 equal slices of B ÷ 5** margin each. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
-| C3 | **Daily loss limit −1 B:** reached → flat, no entries until the next 00:00 UTC | decided |
-| C4 | **Daily target +2 B:** reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
-| C5 | **Weekly loss limit −3 B:** reached → no entries until Monday 00:00 UTC. Weekly goal +3 B (a goal, not a limit). | decided |
+| C1 | **Day budget B** = the full trade's position (USD notional) whose **initial margin** is the DVOL band's share of the collateral: **5 %** at DVOL ≤ 45, **10 %** at 45–70, **15 %** above 70 (daily close). B = band × collateral ÷ the exchange's initial-margin rate (quoted at the 00:00 book) | 22,979 USD collateral, DVOL 65.6, rate 3.09 % → B ≈ 74.4K USD (decided 2026-12-19, `decisions/2026-12-19-budget-from-margin-bands.md`; replaces 20–50 % of the margin balance) |
+| C2 | **A trade** = up to **5 equal slices of B ÷ 5** notional each (2026-12-19). **Every slice is capped by the drawdown left:** placed only if the loss with all filled slices and this one stopped at the trade's stop (fees and one tick included) fits in the smaller of the day's and the week's drawdown left; otherwise it is made smaller, or not placed. **Never more than 5 slices open at once.** A re-entry (E4 §7) only replaces a slice already realised. | decided |
+| C3 | **Daily drawdown −0.5 % of B** (realized and open, net): reached → flat, no entries until the next 00:00 UTC | decided 2026-12-19 (was −1 B) |
+| C4 | **Daily target +1 % of B** (decided 2026-12-19, was +2 B): reached → open no new trades and **no re-entries** that day. **A trade still being built may finish its 5 slices:** the 5 slices are one trade (decided 2026-12-17). The open trade finishes normally: exit steps 1–4 are taken as they come, and the **runner (step 5) runs to its end**. Its stops are already at break-even (E4 §4), so it cannot give back the day's goal except by slippage. | decided |
+| C5 | **Weekly drawdown −1.5 % of B:** reached → no entries until Monday 00:00 UTC. Weekly goal **+3 % of B** (a goal, not a limit). | decided 2026-12-19 (was −3 B / +3 B) |
 | C6 | **No limit on the number of trades:** the budget is the limit | decided |
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
 | C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). **A missed 00:00** (the bot was down): the day's book is recorded at the first run that day, marked late, and the day's P&L counts from it (decided 2026-12-18). | decided 2026-12-17 (replaces "flat before 00:00"); late book 2026-12-18 |
@@ -247,7 +247,7 @@ Each step is a share of the position held, whatever number of slices built it: a
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
 - **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
-- **After the daily target (C4):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
+- **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
 **Always exit:** stop hit · a high-impact release approaching (C9) · daily loss limit · kill switch.
 
@@ -371,7 +371,7 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
 | Q6 | ✅ A re-entered slice's stop before exit 2: under the pullback's 30-second low (mirrored for sells) | Decided |
-| Q7 | ✅ No re-entries after the daily target (+2 B) | Decided |
+| Q7 | ✅ No re-entries after the daily target (+1 % of B since 2026-12-19) | Decided |
 | Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
 | Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |
 | Q10 | ✅ A trade of fewer than 5 slices still exits in the 5 steps (15/20/20/20/25 % of the position), runner included | Decided |
