@@ -1,6 +1,6 @@
 %% System design: the whole system, built and planned.
 %% Code: src/agentic_daytrade_lab/ (orchestrator/, trading/, data/, execution/, bot/, rag/, monitor/), frontend/; PRD §9 epics E1-E9.
-%% Reviewed: 2026-12-18
+%% Reviewed: 2026-12-19
 flowchart LR
     owner([Owner<br/>approves policy, merges]):::person
 
@@ -64,7 +64,7 @@ flowchart LR
         rag --> loop
     end
 
-    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built;<br/>menu bar: Overview, Detail - the journal's decisions with their evidence - #154,<br/>Performance - accumulated P&L and BTC balance by period - #155]:::built
+    monitor[Monitor - E9<br/>React + Lightweight Charts, FastAPI WebSocket, adl-monitor<br/>live charts 30 s to 1 h with walls, gamma flip and day σ,<br/>Times & Trades, DOM and top bar built;<br/>menu bar: Overview, Detail - the journal's decisions with their evidence - #154,<br/>Performance - accumulated P&L and BTC balance by period - #155,<br/>Settings - wall-range widths per side, the one writable mount - #166]:::built
 
     journal -. later .-> rag
     data --> harness
@@ -77,6 +77,7 @@ flowchart LR
     journal -- trade_event, open_trade, GET /api/journal: read only --> monitor
     owner -- deploy.sh start-bot / stop-bot --> bot
     data -- stored walls and day σ, re-read each minute --> monitor
+    monitor -- Settings page: range widths per side and day type, settings volume, read each minute --> data
     flow -- flow age, C10 --> monitor
     deribit -- trades, book: WebSocket, raw with a mainnet read-only key, else 100 ms --> monitor
     deribit -- account summary: read-only key, testnet --> monitor

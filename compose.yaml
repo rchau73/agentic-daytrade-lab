@@ -23,6 +23,10 @@ x-recorder: &recorder
     - ADL_WALL_HALF_WIDTH_PCT_NORMAL
     - ADL_WALL_HALF_WIDTH_PCT_HIGH
     - ADL_HOLIDAYS
+    # Where the wall ranges' widths live (#166): the `settings` volume, mounted by walls and the
+    # monitor only. A file `adl-walls ranges set` wrote before #166 under /app/data/settings is
+    # moved there when the walls recorder starts.
+    - ADL_SETTINGS_DIR=/app/settings
   volumes:
     # A named volume by default; set ADL_DATA_DIR=./data to keep the Parquet files on the host.
     - ${ADL_DATA_DIR:-data}:/app/data
@@ -52,6 +56,9 @@ services:
     <<: *recorder
     command: ["adl-walls", "record"]
     stop_signal: SIGINT
+    volumes:
+      - ${ADL_DATA_DIR:-data}:/app/data
+      - settings:/app/settings    # the range widths it rereads each minute (#166)
     healthcheck:                # healthy: the last wall row is under 3 minutes old
       test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "walls", "${ADL_ASSET:-BTC}"]
       interval: 30s
@@ -99,6 +106,9 @@ services:
   # not work on mainnet); otherwise the public 100 ms channels.
   # The bot's trades (#109) come from the bot's journal: its volume, mounted read only.
   # `deploy.sh guard` runs adl-guard (#124) here, on these same read-only mounts.
+  # The Settings page (#166) writes the wall ranges' widths: the `settings` volume is its ONLY
+  # writable mount (the walls recorder reads it each minute); the data and the journal stay read
+  # only. Its API takes the six widths and nothing else, never a path.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot"]
@@ -106,6 +116,7 @@ services:
       - ADL_ASSET=${ADL_ASSET:-BTC}
       - ADL_DATA_ROOT=/app/data           # adl-guard / adl-bot status defaults here (#135)
       - ADL_JOURNAL_ROOT=/app/bot
+      - ADL_SETTINGS_DIR=/app/settings    # the Settings page's widths (#166)
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
@@ -118,6 +129,7 @@ services:
     volumes:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot:ro
+      - settings:/app/settings            # writable: the wall ranges' widths only (#166)
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s
@@ -178,3 +190,4 @@ services:
 volumes:
   data:
   bot:          # the bot's journal and its stop switch (#109)
+  settings:     # the wall ranges' widths, written by the Settings page and adl-walls (#166)

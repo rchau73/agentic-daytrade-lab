@@ -20,6 +20,8 @@ page's day (#154, `GET /api/journal`) come from its journal under `--journal-roo
 `--root`), read only: the monitor never gets its key. The Performance page (#155,
 `GET /api/performance`) reads the books, the equity snapshots the books service stores every
 minute under `--root` (`account/<ASSET>/`) and the journal, all read only.
+The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' widths, in
+`ADL_SETTINGS_DIR` (else `--root`/settings); in the stack that folder is the one writable mount.
 """
 
 import argparse
@@ -81,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.performance import Performance
+    from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
     from agentic_daytrade_lab.monitor.trades import TradeJournal
 
     settings = Settings()
@@ -129,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     performance = Performance(  # the Performance page (#155): books, snapshots, journal
         asset, books=BooksStore(root), snapshots=AccountStore(root), journal=journal
     )
-    app = create_app(service, Path(args.static), flow, account, journal, performance)
+    ranges = RangeSettingsPage(root, asset, settings)  # the Settings page (#166)
+    app = create_app(service, Path(args.static), flow, account, journal, performance, ranges)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 

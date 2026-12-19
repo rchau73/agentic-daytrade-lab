@@ -204,6 +204,45 @@ Scenario: from the start
   Then the line starts at the first book row (2026-12-18) at 0
 ```
 
+## The Settings page (#166)
+
+**Task and goal.** The owner changes the wall ranges' half-widths, separately for the call and the put ranges and per type of day, sees the ranges they would give today before saving, and saves with no deploy. Only these widths: the constitution's values (tier 1) are never on this page.
+
+**Menu bar:** Overview · Detail · Performance · **Settings** (`/settings`, served `index.html` like the others).
+
+**Layout** (one column):
+1. **Header card:** "Settings · wall ranges", what a width is and that a change applies from the walls recorder's next minute, and "No login yet: this page works on this machine only (127.0.0.1)."
+2. **Active now:** the source, "From the settings file, changed 19/12 11:00 BRT by Settings page." or "From the env widths (ADL_WALL_HALF_WIDTH_PCT_*, else the defaults): no settings file." An ignored file and a read-only settings folder each get an amber line saying what applies instead.
+3. **The form:** a real `<table>`: rows ▲ Call ranges and ▼ Put ranges (`scope="row"`), columns Quiet · Normal · High (`scope="col"`) with the days each covers, today's column marked "today". Each cell is a text input with `inputmode="decimal"` and a hidden label ("▼ Put ranges, Quiet day, half-width in %"); a changed value has an `info` border and the word "changed".
+4. **Save widths** with its consequence under it (`aria-describedby`): "Applies from the next minute to new wall rows; ranges already recorded and open trades keep theirs." **Reset to defaults** with its own: "Removes the settings file: the env widths apply again (quiet 0.10, normal 0.20, high 0.30 % on both sides) from the next minute. …" No confirmation dialog: the consequence is said before the click.
+5. **Preview:** "Today 2026-12-19 (UTC) is a quiet day: call ± 0.10 %, put ± 0.15 %." and "For the walls of 10:59:00 BRT, the latest row.", then a table Wall · Strike · Range recorded now · With these widths, every ranked wall; a range that changes is `info`, bold, with "changed". It follows the typing (250 ms after the last key) and is computed by the server.
+6. **Recent changes:** the last 10, newest first: "19/12 11:00 BRT · Settings page · put quiet 0.10 → 0.15 % (env → file)".
+
+**States**
+
+| State | What the page shows |
+|---|---|
+| Loading | "Reading the wall-range settings…" (`role="status"`). |
+| Error | "Could not read the settings: GET /api/settings/ranges: 500." and "Retrying in 30 s. Retry now" (`role="alert"`). |
+| Not a number | Under the cell: "× Enter a number, like 0.15."; the preview waits. |
+| Refused | Under the cell, from the server: "× Call normal: above 0 and at most 2 %."; a side out of order under the table: "× Put: each day type must be at most the next (quiet ≤ normal ≤ high)." `aria-invalid` on the input; Save is off; nothing is written. A refusal at save: "Refused, nothing was written: …" (`role="alert"`). |
+| Saved | "✓ Saved at 11:00:05 BRT. The walls recorder uses these widths from its next minute; ranges already recorded and open trades keep theirs." |
+| Read only | The inputs and buttons are off; the amber line says the settings volume is not mounted writable and that `scripts/deploy.sh ranges set` still works. |
+| No walls today | The preview says "No wall row today yet: …" and shows no table. |
+
+**Server** (ADR 0008): `GET /api/settings/ranges` (`RangeSettingsView`: the active widths, source, defaults, `writable`, today's preview, history), `POST /api/settings/ranges/preview` (`RangesPreview`), `PUT /api/settings/ranges` (the six widths only, `SideRangeWidths`; 422 `RangeRefusal` and nothing written), `DELETE /api/settings/ranges` (reset). The monitor's only writable mount is the `settings` volume.
+
+```gherkin
+Scenario: change the put range width from the page
+  Given a quiet day and put wall 46,000
+  When the owner sets put quiet to 0.15 % and saves
+  Then the next minute's put range is 45,931–46,069 and the call ranges keep 0.10 %
+
+Scenario: a bad value is refused
+  When the owner enters call normal 3 %
+  Then the page says "at most 2 %" and nothing is written
+```
+
 ## Design tokens
 
 | Token | Value | Use |
@@ -230,7 +269,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
+`MenuBar` (#154), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `SettingsPage` (`WidthsForm`, `PreviewCard`; #166), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 

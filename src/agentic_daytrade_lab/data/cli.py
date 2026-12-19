@@ -12,6 +12,7 @@ adl-walls age                    # health: exit 0 when the last wall row is < 3 
 adl-walls touches --days 7       # the walls' touch records of the last 7 UTC days (today so far)
 adl-walls ranges show            # the active range half-widths, their source, today's ranges
 adl-walls ranges set --normal 0.15   # change them at runtime: the recorder's next minute (#139)
+adl-walls ranges set --side put --quiet 0.15   # only the put ranges' (#166); both when omitted
 adl-walls ranges reset           # back to the env widths (ADL_WALL_HALF_WIDTH_PCT_*)
 adl-flow record                  # the bot's asset: flow features every second
 adl-flow age                     # how old the last flow row is (C10: at most 1 s)
@@ -26,7 +27,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Iterator
-from dataclasses import replace
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -50,11 +51,14 @@ from agentic_daytrade_lab.data.deribit import (
 )
 from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
 from agentic_daytrade_lab.data.range_widths import (
+    SIDES,
     RuntimeRanges,
     active_rule,
-    delete_file,
+    change,
+    env_widths,
+    file_meta,
+    migrate_legacy,
     settings_path,
-    write_file,
 )
 from agentic_daytrade_lab.data.retention import (
     WALL_LADDER,
@@ -87,7 +91,13 @@ from agentic_daytrade_lab.data.store import (
     WallStore,
 )
 from agentic_daytrade_lab.data.touches import WallTouch, table, wall_touches
-from agentic_daytrade_lab.data.wall_range import RangeSettings, day_type, half_width_pct, wall_range
+from agentic_daytrade_lab.data.wall_range import (
+    RangeSettings,
+    RangeSide,
+    day_type,
+    half_width_pct,
+    wall_range,
+)
 from agentic_daytrade_lab.data.walls import snapshot
 from agentic_daytrade_lab.data.zero_dte import Get, http_get
 
@@ -302,10 +312,12 @@ RANGE_NAMES = ("quiet", "normal", "high")
 
 def walls_main(argv: list[str] | None = None) -> int:
     """`adl-walls record`: the bot's asset (`ADL_ASSET`) comes from the settings; the range
-    half-widths from `<root>/settings/wall_ranges.json` when valid, else the settings (#139).
+    half-widths from `settings/wall_ranges.json` when valid, else the settings (#139), each side
+    its own (#166).
 
     It also records the day's sigma (#85) at 00:00 UTC, from the same chain, or a late one (#119).
-    `adl-walls ranges show|set|reset` reads and changes the half-widths with no restart.
+    `adl-walls ranges show|set|reset [--side call|put]` reads and changes the half-widths with no
+    restart.
     """
     parser = argparse.ArgumentParser(
         prog="adl-walls", description="Record the 0DTE walls; show how the price touched them."
@@ -319,6 +331,9 @@ def walls_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--days", type=int, default=7, help="touches: UTC days to show (7)")
     for name in RANGE_NAMES:
         parser.add_argument(f"--{name}", type=float, help=f"ranges set: the {name} half-width, %%")
+    parser.add_argument(
+        "--side", choices=SIDES, help="ranges: only the call or the put ranges (both when omitted)"
+    )
     args = parser.parse_args(argv)
     if args.action is not None and args.command != "ranges":
         parser.error(f"{args.command} takes no action")
@@ -327,6 +342,8 @@ def walls_main(argv: list[str] | None = None) -> int:
         parser.error("--quiet/--normal/--high go with `ranges set`")
     if args.action == "set" and not given:
         parser.error("ranges set needs at least one of --quiet, --normal, --high")
+    if args.side is not None and args.command != "ranges":
+        parser.error("--side goes with `ranges`")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = Settings()
@@ -337,8 +354,11 @@ def walls_main(argv: list[str] | None = None) -> int:
         print(show_touches(root, settings.asset, datetime.now(UTC).date(), args.days))
         return 0
     if args.command == "ranges":
+        migrate_legacy(root)
         action = args.action or "show"
-        return ranges(root, settings.asset, settings, action, given, datetime.now(UTC))
+        now = datetime.now(UTC)
+        return ranges(root, settings.asset, settings, action, given, now, args.side)
+    migrate_legacy(root)  # a #139 file in <root>/settings moves to ADL_SETTINGS_DIR (#166)
     sigmas, candles = SigmaStore(root), CandleStore(root)
     rule = RuntimeRanges(root, settings)
     record_walls(WallStore(root), settings.asset, rule, sigmas=sigmas, candles=candles)
@@ -352,72 +372,81 @@ def ranges(
     action: str,
     given: dict[str, float],
     now: datetime,
+    side: RangeSide | None = None,
 ) -> int:
-    """`adl-walls ranges show|set|reset` (#139). `set` keeps the active widths it is not given.
+    """`adl-walls ranges show|set|reset [--side call|put]` (#139, #166).
 
-    The walls recorder rereads the file each minute: a change applies from its next minute,
-    with no restart. Exit 0 done, 2 refused (the reason on stderr; nothing written).
+    `set` changes the given widths of one side, or of both with no `--side`, and keeps the rest.
+    `reset` with no `--side` removes the file (the env widths, both sides); with `--side`, that
+    side goes back to the env widths and the other keeps its own. The walls recorder rereads the
+    file each minute: a change applies from its next minute, with no restart. Exit 0 done, 2
+    refused (the reason on stderr; nothing written).
     """
     if action == "show":
-        print(show_ranges(root, asset, settings, now))
+        print(show_ranges(root, asset, settings, now, side))
         return 0
     before = active_rule(root, settings)
-    if action == "reset":
-        removed = delete_file(root)
-        after = active_rule(root, settings)
-        what = "file removed" if removed else "no file to remove"
-        print(f"wall ranges: {what}; the env widths apply: {after.widths.text()}")
+    if action == "reset" and side is None:
+        _, after = change(root, settings, None, now)
+        print(f"wall ranges: back to the env widths: {after.widths.text()}")
         print("the walls recorder uses them from its next minute")
         return 0
-    widths = replace(before.widths, **given)
+    if action == "reset":
+        given = asdict(env_widths(settings))
+    widths = before.widths.with_values(side, **given)
     try:
-        path = write_file(root, widths, now)
+        _, after = change(root, settings, widths, now)
     except ValueError as error:
-        print(f"adl-walls ranges set: refused, nothing written: {error}", file=sys.stderr)
+        print(f"adl-walls ranges {action}: refused, nothing written: {error}", file=sys.stderr)
         return 2
-    print(f"wall ranges: {before.widths.text()} ({before.source}) -> {widths.text()} (file)")
-    print(f"written to {path}; the walls recorder uses them from its next minute")
+    print(f"wall ranges: {before.widths.text()} ({before.source}) -> {after.widths.text()} (file)")
+    print(f"written to {settings_path(root)}; the walls recorder uses them from its next minute")
     return 0
 
 
-def show_ranges(root: Path, asset: str, settings: RangeSettings, now: datetime) -> str:
-    """The active widths and their source, and today's day type and ranges.
+def show_ranges(
+    root: Path, asset: str, settings: RangeSettings, now: datetime, only: RangeSide | None = None
+) -> str:
+    """The active widths and their source, and today's day type and ranges (one side's: `only`).
 
-    Today's ranges are the latest wall row's walls with the active half-width: what the next
-    minute's row will hold if the walls stay. Stored rows keep the width they used.
+    Today's ranges are the latest wall row's walls with the active half-width of their side: what
+    the next minute's row will hold if the walls stay. Stored rows keep the width they used.
     """
     rule = active_rule(root, settings)
-    lines = [f"wall ranges: {rule.widths.text()}"]
+    widths = rule.widths
+    if only is not None:
+        lines = [f"wall ranges, {only}: {widths.of(only).text()}"]
+    else:
+        lines = [f"wall ranges: {widths.text()}"]
     if rule.source == "file":
-        lines.append(f"source: file {settings_path(root)}{_changed(root)}")
+        changed_at, by = file_meta(root)
+        when = f", changed {changed_at} by {by or '?'}" if changed_at else ""
+        lines.append(f"source: file {settings_path(root)}{when}")
     else:
         lines.append("source: env (ADL_WALL_HALF_WIDTH_PCT_*, else the defaults)")
     if rule.problem:
         lines.append(f"file ignored: {rule.problem}")
     today = now.astimezone(UTC).date()
-    width = half_width_pct(today, rule)
-    lines.append(f"today {today} (UTC): {day_type(today, rule.holidays)} day, ± {width:.2f} %")
+    sides = SIDES if only is None else (only,)
+    width = {s: half_width_pct(today, rule.for_side(s)) for s in SIDES}
+    kind = day_type(today, rule.holidays)
+    if only is None and width["call"] == width["put"]:
+        lines.append(f"today {today} (UTC): {kind} day, ± {width['call']:.2f} %")
+    else:
+        each = ", ".join(f"{s} ± {width[s]:.2f} %" for s in sides)
+        lines.append(f"today {today} (UTC): {kind} day, {each}")
     rows = WallStore(root).read(asset, today)
     latest = rows[-1] if rows else None
-    walls = [] if latest is None else [("call", latest.call_wall), ("put", latest.put_wall)]
-    for side, wall in walls:
-        if wall is not None:
-            low, high = wall_range(wall, width)
-            lines.append(f"  {side} wall {wall:,.1f}: {low:,.1f} - {high:,.1f}")
+    walls: list[tuple[RangeSide, float | None]] = (
+        [] if latest is None else [("call", latest.call_wall), ("put", latest.put_wall)]
+    )
+    for name, wall in walls:
+        if wall is not None and name in sides:
+            low, high = wall_range(wall, width[name])
+            lines.append(f"  {name} wall {wall:,.1f}: {low:,.1f} - {high:,.1f}")
     if latest is None:
         lines.append(f"  no {asset} wall row today yet")
     return "\n".join(lines)
-
-
-def _changed(root: Path) -> str:
-    """The file's "changed <when> by <who>", as a suffix; empty when it does not say."""
-    try:
-        raw = json.loads(settings_path(root).read_text())
-    except (OSError, ValueError):
-        return ""
-    if not isinstance(raw, dict) or "changed_at" not in raw:
-        return ""
-    return f", changed {raw['changed_at']} by {raw.get('by', '?')}"
 
 
 def record_walls(

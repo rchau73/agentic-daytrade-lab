@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { navigate, ROUTES, type RouteId } from "../lib/route";
 
-/** The menu bar (#154): Overview · Detail · Performance. Real links, so Tab, Enter, a middle
+/** The menu bar (#154): Overview · Detail · Performance · Settings (#166). Real links, so Tab, Enter, a middle
  * click and "open in a new tab" all work; a plain click changes the page without a reload. The
  * current page is marked with `aria-current` and an underline, not by colour alone. */
 export function MenuBar({ current }: { current: RouteId }) {

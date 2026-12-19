@@ -13,8 +13,8 @@
 #   scripts/deploy.sh start-bot          the OWNER ONLY: allow entries and start the bot (testnet)
 #   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
 #   scripts/deploy.sh stop-bot --flatten the kill switch (C11): cancel, flatten, stay idle
-#   scripts/deploy.sh ranges show|reset  the wall ranges' half-widths, their source, today's ranges
-#   scripts/deploy.sh ranges set --normal 0.15   change them: the walls recorder's next minute
+#   scripts/deploy.sh ranges show|reset [--side call|put]  the wall ranges' widths, their source
+#   scripts/deploy.sh ranges set --normal 0.15 [--side put]  change them: the recorder's next minute
 #
 # The bot's asset is ADL_ASSET (from the shell, else .env, else BTC); the stack is named after it
 # (adl-btc), so a second asset is a second stack with its own data. ADL_DEPLOY_WAIT sets how many
@@ -24,8 +24,8 @@
 # range width of a main wall range, the bot has a trade open or the data is stale; then it refuses.
 # A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
 # 30 / 1800) set the --wait loop.
-# `ranges` (#139) runs adl-walls in the running walls container, so it writes the data volume; the
-# recorder rereads the file each minute. Nothing restarts, so the guard is not asked.
+# `ranges` (#139, #166) runs adl-walls in the walls container; it writes the settings volume, which
+# the recorder rereads each minute (also the monitor's Settings page). Nothing restarts: no guard.
 set -euo pipefail
 
 SERVICES="recorder walls flow retention monitor books bot"

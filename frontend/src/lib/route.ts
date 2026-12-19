@@ -1,16 +1,18 @@
-// The page's three routes (#154): Overview `/`, Detail `/detail`, Performance `/performance`.
+// The page's routes (#154, #166): Overview `/`, Detail `/detail`, Performance `/performance`,
+// Settings `/settings`.
 //
 // Client-side: a link changes the URL with `history.pushState` and nothing reloads, so the
 // Overview's charts and streams keep their state while another page shows. The server answers
 // every route with the same index.html, so a reload or a shared link opens the right page.
 import { useSyncExternalStore } from "react";
 
-export type RouteId = "overview" | "detail" | "performance";
+export type RouteId = "overview" | "detail" | "performance" | "settings";
 
 export const ROUTES: readonly { id: RouteId; path: string; label: string }[] = [
   { id: "overview", path: "/", label: "Overview" },
   { id: "detail", path: "/detail", label: "Detail" },
   { id: "performance", path: "/performance", label: "Performance" },
+  { id: "settings", path: "/settings", label: "Settings" },
 ];
 
 /** The route of a URL path; an unknown path is the Overview (the server serves only these). */

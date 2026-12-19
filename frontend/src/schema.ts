@@ -16,6 +16,10 @@ export type TradeStatus = "open" | "closed";
 export type PerformancePeriod = "1h" | "4h" | "8h" | "12h" | "1d" | "2d" | "3d" | "1w" | "1M" | "all";
 export type PerformanceUnit = "btc" | "usd";
 export type PointSource = "book" | "snapshot";
+export type RangeSide = "call" | "put";
+export type DayType = "quiet" | "normal" | "high";
+export type WidthSource = "file" | "env";
+export type WidthField = "quiet" | "normal" | "high" | "order";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -489,6 +493,80 @@ export interface PerformanceData {
   stale: boolean;
   stale_after_s: number;
   missing: string[];
+}
+
+/** One side's half-widths in percent, by day type (quiet, normal, high). */
+export interface RangeWidthsData {
+  quiet: number;
+  normal: number;
+  high: number;
+}
+
+/** The call ranges' widths and the put ranges' (also the body of the PUT and the preview). */
+export interface SideRangeWidths {
+  call: RangeWidthsData;
+  put: RangeWidthsData;
+}
+
+/** Why one width is refused: `field` is the day type, or "order" (quiet <= normal <= high). */
+export interface RangeProblem {
+  side: RangeSide;
+  field: WidthField;
+  message: string;
+}
+
+/** One ranked wall's range with the widths asked, beside the range its wall row recorded. */
+export interface PreviewRange {
+  side: RangeSide;
+  rank: number;
+  wall: number;
+  low: number;
+  high: number;
+  recorded_low: number | null;
+  recorded_high: number | null;
+  changed: boolean;
+}
+
+/** The ranges the widths would give today for the latest wall row, computed on the server. */
+export interface RangesPreview {
+  day: string;
+  day_type: DayType;
+  call_pct: number | null;
+  put_pct: number | null;
+  walls_at: string | null;
+  ranges: PreviewRange[];
+  problems: RangeProblem[];
+}
+
+/** One change of the widths: when, by whom, old -> new and each one's source. */
+export interface RangeChange {
+  at: string;
+  by: string;
+  old: SideRangeWidths;
+  old_source: WidthSource;
+  new: SideRangeWidths;
+  new_source: WidthSource;
+}
+
+/** `GET /api/settings/ranges`, and the answer to a `PUT`: the active widths and their source. */
+export interface RangeSettingsView {
+  asset: string;
+  active: SideRangeWidths;
+  source: WidthSource;
+  changed_at: string | null;
+  by: string | null;
+  problem: string | null;
+  defaults: SideRangeWidths;
+  max_pct: number;
+  writable: boolean;
+  preview: RangesPreview;
+  history: RangeChange[];
+}
+
+/** The `detail` of a 422 from `PUT /api/settings/ranges`: why, and nothing was written. */
+export interface RangeRefusal {
+  message: string;
+  problems: RangeProblem[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

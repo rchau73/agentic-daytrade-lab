@@ -7,6 +7,7 @@ ADL_TEST_IMAGE names a built image, what is inside the image. The rest runs ever
 import asyncio
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -204,7 +205,11 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
     shared data without being able to change it."""
     monitor = compose()["services"]["monitor"]
     assert monitor["ports"] == ["127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"]
-    assert monitor["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro", "bot:/app/bot:ro"]
+    assert monitor["volumes"] == [
+        "${ADL_DATA_DIR:-data}:/app/data:ro",
+        "bot:/app/bot:ro",
+        "settings:/app/settings",  # the Settings page's only writable mount (#166)
+    ]
     assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
 
 
@@ -709,6 +714,9 @@ def test_an_unreadable_history_still_records_live(tmp_path: Path) -> None:
         ("set", "--normal", "0.15"),
         ("set", "--quiet", "0.1", "--normal", "0.2", "--high", "0.3"),
         ("reset",),
+        ("set", "--side", "put", "--quiet", "0.15"),  # #166: one side
+        ("reset", "--side", "call"),
+        ("show", "--side", "put"),
     ],
 )
 def test_ranges_runs_in_the_walls_container_with_the_arguments_as_given(
@@ -735,8 +743,9 @@ def test_ranges_refuses_when_the_walls_recorder_is_not_running(tmp_path: Path) -
 def test_the_usage_lists_ranges(tmp_path: Path) -> None:
     code, out, _ = run_deploy(tmp_path, "help", ADL_ASSET="BTC")
     assert code == 0
-    assert "scripts/deploy.sh ranges set --normal 0.15" in out
-    assert "Nothing restarts, so the guard is not asked." in out
+    assert "scripts/deploy.sh ranges set --normal 0.15 [--side put]" in out
+    assert "ranges show|reset [--side call|put]" in out
+    assert "Nothing restarts: no guard." in out
     assert not out.lstrip().startswith("set -euo")
     assert "set -euo pipefail" not in out
 
@@ -748,3 +757,43 @@ def test_status_and_the_guard_default_to_the_bot_s_journal_in_the_stack() -> Non
     for name in ("bot", "monitor"):
         env = services[name]["environment"]
         assert "ADL_DATA_ROOT=/app/data" in env and "ADL_JOURNAL_ROOT=/app/bot" in env, name
+
+
+# --- the Settings page's write scope (#166) -------------------------------------------------
+
+
+def _mounts(service: dict[str, Any]) -> list[tuple[str, str, bool]]:
+    """(source, target, writable) of each short-syntax volume."""
+    out = []
+    for item in service["volumes"]:
+        found = re.fullmatch(r"(.+?):(/[^:]*)(?::(ro|rw))?", item)  # the source may hold ":-"
+        assert found, item
+        source, target, mode = found.groups()
+        out.append((source, target, mode != "ro"))
+    return out
+
+
+def test_the_monitor_writes_only_the_settings_volume() -> None:
+    """The monitor mounts the data and the journal read only; its one writable mount is the
+    `settings` volume, which the walls recorder mounts at the same place and reads each minute.
+    No other service mounts it, and both name it with ADL_SETTINGS_DIR."""
+    services = compose()["services"]
+    writable = [(src, dst) for src, dst, rw in _mounts(services["monitor"]) if rw]
+    assert writable == [("settings", "/app/settings")]
+    assert ("settings", "/app/settings", True) in _mounts(services["walls"])
+    using = {name for name, s in services.items() if any(m[0] == "settings" for m in _mounts(s))}
+    assert using == {"walls", "monitor"}
+    assert "settings" in compose()["volumes"]
+    for name in ("walls", "monitor"):
+        env = services[name]["environment"]
+        assert "ADL_SETTINGS_DIR=/app/settings" in env, name
+    # the walls recorder still writes its rows into the data volume
+    assert ("${ADL_DATA_DIR:-data}", "/app/data", True) in _mounts(services["walls"])
+
+
+def test_the_image_has_a_settings_folder_the_app_user_owns() -> None:
+    """A new named volume starts with the image folder's owner: /app/settings is adl's."""
+    text = (ROOT / "Dockerfile").read_text()
+    [line] = [line for line in text.splitlines() if "mkdir -p" in line]
+    assert "/app/settings" in line and "chown adl:adl" in line
+    assert line.count("/app/settings") == 2  # created and given to adl
