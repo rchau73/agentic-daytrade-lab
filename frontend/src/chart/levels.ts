@@ -40,8 +40,9 @@ export interface Segment {
   to: number | null;
   bands: LevelBand[];
   lines: LevelLine[];
-  /** The main walls (rank 1) and their drawn prices: these widen the price scale when the wall
-   * is near the price (`isNear`); ranks 2-3, the flip and σ never do. */
+  /** The traded walls (every rank, 1-3: all are traded since #164) and their drawn prices: these
+   * widen the price scale when the wall is near the price (`isNear`, ±2σ); the flip and σ never
+   * do. */
   main: MainWall[];
 }
 
@@ -128,33 +129,29 @@ export function buildLevels(
   return { segments, tags, edges };
 }
 
+/** Every ranked wall is traded (#164), so ranks 1-3 are drawn alike: the range fill, its edges
+ * and the 2 px wall line. The label still names the rank ("Call 2 · OI · γ"). */
 function wallsDrawing(row: WallsData, shown: Shown): Omit<Segment, "from" | "to"> {
   const bands: LevelBand[] = [];
   const lines: LevelLine[] = [];
   const main: MainWall[] = [];
   for (const [side] of SIDES) {
     for (const wall of row[side]) {
-      const first = wall.rank === 1;
       const prices: number[] = [];
       if (shown.wallRanges) {
         bands.push({
           low: wall.low,
           high: wall.high,
-          fill: withAlpha(tokens.wallBand, first ? 0.12 : 0.05),
-          edge: withAlpha(tokens.wallBand, first ? 0.45 : 0.25),
+          fill: withAlpha(tokens.wallBand, 0.12),
+          edge: withAlpha(tokens.wallBand, 0.45),
         });
         prices.push(wall.low, wall.high);
       }
       if (shown.walls) {
-        lines.push({
-          price: wall.wall,
-          color: withAlpha(tokens.wall, first ? 0.55 : 0.3),
-          width: first ? 2 : 1,
-          dash: "dotted",
-        });
+        lines.push({ price: wall.wall, color: withAlpha(tokens.wall, 0.55), width: 2, dash: "dotted" });
         prices.push(wall.wall);
       }
-      if (first && prices.length > 0) main.push({ wall: wall.wall, prices });
+      if (prices.length > 0) main.push({ wall: wall.wall, prices });
     }
   }
   if (shown.flip && row.flip !== null) {
@@ -258,7 +255,8 @@ function sigmaLabel(key: string, name: string, open: number, late: string | null
   return late ? `${name} · ${late}` : name;
 }
 
-/** Whether a main wall may widen the price scale: within the day's ±2σ when today's σ exists,
+/** Whether a traded wall (any rank) may widen the price scale: within the day's ±2σ when today's
+ * σ exists,
  * else within NEAR_PCT of the last price (on the limit counts as near). Without either, it is
  * near: there is nothing to squash yet. */
 export function isNear(wall: number, price: number | null, sigma: SigmaData | null): boolean {
@@ -269,7 +267,7 @@ export function isNear(wall: number, price: number | null, sigma: SigmaData | nu
   return Math.abs(wall - price) <= NEAR_PCT * price;
 }
 
-/** The near main walls' prices drawn in [from, to] (seconds): what the price scale keeps. */
+/** The near traded walls' prices drawn in [from, to] (seconds): what the price scale keeps. */
 export function mainRange(
   model: LevelsModel,
   from: number,

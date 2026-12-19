@@ -3,9 +3,9 @@
 A redeploy restarts the recorders the bot reads, and a heavy job (the coding benchmark, an image
 build) can slow the host until the stack stops answering. Neither may happen while it matters:
 
-- **busy** when the last price is within one range width of a main (rank-1) wall range: inside
-  the range, or within its half-width either side of it (call 45,272.5-45,727.5, half-width 227.5:
-  busy from 45,045 to 45,955);
+- **busy** when the last price is within one range width of any ranked wall range (ranks 1-3 a
+  side, all traded since #164): inside the range, or within its half-width either side of it
+  (call 45,272.5-45,727.5, half-width 227.5: busy from 45,045 to 45,955);
 - **busy** when the bot has a trade open, or entries working, in its journal (read only);
 - **busy** when the data is stale or missing: then it cannot tell;
 - otherwise **quiet**.
@@ -27,6 +27,7 @@ from agentic_daytrade_lab.bot.journal import default_roots, read_open_trade
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.trading.playbook import ranked_walls
 
 THIRTY_S = timedelta(seconds=30)
 QUIET, BUSY = 0, 1
@@ -48,25 +49,34 @@ class Verdict:
 
 
 def wall_reasons(price: float, row: WallRow) -> tuple[list[str], list[str]]:
-    """(busy, quiet) reasons for the price against the row's rank-1 call and put ranges."""
+    """(busy, quiet) reasons for the price against every ranked call and put range (#164).
+
+    Busy names each range the price is at ("inside the call range 47,952.0-48,048.0 (Call 3)");
+    quiet names, per side, the distance to the nearest range's guard band.
+    """
     busy: list[str] = []
     quiet: list[str] = []
-    for side, low, high in (
-        ("call", row.call_low, row.call_high),
-        ("put", row.put_low, row.put_high),
-    ):
-        if low is None or high is None:
+    for side in ("call", "put"):
+        walls = ranked_walls(row, side)
+        if not walls:
             quiet.append(f"no {side} wall")
             continue
-        half = (high - low) / 2
-        shown = f"{low:,.1f}-{high:,.1f}"
-        if low <= price <= high:
-            busy.append(f"price {price:,.1f} inside the {side} range {shown}")
-        elif low - half <= price <= high + half:
-            busy.append(f"price {price:,.1f} within one range width of the {side} range {shown}")
-        else:
-            gap = low - half - price if price < low else price - (high + half)
-            quiet.append(f"{gap:,.0f} from the {side} range's guard band")
+        gaps: list[tuple[float, str]] = []
+        for wall in walls:
+            low, high = wall.bounds
+            half = (high - low) / 2
+            name = f"{side.capitalize()} {wall.rank}"
+            shown = f"the {side} range {low:,.1f}-{high:,.1f} ({name})"
+            if low <= price <= high:
+                busy.append(f"price {price:,.1f} inside {shown}")
+            elif low - half <= price <= high + half:
+                busy.append(f"price {price:,.1f} within one range width of {shown}")
+            else:
+                gap = low - half - price if price < low else price - (high + half)
+                gaps.append((gap, name))
+        if gaps and len(gaps) == len(walls):
+            gap, name = min(gaps)
+            quiet.append(f"{gap:,.0f} from the {side} range's guard band ({name}, the nearest)")
     return busy, quiet
 
 

@@ -27,7 +27,7 @@ describe("Scenario: a wall range on the chart", () => {
       {
         low: 39_500,
         high: 40_500,
-        fill: withAlpha(tokens.wallBand, 0.12), // gray, 12 % for the main wall
+        fill: withAlpha(tokens.wallBand, 0.12), // gray, 12 %, every rank alike (#164)
         edge: withAlpha(tokens.wallBand, 0.45), // the dotted edges
       },
     ]);
@@ -38,15 +38,36 @@ describe("Scenario: a wall range on the chart", () => {
     expect(segment?.to).toBeNull(); // the newest row reaches the right edge
   });
 
-  it("ranks 2 and 3 are fainter and thinner, and only the main walls keep the price scale", () => {
+  it("ranks 1-3 are all traded (#164): drawn with the same weight, and each keeps the price scale", () => {
     const [segment] = buildLevels([walls()], null, ALL).segments;
-    const second = segment?.lines.find((l) => l.price === 39_000);
-    expect(second).toMatchObject({ color: withAlpha(tokens.wall, 0.3), width: 1 });
-    expect(segment?.bands.find((b) => b.low === 38_500)?.fill).toBe(withAlpha(tokens.wallBand, 0.05));
+    const line = { color: withAlpha(tokens.wall, 0.55), width: 2, dash: "dotted" };
+    const band = { fill: withAlpha(tokens.wallBand, 0.12), edge: withAlpha(tokens.wallBand, 0.45) };
+    for (const price of [44_000, 45_000, 46_000, 40_000, 39_000, 38_000]) {
+      expect(segment?.lines.find((l) => l.price === price)).toEqual({ price, ...line });
+      expect(segment?.bands.find((b) => b.low === price - 500)).toEqual({
+        low: price - 500,
+        high: price + 500,
+        ...band,
+      });
+    }
     expect(segment?.main).toEqual([
       { wall: 44_000, prices: [43_500, 44_500, 44_000] },
+      { wall: 45_000, prices: [44_500, 45_500, 45_000] },
+      { wall: 46_000, prices: [45_500, 46_500, 46_000] },
       { wall: 40_000, prices: [39_500, 40_500, 40_000] },
+      { wall: 39_000, prices: [38_500, 39_500, 39_000] },
+      { wall: 38_000, prices: [37_500, 38_500, 38_000] },
     ]);
+  });
+
+  it("a far Call 3 does not widen the price scale: the near rule still uses ±2σ", () => {
+    const row = walls({ call: [ranked(1, 101_000), ranked(2, 103_000), ranked(3, 110_000)], put: [] });
+    const model = buildLevels([row], null, ALL);
+    const today = sigma(); // ±2σ: 96,000-104,000
+    expect(mainRange(model, 0, Infinity, (w) => isNear(w, 100_000, today))).toEqual({
+      low: 100_500,
+      high: 103_500,
+    });
   });
 
   it("labels each wall on the axis with its OI and $γ: \"Call 1 · 2,140 BTC OI · $277M γ\"", () => {
@@ -112,8 +133,8 @@ describe("Scenario: switching off the ranges keeps the walls", () => {
     expect(segment?.lines.filter((l) => l.dash === "dotted").map((l) => l.price)).toEqual([
       44_000, 45_000, 46_000, 40_000, 39_000, 38_000,
     ]);
-    // the main walls still keep the price scale
-    expect(mainRange(off, 0, Infinity)).toEqual({ low: 40_000, high: 44_000 });
+    // the walls (every rank) still keep the price scale
+    expect(mainRange(off, 0, Infinity)).toEqual({ low: 38_000, high: 46_000 });
   });
 
   it("switching off the walls hides their lines and labels, and the ranges may stay", () => {

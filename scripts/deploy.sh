@@ -20,8 +20,8 @@
 # (adl-btc), so a second asset is a second stack with its own data. ADL_DEPLOY_WAIT sets how many
 # seconds `up` waits for the recorders to be healthy (default 120). `up` never starts a stopped
 # bot; a running bot is recreated on the new image with the rest (#133).
-# Before `up` restarts a running stack it asks adl-guard (#124): busy when the price is within one
-# range width of a main wall range, the bot has a trade open or the data is stale; then it refuses.
+# Before `up` restarts a running stack it asks adl-guard (#124): busy near any ranked wall range
+# (#164), while the bot has a trade open, or when the data is stale; then it refuses.
 # A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
 # 30 / 1800) set the --wait loop.
 # `ranges` (#139, #166) runs adl-walls in the walls container; it writes the settings volume, which
