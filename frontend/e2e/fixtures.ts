@@ -164,8 +164,38 @@ export const SIGMA: SigmaData = {
   iv: 0.0074,
   sd: 20,
   levels: { "-2": 98_560, "-1": 98_580, "0": 98_600, "1": 98_620, "2": 98_640 },
+  open_pct: {
+    "+2.0": 100_572,
+    "+1.5": 100_079,
+    "+1.0": 99_586,
+    "+0.5": 99_093,
+    "-0.5": 98_107,
+    "-1.0": 97_614,
+    "-1.5": 97_121,
+    "-2.0": 96_628,
+  },
   late: false,
   iv_at: `${iso(NOW).slice(0, 10)}T00:00:00.000Z`,
+};
+
+/** #157, "the levels on the chart": the issue's open 45,709.5 and its % levels, as the server
+ * sends them (1σ 2.5 %, so every % level sits inside 1σ, as on 2026-12-19). */
+export const ISSUE_SIGMA: SigmaData = {
+  ...SIGMA,
+  open: 45_709.5,
+  iv: 0.4776,
+  sd: 1_142.7,
+  levels: { "-2": 43_424.1, "-1": 44_566.8, "0": 45_709.5, "1": 46_852.2, "2": 47_994.9 },
+  open_pct: {
+    "+2.0": 46_623.7,
+    "+1.5": 46_395.1,
+    "+1.0": 46_166.6,
+    "+0.5": 45_938.0,
+    "-0.5": 45_481.0,
+    "-1.0": 45_252.4,
+    "-1.5": 45_023.9,
+    "-2.0": 44_795.3,
+  },
 };
 
 /** #119: the same σ recorded late, after a restart at 14:04 UTC (11:04 BRT). */

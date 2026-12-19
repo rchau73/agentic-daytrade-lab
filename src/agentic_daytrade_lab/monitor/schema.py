@@ -141,6 +141,9 @@ class SigmaData(_Model):
 
     `late` (#119): the recorder missed 00:00 UTC, so the open is the day's but the IV was taken
     at `iv_at`, later in the day. `iv_at` is null for a sigma recorded before #119.
+
+    `open_pct` (#157): the open ±0.5, 1, 1.5 and 2 %, "+0.5"…"+2.0" and "-0.5"…"-2.0" → price
+    rounded to 0.1 USD, computed here so the browser does no price arithmetic (ADR 0008).
     """
 
     day: date
@@ -148,6 +151,7 @@ class SigmaData(_Model):
     iv: float
     sd: float
     levels: dict[str, float]
+    open_pct: dict[str, float]
     late: bool
     iv_at: UtcTime | None
 

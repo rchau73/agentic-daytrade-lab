@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE, NEUTRAL, POSITIVE
-from agentic_daytrade_lab.data.sigma import SigmaRow
+from agentic_daytrade_lab.data.sigma import SigmaRow, open_pct_levels, pct_key
 from agentic_daytrade_lab.data.store import SigmaStore, WallStore
 from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.monitor.schema import (
@@ -56,6 +56,7 @@ def sigma_data(row: SigmaRow | None) -> SigmaData | None:
         iv=row.iv,
         sd=row.sd,
         levels={str(k): v for k, v in row.levels.items()},
+        open_pct={pct_key(pct): price for pct, price in open_pct_levels(row.open).items()},
         late=row.late,
         iv_at=row.iv_at,
     )

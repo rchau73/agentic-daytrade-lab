@@ -22,6 +22,7 @@ describe("the Show switches", () => {
     expect(shownSwitches().map((s) => s.label)).toEqual([
       "VWAP σ bands",
       "Day σ (implied)",
+      "Open % levels",
       "Call/put walls",
       "Wall ranges",
       "Wall labels",
@@ -32,8 +33,18 @@ describe("the Show switches", () => {
     ]);
   });
 
-  it("starts with everything on", () => {
-    expect(Object.values(loadSwitches(memoryStorage())).every(Boolean)).toBe(true);
+  it("starts with everything on but the open % levels (#157)", () => {
+    const { openPct, ...rest } = loadSwitches(memoryStorage());
+    expect(openPct).toBe(false);
+    expect(Object.values(rest).every(Boolean)).toBe(true);
+  });
+
+  it("keeps a choice saved before the open % levels existed, and remembers them on", () => {
+    const old = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ swings: false }) });
+    expect(loadSwitches(old)).toEqual({ ...defaultSwitches(), swings: false, openPct: false });
+    const storage = memoryStorage();
+    saveSwitches(storage, toggle(defaultSwitches(), "openPct"));
+    expect(loadSwitches(storage).openPct).toBe(true);
   });
 
   it("remembers the choice on the device", () => {
