@@ -4,6 +4,7 @@
 export type SwitchId =
   | "vwapBands"
   | "daySigma"
+  | "openPct"
   | "walls"
   | "wallRanges"
   | "wallLabels"
@@ -17,6 +18,8 @@ export interface SwitchDef {
   label: string;
   /** False until the story that draws it lands: its switch is not shown. */
   built: boolean;
+  /** Off until the owner turns it on (#157); the others start on. */
+  off?: boolean;
 }
 
 // The handoff's order. Day σ, walls, ranges, labels and the flip are drawn since #28; trade
@@ -26,6 +29,8 @@ export interface SwitchDef {
 export const SWITCHES: readonly SwitchDef[] = [
   { id: "vwapBands", label: "VWAP σ bands", built: true },
   { id: "daySigma", label: "Day σ (implied)", built: true },
+  // #157: the open ±0.5…2 %, to observe while the event study runs; off by default.
+  { id: "openPct", label: "Open % levels", built: true, off: true },
   { id: "walls", label: "Call/put walls", built: true },
   { id: "wallRanges", label: "Wall ranges", built: true },
   { id: "wallLabels", label: "Wall labels", built: true },
@@ -40,8 +45,10 @@ export type Switches = Record<SwitchId, boolean>;
 
 export const STORAGE_KEY = "adl.monitor.switches.v1";
 
+/** Everything on but the switches marked `off`. A choice saved before a switch existed keeps the
+ * others and gives the new one its default. */
 export function defaultSwitches(): Switches {
-  return Object.fromEntries(SWITCHES.map((s) => [s.id, true])) as Switches;
+  return Object.fromEntries(SWITCHES.map((s) => [s.id, !s.off])) as Switches;
 }
 
 /** The switches shown on the page: only those whose overlay is drawn. */

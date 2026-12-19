@@ -185,6 +185,16 @@ def test_the_days_sigma_is_sent_on_connect_and_when_written(tmp_path: Path) -> N
         "iv": 0.4,
         "sd": 2_000.0,
         "levels": {"-2": 96_000.0, "-1": 98_000.0, "0": 100_000.0, "1": 102_000.0, "2": 104_000.0},
+        "open_pct": {  # #157: the open ±0.5…2 %, computed on the server
+            "+2.0": 102_000.0,
+            "+1.5": 101_500.0,
+            "+1.0": 101_000.0,
+            "+0.5": 100_500.0,
+            "-0.5": 99_500.0,
+            "-1.0": 99_000.0,
+            "-1.5": 98_500.0,
+            "-2.0": 98_000.0,
+        },
         "late": False,
         "iv_at": None,  # a row recorded before #119
     }

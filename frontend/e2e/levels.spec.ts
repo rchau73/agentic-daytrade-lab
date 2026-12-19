@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 // The chart's test hook, `window.__adlCharts` (its type comes with the module).
 import type { ChartProbe } from "../src/chart/controller";
 import type { Timeframe } from "../src/schema";
-import { envelope, fakeServer, history, LATE_SIGMA, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
+import { envelope, fakeServer, history, ISSUE_SIGMA, LATE_SIGMA, LEVELS, NOW, SIGMA, wallsRow } from "./fixtures";
 import type { WallsData } from "../src/schema";
 
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -242,4 +242,37 @@ test("Scenario: a restart after 00:00", async ({ page }) => {
     await expect(badge).toHaveAttribute("title", /IV was taken at 11:04 BRT, not at the open/);
   }
   await expect(page.getByTestId("day-range-late").locator("visible=true")).toHaveText(" · IV at 11:04 BRT");
+});
+
+test("Scenario: the open % levels on the chart (#157)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  // Given the day's open 45,709.5 (the candles around it)
+  await fakeServer(page, [], { ...LEVELS, sigma: ISSUE_SIGMA }, 45_709.5);
+  await page.goto("/?test"); // ?test: the chart's test hook
+  const tfs: Timeframe[] = ["5m", "30s", "15m", "1h"];
+  for (const tf of tfs) await loaded(page, tf);
+  const pctTags = async (tf: Timeframe) =>
+    ((await drawn(page, tf))?.tags ?? []).filter((t) => t.text.endsWith(" %")).map((t) => `${t.text} ${t.price}`);
+  // Off by default
+  const button = page.getByRole("button", { name: "Open % levels" });
+  await expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(await pctTags("5m")).toEqual([]);
+  // When the "Open % levels" switch is on
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
+  // Then lines are drawn at the issue's prices, rounded to 0.1, on every timeframe
+  const expected = [
+    "+2.0 % 46623.7",
+    "+1.5 % 46395.1",
+    "+1.0 % 46166.6",
+    "+0.5 % 45938",
+    "−0.5 % 45481",
+    "−1.0 % 45252.4",
+    "−1.5 % 45023.9",
+    "−2.0 % 44795.3",
+  ];
+  for (const tf of tfs) await expect.poll(() => pctTags(tf), { message: tf }).toEqual(expected);
+  // and the choice is remembered on the device
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Open % levels" })).toHaveAttribute("aria-pressed", "true");
 });

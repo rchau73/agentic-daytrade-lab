@@ -1,5 +1,6 @@
 // What the chart draws behind the candles (#28, handoff "Charts"): the wall ranges, the walls,
-// the gamma flip and the day σ, from the `walls` rows and the `sigma` message. Pure, so the
+// the gamma flip, the day σ and the open's % levels (#157), from the `walls` rows and the `sigma`
+// message. Pure, so the
 // scenarios are unit-tested without a canvas; `levelsPrimitive.ts` only paints this model.
 //
 // Each walls row is drawn from its `computed_at` until the next row (at most WALL_ROW_S, so a gap
@@ -78,7 +79,7 @@ export interface LevelsModel {
 /** Without today's σ, a main wall is near when it is within this share of the last price. */
 export const NEAR_PCT = 0.03;
 
-type Shown = Pick<Switches, "walls" | "wallRanges" | "wallLabels" | "flip" | "daySigma">;
+type Shown = Pick<Switches, "walls" | "wallRanges" | "wallLabels" | "flip" | "daySigma" | "openPct">;
 
 const SIDES = [
   ["call", "Call"],
@@ -118,6 +119,11 @@ export function buildLevels(
     const { segment, tags: sigmaTags } = sigmaDrawing(sigma);
     segments.push(segment);
     tags.push(...sigmaTags);
+  }
+  if (sigma && shown.openPct) {
+    const { segment, tags: pctTags } = openPctDrawing(sigma, !shown.daySigma);
+    segments.push(segment);
+    tags.push(...pctTags);
   }
   return { segments, tags, edges };
 }
@@ -219,6 +225,32 @@ function sigmaDrawing(sigma: SigmaData): { segment: Segment; tags: LevelTag[] } 
     tags.push(tag(price, sigmaLabel(style.key, style.name, from, late), color));
   }
   return { segment: { from, to: null, bands: [], lines, main: [] }, tags };
+}
+
+/** The open's ±0.5…2 % levels (#157), as the server computed them (`open_pct`): thin dashed
+ * lines in the open's yellow, fainter than the open, labelled "+1.0 %" / "−1.0 %". They never
+ * widen the price scale. With the day σ switched off, the open itself is drawn with them, so the
+ * levels keep their anchor. */
+function openPctDrawing(sigma: SigmaData, withOpen: boolean): { segment: Segment; tags: LevelTag[] } {
+  const lines: LevelLine[] = [];
+  const tags: LevelTag[] = [];
+  const from = toTime(`${sigma.day}T00:00:00Z`);
+  const levels = Object.entries(sigma.open_pct).sort(([a], [b]) => Number(b) - Number(a));
+  for (const [key, price] of levels) {
+    lines.push({ price, color: withAlpha(tokens.open, 0.4), width: 1, dash: "dashed" });
+    tags.push(tag(price, pctLabel(key), tokens.open));
+  }
+  const open = sigma.levels["0"];
+  if (withOpen && open !== undefined) {
+    lines.push({ price: open, color: withAlpha(tokens.open, 1), width: 2, dash: "dotted" });
+    tags.push(tag(open, sigmaLabel("0", "Open", from, null), tokens.open));
+  }
+  return { segment: { from, to: null, bands: [], lines, main: [] }, tags };
+}
+
+/** "+1.0" → "+1.0 %", "-0.5" → "−0.5 %" (a true minus, as the σ labels). */
+export function pctLabel(key: string): string {
+  return `${key.replace("-", "−")} %`;
 }
 
 function sigmaLabel(key: string, name: string, open: number, late: string | null): string {

@@ -22,6 +22,8 @@ from agentic_daytrade_lab.data.sigma import (
     atm_iv,
     candle_open,
     day_sigma,
+    open_pct_levels,
+    pct_key,
     sigma_at,
 )
 from agentic_daytrade_lab.data.store import CandleStore, SigmaStore, WallStore
@@ -87,6 +89,21 @@ def test_the_days_implied_range() -> None:
     assert sigma.levels[0] == 98_000
     assert sigma.levels[2] == pytest.approx(98_000 + 2 * sigma.sd)
     assert sigma.levels[-2] == pytest.approx(98_000 - 2 * sigma.sd)
+
+
+def test_the_open_percent_levels() -> None:
+    """#157, "the levels on the chart": the open 45,709.5 and ±0.5…2 %, rounded to 0.1 USD."""
+    levels = open_pct_levels(45_709.5)
+    assert {pct_key(p): v for p, v in levels.items()} == {
+        "+2.0": 46_623.7,
+        "+1.5": 46_395.1,
+        "+1.0": 46_166.6,  # 46,166.595 rounded half up
+        "+0.5": 45_938.0,
+        "-0.5": 45_481.0,
+        "-1.0": 45_252.4,
+        "-1.5": 45_023.9,
+        "-2.0": 44_795.3,
+    }
 
 
 def test_no_iv_no_sigma(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

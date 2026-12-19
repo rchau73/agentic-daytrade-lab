@@ -75,6 +75,7 @@ export function PriceChart({ store, tf, switches, panes, signals, className }: P
     "VWAP",
     switches.vwapBands && "VWAP σ bands",
     sigmaShown && (late ? `the day σ lines (${late})` : "the day σ lines"),
+    switches.openPct && levels.sigma && "the open's ±0.5 to 2 % levels",
     hasWalls && switches.walls && "the call and put walls",
     hasWalls && switches.wallRanges && "their ranges",
     hasFlip && switches.flip && "the gamma flip",

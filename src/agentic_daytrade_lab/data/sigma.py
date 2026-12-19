@@ -16,6 +16,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 import pyarrow as pa
 
@@ -31,6 +32,11 @@ retried). Later than that the price is no longer the open, so the sigma is recor
 OPEN_WINDOW = timedelta(minutes=1)
 """The open is the first trade in [00:00, 00:01): the first 30 s candle there, or the 1-minute
 candle at 00:00. A candle that starts later is not the open."""
+
+OPEN_PCT = (2.0, 1.5, 1.0, 0.5, -0.5, -1.0, -1.5, -2.0)
+"""The open-anchored % levels (#157), top to bottom: the day's open ±0.5, 1, 1.5 and 2 %."""
+PRICE_STEP = Decimal("0.1")
+"""What the chart's price scale shows (one decimal): the % levels are rounded to it, half up."""
 
 NO_CHAIN = "no 0DTE chain"
 NO_ATM_IV = "no mark IV at the ATM strike"
@@ -72,6 +78,24 @@ def atm_iv(chain: Sequence[ChainRow], spot: float) -> tuple[float | None, float 
         if row.strike == strike and math.isfinite(row.mark_iv) and row.mark_iv > 0
     ]
     return strike, (sum(ivs) / len(ivs) if ivs else None)
+
+
+def open_pct_levels(open_price: float) -> dict[float, float]:
+    """The open's ±0.5…2 % levels (#157), percent → price rounded to 0.1 USD, half up.
+
+    Computed in decimals, so a half (45,709.5 x 1.01 = 46,166.595) always rounds up, never by a
+    float's binary error. These are reference lines to study (E5), not a trading rule.
+    """
+    base = Decimal(str(open_price))
+    return {
+        pct: float((base * (1 + Decimal(str(pct)) / 100)).quantize(PRICE_STEP, ROUND_HALF_UP))
+        for pct in OPEN_PCT
+    }
+
+
+def pct_key(pct: float) -> str:
+    """The message's key of a % level: 1.0 → "+1.0", -0.5 → "-0.5"."""
+    return f"{pct:+.1f}"
 
 
 @dataclass(frozen=True)

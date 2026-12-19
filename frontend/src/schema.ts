@@ -80,6 +80,7 @@ export interface SigmaData {
   iv: number;
   sd: number;
   levels: Record<string, number>;
+  open_pct: Record<string, number>;
   late: boolean;
   iv_at: string | null;
 }

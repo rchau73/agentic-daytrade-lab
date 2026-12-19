@@ -4,7 +4,17 @@ import { toTime } from "../lib/messages";
 import { defaultSwitches, toggle } from "../lib/switches";
 import { tokens, withAlpha } from "../lib/tokens";
 import { ranked, sigma, sigmaMessage, T0, walls, wallsMessage } from "../lib/fixtures";
-import { buildLevels, edgeText, isNear, mainRange, NEAR_PCT, noWallsYet, WALL_ROW_S, wallLabel } from "./levels";
+import {
+  buildLevels,
+  edgeText,
+  isNear,
+  mainRange,
+  NEAR_PCT,
+  noWallsYet,
+  pctLabel,
+  WALL_ROW_S,
+  wallLabel,
+} from "./levels";
 
 const ALL = defaultSwitches();
 const NEXT = "2026-12-18T12:01:00.000Z";
@@ -158,6 +168,75 @@ describe("the day σ", () => {
     store.apply(sigmaMessage(null), 0);
     expect(store.levels.sigma).toBeNull();
     expect(buildLevels([], store.levels.sigma ?? null, ALL)).toEqual({ segments: [], tags: [], edges: [] });
+  });
+});
+
+describe("Scenario: the open % levels on the chart (#157)", () => {
+  // The issue's open, 45,709.5, and the levels the server computed from it (`open_pct`)
+  const issue = sigma({
+    open: 45_709.5,
+    levels: { "-2": 43_424.1, "-1": 44_566.8, "0": 45_709.5, "1": 46_852.2, "2": 47_994.9 },
+    open_pct: {
+      "-2.0": 44_795.3,
+      "-1.5": 45_023.9,
+      "-1.0": 45_252.4,
+      "-0.5": 45_481.0,
+      "+0.5": 45_938.0,
+      "+1.0": 46_166.6,
+      "+1.5": 46_395.1,
+      "+2.0": 46_623.7,
+    },
+  });
+  const ON = toggle(ALL, "openPct");
+
+  it("off by default: nothing beyond the σ lines", () => {
+    const { segments } = buildLevels([], issue, ALL);
+    expect(segments).toHaveLength(1); // the σ lines only
+    expect(segments[0]?.lines.map((l) => l.price)).toEqual([47_994.9, 46_852.2, 45_709.5, 44_566.8, 43_424.1]);
+  });
+
+  it("switched on: thin dashed lines at ±0.5, 1, 1.5 and 2 %, top to bottom, labelled", () => {
+    const { segments, tags } = buildLevels([], issue, ON);
+    const pct = segments[1]!;
+    expect(pct.from).toBe(toTime("2026-12-18T00:00:00Z"));
+    expect(pct.main).toEqual([]); // never widen the price scale
+    expect(pct.lines.map((l) => l.price)).toEqual([
+      46_623.7, 46_395.1, 46_166.6, 45_938.0, 45_481.0, 45_252.4, 45_023.9, 44_795.3,
+    ]);
+    expect(pct.lines.every((l) => l.width === 1 && l.dash === "dashed")).toBe(true);
+    expect(pct.lines[0]?.color).toBe(withAlpha(tokens.open, 0.4));
+    expect(tags.slice(5).map((t) => `${t.text} ${t.price}`)).toEqual([
+      "+2.0 % 46623.7",
+      "+1.5 % 46395.1",
+      "+1.0 % 46166.6",
+      "+0.5 % 45938",
+      "−0.5 % 45481",
+      "−1.0 % 45252.4",
+      "−1.5 % 45023.9",
+      "−2.0 % 44795.3",
+    ]);
+  });
+
+  it("with the day σ off, the open is drawn with them as their anchor", () => {
+    const { segments, tags } = buildLevels([], issue, toggle(ON, "daySigma"));
+    expect(segments).toHaveLength(1);
+    expect(segments[0]?.lines.at(-1)).toEqual({
+      price: 45_709.5,
+      color: withAlpha(tokens.open, 1),
+      width: 2,
+      dash: "dotted",
+    });
+    expect(tags.at(-1)?.text).toBe("Open 21:00 BRT");
+    expect(tags.some((t) => t.text.includes("σ"))).toBe(false);
+  });
+
+  it("no σ today: no % levels either", () => {
+    expect(buildLevels([], null, ON).segments).toEqual([]);
+  });
+
+  it("labels with a true minus", () => {
+    expect(pctLabel("+1.0")).toBe("+1.0 %");
+    expect(pctLabel("-0.5")).toBe("−0.5 %");
   });
 });
 
