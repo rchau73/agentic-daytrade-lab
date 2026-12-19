@@ -1,19 +1,36 @@
 // The bot's trades on a chart (#109, handoff "Markers"): pure, so it is unit-tested without a
 // canvas. The events come from the bot's journal as the server sends them (`trade_event`).
 //
-// - signal: a blue square with its text ("Look to buy"), under the bar for a buy, over it for a sell;
-//   hovering it shows which rule fired (#122): "Look to sell: rejected at the call range, positive
-//   gamma" or "Look to sell: close inside the call range, positive gamma" (the decision's reason);
-// - entry: a blue ▲ E1–E5 under the bar; exit: an orange ▼ X1–X5 (or "Close") over it, a red one
-//   for "Stop" (protective stops fired);
+// Every marker sits at its event's price (#153), not over or under the bar: Lightweight Charts'
+// `atPriceBottom` puts the marker's top edge on the price, `atPriceTop` its bottom edge, so an
+// arrow's tip points at the exact fill.
+//
+// - signal: a blue square with its text ("Look to buy") at the decision's close price, under it
+//   for a buy, over it for a sell; hovering it shows which rule fired (#122): "Look to sell:
+//   rejected at the call range, positive gamma" (the decision's reason);
+// - entry: a blue arrow E1-E5 at the slice's fill price; exit: an orange arrow X1-X5 (or
+//   "Close") at the step's fill price, a red one for "Stop" (protective stops fired). A buy is a
+//   ▲ under its price, a sell a ▼ over it: a long's entries are buys and its exits sells, a
+//   short's the other way round. Hovering one names the order: "E2 · buy 14,870 USD
+//   (0.3221 BTC) at 45,610.0";
 // - stop: a red dashed step line per resting stop price. The stops usually share one price, but
 //   after exit 1 two slices sit at break-even and the others lower, so each distinct price gets
 //   its own line ("slot", by price order) and the lines join again when the stops unify. A
 //   `stop` event with no stops ends every line (the trade is flat).
-import type { LineData, SeriesMarker, UTCTimestamp, WhitespaceData } from "lightweight-charts";
+//
+// An event without a price (an older journal) falls back to under or over the bar.
+import type {
+  LineData,
+  SeriesMarker,
+  SeriesMarkerBarPosition,
+  SeriesMarkerPricePosition,
+  UTCTimestamp,
+  WhitespaceData,
+} from "lightweight-charts";
 import type { TradeEventData } from "../schema";
 import { toTime } from "../lib/messages";
 import { tokens } from "../lib/tokens";
+import { formatPrice } from "./chartData";
 
 type Time = UTCTimestamp;
 export type StopPoint = LineData<Time> | WhitespaceData<Time>;
@@ -33,35 +50,68 @@ export function tradeMarkers(
 ): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   events.forEach((e, index) => {
-    const time = barTime(e.time, step, lastBar);
+    if (e.kind === "stop") return;
     if (e.kind === "signal" ? !show.signals : !show.trades) return;
+    const time = barTime(e.time, step, lastBar);
+    const buy = orderSide(e) === "buy";
+    const at = place(buy, e.price);
     if (e.kind === "signal") {
-      out.push({
-        id: signalId(index),
-        time,
-        position: e.side === "buy" ? "belowBar" : "aboveBar",
-        shape: "square",
-        color: tokens.entry,
-        text: e.label,
-      });
-    } else if (e.kind === "entry") {
-      out.push({ time, position: "belowBar", shape: "arrowUp", color: tokens.entry, text: e.label });
-    } else if (e.kind === "exit") {
-      const color = e.label === "Stop" ? tokens.stop : tokens.exit;
-      out.push({ time, position: "aboveBar", shape: "arrowDown", color, text: e.label });
+      out.push({ ...at, id: signalId(index), time, shape: "square", color: tokens.entry, text: e.label });
+    } else {
+      const color = e.kind === "entry" ? tokens.entry : e.label === "Stop" ? tokens.stop : tokens.exit;
+      const shape = buy ? "arrowUp" : "arrowDown";
+      out.push({ ...at, id: tradeId(index), time, shape, color, text: e.label });
     }
   });
   return out;
 }
 
-const signalId = (index: number) => `signal-${index}`;
+/** Under the price for a buy, over it for a sell; under or over the bar without a price. */
+function place(
+  buy: boolean,
+  price: number | null,
+): { position: SeriesMarkerBarPosition } | { position: SeriesMarkerPricePosition; price: number } {
+  if (price === null) return { position: buy ? "belowBar" : "aboveBar" };
+  return { position: buy ? "atPriceBottom" : "atPriceTop", price };
+}
 
-/** The signal markers' tooltips by marker id (#122): the label and the rule that fired, as the
- * decision's reason says it. A signal without a reason has no tooltip. */
-export function signalTooltips(events: readonly TradeEventData[]): Map<string, string> {
+/** The side of the order an event shows: a signal's and an entry's are the trade's, an exit's
+ * the other one (a long exits by selling). */
+export function orderSide(e: TradeEventData): "buy" | "sell" {
+  if (e.kind !== "exit") return e.side;
+  return e.side === "buy" ? "sell" : "buy";
+}
+
+const signalId = (index: number) => `signal-${index}`;
+const tradeId = (index: number) => `trade-${index}`;
+
+const usd = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+const btc = (value: number) => value.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+
+/** An entry's or exit's tooltip (#153): "E2 · buy 14,870 USD (0.3221 BTC) at 45,610.0". The
+ * amount is the order's USD (Deribit's inverse perpetual); the BTC is that USD at the fill. */
+export function orderText(e: TradeEventData): string {
+  const side = orderSide(e);
+  if (e.price === null) return `${e.label} · ${side}`;
+  const amount =
+    e.amount === null || e.price <= 0 ? "" : ` ${usd(e.amount)} USD (${btc(e.amount / e.price)} BTC)`;
+  return `${e.label} · ${side}${amount} at ${formatPrice(e.price)}`;
+}
+
+/** The markers' tooltips by marker id: a signal's label and the rule that fired, as the
+ * decision's reason says it (#122; none without a reason), and each entry's and exit's order
+ * (#153). Only the markers the switches draw. */
+export function markerTooltips(
+  events: readonly TradeEventData[],
+  show: { signals: boolean; trades: boolean } = { signals: true, trades: true },
+): Map<string, string> {
   const out = new Map<string, string>();
   events.forEach((e, index) => {
-    if (e.kind === "signal" && e.reason) out.set(signalId(index), `${e.label}: ${e.reason}`);
+    if (e.kind === "signal") {
+      if (show.signals && e.reason) out.set(signalId(index), `${e.label}: ${e.reason}`);
+    } else if (e.kind !== "stop" && show.trades) {
+      out.set(tradeId(index), orderText(e));
+    }
   });
   return out;
 }

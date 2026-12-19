@@ -22,7 +22,7 @@ from agentic_daytrade_lab.data.deribit import StreamState
 from agentic_daytrade_lab.data.indicators import indicator_set
 from agentic_daytrade_lab.monitor import schema_ts
 from agentic_daytrade_lab.monitor.app import MarketService, Settings, create_app
-from agentic_daytrade_lab.monitor.market import THIRTY_S, Market, seed
+from agentic_daytrade_lab.monitor.market import SWING_SIDES, THIRTY_S, Market, seed
 from agentic_daytrade_lab.monitor.schema import CandleMessage, IndicatorMessage, iso_ms
 
 T0 = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -122,10 +122,10 @@ def test_repeated_and_late_trades_change_nothing() -> None:
 
 
 def test_a_swing_is_sent_again_once_known() -> None:
-    # a high at 11:58:00, then two lower candles: known when the second closes
+    # a high at 11:57:00, then five lower candles: known when the fifth closes (#153: 5/5)
     history = candles(30, end=T0 - timedelta(seconds=30))
-    pivot = history[-2]
-    history[-2] = Candle(
+    pivot = history[-5]
+    history[-5] = Candle(
         pivot.start, THIRTY_S, pivot.open, 200_000.0, pivot.low, pivot.close, 1, 1, 1
     )
     market = Market("BTC", history, started=T0)
@@ -139,7 +139,7 @@ def test_a_swing_is_sent_again_once_known() -> None:
 def test_a_5_minute_swing_is_marked_once_its_5th_right_candle_closes() -> None:
     """#149: the 5-minute swing is a 5/5 fractal. A high at 11:30 with 5 lower 5-minute candles
     before and after: no marker while the 5th right one (11:55) forms; when it closes at 12:00
-    the 11:30 indicator is sent again with `swing: "high"`. The 30 s chart keeps 2 candles."""
+    the 11:30 indicator is sent again with `swing: "high"`."""
     pivot = T0 - timedelta(minutes=30)
     history = [
         Candle(c.start, THIRTY_S, c.open, 200_000.0, c.low, c.close, 1, 1, 1)
@@ -156,6 +156,37 @@ def test_a_5_minute_swing_is_marked_once_its_5th_right_candle_closes() -> None:
     assert (pivot, "high") in {(d.start, d.swing) for d in sent if d.tf == "5m"}
     _, after = market.history("5m", pivot, pivot + timedelta(minutes=5))
     assert [d.swing for d in after] == ["high"]
+
+
+def test_every_chart_uses_the_5_5_swing() -> None:
+    """#153: the 30 s, 5 min, 15 min and 1 h charts mark swings by the 5-minute rule (#149)."""
+    assert SWING_SIDES == {"30s": 5, "5m": 5, "15m": 5, "1h": 5}
+
+
+def _fifteen_minute_lows(lows: dict[int, float]) -> list[Candle]:
+    """Six hours of 30 s candles; the 15-minute candle `k` (from the first) dips to `lows[k]`."""
+    start = T0 - timedelta(hours=6)
+    out = []
+    for i in range(6 * 120):
+        at = start + i * THIRTY_S
+        low = lows.get(i // 30, 99_990.0) if i % 30 == 10 else 99_990.0
+        out.append(Candle(at, THIRTY_S, 100_000.0, 100_010.0, low, 100_000.0, 500.0, 300.0, 4))
+    return out
+
+
+def test_no_15_minute_swing_below_only_the_2_candles_around_it() -> None:
+    """#153 Scenario: 5/5 swings everywhere. Given 15-minute candles with a low below the 2
+    before and after it but not the 5, then the 15 min chart draws no swing marker there."""
+    pivot = T0 - timedelta(hours=6) + 10 * timedelta(minutes=15)
+    window = (pivot, pivot + timedelta(minutes=15))
+    # the low at 99,900 is below the 2 candles on each side; the 3rd later one dips to 99,800
+    market = Market("BTC", _fifteen_minute_lows({10: 99_900.0, 13: 99_800.0}), started=T0)
+    _, drawn = market.history("15m", *window)
+    assert [d.swing for d in drawn] == [None]
+    # below all 5 on each side, it is a swing
+    market = Market("BTC", _fifteen_minute_lows({10: 99_900.0}), started=T0)
+    _, drawn = market.history("15m", *window)
+    assert [d.swing for d in drawn] == ["low"]
 
 
 def test_history_returns_the_window_and_the_forming_candle_last() -> None:
