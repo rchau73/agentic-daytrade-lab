@@ -42,7 +42,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from agentic_daytrade_lab.bot.journal import BotJournal, parse_time
-from agentic_daytrade_lab.monitor.books import BooksStore
+from agentic_daytrade_lab.monitor.books import BooksStore, book_index
 from agentic_daytrade_lab.monitor.schema import (
     JournalDay,
     JournalEventData,
@@ -50,6 +50,7 @@ from agentic_daytrade_lab.monitor.schema import (
     JournalRowKind,
     JournalTradeData,
 )
+from agentic_daytrade_lab.trading.constitution import b_in_btc
 
 log = logging.getLogger(__name__)
 
@@ -138,18 +139,23 @@ class JournalReader:
                 yield _Line(each, record)
 
     def _trade(self, trade: _Trade) -> JournalTradeData:
-        b = trade.b
-        if b is None and self.books is not None:
+        b, b_btc = trade.b, None
+        if self.books is not None:
             try:
                 book = self.books.read(self.asset, trade.decided_at.date())
             except (OSError, ValueError):
                 book = None
-            b = book.b_usd if book is not None else None
-        return figures(trade, b)
+            if book is not None:
+                b = b if b is not None else book.b_usd
+                index = book_index(book)  # B in BTC at the book's index, the same B (#168)
+                b_btc = b_in_btc(b, index) if b and index else None
+        return figures(trade, b, b_btc)
 
 
-def figures(trade: _Trade, b: float | None) -> JournalTradeData:
-    """The trade's average entry, P&L (USD, BTC, % of B) and duration, from its fill lines."""
+def figures(trade: _Trade, b: float | None, b_btc: float | None = None) -> JournalTradeData:
+    """The trade's average entry, P&L (USD, BTC, % of B) and duration, from its fill lines. % of
+    B is in BTC (#168: the P&L in BTC over the day's B_btc) when the book has B_btc, else the
+    USD P&L over B."""
     filled = sum(a for a, _, _ in trade.entries)
     average = None
     if filled > EPSILON:
@@ -163,7 +169,9 @@ def figures(trade: _Trade, b: float | None) -> JournalTradeData:
             btc = sign * amount * (1 / average - 1 / price)
             pnl_btc += btc
             pnl_usd += btc * price
-        if b:
+        if b_btc:
+            pnl_b = round(pnl_btc / b_btc * 100, 3)
+        elif b:
             pnl_b = round(pnl_usd / b * 100, 3)
         pnl_btc, pnl_usd = round(pnl_btc, 8), round(pnl_usd, 2)
     times = [t for _, _, t in trade.entries + trade.exits]

@@ -68,7 +68,8 @@
             "stop_swing_time": "2026-12-18T19:50:00.000Z",
             "b": 39550.0,
             "slice_usd": 7910.0,
-            "drawdown_left": 197.75
+            "drawdown_left": 197.75,
+            "drawdown_left_btc": null
           }
         },
         {
@@ -112,7 +113,8 @@
             "stop_swing_time": "2026-12-18T19:50:00.000Z",
             "b": 39550.0,
             "slice_usd": 7910.0,
-            "drawdown_left": 197.75
+            "drawdown_left": 197.75,
+            "drawdown_left_btc": null
           }
         },
         {
@@ -182,7 +184,8 @@
             "stop_swing_time": "2026-12-18T19:50:00.000Z",
             "b": 39550.0,
             "slice_usd": 7910.0,
-            "drawdown_left": 169.15
+            "drawdown_left": 169.15,
+            "drawdown_left_btc": null
           }
         },
         {
@@ -252,7 +255,8 @@
             "stop_swing_time": "2026-12-18T19:50:00.000Z",
             "b": 39550.0,
             "slice_usd": 7910.0,
-            "drawdown_left": 169.15
+            "drawdown_left": 169.15,
+            "drawdown_left_btc": null
           }
         },
         {
@@ -313,7 +317,8 @@
         "stop_swing_time": null,
         "b": 39550.0,
         "slice_usd": 7910.0,
-        "drawdown_left": 197.75
+        "drawdown_left": 197.75,
+        "drawdown_left_btc": null
       }
     }
   ],

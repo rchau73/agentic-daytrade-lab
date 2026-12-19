@@ -43,7 +43,7 @@ from agentic_daytrade_lab.monitor.account import (
 )
 from agentic_daytrade_lab.monitor.app import MarketService, create_app
 from agentic_daytrade_lab.monitor.market import Market
-from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc
 
 T0 = datetime(2026, 12, 18, 14, 0, tzinfo=UTC)
 CFG = ConstitutionConfig()
@@ -190,32 +190,54 @@ def wall_row(flip: float | None, spot: float, regime: str | None = "NEGATIVE") -
 # --- the Gherkin scenarios ----------------------------------------------------------------------
 
 
+INDEX = 45_700.0
+B_BTC = b_in_btc(74_366.0, INDEX)  # 1.62726477 BTC
+
+
+def at_index(coin: float = 0.5, index: float = INDEX) -> AccountReading:
+    """A flat account read at `index`, the USD references' rate."""
+    return AccountReading(T0, "BTC", coin, coin * index, 0.0, 0.0, 0.0, index)
+
+
 def test_the_day_against_its_limits() -> None:
-    """Scenario: the day against its limits (#152). Given B = 74,366 USD and a day P&L of
-    -278.88 USD, then the bar shows -278.88 USD, -0.375 % of B, amber (75 % of the -0.5 %
-    drawdown), 92.95 USD left to the drawdown and 1,022.54 to the target."""
+    """Scenario: the day against its limits (#152, in BTC since #168). Given B = 74,366 USD fixed
+    at 1.62726477 BTC and a day P&L of -0.0061023 BTC, then the bar shows -0.0061023 BTC
+    (-278.88 USD at the index), -0.375 % of B, amber (75 % of the -0.5 % drawdown), 0.00203402
+    BTC (92.95 USD) left to the drawdown and 0.02237495 BTC (1,022.54 USD) to the target."""
     inputs = AccountInputs(
-        day_start_balance=22_979.0, b=74_366.0, margin_band_pct=0.10, im_rate=0.0309,
-        day_pnl=-278.88, week_pnl=-278.88,
+        day_start_balance=22_979.0, b=74_366.0, b_btc=B_BTC, margin_band_pct=0.10,
+        im_rate=0.0309, day_pnl_btc=-0.0061023, week_pnl_btc=-0.0061023,
     )  # fmt: skip
-    data = account_data(None, inputs, T0, CFG)
+    data = account_data(at_index(), inputs, T0, CFG)
     assert data.b == 74_366.0 and data.margin_band_pct == 0.10 and data.im_rate == 0.0309
-    assert data.day_pnl == -278.88
+    assert data.b_btc == 1.62726477 and data.index_usd == INDEX
+    assert data.day_pnl_btc == -0.0061023 and data.day_pnl == -278.88
     assert data.day_pnl_pct == pytest.approx(-0.375, abs=1e-4)
-    assert data.day_limit == 0.5 and data.day_limit_usd == -371.83  # C3: -0.5 % of B
-    assert data.day_target == 1.0 and data.day_target_usd == 743.66  # C4
-    assert data.week_limit == 1.5 and data.week_limit_usd == -1_115.49  # C5
-    assert data.week_goal == 3.0 and data.week_goal_usd == 2_230.98
+    assert data.day_limit == 0.5 and data.day_limit_btc == -0.00813632  # C3: -0.5 % of B
+    assert data.day_target == 1.0 and data.day_target_btc == 0.01627265  # C4
+    assert data.week_limit == 1.5 and data.week_limit_btc == -0.02440897  # C5
+    assert data.week_goal == 3.0 and data.week_goal_btc == 0.04881794
+    # the USD references, at the index now
+    assert data.day_limit_usd == -371.83 and data.day_target_usd == 743.66
+    assert data.week_limit_usd == -1_115.49 and data.week_goal_usd == 2_230.98
+    assert data.to_day_limit_btc == 0.00203402 and data.to_day_target_btc == 0.02237495
+    assert data.to_week_limit_btc == 0.01830667 and data.to_week_goal_btc == 0.05492024
     assert data.to_day_limit == 92.95 and data.to_day_target == 1_022.54
-    assert data.to_week_limit == 836.61 and data.to_week_goal == 2_509.86
-    assert data.day_pnl is not None and data.day_limit_usd is not None
-    assert data.day_pnl / data.day_limit_usd >= 0.75  # the amber threshold the page applies
+    assert data.to_week_limit == 836.61 and data.to_week_goal == 2_509.85
+    assert data.day_pnl_btc is not None and data.day_limit_btc is not None
+    assert data.day_pnl_btc / data.day_limit_btc >= 0.75  # the amber threshold the page applies
     assert data.day_limit_reached is False
     reached = account_data(
-        None, AccountInputs(22_979.0, 74_366.0, day_pnl=-371.83, week_pnl=-371.83), T0, CFG
+        None,
+        AccountInputs(
+            22_979.0, b=74_366.0, b_btc=B_BTC, day_pnl_btc=-0.00813632, week_pnl_btc=-0.00813632
+        ),
+        T0,
+        CFG,
     )
     assert reached.day_limit_reached is True  # the constitution's C3 (close_all_due)
-    assert reached.to_day_limit == 0.0
+    assert reached.to_day_limit_btc == 0.0
+    assert reached.day_pnl is None  # no reading, no index: no USD reference
 
 
 def test_no_key() -> None:
@@ -457,20 +479,27 @@ def test_a_coin_account_is_valued_at_the_deribit_index() -> None:
 
 # --- #136: the day P&L split into realized and open ---------------------------------------------
 
-SPLIT_INPUTS = AccountInputs(day_start_balance=1_000.0, b=1_000.0, day_pnl=20.70, week_pnl=20.70)
+SPLIT_INPUTS = AccountInputs(
+    day_start_balance=1_000.0, b=1_000.0, b_btc=0.01, day_pnl_btc=0.000207, week_pnl_btc=0.000207
+)
 
 
-def reading_with(open_pnl: float | None) -> AccountReading:
-    return AccountReading(T0, "BTC", 0.0105, 1_020.70, 0.001, open_pnl_usd=open_pnl)
+def reading_with(open_btc: float | None) -> AccountReading:
+    """At the index 100,000; the open P&L in BTC (#168) and at the index."""
+    open_usd = None if open_btc is None else open_btc * 100_000.0
+    return AccountReading(
+        T0, "BTC", 0.0105, 1_050.0, 0.001, open_usd, open_pnl_coin=open_btc, index_usd=100_000.0
+    )
 
 
 def test_the_split() -> None:
-    """Scenario: the split. Given Day P&L +20.70 USD and an open short with +33.10 USD
-    unrealized, then the top bar shows Realized -12.40 USD · Open +33.10 USD."""
-    data = account_data(reading_with(33.10), SPLIT_INPUTS, T0, CFG)
-    assert data.day_pnl == 20.70
-    assert data.open_pnl_usd == 33.10
-    assert data.realized_pnl_usd == -12.40
+    """Scenario: the split (in BTC since #168). Given Day P&L +0.000207 BTC (+20.70 USD) and an
+    open short with +0.000331 BTC (+33.10 USD) unrealized, then the top bar shows Realized
+    -0.000124 BTC (-12.40 USD) · Open +0.000331 BTC (+33.10 USD)."""
+    data = account_data(reading_with(0.000331), SPLIT_INPUTS, T0, CFG)
+    assert data.day_pnl_btc == 0.000207 and data.day_pnl == 20.70
+    assert data.open_pnl_btc == 0.000331 and data.open_pnl_usd == 33.10
+    assert data.realized_pnl_btc == -0.000124 and data.realized_pnl_usd == -12.40
     assert data.b == 1_000.0
     assert data.open_pnl_pct == pytest.approx(3.31)  # % of B
     assert data.realized_pnl_pct == pytest.approx(-1.24)
@@ -480,7 +509,8 @@ def test_flat() -> None:
     """Scenario: flat. Given no open position, then Open shows 0.00 USD and Realized equals
     Day P&L."""
     data = account_data(reading_with(0.0), SPLIT_INPUTS, T0, CFG)
-    assert data.open_pnl_usd == 0.0
+    assert data.open_pnl_usd == 0.0 and data.open_pnl_btc == 0.0
+    assert data.realized_pnl_btc == data.day_pnl_btc == 0.000207
     assert data.realized_pnl_usd == data.day_pnl == 20.70
 
 
@@ -497,7 +527,9 @@ def test_the_open_pnl_is_the_floating_pnl_valued_at_the_index() -> None:
         "public/get_index_price",
     ]
     data = account_data(reading, SPLIT_INPUTS, T0, CFG)
-    assert data.open_pnl_usd == 33.10 and data.realized_pnl_usd == -12.40
+    assert data.open_pnl_btc == pytest.approx(33.10 / 98_000.0, abs=1e-8)
+    assert data.open_pnl_usd == 33.10 and data.index_usd == 98_000.0
+    assert data.realized_pnl_btc == round(0.000207 - round(33.10 / 98_000.0, 8), 8)
 
 
 def test_the_position_read_is_allowed_and_still_read_only() -> None:

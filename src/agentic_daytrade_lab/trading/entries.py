@@ -75,7 +75,7 @@ The rules as implemented (a sell; a buy mirrors it):
   were stopped at the trade's stop (fees and one tick included) against the drawdown left.
   Too big: the slice is placed smaller, at least one contract; a working stop that no longer
   fits is cancelled and replaced by a smaller one; nothing fits: no slice, journaled
-  "capped by the drawdown left: room X USD, needs Y USD".
+  "capped by the drawdown left: room X BTC, needs Y BTC" (in BTC since #168).
 - **The stop (E4 §4, 2026-12-18, `initial_stop`):** set when the trade is decided, at the last
   5-minute swing high confirmed by then (a fractal of `swing_fractal` candles on each side)
   above the decision's close (a sell), clamped to the edge: never above the call range's top
@@ -587,8 +587,8 @@ class _Steps:
             f"{signal}; refused by C2: {detail}",
             rule="C2",
             detail=detail,
-            room=round(cap.room, 2),
-            needs=round(cap.needs, 2),
+            room=round(cap.room, 8),
+            needs=round(cap.needs, 8),
             **_gate_data(gate),
         )
 
@@ -629,8 +629,8 @@ class _Steps:
                 f"{signal}: {cap.reason()}: the working stop of {pending.amount:g} USD is "
                 "cancelled",
                 pending.number,
-                room=round(cap.room, 2),
-                needs=round(cap.needs, 2),
+                room=round(cap.room, 8),
+                needs=round(cap.needs, 8),
             )
         context = self.context
         size = context.size.amount
@@ -685,8 +685,8 @@ class _Steps:
             trigger=price,
             limit=limit,
             stop=stop,
-            room=round(cap.room, 2),
-            needs=round(cap.needs, 2),
+            room=round(cap.room, 8),
+            needs=round(cap.needs, 8),
             capped=cap.capped,
             **_gate_data(gate),
         )

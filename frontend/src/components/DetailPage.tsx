@@ -294,7 +294,7 @@ function TradeGroup({
               <span className="text-muted">slices</span> {view.slices}
             </span>
             <span className={`font-semibold ${PNL[view.tone]}`} data-testid="trade-pnl">
-              {view.pnl} <span className="font-normal">({view.pnlBtc} · {view.pnlB})</span>
+              {view.pnlBtc} <span className="font-normal">({view.pnl} · {view.pnlB})</span>
             </span>
             <span>
               <span className="text-muted">duration</span> {view.duration}

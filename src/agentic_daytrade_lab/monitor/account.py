@@ -4,10 +4,12 @@
 
 - `account`: the balance from Deribit (`private/get_account_summary`), and B, the P&L in % of B
   and the limits computed ONLY by `trading/constitution.py` (`AccountState`, `limits_of`,
-  `close_all_due`, `ConstitutionConfig`). B, its margin band, the limits in USD, the balance at
+  `close_all_due`, `ConstitutionConfig`). B, its margin band, the limits, the balance at
   00:00 UTC and the day and week P&L come from the books (`monitor/books.py`, #106); what is
   not there yet (before the first 00:00 UTC, or a missed one) is sent as None, with the reason
-  in `missing`: nothing here makes one up.
+  in `missing`: nothing here makes one up. The books count in BTC (#168): the P&L, the limits
+  and the distances to them are in BTC, each with a USD reference at the current index (the
+  BTC figure x the index now) that nothing is compared with.
 - `regime`: the gamma regime and flip of the latest 0DTE wall row (the walls recorder's), with
   the distance from the row's own spot to the flip, computed here so the browser does none.
   The day's sigma range is #28's `sigma` message on `/ws/market`.
@@ -317,17 +319,20 @@ class AccountInputs:
     the generic ones are used. `flags` are what the owner should look at (a deposit or a
     withdrawal seen in the balance, B from a fallback rate), shown on the bar. `book_late`
     (#123): the day's book was taken late, at `book_taken_at`, so B and the day P&L count from
-    then, not from 00:00 UTC. `b`, `margin_band_pct`, `im_rate` and `limits` are the book's
-    (#152): what the day was sized with, read back as written.
+    then, not from 00:00 UTC. `b`, `b_btc`, `margin_band_pct`, `im_rate` and `limits` are the
+    book's (#152, #168): what the day was sized with, read back as written. The P&L and the
+    limits are in BTC (#168).
     """
 
-    day_start_balance: float | None = None
-    b: float | None = None
+    day_start_balance: float | None = None  # USD, a reference
+    day_start_equity_btc: float | None = None
+    b: float | None = None  # USD notional: sizes the slices (C1, C2)
+    b_btc: float | None = None  # B fixed in BTC at the book: the limits' base (C3-C5, #168)
     margin_band_pct: float | None = None
     im_rate: float | None = None
-    limits: Limits | None = None
-    day_pnl: float | None = None
-    week_pnl: float | None = None
+    limits: Limits | None = None  # in BTC (#168)
+    day_pnl_btc: float | None = None
+    week_pnl_btc: float | None = None
     missing: tuple[str, ...] | None = None
     flags: tuple[str, ...] = ()
     book_late: bool = False
@@ -339,10 +344,32 @@ def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
 
 
 def _pct(value: float | None, b: float | None) -> float | None:
-    """`value` in percent of B: -371.83 of B 74,366 is -0.5."""
+    """`value` in percent of B, both in BTC: -0.00807 of B 1.614 BTC is -0.5. To 1e-6 %, so the
+    float noise of a satoshi division (-0.37499999999999994) does not move a 75 % threshold."""
     if value is None or b is None or b <= 0:
         return None
-    return value / b * 100
+    return round(value / b * 100, 6)
+
+
+def index_now(reading: AccountReading | None) -> float | None:
+    """The coin's index now, the USD references' rate: the one read, else the reading's own USD
+    balance over its coin balance."""
+    if reading is None:
+        return None
+    if reading.index_usd:
+        return reading.index_usd
+    if reading.balance_usd is not None and reading.balance_coin:
+        return reading.balance_usd / reading.balance_coin
+    return None
+
+
+def _usd(btc: float | None, index: float | None) -> float | None:
+    """A BTC figure's USD reference at the index now, to the cent."""
+    return None if btc is None or index is None else round(btc * index, 2)
+
+
+def _btc(value: float | None) -> float | None:
+    return None if value is None else round(value, 8)
 
 
 def account_data(
@@ -355,50 +382,61 @@ def account_data(
     currency: str = "BTC",
 ) -> AccountData:
     """The `account` message: B, the P&L in % of B and the limits, only through the
-    constitution and the day's book."""
+    constitution and the day's book; in BTC (#168), with USD references at the index now."""
     missing = [] if inputs.missing is None else list(inputs.missing)
     if inputs.missing is None:
         if inputs.b is None:
             missing.append(MISSING_BAND)
         if inputs.day_start_balance is None:
             missing.append(MISSING_DAY_START)
-        if inputs.day_pnl is None:
+        if inputs.day_pnl_btc is None:
             missing.append(MISSING_DAY_PNL)
-        if inputs.week_pnl is None:
+        if inputs.week_pnl_btc is None:
             missing.append(MISSING_WEEK_PNL)
 
-    # The day P&L split (#136): open is the position's floating P&L at the index, to the cent as
-    # the day P&L is; realized = day - open, so it also carries the BTC price move on the balance
-    # (held in BTC, valued at the index).
-    open_pnl = None
-    if reading is not None and reading.open_pnl_usd is not None:
-        open_pnl = round(reading.open_pnl_usd, 2)
+    # The day P&L split (#136), in BTC (#168): open is the position's floating P&L in the coin;
+    # realized = day - open. Counted in BTC, a rally on the balance is in neither.
+    index = index_now(reading)
+    day_btc, week_btc = inputs.day_pnl_btc, inputs.week_pnl_btc
+    open_btc = None
+    if reading is not None and reading.open_pnl_coin is not None:
+        open_btc = round(reading.open_pnl_coin, 8)
+    elif reading is not None and reading.open_pnl_usd is not None and index:
+        open_btc = round(reading.open_pnl_usd / index, 8)
     elif reading is not None:
         missing.append(MISSING_OPEN_PNL)
-    realized = None
-    if inputs.day_pnl is not None and open_pnl is not None:
-        realized = round(inputs.day_pnl - open_pnl, 2)
+    realized_btc = None
+    if day_btc is not None and open_btc is not None:
+        realized_btc = round(day_btc - open_btc, 8)
 
     b = inputs.b if inputs.b is not None and inputs.b > 0 else None
+    b_btc = None
+    if b is not None and inputs.b_btc is not None and inputs.b_btc > 0:
+        b_btc = inputs.b_btc
     limits = None
     limit_reached = None
-    if b is not None:
+    if b is not None and b_btc is not None:
         state = AccountState(
             b=b,
-            day_pnl=inputs.day_pnl or 0.0,
-            week_pnl=inputs.week_pnl or 0.0,
+            b_btc=b_btc,
+            day_pnl_btc=day_btc or 0.0,
+            week_pnl_btc=week_btc or 0.0,
             open_slices=0,
             data_age={},
             limits=inputs.limits,
         )
         limits = limits_of(state, config)
-        if inputs.day_pnl is not None:
+        if day_btc is not None:
             limit_reached = close_all_due(state, now, config) == C3_DRAWDOWN
 
     day_target = None if limits is None else limits.daily_target
     day_limit = None if limits is None else limits.daily_drawdown
     week_goal = None if limits is None else limits.weekly_goal
     week_limit = None if limits is None else limits.weekly_drawdown
+    to_day_target = None if day_target is None else _to(day_target, day_btc)
+    to_day_limit = None if day_limit is None else _from(day_limit, day_btc)
+    to_week_goal = None if week_goal is None else _to(week_goal, week_btc)
+    to_week_limit = None if week_limit is None else _from(week_limit, week_btc)
     return AccountData(
         connected=reading is not None,
         status=status,
@@ -407,28 +445,42 @@ def account_data(
         balance_coin=None if reading is None else reading.balance_coin,
         currency=currency if reading is None else reading.currency,
         b=b,
+        b_btc=b_btc,
+        index_usd=index,
         margin_band_pct=inputs.margin_band_pct,
         im_rate=inputs.im_rate,
-        day_pnl=inputs.day_pnl,
-        week_pnl=inputs.week_pnl,
-        day_pnl_pct=_pct(inputs.day_pnl, b),
-        week_pnl_pct=_pct(inputs.week_pnl, b),
-        open_pnl_usd=open_pnl,
-        realized_pnl_usd=realized,
-        open_pnl_pct=_pct(open_pnl, b),
-        realized_pnl_pct=_pct(realized, b),
+        day_pnl_btc=day_btc,
+        week_pnl_btc=week_btc,
+        day_pnl=_usd(day_btc, index),
+        week_pnl=_usd(week_btc, index),
+        day_pnl_pct=_pct(day_btc, b_btc),
+        week_pnl_pct=_pct(week_btc, b_btc),
+        open_pnl_btc=open_btc,
+        realized_pnl_btc=realized_btc,
+        open_pnl_usd=_usd(open_btc, index),
+        realized_pnl_usd=_usd(realized_btc, index),
+        open_pnl_pct=_pct(open_btc, b_btc),
+        realized_pnl_pct=_pct(realized_btc, b_btc),
         day_limit=config.daily_drawdown_pct * 100,
         day_target=config.daily_target_pct * 100,
         week_limit=config.weekly_drawdown_pct * 100,
         week_goal=config.weekly_goal_pct * 100,
-        day_limit_usd=day_limit,
-        day_target_usd=day_target,
-        week_limit_usd=week_limit,
-        week_goal_usd=week_goal,
-        to_day_target=None if day_target is None else _to(day_target, inputs.day_pnl),
-        to_day_limit=None if day_limit is None else _from(day_limit, inputs.day_pnl),
-        to_week_goal=None if week_goal is None else _to(week_goal, inputs.week_pnl),
-        to_week_limit=None if week_limit is None else _from(week_limit, inputs.week_pnl),
+        day_limit_btc=day_limit,
+        day_target_btc=day_target,
+        week_limit_btc=week_limit,
+        week_goal_btc=week_goal,
+        day_limit_usd=_usd(day_limit, index),
+        day_target_usd=_usd(day_target, index),
+        week_limit_usd=_usd(week_limit, index),
+        week_goal_usd=_usd(week_goal, index),
+        to_day_target_btc=to_day_target,
+        to_day_limit_btc=to_day_limit,
+        to_week_goal_btc=to_week_goal,
+        to_week_limit_btc=to_week_limit,
+        to_day_target=_usd(to_day_target, index),
+        to_day_limit=_usd(to_day_limit, index),
+        to_week_goal=_usd(to_week_goal, index),
+        to_week_limit=_usd(to_week_limit, index),
         day_limit_reached=limit_reached,
         missing=missing,
         flags=list(inputs.flags),
@@ -439,13 +491,13 @@ def account_data(
 
 
 def _to(target: float, pnl: float | None) -> float | None:
-    """USD the P&L still needs to reach a target (0 once reached)."""
-    return None if pnl is None else round(max(0.0, target - pnl), 2)
+    """BTC the P&L still needs to reach a target (0 once reached)."""
+    return None if pnl is None else round(max(0.0, target - pnl), 8)
 
 
 def _from(drawdown: float, pnl: float | None) -> float | None:
-    """USD the P&L may still lose before a drawdown (0 once reached)."""
-    return None if pnl is None else round(max(0.0, pnl - drawdown), 2)
+    """BTC the P&L may still lose before a drawdown (0 once reached)."""
+    return None if pnl is None else round(max(0.0, pnl - drawdown), 8)
 
 
 # --- the gamma regime -------------------------------------------------------

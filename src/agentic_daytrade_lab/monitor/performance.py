@@ -10,14 +10,15 @@ The bot's accumulated P&L, its coin balance and its closed trades over a period,
   filled in from the books.
 - **The P&L:** the equity at each point less the equity at the period's first point, in the coin
   or in USD; deposits the books keep out of the P&L (`Transfer.excluded`) are taken out, as the
-  books do. USD is the equity in USD, as the books measure the day (C3-C5): it carries the coin's
-  price move on the balance, the coin does not.
+  books do. USD is the equity in USD: it carries the coin's price move on the balance, the coin
+  does not, which is why the books measure the day and the week in the coin (C3-C5, #168).
 - **The buckets:** the points are thinned to the finest bucket that leaves at most `MAX_POINTS`
   (the last point of each bucket, at its own time); the drawdown is taken on every point.
 - **The trades:** the journal's closed trades whose last fill is in the period, as markers.
-- **The tiles:** the period's P&L (coin, USD, % of today's B), the trades and the win rate, the
-  largest drawdown, and today's and this week's P&L against the books' target and drawdown, the
-  top bar's figures (`account.account_data`, through the constitution).
+- **The tiles:** the period's P&L (coin, USD, % of today's B in the coin), the trades and the win
+  rate, the largest drawdown, and today's and this week's P&L against the books' target and
+  drawdown in BTC (#168), the top bar's figures (`account.account_data`, through the
+  constitution).
 """
 
 from collections.abc import Sequence
@@ -159,6 +160,7 @@ class Performance:
             account = account_data(today_reading, inputs, now, self.config)
             missing.extend(m for m in account.missing if m not in missing)
         b = account.b if account is not None else None
+        b_btc = account.b_btc if account is not None else None
 
         pnl_coin, pnl_usd = self._pnl(series, now)
         values = pnl_coin if unit == "btc" else pnl_usd
@@ -188,8 +190,9 @@ class Performance:
         tiles = PerformanceTiles(
             pnl_btc=last_coin,
             pnl_usd=last_usd,
-            pnl_b_pct=None if last_usd is None or not b else round(last_usd / b * 100, 3),
+            pnl_b_pct=None if last_coin is None or not b_btc else round(last_coin / b_btc * 100, 3),
             b=b,
+            b_btc=b_btc,
             trades=len(trades),
             wins=wins,
             losses=losses,
@@ -349,6 +352,7 @@ def _share(pnl: float | None, limit: float | None, gain: bool) -> float | None:
 
 
 def _day_progress(account: AccountData | None, config: ConstitutionConfig) -> LimitProgress:
+    """Today against the books' limits, in BTC (#168); USD as a reference."""
     a = account
     return LimitProgress(
         pnl_usd=None if a is None else a.day_pnl,
@@ -359,17 +363,23 @@ def _day_progress(account: AccountData | None, config: ConstitutionConfig) -> Li
         drawdown_usd=None if a is None else a.day_limit_usd,
         to_target_usd=None if a is None else a.to_day_target,
         to_drawdown_usd=None if a is None else a.to_day_limit,
-        of_target_pct=None if a is None else _share(a.day_pnl, a.day_target_usd, True),
-        of_drawdown_pct=None if a is None else _share(a.day_pnl, a.day_limit_usd, False),
+        of_target_pct=None if a is None else _share(a.day_pnl_btc, a.day_target_btc, True),
+        of_drawdown_pct=None if a is None else _share(a.day_pnl_btc, a.day_limit_btc, False),
         limit_reached=None if a is None else a.day_limit_reached,
+        pnl_btc=None if a is None else a.day_pnl_btc,
+        target_btc=None if a is None else a.day_target_btc,
+        drawdown_btc=None if a is None else a.day_limit_btc,
+        to_target_btc=None if a is None else a.to_day_target_btc,
+        to_drawdown_btc=None if a is None else a.to_day_limit_btc,
     )
 
 
 def _week_progress(account: AccountData | None, config: ConstitutionConfig) -> LimitProgress:
+    """This week against the books' limits, in BTC (#168); USD as a reference."""
     a = account
     reached = None
-    if a is not None and a.week_pnl is not None and a.week_limit_usd is not None:
-        reached = a.week_pnl <= a.week_limit_usd
+    if a is not None and a.week_pnl_btc is not None and a.week_limit_btc is not None:
+        reached = a.week_pnl_btc <= a.week_limit_btc
     return LimitProgress(
         pnl_usd=None if a is None else a.week_pnl,
         pnl_b_pct=None if a is None else a.week_pnl_pct,
@@ -379,7 +389,12 @@ def _week_progress(account: AccountData | None, config: ConstitutionConfig) -> L
         drawdown_usd=None if a is None else a.week_limit_usd,
         to_target_usd=None if a is None else a.to_week_goal,
         to_drawdown_usd=None if a is None else a.to_week_limit,
-        of_target_pct=None if a is None else _share(a.week_pnl, a.week_goal_usd, True),
-        of_drawdown_pct=None if a is None else _share(a.week_pnl, a.week_limit_usd, False),
+        of_target_pct=None if a is None else _share(a.week_pnl_btc, a.week_goal_btc, True),
+        of_drawdown_pct=None if a is None else _share(a.week_pnl_btc, a.week_limit_btc, False),
         limit_reached=reached,
+        pnl_btc=None if a is None else a.week_pnl_btc,
+        target_btc=None if a is None else a.week_goal_btc,
+        drawdown_btc=None if a is None else a.week_limit_btc,
+        to_target_btc=None if a is None else a.to_week_goal_btc,
+        to_drawdown_btc=None if a is None else a.to_week_limit_btc,
     )

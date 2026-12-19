@@ -181,9 +181,12 @@ BUYERS = {"buy": 2.0, "sell": 1.0}
 
 def account(**changes: Any) -> AccountState:
     state = AccountState(
-        b=100_000.0,  # daily target +1,000, daily drawdown -500 (#152)
-        day_pnl=0.0,
-        week_pnl=0.0,
+        b=100_000.0,
+        # B fixed in BTC at 45,000 (#168): daily target +0.02222222, daily drawdown -0.01111111
+        # (about +1,000 and -500 USD near the trades' prices)
+        b_btc=2.22222222,
+        day_pnl_btc=0.0,
+        week_pnl_btc=0.0,
         open_slices=0,
         data_age={
             "candles_30s": timedelta(seconds=1),
@@ -535,7 +538,7 @@ def test_a_new_high_above_the_range_does_not_move_the_stop() -> None:
 def test_the_constitution_refuses_and_the_close_is_used_up() -> None:
     """C3: no slice at -0.5 % of B; the refusal is journaled and the next second does not retry
     it."""
-    state = account(day_pnl=-500.0)
+    state = account(day_pnl_btc=-0.01111111)
     step = second(sell_build(), DECIDED, state=state)
     assert not placed(step) and kinds(step) == [GATE, REFUSED]
     assert step.events[-1].data["rule"] == "C3" and step.build.last_close is None
@@ -545,7 +548,7 @@ def test_the_constitution_refuses_and_the_close_is_used_up() -> None:
 def test_the_daily_target_lets_the_trade_being_built_finish() -> None:
     """C4: after +1 % of B a new trade is refused, but the trade being built finishes its
     slices."""
-    target = account(day_pnl=1_000.0)
+    target = account(day_pnl_btc=0.02222222)
     first = second(sell_build(), DECIDED, state=target)
     assert not placed(first) and first.events[-1].data["rule"] == "C4"
     step = second(sell_build(), DECIDED)

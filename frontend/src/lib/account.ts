@@ -2,7 +2,8 @@
 // card reads #28's `sigma` message on `/ws/market`.)
 // The server computes B, the P&L in % of B, the limits and the distances to them with the
 // constitution and the day's book (#152; ADR 0008: the browser does no trading arithmetic); this
-// file only turns its numbers into words, meters and colours.
+// file only turns its numbers into words, meters and colours. The books count in BTC (#168): the
+// P&L, the meters and the distances are in BTC first, with USD at the index now as a reference.
 import {
   SCHEMA_VERSION,
   type AccountData,
@@ -32,6 +33,21 @@ export function signed(value: number, digits = 2): string {
 /** A P&L in USD: "−150.00 USD". */
 export function formatPnlUsd(value: number): string {
   return `${signed(value)} USD`;
+}
+
+/** A P&L in BTC, to 5 decimals (about 0.5 USD): "−0.00610 BTC", "0.00000 BTC". */
+export function formatPnlBtc(value: number, digits = 5): string {
+  return `${signed(value, digits)} BTC`;
+}
+
+/** An amount of BTC, unsigned: "0.00203 BTC". */
+export function formatBtc(value: number, digits = 5): string {
+  return `${grouped(value, digits)} BTC`;
+}
+
+/** A USD reference beside a BTC figure: "≈ −278.88 USD". */
+export function approxUsd(value: number): string {
+  return `≈ ${formatPnlUsd(value)}`;
 }
 
 /** A P&L in % of B: "−0.38 % of B". */
@@ -72,13 +88,16 @@ export type MeterState = "unavailable" | "gain" | "target" | "loss" | "warn" | "
 
 export interface MeterView {
   state: MeterState;
+  /** The P&L in BTC (#168), the figure: "−0.00610 BTC". */
+  btc: string | null;
+  /** Its USD reference at the index now: "≈ −278.88 USD". */
   usd: string | null;
   /** The P&L in % of B: "−0.38 % of B". */
   pct: string | null;
   /** The text state (handoff): "21 % of the daily target", "⚠ 75 % of the daily drawdown"… */
   text: string;
-  /** How far the target and the drawdown are (#152): "1,022.54 USD to the target · 92.95 USD to
-   * the drawdown"; null without the day's book. */
+  /** How far the target and the drawdown are, in BTC (#168): "0.02237 BTC to the target ·
+   * 0.00203 BTC to the drawdown"; null without the day's book. */
   distance: string | null;
   min: number;
   max: number;
@@ -91,14 +110,17 @@ export interface MeterView {
 }
 
 interface MeterInput {
+  /** The P&L in BTC (#168), and its USD reference. */
   pnl: number | null;
+  usd: number | null;
   pct: number | null;
   /** The drawdown and the target, in % of B (0.5 and 1 for the day). */
   limit: number;
   goal: number;
-  /** The same in USD as the day's book wrote them; the drawdown negative. */
-  limitUsd: number | null;
-  goalUsd: number | null;
+  /** The same in BTC as the day's book wrote them; the drawdown negative. */
+  limitBtc: number | null;
+  goalBtc: number | null;
+  /** The distances in BTC. */
   toLimit: number | null;
   toGoal: number | null;
   limitReached: boolean | null;
@@ -123,11 +145,13 @@ function meter(
   const distance =
     input.toGoal === null || input.toLimit === null
       ? null
-      : `${formatUsd(input.toGoal)} to the ${words.goal} · ${formatUsd(input.toLimit)} to the drawdown`;
+      : `${formatBtc(input.toGoal)} to the ${words.goal} · ${formatBtc(input.toLimit)} to the drawdown`;
+  const usd = input.usd === null ? null : approxUsd(input.usd);
   if (input.pnl === null || input.pct === null) {
     return {
       state: "unavailable",
-      usd: input.pnl === null ? null : formatPnlUsd(input.pnl),
+      btc: input.pnl === null ? null : formatPnlBtc(input.pnl),
+      usd,
       pct: null,
       text: `Unavailable: no ${words.period.toLowerCase()} P&L in % of B yet`,
       distance: null,
@@ -141,9 +165,9 @@ function meter(
     };
   }
   const value = input.pct;
-  // The shares from the USD figures when the book has them (to the cent), else from the %.
-  const lossShare = input.limitUsd !== null && input.limitUsd < 0 ? input.pnl / input.limitUsd : -value / input.limit;
-  const gainShare = input.goalUsd !== null && input.goalUsd > 0 ? input.pnl / input.goalUsd : value / max;
+  // The shares from the BTC figures when the book has them (to the satoshi), else from the %.
+  const lossShare = input.limitBtc !== null && input.limitBtc < 0 ? input.pnl / input.limitBtc : -value / input.limit;
+  const gainShare = input.goalBtc !== null && input.goalBtc > 0 ? input.pnl / input.goalBtc : value / max;
   let state: MeterState;
   let text: string;
   if (value < 0) {
@@ -164,10 +188,11 @@ function meter(
     state = "gain";
     text = `${percentOf(gainShare)} % of the ${words.goalName}`;
   }
-  const usd = formatPnlUsd(input.pnl);
+  const btc = formatPnlBtc(input.pnl);
   const pct = formatPct(value);
   return {
     state,
+    btc,
     usd,
     pct,
     text,
@@ -179,24 +204,25 @@ function meter(
     position: Math.min(1, Math.max(0, (value - min) / (max - min))),
     zero,
     ariaLabel:
-      `${words.period} P&L ${usd}, ${pct}: ${text}.` +
+      `${words.period} P&L ${btc}${usd === null ? "" : ` (${usd})`}, ${pct}: ${text}.` +
       (distance === null ? "" : ` ${distance}.`) +
       ` Meter from ${formatLimit(min)} to ${formatLimit(max)} of B.`,
   };
 }
 
-/** The day's meter, −0.5 %…+1 % of B (C3, C4). */
+/** The day's meter, −0.5 %…+1 % of B (C3, C4), in BTC (#168). */
 export function dayMeter(account: AccountData | null): MeterView {
   return meter(
     {
-      pnl: account?.day_pnl ?? null,
+      pnl: account?.day_pnl_btc ?? null,
+      usd: account?.day_pnl ?? null,
       pct: account?.day_pnl_pct ?? null,
       limit: account?.day_limit ?? 0.5,
       goal: account?.day_target ?? 1,
-      limitUsd: account?.day_limit_usd ?? null,
-      goalUsd: account?.day_target_usd ?? null,
-      toLimit: account?.to_day_limit ?? null,
-      toGoal: account?.to_day_target ?? null,
+      limitBtc: account?.day_limit_btc ?? null,
+      goalBtc: account?.day_target_btc ?? null,
+      toLimit: account?.to_day_limit_btc ?? null,
+      toGoal: account?.to_day_target_btc ?? null,
       limitReached: account?.day_limit_reached ?? null,
     },
     {
@@ -210,18 +236,20 @@ export function dayMeter(account: AccountData | null): MeterView {
   );
 }
 
-/** The week's meter, −1.5 %…+3 % of B (C5): the drawdown and the weekly goal (reported only). */
+/** The week's meter, −1.5 %…+3 % of B (C5): the drawdown and the weekly goal (reported only), in
+ * BTC (#168). */
 export function weekMeter(account: AccountData | null): MeterView {
   return meter(
     {
-      pnl: account?.week_pnl ?? null,
+      pnl: account?.week_pnl_btc ?? null,
+      usd: account?.week_pnl ?? null,
       pct: account?.week_pnl_pct ?? null,
       limit: account?.week_limit ?? 1.5,
       goal: account?.week_goal ?? 3,
-      limitUsd: account?.week_limit_usd ?? null,
-      goalUsd: account?.week_goal_usd ?? null,
-      toLimit: account?.to_week_limit ?? null,
-      toGoal: account?.to_week_goal ?? null,
+      limitBtc: account?.week_limit_btc ?? null,
+      goalBtc: account?.week_goal_btc ?? null,
+      toLimit: account?.to_week_limit_btc ?? null,
+      toGoal: account?.to_week_goal_btc ?? null,
       limitReached: null,
     },
     {
@@ -238,30 +266,34 @@ export function weekMeter(account: AccountData | null): MeterView {
 // --- the day P&L split (#136) -----------------------------------------------------------------
 
 export interface PnlSplitView {
-  /** "Realized −12.40 USD · Open +33.10 USD", under the day's total. */
+  /** "Realized −0.00027 BTC · Open +0.00072 BTC", under the day's total. */
   text: string;
-  /** Its two parts, "Realized −12.40 USD" and "Open +33.10 USD", so a phone can wrap between. */
+  /** Its two parts, "Realized −0.00027 BTC" and "Open +0.00072 BTC", so a phone can wrap between. */
   realized: string;
   open: string;
-  /** The tooltip: the shares of B, and why the realized part moves with the BTC price. */
+  /** The tooltip: the USD references, the shares of B, and how the parts are counted. */
   note: string;
 }
 
-/** The day P&L split into realized and open, as the server computed it (realized = day − open);
- * null when either part is unknown (no day P&L yet, or the position was not read). */
+/** The day P&L split into realized and open in BTC (#168), as the server computed it (realized =
+ * day − open); null when either part is unknown (no day P&L yet, or the position was not read). */
 export function pnlSplit(account: AccountData | null): PnlSplitView | null {
-  if (account === null || account.realized_pnl_usd === null || account.open_pnl_usd === null) return null;
-  const realized = formatPnlUsd(account.realized_pnl_usd);
-  const open = formatPnlUsd(account.open_pnl_usd);
-  const share = (pct: number | null) => (pct === null ? "" : ` (${formatPct(pct)})`);
+  if (account === null || account.realized_pnl_btc === null || account.open_pnl_btc === null) return null;
+  const realized = formatPnlBtc(account.realized_pnl_btc);
+  const open = formatPnlBtc(account.open_pnl_btc);
+  const extra = (usd: number | null, pct: number | null) => {
+    const parts = [usd === null ? null : approxUsd(usd), pct === null ? null : formatPct(pct)].filter((p) => p !== null);
+    return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
+  };
   return {
     text: `Realized ${realized} · Open ${open}`,
     realized: `Realized ${realized}`,
     open: `Open ${open}`,
     note:
-      `Realized ${realized}${share(account.realized_pnl_pct)} · Open ${open}${share(account.open_pnl_pct)}. ` +
-      "Open is the open position's floating P&L at the index; realized is the day P&L less open, " +
-      "so it also carries the BTC price move on the balance (held in BTC, valued at the index).",
+      `Realized ${realized}${extra(account.realized_pnl_usd, account.realized_pnl_pct)} · ` +
+      `Open ${open}${extra(account.open_pnl_usd, account.open_pnl_pct)}. ` +
+      "Open is the open position's floating P&L in BTC; realized is the day P&L less open. Both are counted " +
+      "in BTC, so a move of the BTC price on the balance is in neither; USD is at the index now.",
   };
 }
 
@@ -330,7 +362,10 @@ export function balanceView(account: AccountData | null): BalanceView {
           (account.margin_band_pct === null ? "the DVOL band's share" : `${Math.round(account.margin_band_pct * 100)} %`) +
           " of the collateral" +
           (account.im_rate === null ? "" : ` at the exchange's ${(account.im_rate * 100).toFixed(2)} % rate`) +
-          "; a slice is B ÷ 5.",
+          "; a slice is B ÷ 5." +
+          (account.b_btc === null
+            ? ""
+            : ` Fixed at ${account.b_btc.toFixed(8)} BTC at the 00:00 book: the targets and drawdowns are in % of it, in BTC.`),
     status: account.status,
     late: lateBook(account),
   };
@@ -469,6 +504,20 @@ function isAccount(d: Record<string, unknown>): boolean {
       "to_day_limit",
       "to_week_goal",
       "to_week_limit",
+      "b_btc",
+      "index_usd",
+      "day_pnl_btc",
+      "week_pnl_btc",
+      "open_pnl_btc",
+      "realized_pnl_btc",
+      "day_limit_btc",
+      "day_target_btc",
+      "week_limit_btc",
+      "week_goal_btc",
+      "to_day_target_btc",
+      "to_day_limit_btc",
+      "to_week_goal_btc",
+      "to_week_limit_btc",
     ].every((k) => numOrNull(d[k])) &&
     ["day_limit", "day_target", "week_limit", "week_goal"].every((k) => num(d[k]) && (d[k] as number) > 0) &&
     (d.day_limit_reached === null || typeof d.day_limit_reached === "boolean") &&

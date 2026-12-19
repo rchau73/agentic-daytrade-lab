@@ -42,7 +42,7 @@ from agentic_daytrade_lab.monitor.performance import (
     max_drawdown,
     thin,
 )
-from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, day_limits
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc, day_limits
 from tests import test_books
 from tests.test_monitor import Clock, candles, quiet
 
@@ -86,7 +86,7 @@ def day_book(day: date) -> DayBook:
     coin = coin_at(t) if t >= SNAPS_FROM else 0.0098 + 0.0001 * (day - FIRST_BOOK).days
     usd = round(coin * (index_at(t) if t >= SNAPS_FROM else 45_000.0), 2)
     b = 0.05 * usd / RATE
-    limits = day_limits(b, ConstitutionConfig())
+    limits = day_limits(b, ConstitutionConfig(), places=2)  # a book from before #168: USD only
     return DayBook(
         asset="BTC",
         day=day,
@@ -323,20 +323,29 @@ def test_today_and_this_week_against_the_target_and_the_drawdown(root: Path) -> 
     today, week = tiles["today"], tiles["week"]
     book = day_book(NOW.date())
     monday = day_book(date(2026, 12, 21))
-    assert today["pnl_usd"] == round(usd_at(NOW) - book.day_start_balance, 2)
-    assert week["pnl_usd"] == round(usd_at(NOW) - monday.day_start_balance, 2)
+    # In BTC (#168): these books are from before it, so their BTC figures are derived on read,
+    # at the book's own index (its USD balance over its coin balance).
+    assert today["pnl_btc"] == round(coin_at(NOW) - book.balance_coin, 8)
+    assert week["pnl_btc"] == round(coin_at(NOW) - monday.balance_coin, 8)
+    assert today["pnl_usd"] == round(today["pnl_btc"] * index_at(NOW), 2)  # the reference
     assert (today["target_pct"], today["drawdown_pct"]) == (1.0, 0.5)
     assert (week["target_pct"], week["drawdown_pct"]) == (3.0, 1.5)
-    assert today["target_usd"] == book.daily_target_usd
-    assert today["drawdown_usd"] == book.daily_drawdown_usd
-    assert tiles["b"] == book.b_usd
-    assert tiles["pnl_b_pct"] == round(tiles["pnl_usd"] / book.b_usd * 100, 3)
-    pnl = today["pnl_usd"]
+    at_book = book.day_start_balance / book.balance_coin
+    assert book.b_usd is not None and book.daily_target_usd is not None
+    assert book.daily_drawdown_usd is not None
+    target, drawdown = today["target_btc"], today["drawdown_btc"]
+    assert target == round(book.daily_target_usd / at_book, 8)
+    assert drawdown == round(book.daily_drawdown_usd / at_book, 8)
+    assert today["target_usd"] == round(target * index_at(NOW), 2)
+    b_btc = b_in_btc(book.b_usd, at_book)
+    assert tiles["b"] == book.b_usd and tiles["b_btc"] == b_btc
+    assert tiles["pnl_b_pct"] == round(tiles["pnl_btc"] / b_btc * 100, 3)
+    pnl = today["pnl_btc"]
     if pnl > 0:
-        assert today["of_target_pct"] == round(pnl / book.daily_target_usd * 100, 1)
+        assert today["of_target_pct"] == round(pnl / target * 100, 1)
         assert today["of_drawdown_pct"] is None
     else:
-        assert today["of_drawdown_pct"] == round(pnl / book.daily_drawdown_usd * 100, 1)
+        assert today["of_drawdown_pct"] == round(pnl / drawdown * 100, 1)
         assert today["of_target_pct"] is None
 
 

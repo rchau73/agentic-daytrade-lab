@@ -12,7 +12,7 @@ import type {
   PerformanceTrade,
   PerformanceUnit,
 } from "../schema";
-import { formatPct, formatPnlUsd, signed } from "./account";
+import { approxUsd, formatBtc, formatPct, formatPnlBtc, formatPnlUsd, signed } from "./account";
 import { duration } from "./journal";
 import { clock, dayTime, ZONE_LABEL } from "./time";
 
@@ -119,8 +119,11 @@ export function periodTiles(data: PerformanceData): Tile[] {
       detail: `${t.pnl_usd === null ? DASH : formatPnlUsd(t.pnl_usd)} · ${t.pnl_b_pct === null ? "% of B unknown" : formatPct(t.pnl_b_pct)}`,
       tone: toneOf(t.pnl_btc),
       title:
-        "From the period's first point. USD is the equity in USD, as the books measure the day: it carries the BTC price move on the balance. % of B is of today's B" +
-        (t.b === null ? "." : ` (${t.b.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD).`),
+        "From the period's first point. USD is the equity in USD: it carries the BTC price move on the balance, which is why the books count in BTC. % of B is the BTC P&L of today's B in BTC" +
+        (t.b === null
+          ? "."
+          : ` (${t.b.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD` +
+            (t.b_btc === null ? ")." : `, ${t.b_btc.toFixed(8)} BTC at the book).`)),
     },
     {
       label: "Trades · win rate",
@@ -156,7 +159,8 @@ function limitWord(pct: number, sign: "+" | "−"): string {
   return `${sign}${pct.toLocaleString("en-US", { maximumFractionDigits: 1 })} %`;
 }
 
-/** Today's or this week's P&L against the books' target and drawdown (C3–C5). */
+/** Today's or this week's P&L against the books' target and drawdown (C3–C5), in BTC (#168), with
+ * USD at the index now as a reference. */
 export function progress(p: LimitProgress, which: "day" | "week"): Progress {
   const label =
     which === "day"
@@ -164,10 +168,13 @@ export function progress(p: LimitProgress, which: "day" | "week"): Progress {
       : `This week · goal ${limitWord(p.target_pct, "+")}, drawdown ${limitWord(p.drawdown_pct, MINUS)} of B`;
   const goal = which === "day" ? "daily target" : "weekly goal";
   const limit = which === "day" ? "daily drawdown" : "weekly drawdown";
-  if (p.pnl_usd === null) {
+  if (p.pnl_btc === null) {
     return { label, value: DASH, state: "unknown: no book or no balance (see below)", distances: "", tone: "unknown", warn: false };
   }
-  const value = `${formatPnlUsd(p.pnl_usd)}${p.pnl_b_pct === null ? "" : ` · ${formatPct(p.pnl_b_pct)}`}`;
+  const value =
+    formatPnlBtc(p.pnl_btc, 8) +
+    (p.pnl_b_pct === null ? "" : ` · ${formatPct(p.pnl_b_pct)}`) +
+    (p.pnl_usd === null ? "" : ` · ${approxUsd(p.pnl_usd)}`);
   let state = "flat";
   let warn = false;
   if (p.limit_reached) {
@@ -181,9 +188,9 @@ export function progress(p: LimitProgress, which: "day" | "week"): Progress {
     state = p.of_target_pct >= 100 ? reached : `${Math.round(p.of_target_pct)} % of the ${goal}`;
   }
   const parts = [];
-  if (p.to_target_usd !== null) parts.push(`${p.to_target_usd.toFixed(2)} USD to the ${which === "day" ? "target" : "goal"}`);
-  if (p.to_drawdown_usd !== null) parts.push(`${p.to_drawdown_usd.toFixed(2)} USD to the drawdown`);
-  return { label, value, state, distances: parts.join(" · "), tone: toneOf(p.pnl_usd), warn };
+  if (p.to_target_btc !== null) parts.push(`${formatBtc(p.to_target_btc, 8)} to the ${which === "day" ? "target" : "goal"}`);
+  if (p.to_drawdown_btc !== null) parts.push(`${formatBtc(p.to_drawdown_btc, 8)} to the drawdown`);
+  return { label, value, state, distances: parts.join(" · "), tone: toneOf(p.pnl_btc), warn };
 }
 
 // --- the states ---------------------------------------------------------------------------------

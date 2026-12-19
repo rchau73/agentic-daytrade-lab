@@ -9,18 +9,25 @@ pure: the caller passes the account state and `now`, so a backtest replays them 
 - C8: the market never closes. 00:00 UTC closes the books (day P&L, limits, B), not the
   positions: an open trade carries over with its stops.
 
-The budget (2026-12-19, `docs/product/decisions/2026-12-19-budget-from-margin-bands.md`, #152):
+The budget (2026-12-19, `docs/product/decisions/2026-12-19-budget-from-margin-bands.md`, #152;
+counted in BTC since #168, `docs/product/decisions/2026-12-19-targets-in-btc.md`):
 
 - **B** (C1) is the full trade's notional whose initial margin is the DVOL band's share of the
   collateral: B = band x collateral / the exchange's initial-margin rate (`day_budget`). The
   books recorder computes it at 00:00 UTC and writes it, with the limits, in the day's book.
+- **B in BTC** (#168): the goal is to accumulate BTC, so the books count in BTC. B is fixed in
+  BTC at the book: B_btc = B / the index at the 00:00 book (`b_in_btc`). USD is a reference.
 - **A slice** (C2) is B / 5 of notional, rounded down to the 10 USD contract (`slice_amount`).
-- **The limits** (C3-C5, `day_limits`) are in % of that day's B: daily target +1 %, daily
-  drawdown -0.5 %, weekly goal +3 % (reported only), weekly drawdown -1.5 %.
+- **The limits** (C3-C5, `day_limits`) are in % of that day's B_btc, in BTC: daily target
+  +1 %, daily drawdown -0.5 %, weekly goal +3 % (reported only), weekly drawdown -1.5 %. The
+  day's and the week's P&L they are compared with are in BTC too (`AccountState`): the equity
+  in BTC, realized and open, less the day's (Monday's) start in BTC and the deposits. A rally
+  with no BTC earned is not a profit; a fall with the bot flat is not a loss.
 - **The drawdown cap** (C2, `cap_slice`): before a slice is placed or moved, the trade's loss
-  if every filled slice and this one were stopped at its stop, fees and one tick included,
-  must fit in the smaller of the day's and the week's drawdown left; else the slice shrinks
-  to what fits, at least one contract, or is not placed.
+  in BTC if every filled slice and this one were stopped at its stop, fees and one tick
+  included (the inverse contract's: amount x |1/entry - 1/stop|), must fit in the smaller of
+  the day's and the week's drawdown left in BTC; else the slice shrinks to what fits, at least
+  one contract, or is not placed.
 
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
@@ -61,7 +68,7 @@ class ConstitutionConfig(BaseModel, frozen=True):
     """The amount `private/get_margins` is asked about to quote the initial-margin rate."""
     slices_per_trade: int = Field(default=5, ge=1)  # C2: slices of B / 5
     contract_usd: float = Field(default=10.0, gt=0)  # BTC-PERPETUAL's contract: the size step
-    # C3-C5 (2026-12-19), in fractions of B.
+    # C3-C5 (2026-12-19), in fractions of B, counted in BTC (#168): of B_btc.
     daily_target_pct: float = Field(default=0.01, gt=0)  # C4: +1 % of B
     daily_drawdown_pct: float = Field(default=0.005, gt=0)  # C3: -0.5 % of B
     weekly_goal_pct: float = Field(default=0.03, gt=0)  # C5: +3 % of B, a goal, not a limit
@@ -102,7 +109,8 @@ class MacroEvent:
 
 @dataclass(frozen=True)
 class Limits:
-    """The day's targets and drawdowns in USD, from that day's B (C3-C5). The drawdowns are
+    """The day's targets and drawdowns from that day's B (C3-C5), in BTC (#168) wherever the
+    constitution reads them; a book also keeps them in USD as a reference. The drawdowns are
     negative: the day's P&L at or below `daily_drawdown` is C3."""
 
     daily_target: float
@@ -113,11 +121,13 @@ class Limits:
 
 @dataclass(frozen=True)
 class AccountState:
-    """What the rules read. Money in USD; P&L net of fees, realized plus open."""
+    """What the rules read. B in USD notional (it sizes the slices, C1-C2) and in BTC; the P&L
+    and the limits in BTC (#168), net of fees, realized plus open."""
 
     b: float  # the day's B (USD notional, C1) from the book; 0: no B, no entry
-    day_pnl: float  # marked to market since 00:00 UTC, positions carried over included (C8)
-    week_pnl: float  # the sum of the week's days (Monday 00:00 UTC on)
+    b_btc: float  # B fixed in BTC at the book: B / the index at 00:00 (#168); 0: no B, no entry
+    day_pnl_btc: float  # the equity in BTC since 00:00 UTC, carried positions included (C8)
+    week_pnl_btc: float  # the same since Monday 00:00 UTC (C5)
     open_slices: int  # slices open in the current trade
     data_age: dict[str, timedelta]  # age of each live feed
     building_trade: bool = False  # the open trade is still being built: no exit step taken yet
@@ -125,7 +135,8 @@ class AccountState:
     kill_switch: bool = False
     events: tuple[MacroEvent, ...] = field(default_factory=tuple)
     limits: Limits | None = None
-    """The day's limits as the book recorded them; None: `day_limits(b)` under the config."""
+    """The day's limits in BTC as the book recorded them; None: `day_limits(b_btc)` under the
+    config."""
 
 
 @dataclass(frozen=True)
@@ -181,19 +192,32 @@ def day_budget(band: float, collateral_usd: float, rate: float) -> float:
     return float(round(band * collateral_usd / rate))
 
 
-def day_limits(b: float, config: ConstitutionConfig) -> Limits:
-    """C3-C5 in USD from the day's B, to the cent."""
+BTC_PLACES = 8  # one satoshi
+USD_PLACES = 2  # one cent
+
+
+def b_in_btc(b_usd: float, index: float) -> float:
+    """B fixed in BTC at the book (#168): B / the index at 00:00, to the satoshi. 0 with no B or
+    no index. 73,755 USD at 45,700 is 1.61389497 BTC."""
+    if b_usd <= 0 or index <= 0:
+        return 0.0
+    return round(b_usd / index, BTC_PLACES)
+
+
+def day_limits(b: float, config: ConstitutionConfig, places: int = BTC_PLACES) -> Limits:
+    """C3-C5 from the day's B, in B's unit: from B_btc in BTC to the satoshi (what the rules
+    compare, #168), or from B in USD to the cent with `places=USD_PLACES` (the reference)."""
     return Limits(
-        daily_target=round(config.daily_target_pct * b, 2),
-        daily_drawdown=-round(config.daily_drawdown_pct * b, 2),
-        weekly_goal=round(config.weekly_goal_pct * b, 2),
-        weekly_drawdown=-round(config.weekly_drawdown_pct * b, 2),
+        daily_target=round(config.daily_target_pct * b, places),
+        daily_drawdown=-round(config.daily_drawdown_pct * b, places),
+        weekly_goal=round(config.weekly_goal_pct * b, places),
+        weekly_drawdown=-round(config.weekly_drawdown_pct * b, places),
     )
 
 
 def limits_of(state: AccountState, config: ConstitutionConfig) -> Limits:
-    """The book's limits, or the config's on the state's B."""
-    return state.limits if state.limits is not None else day_limits(state.b, config)
+    """The book's limits in BTC, or the config's on the state's B_btc."""
+    return state.limits if state.limits is not None else day_limits(state.b_btc, config)
 
 
 def slice_amount(b: float, config: ConstitutionConfig) -> float:
@@ -217,8 +241,8 @@ class Leg:
 
 @dataclass(frozen=True)
 class Cap:
-    """The cap's answer for one slice: the amount that fits (0: none), the room left and what
-    the slice asked for would need (USD)."""
+    """The cap's answer for one slice: the amount that fits (USD notional, 0: none), the room
+    left and what the slice asked for would need (BTC, #168)."""
 
     amount: float
     room: float
@@ -229,22 +253,24 @@ class Cap:
         return self.needs > self.room + EPSILON
 
     def reason(self) -> str:
-        return (
-            f"capped by the drawdown left: room {self.room:,.2f} USD, needs {self.needs:,.2f} USD"
-        )
+        return f"capped by the drawdown left: room {self.room:.8f} BTC, needs {self.needs:.8f} BTC"
 
 
 def drawdown_room(state: AccountState, config: ConstitutionConfig) -> float:
-    """What a trade may still lose (USD): the smaller of the day's and the week's drawdown left,
-    the P&L realized and open."""
+    """What a trade may still lose (BTC, #168): the smaller of the day's and the week's drawdown
+    left, the P&L realized and open."""
     limits = limits_of(state, config)
-    return min(state.day_pnl - limits.daily_drawdown, state.week_pnl - limits.weekly_drawdown)
+    day = state.day_pnl_btc - limits.daily_drawdown
+    return round(min(day, state.week_pnl_btc - limits.weekly_drawdown), BTC_PLACES)
 
 
-def _loss_per_usd(price: float, stop: float, fees: int, fee: float, tick: float) -> float:
-    """A leg's loss at the stop per USD of notional: amount x |price - stop| / stop, the taker
-    fees (`fees` of them) and one tick of slippage."""
-    return abs(price - stop) / stop + fees * fee + tick / stop
+def _loss_per_usd(price: float, stop: float, entry_fee: bool, fee: float, tick: float) -> float:
+    """A leg's loss at the stop in BTC per USD of notional (#168), the inverse contract's, exact
+    for a buy and a sell: |1/price - 1/stop|, plus one tick of slippage past the stop (taken on
+    the side where it costs more, tick / (stop x (stop - tick))), plus the stop's taker fee on
+    its BTC notional (fee / stop) and, for a slice not filled yet, its entry's (fee / price)."""
+    loss = abs(1 / price - 1 / stop) + tick / (stop * (stop - tick)) + fee / stop
+    return loss + fee / price if entry_fee else loss
 
 
 def worst_case_loss(
@@ -254,17 +280,19 @@ def worst_case_loss(
     config: ConstitutionConfig,
     taker_fee: float | None = None,
 ) -> float:
-    """The trade's loss (USD) if every filled slice and `new` were stopped at `stop`.
+    """The trade's loss in BTC (#168) if every filled slice and `new` were stopped at `stop`.
 
-    Per leg: amount x |fill or trigger - stop| / stop, plus one tick, plus the taker fee of the
+    Per leg: amount x |1/(fill or trigger) - 1/stop|, plus one tick, plus the taker fee of the
     stop; `new` also pays its own entry's (the filled slices' entry fees are already in the
     day's P&L)."""
-    if stop <= 0:
+    if stop <= config.tick:
         raise ValueError("the stop must be a positive price")
     fee = config.taker_fee if taker_fee is None else taker_fee
-    loss = sum(leg.amount * _loss_per_usd(leg.price, stop, 1, fee, config.tick) for leg in filled)
+    loss = sum(
+        leg.amount * _loss_per_usd(leg.price, stop, False, fee, config.tick) for leg in filled
+    )
     if new is not None:
-        loss += new.amount * _loss_per_usd(new.price, stop, 2, fee, config.tick)
+        loss += new.amount * _loss_per_usd(new.price, stop, True, fee, config.tick)
     return loss
 
 
@@ -277,15 +305,15 @@ def cap_slice(
     taker_fee: float | None = None,
 ) -> Cap:
     """C2's drawdown cap, before a slice is placed or moved: the largest amount, up to
-    `new.amount`, rounded down to the contract, whose trade still fits in the drawdown left.
-    Below one contract: 0, no slice."""
+    `new.amount`, rounded down to the contract, whose trade's loss in BTC still fits in the
+    drawdown left in BTC. Below one contract: 0, no slice."""
     room = drawdown_room(state, config)
     needs = worst_case_loss(filled, new, stop, config, taker_fee)
     if needs <= room + EPSILON:
         return Cap(new.amount, room, needs)
     fee = config.taker_fee if taker_fee is None else taker_fee
     base = worst_case_loss(filled, None, stop, config, taker_fee)
-    per_usd = _loss_per_usd(new.price, stop, 2, fee, config.tick)
+    per_usd = _loss_per_usd(new.price, stop, True, fee, config.tick)
     fits = (room - base) / per_usd if per_usd > 0 else 0.0
     step = config.contract_usd
     amount = max(0.0, math.floor(fits / step + EPSILON) * step)
@@ -312,10 +340,12 @@ def check_order(
     if state.kill_switch:
         return Refused("C11", "kill switch on: exits only")
 
-    # C1: the budget comes from the day's book.
+    # C1: the budget comes from the day's book, in USD (the slices) and in BTC (the limits).
     b = state.b
     if b <= 0:
         return Refused("C1", "no B: the day's book has no budget from the margin band")
+    if state.b_btc <= 0:
+        return Refused("C1", "no B in BTC: the day's book has no index to fix B in BTC")
     limits = limits_of(state, config)
 
     # C2: at most 5 slices of B/5 open; a re-entry only replaces a realised slice.
@@ -330,26 +360,28 @@ def check_order(
             "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
         )
 
-    # C3, C4, C5: the day's and the week's limits, in % of B (the book's USD figures).
-    if state.day_pnl <= limits.daily_drawdown:
+    # C3, C4, C5: the day's and the week's limits, in % of B, in BTC (#168): the book's figures.
+    day, week = state.day_pnl_btc, state.week_pnl_btc
+    if day <= limits.daily_drawdown:
         return Refused(
             "C3",
-            f"daily drawdown {state.day_pnl:,.2f} reached {limits.daily_drawdown:,.2f} USD "
-            f"(-{config.daily_drawdown_pct:.1%} of B {b:,.0f}): no entries until 00:00 UTC",
+            f"daily drawdown {day:+.8f} reached {limits.daily_drawdown:+.8f} BTC "
+            f"(-{config.daily_drawdown_pct:.1%} of B {state.b_btc:.8f} BTC): "
+            "no entries until 00:00 UTC",
         )
     finishing_build = (
         order.intent is Intent.ENTRY and state.building_trade and state.open_slices > 0
     )
-    if state.day_pnl >= limits.daily_target and not finishing_build:
+    if day >= limits.daily_target and not finishing_build:
         return Refused(
             "C4",
-            f"daily target {state.day_pnl:,.2f} reached +{limits.daily_target:,.2f} USD: "
+            f"daily target {day:+.8f} reached {limits.daily_target:+.8f} BTC: "
             "no new trades or re-entries; the trade being built and its exits continue",
         )
-    if state.week_pnl <= limits.weekly_drawdown:
+    if week <= limits.weekly_drawdown:
         return Refused(
             "C5",
-            f"weekly drawdown {state.week_pnl:,.2f} reached {limits.weekly_drawdown:,.2f} USD: "
+            f"weekly drawdown {week:+.8f} reached {limits.weekly_drawdown:+.8f} BTC: "
             "no entries until Monday 00:00 UTC",
         )
 
@@ -382,7 +414,7 @@ def close_all_due(state: AccountState, now: datetime, config: ConstitutionConfig
     _require_aware(now)
     if state.kill_switch:
         return "C11: kill switch"
-    if state.b > 0 and state.day_pnl <= limits_of(state, config).daily_drawdown:
+    if state.b_btc > 0 and state.day_pnl_btc <= limits_of(state, config).daily_drawdown:
         return C3_DRAWDOWN
     for event in state.events:
         if event.high_impact and event.at - config.blackout_before <= now < event.at:

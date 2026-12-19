@@ -305,6 +305,20 @@ export interface AccountData {
   book_late: boolean;
   book_taken_at: string | null;
   as_of: string | null;
+  b_btc: number | null;
+  index_usd: number | null;
+  day_pnl_btc: number | null;
+  week_pnl_btc: number | null;
+  open_pnl_btc: number | null;
+  realized_pnl_btc: number | null;
+  day_limit_btc: number | null;
+  day_target_btc: number | null;
+  week_limit_btc: number | null;
+  week_goal_btc: number | null;
+  to_day_target_btc: number | null;
+  to_day_limit_btc: number | null;
+  to_week_goal_btc: number | null;
+  to_week_limit_btc: number | null;
 }
 
 /** The gamma regime of the latest 0DTE wall row (the walls recorder's, each minute). */
@@ -367,6 +381,7 @@ export interface JournalEvidence {
   b: number | null;
   slice_usd: number | null;
   drawdown_left: number | null;
+  drawdown_left_btc: number | null;
 }
 
 /** One row of the Detail page: one journal event (#154). */
@@ -455,9 +470,14 @@ export interface LimitProgress {
   of_target_pct: number | null;
   of_drawdown_pct: number | null;
   limit_reached: boolean | null;
+  pnl_btc: number | null;
+  target_btc: number | null;
+  drawdown_btc: number | null;
+  to_target_btc: number | null;
+  to_drawdown_btc: number | null;
 }
 
-/** The summary tiles. The period P&L in the coin, USD and % of today's B; the closed trades */
+/** The summary tiles. The period P&L in the coin, USD and % of today's B (the coin's, of */
 export interface PerformanceTiles {
   pnl_btc: number | null;
   pnl_usd: number | null;
@@ -471,6 +491,7 @@ export interface PerformanceTiles {
   max_drawdown_usd: number | null;
   today: LimitProgress;
   week: LimitProgress;
+  b_btc: number | null;
 }
 
 /** `GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and */
