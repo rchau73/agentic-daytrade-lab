@@ -28,7 +28,7 @@
 Below −1σ at noon it was 18 of 31 (58 %); both sides pooled, 34 of 52 (65 %).
 That is **what a random walk does** (66 %): a day that is already 1σ away with half the day left usually stays there.
 There is no extra "trend-day" persistence at noon that the sample can show. At 16:00 the upside case (86 %, n = 56, interval 74–93 %) sits just above the random walk's 72 %; it is one of nine such comparisons, so treat it as a lead to re-test, not a finding.
-What *is* reliable: a day beyond ±1σ at noon **ended on the same side of the open in 94 %** of cases and **came back to the open only 13.5 %** of the time (a random walk: 7.9 %, so there is a little more mean reversion than none, not less).
+What *is* reliable: a day beyond ±1σ at noon **ended on the same side of the open in 94 %** of cases and **came back to the open only 13.5 %** of the time (a random walk would come back on 7.9 % of such days: slightly more days revert than chance alone, but still few).
 So: do not fade a day that is beyond 1σ by midday back to the open.
 
 ## What this suggests for the bot
