@@ -288,7 +288,7 @@ class ShadowRunner:
         b_usd = book.b_usd if book is not None else None
         b_btc = book.b_btc if book is not None else None
         amount, note = simulator.size(p, candle.close, b_usd, b_btc, s)
-        trade = simulator.enter(p, candle, amount, note)
+        trade = simulator.enter(p, candle, amount, note, s)
         self.trade = trade
         self._write(
             candle.end,

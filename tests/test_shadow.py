@@ -615,3 +615,44 @@ def test_the_exit_words_tell_the_analyst_stops_and_the_runner_apart() -> None:
     assert exit_word("trail", True) == "runner trail stop"
     assert exit_word("target", True) == "runner target"
     assert exit_word("time stop", False) == "time stop"
+
+
+def test_the_studys_minimum_stop_widens_a_stop_closer_than_it() -> None:
+    """The defended-levels study (2026-12-20): a stop near 8 bp loses to ~10 bp of fees, so the
+    owner set a minimum stop; the stop is widened to it, never narrowed."""
+    rejection = Candle(T0, THIRTY_S, 99_960.0, 99_999.5, 99_950.0, 99_990.0, 10.0, 6.0, 4)
+    signal = defended.Signal(
+        time=T0, kind="support", level=defended.Level(99_950.0, ("round",)), tests=(),
+        extreme=99_950.0, rejection=rejection, signs=(), score=80.0, reason="",
+        inside_wall_range=False, against_gamma=False, regime=None,
+    )  # fmt: skip
+    wide = DEFAULT_SETTINGS.model_copy(update={"min_stop_bp": 25.0})
+    got = simulator.pending(signal, [], wide)
+    assert got.trigger - got.stop == pytest.approx(got.trigger * 25 / 10_000)
+    narrow = DEFAULT_SETTINGS.model_copy(update={"min_stop_bp": 1.0})
+    assert simulator.pending(signal, [], narrow).stop == signal.extreme - 6 * 0.5
+
+
+def test_fees_in_r_widen_the_risk_and_net_each_exit() -> None:
+    """With `fees_in_r` the risk counts the round trip's taker fees and each exit's R is net."""
+    p = simulator.Pending(
+        id="S-1", side="buy", signal_time=T0, level=99_750.0, trigger=100_000.0,
+        stop=99_750.0, extreme=99_753.0, score=80.0, inside_wall_range=False,
+        against_gamma=False, target=None,
+    )  # fmt: skip
+    candle = Candle(T0, THIRTY_S, 99_990.0, 100_010.0, 99_980.0, 100_000.0, 10.0, 5.0, 3)
+    s = DEFAULT_SETTINGS.model_copy(update={"fees_in_r": True})
+    t = simulator.enter(p, candle, 1_000.0, "1 slice", s)
+    assert t.risk == pytest.approx(250.0 + 2 * 0.0005 * 100_000.0)  # 250 + 100
+    assert t.net_r_at(100_000.0) == pytest.approx(-0.0005 * 200_000.0 / 350.0)
+    gross = simulator.enter(p, candle, 1_000.0, "1 slice", DEFAULT_SETTINGS)
+    assert gross.risk == 250.0 and gross.net_r_at(100_250.0) == pytest.approx(1.0)
+
+
+def test_a_time_stop_of_0_candles_is_off() -> None:
+    """The study: the clock time stop hurt; 0 turns it off and the trade waits for its stop."""
+    off = DEFAULT_SETTINGS.model_copy(update={"time_stop_candles": 0})
+    trade = replace(trade_at(), candles=500)
+    flat = Candle(T0, THIRTY_S, 100_000.0, 100_010.0, 99_990.0, 100_000.0, 1.0, 0.5, 1)
+    ended, legs, _ = simulator.on_close(trade, flat, [flat] * 10, [], [], off)
+    assert legs == [] and not ended.closed
