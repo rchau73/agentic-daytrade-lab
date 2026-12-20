@@ -46,6 +46,8 @@ ALIASES: dict[str, Any] = {
     "LevelKind": schema.LevelKind,
     "ShadowSignName": schema.ShadowSignName,
     "ShadowExitLabel": schema.ShadowExitLabel,
+    "ShadowLiveKind": schema.ShadowLiveKind,
+    "ShadowDirection": schema.ShadowDirection,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {

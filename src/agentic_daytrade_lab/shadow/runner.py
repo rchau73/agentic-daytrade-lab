@@ -191,24 +191,7 @@ class ShadowRunner:
         if self._levels_at == key:
             return
         self._levels_at = key
-        midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        first = min(
-            midnight - timedelta(days=1), now - timedelta(hours=settings.swing_lookback_hours)
-        )
-        start = first - FIVE_MIN * settings.swing_fractal
-        candles_5m = self.stores.closed(FIVE_MIN, start, now)
-        sigma = self.sigma.read(self.stores.asset, midnight.date())
-        if sigma is not None and sigma.time > now:
-            sigma = None
-        self._structural = defended.structural_levels(
-            candles_5m,
-            now,
-            settings,
-            day_open=sigma.open if sigma is not None else None,
-            sigma_levels=sigma.levels if sigma is not None else None,
-        )
-        fractal = settings.swing_fractal
-        self._swings = known_swings(swings(candles_5m, fractal, fractal), now)
+        self._structural, self._swings = structural_at(self.stores, self.sigma, now, settings)
 
     def _stored_flow(self, start: datetime, end: datetime) -> list[FlowRow]:
         """The recent rows the flow recorder rewrites every second, else the day's parts."""
@@ -376,31 +359,72 @@ class ShadowRunner:
     def _restore(self, now: datetime) -> datetime | None:
         """The open shadow trade, or the waiting signal, the journal left; the time of its last
         line (where the runner goes on), or None."""
-        last: dict[str, dict[str, Any]] = {}
-        today = now.astimezone(UTC).date()
-        for day in (today - timedelta(days=1), today):
-            for record in shadow_lines(self.journal, day):
-                last[str(record.get("id"))] = record
-        open_: list[dict[str, Any]] = []
-        for record in last.values():
-            event, state = record.get("event"), record.get("state")
-            if event in (ENTRY, UPDATE) or (event == EXIT and not record.get("final")):
-                if isinstance(state, dict):
-                    open_.append(record)
-            elif event == SIGNAL and record.get("status") == "new" and record.get("pending"):
+        found = open_shadow(self.journal, now)
+        if found is None:
+            return None
+        state, at = found
+        if isinstance(state, Pending):
+            self.pending = state
+        else:
+            self.trade = state
+        return at
+
+
+def open_shadow(
+    journal: BotJournal, now: datetime
+) -> tuple[Pending | ShadowTrade, datetime] | None:
+    """The open shadow trade, or the waiting signal, of the journal's last two days, with the
+    time of its last line; None when there is none (or it cannot be read back)."""
+    last: dict[str, dict[str, Any]] = {}
+    today = now.astimezone(UTC).date()
+    for day in (today - timedelta(days=1), today):
+        for record in shadow_lines(journal, day):
+            last[str(record.get("id"))] = record
+    open_: list[dict[str, Any]] = []
+    for record in last.values():
+        event, state = record.get("event"), record.get("state")
+        if event in (ENTRY, UPDATE) or (event == EXIT and not record.get("final")):
+            if isinstance(state, dict):
                 open_.append(record)
-        if not open_:
-            return None
-        record = max(open_, key=lambda r: str(r.get("time")))
-        try:
-            if record.get("event") == SIGNAL:
-                self.pending = Pending.from_record(record["pending"])
-            else:
-                self.trade = ShadowTrade.from_record(record["state"])
-        except (KeyError, TypeError, ValueError):
-            log.warning("shadow: could not read back %s", record.get("id"))
-            return None
-        return parse_time(str(record["time"]))
+        elif event == SIGNAL and record.get("status") == "new" and record.get("pending"):
+            open_.append(record)
+    if not open_:
+        return None
+    record = max(open_, key=lambda r: str(r.get("time")))
+    try:
+        found: Pending | ShadowTrade = (
+            Pending.from_record(record["pending"])
+            if record.get("event") == SIGNAL
+            else ShadowTrade.from_record(record["state"])
+        )
+    except (KeyError, TypeError, ValueError):
+        log.warning("shadow: could not read back %s", record.get("id"))
+        return None
+    return found, parse_time(str(record["time"]))
+
+
+def structural_at(
+    stores: Stores, sigma_store: SigmaStore, now: datetime, settings: DefendedSettings
+) -> tuple[list[tuple[float, str]], list[Swing]]:
+    """The structural levels and the known 5-minute swings at `now`, from closed data only:
+    the 5-minute candles of the previous UTC day (or the swing lookback) and the day's sigma
+    row once it was recorded."""
+    midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    first = min(midnight - timedelta(days=1), now - timedelta(hours=settings.swing_lookback_hours))
+    start = first - FIVE_MIN * settings.swing_fractal
+    candles_5m = stores.closed(FIVE_MIN, start, now)
+    sigma = sigma_store.read(stores.asset, midnight.date())
+    if sigma is not None and sigma.time > now:
+        sigma = None
+    structural = defended.structural_levels(
+        candles_5m,
+        now,
+        settings,
+        day_open=sigma.open if sigma is not None else None,
+        sigma_levels=sigma.levels if sigma is not None else None,
+    )
+    fractal = settings.swing_fractal
+    return structural, known_swings(swings(candles_5m, fractal, fractal), now)
 
 
 RUNNER_WORDS = {

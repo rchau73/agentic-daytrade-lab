@@ -9,7 +9,8 @@ One Deribit subscription feeds one `Market`; a publisher sends what changed to e
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
 recorder writes new ones (`Levels`, read from the stores twice a second). Another (trades and
 the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`, or every 50 ms when it
-reads Deribit's raw channels (#102, `flow_feed.py`). The top bar's account and
+reads Deribit's raw channels (#102, `flow_feed.py`); the shadow detector's marks go out on it
+about once a second (#197, a `shadow` message, `shadow_live.py`). The top bar's account and
 gamma regime (#30) go out every 5 s on `/ws/account`. The bot's trade events and its open trade
 (#109) are read from its journal (`TradeJournal`) every publish and sent on `/ws/market`.
 No authentication yet: it listens on
@@ -56,10 +57,13 @@ from agentic_daytrade_lab.monitor.schema import (
     PerformancePeriod,
     PerformanceUnit,
     ShadowDay,
+    ShadowLiveMessage,
     Timeframe,
     WallsHistory,
 )
 from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
+from agentic_daytrade_lab.monitor.shadow_live import POLL as SHADOW_POLL
+from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 
 log = logging.getLogger(__name__)
@@ -251,6 +255,8 @@ def create_app(
                 asyncio.create_task(flow.run_feed()),
                 asyncio.create_task(flow.run_publisher()),
             ]
+            if flow.shadow is not None:
+                tasks.append(asyncio.create_task(flow.run_shadow()))
         if account is not None:
             tasks.append(asyncio.create_task(account.run()))
         yield
@@ -434,8 +440,14 @@ class FlowService:
         queue_size: int = 2000,
         kind: FeedKind = lambda: "100ms",
         raw_publish_every: float = RAW_PUBLISH_EVERY,
+        shadow: ShadowLive | None = None,
+        shadow_every: float = SHADOW_POLL,
     ) -> None:
         self.flow = flow
+        self.shadow = shadow
+        """The shadow's marks every second (#197): a `shadow` message, or None (not sent)."""
+        self.shadow_every = shadow_every
+        self._shadow_latest: str | None = None
         self._feed = feed
         self.kind = kind
         self.clock = clock
@@ -449,7 +461,10 @@ class FlowService:
         other pages have it. Taken together, with no await between, so nothing falls between."""
         queue: asyncio.Queue[str | None] = asyncio.Queue(self.queue_size)
         self._pages.add(queue)
-        return queue, [m.model_dump_json() for m in self.flow.welcome(self.clock())]
+        first = [m.model_dump_json() for m in self.flow.welcome(self.clock())]
+        if self._shadow_latest is not None:
+            first.append(self._shadow_latest)
+        return queue, first
 
     def unsubscribe(self, queue: asyncio.Queue[str | None]) -> None:
         self._pages.discard(queue)
@@ -475,17 +490,37 @@ class FlowService:
     async def run_publisher(self) -> None:
         while True:
             for message in self.flow.drain(self.clock()):
-                text = message.model_dump_json()
-                for queue in list(self._pages):
-                    try:
-                        queue.put_nowait(text)
-                    except asyncio.QueueFull:
-                        log.warning("a flow page fell %d behind; dropping it", queue.qsize())
-                        self._pages.discard(queue)
-                        queue.get_nowait()
-                        queue.put_nowait(CLOSED)
+                self._broadcast(message.model_dump_json())
             raw = self.kind() == "raw"
             await asyncio.sleep(self.raw_publish_every if raw else self.publish_every)
+
+    async def run_shadow(self) -> None:
+        """The shadow's per-second loop (#197, `shadow_live.py`): each look runs in a thread, so
+        its file reads never stall the streams; a failure is logged and the next look goes on."""
+        if self.shadow is None:
+            return
+        while True:
+            now = self.clock()
+            try:
+                data = await asyncio.to_thread(self.shadow.step, now)
+            except Exception:
+                log.exception("shadow marks: a look failed; the next one reads again")
+                data = None
+            if data is not None:
+                message = ShadowLiveMessage(asset=self.flow.asset, ts=now, data=data)
+                self._shadow_latest = message.model_dump_json()
+                self._broadcast(self._shadow_latest)
+            await asyncio.sleep(self.shadow_every)
+
+    def _broadcast(self, text: str) -> None:
+        for queue in list(self._pages):
+            try:
+                queue.put_nowait(text)
+            except asyncio.QueueFull:
+                log.warning("a flow page fell %d behind; dropping it", queue.qsize())
+                self._pages.discard(queue)
+                queue.get_nowait()
+                queue.put_nowait(CLOSED)
 
 
 def _flow_route(app: FastAPI, flow: FlowService) -> None:

@@ -255,6 +255,27 @@ def level_tests(
     return tests
 
 
+def new_rejection(
+    window: Sequence[Candle], level: float, kind: Kind, settings: DefendedSettings
+) -> list[Test] | None:
+    """The rejected tests of `level` (oldest first) when the last candle of `window` is the
+    first rejection of its test, as `detect` reads it before any flow sign; None otherwise."""
+    if not window:
+        return None
+    last = window[-1]
+    if not _rejects(last, level, tolerance(level, settings), kind, settings.wick_min_fraction):
+        return None
+    tests = level_tests(window, level, kind, settings)
+    if not tests or tests[-1].first_rejection != last.end:
+        return None
+    return [t for t in tests if t.rejected]
+
+
+def broke(candle: Candle, level: float, kind: Kind, settings: DefendedSettings) -> bool:
+    """The candle closed beyond the level by more than the tolerance: its tests start again."""
+    return _broke(candle, level, tolerance(level, settings), kind)
+
+
 # --- the flow signs -----------------------------------------------------------------------------
 
 

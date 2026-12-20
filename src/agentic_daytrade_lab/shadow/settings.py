@@ -136,6 +136,31 @@ class DefendedSettings(BaseModel):
     taker_fee: float = Field(default=0.0005, ge=0, lt=0.01)
     """Deribit's taker fee on the perpetual, paid on the entry and on every exit."""
 
+    # --- the per-second marks (#197, `shadow/live.py`): streamed, never journaled ---------------
+    live_marks: bool = True
+    """False: the monitor's per-second loop sends heartbeats only (no marks)."""
+    live_near_pct: float = Field(default=0.2, gt=0, le=5)
+    """Iceberg prices and tested levels are watched within this % of the mid."""
+    iceberg_min_refills: int = Field(default=2, ge=1)
+    """An iceberg mark from this many refills at one price (hit, then back; `dom_min_size`,
+    `dom_hit_fraction` and `dom_refill_fraction` as the defended level's DOM refill)."""
+    iceberg_traded_share: float = Field(default=0.5, gt=0, le=1)
+    """A drop at a price is a hit (not a pull) when that second's aggression into its side is
+    at least this share of the drop."""
+    iceberg_memory_seconds: int = Field(default=120, ge=5, le=3600)
+    """A price with no refill for this long starts counting again."""
+    live_absorption_seconds: int = Field(default=5, ge=1, le=60)
+    """Absorption anywhere is read over the last this many seconds ..."""
+    live_absorption_min_usd: float = Field(default=100_000.0, ge=0)
+    """... with at least this much aggression into one side (and `absorption_volume_ratio`
+    times the average of `live_baseline_seconds`, `absorption_min_share` of it absorbed, and the
+    touch no further than `touch_pct` through the price where it started)."""
+    live_baseline_seconds: int = Field(default=300, ge=30, le=3600)
+    """The average aggression absorption anywhere is compared with: the seconds before."""
+    live_mark_seconds: int = Field(default=15, ge=1, le=300)
+    """An event mark stays in the stream this long after its last second (the #182 lane shows
+    it 10 s and fades it over 5 s)."""
+
     @model_validator(mode="after")
     def _in_order(self) -> "DefendedSettings":
         if not self.breakeven_r <= self.partial_r:
