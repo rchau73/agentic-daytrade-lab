@@ -25,8 +25,8 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `trade closed` | the trade is flat: its last line                                         |
 | `error`        | an order the client refused or could not send                            |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
-|                | `signal`, `entry`, `update` and `exit`, with `shadow: true` and an `id`, |
-|                | never a `trade` number: hypothetical, never orders, never in the books   |
+|                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
+|                | id (never an int number): hypothetical, never orders, never in the books |
 
 Intent is written before action (a slice's line before its order, an exit's before its
 order), so after a crash the journal never misses an order that was sent: at worst it names

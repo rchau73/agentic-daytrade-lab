@@ -14,6 +14,7 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
   `shadow exit` lines (`shadow: true`) into the bot's journal. It is built from the stores and
   the journal only: it holds no order client, and nothing it imports can reach one.
 
-Shadow lines never count in the books: they carry no `trade` number, and the books, the Detail
-page and the restart read only their own events.
+Shadow lines never count in the books: their `trade` is a string id, never a live trade's int
+number, and the books, the Detail page and the restart read only their own events. The AI
+analyst (#180) reads them as shadow trades.
 """

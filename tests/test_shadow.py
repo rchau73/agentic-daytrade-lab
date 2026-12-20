@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from agentic_daytrade_lab.analyst.trades import read_trades
 from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.journal import BotJournal
 from agentic_daytrade_lab.bot.stores import Stores
@@ -38,7 +39,7 @@ from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.market import Market
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 from agentic_daytrade_lab.shadow import defended, simulator
-from agentic_daytrade_lab.shadow.runner import ShadowRunner, replay, shadow_lines
+from agentic_daytrade_lab.shadow.runner import ShadowRunner, exit_word, replay, shadow_lines
 from agentic_daytrade_lab.shadow.settings import (
     DEFAULT_SETTINGS,
     DefendedSettings,
@@ -211,7 +212,8 @@ def test_a_support_tested_twice_with_absorption_enters_with_no_order(
     assert entry["price"] == ENTRY
     assert entry["stop"] == STOP < EXTREME  # beyond the defended low
     assert entry["risk"] == ENTRY - STOP
-    assert "trade" not in entry  # never a trade number: never in the books
+    assert entry["trade"] == signal["trade"] == signal["id"]  # a string: never in the books
+    assert isinstance(entry["trade"], str) and signal["setup"] == "defended level"
     assert calls == []
 
 
@@ -583,3 +585,33 @@ def test_the_monitor_serves_the_day_s_shadow_signals_and_trades(tmp_path: Path) 
 def test_the_schema_names_match_the_simulator_s() -> None:
     assert get_args(schema.ShadowExitLabel) == get_args(simulator.ExitLabel)
     assert get_args(schema.ShadowSignName) == get_args(defended.SignName)
+
+
+def test_the_analyst_reads_the_shadow_trades_by_its_contract(tmp_path: Path) -> None:
+    """#180's contract (`analyst/trades.py`): a shadow trade with its setup, side, regime, the
+    sum of its exits' R and BTC, its last exit word and its excursions; never a live trade."""
+    market, flow = support_tested_twice()
+    market += after_entry(market[-1], [(44_200.0, 44_040.0, 44_190.0)])  # +2R, no breakout
+    world = World(tmp_path, market, flow)
+    BooksStore(tmp_path).write(book(DAY))  # B: the result in BTC too
+    world.replay()
+    exits = world.lines("shadow exit")
+    assert [e["exit"] for e in exits] == ["partial", "no breakout"]
+    assert all(isinstance(e["pnl_btc"], float) for e in exits)
+    [trade] = read_trades(tmp_path, "BTC", DAY, DAY)
+    assert (trade.source, trade.setup, trade.side) == ("shadow", "defended level", "buy")
+    assert trade.trade_id == exits[-1]["trade"] and trade.exit == "no breakout"
+    assert trade.r == pytest.approx(2.0)
+    assert trade.pnl_btc == pytest.approx(exits[-1]["result_btc"], abs=1e-8)
+    assert trade.pnl_btc > 0
+    risk = ENTRY - STOP
+    assert trade.mfe_r == pytest.approx((44_200.0 - ENTRY) / risk, abs=1e-4)
+    assert trade.mae_r == pytest.approx((ENTRY - 44_040.0) / risk, abs=1e-4)
+
+
+def test_the_exit_words_tell_the_analyst_stops_and_the_runner_apart() -> None:
+    assert exit_word("stop", False) == "stop"
+    assert exit_word("break-even", False) == "break-even stop"
+    assert exit_word("trail", True) == "runner trail stop"
+    assert exit_word("target", True) == "runner target"
+    assert exit_word("time stop", False) == "time stop"

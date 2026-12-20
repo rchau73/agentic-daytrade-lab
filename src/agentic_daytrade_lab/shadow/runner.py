@@ -16,8 +16,13 @@ Everything a close reads is read **as of that close** (the candles, the walls ro
 sigma and book, the flow seconds, the settings), and every line is stamped with the close's
 time, so a replay of a recorded day writes the same lines as the live run (`replay`).
 
-**Journal lines** (`shadow: true`, an `id`, never a `trade` number, so the books, the Detail
-page and the restart never count them):
+**Journal lines** (`shadow: true`; `id` and `trade` are the shadow id, a string such as
+`S-1797595290-440000`, never the int number of a live trade, so the books, the Detail page and
+the restart never count them). They follow the analyst's contract (#180, `analyst/trades.py`):
+a signal carries `setup` "defended level", `side`, `score`, `reason` and `regime`; an entry its
+`price` and `stop`; each exit its `exit` word ("partial", "stop", "break-even stop", "runner
+trail stop"...), `price`, `r` and `pnl_btc` (after fees), the last one `final` with `mae_r` and
+`mfe_r`:
 
 | `event`         | when                                                                  |
 |-----------------|-----------------------------------------------------------------------|
@@ -50,6 +55,8 @@ from agentic_daytrade_lab.shadow.simulator import Pending, ShadowTrade
 
 log = logging.getLogger(__name__)
 
+SETUP = "defended level"
+"""The setup's name as the analyst (#180, `analyst/trades.py`) reads it."""
 SIGNAL = "shadow signal"
 ENTRY = "shadow entry"
 UPDATE = "shadow update"
@@ -236,6 +243,7 @@ class ShadowRunner:
             id=signal.id,
             status=status,
             why=why,
+            setup=SETUP,
             side=signal.side,
             kind=signal.kind,
             level=signal.level.price,
@@ -330,6 +338,7 @@ class ShadowRunner:
             )
         for i, leg in enumerate(legs):
             final = after.closed and i == len(legs) - 1
+            btc = simulator.leg_btc(after, leg, s)
             extra: dict[str, Any] = {}
             if final:
                 done = simulator.result(after, s)
@@ -337,6 +346,8 @@ class ShadowRunner:
                     "result_r": done.r,
                     "result_btc": done.pnl_btc,
                     "fees_btc": done.fees_btc,
+                    "mae_r": after.worst_r,
+                    "mfe_r": round(after.best_r, 4),
                 }
             self._write(
                 candle.end,
@@ -344,9 +355,11 @@ class ShadowRunner:
                 id=after.id,
                 side=after.side,
                 label=leg.label,
+                exit=exit_word(leg.label, after.runner),
                 price=leg.price,
                 fraction=leg.fraction,
                 r=leg.r,
+                pnl_btc=None if btc is None else round(btc[0], 8),
                 final=final,
                 note=note,
                 runner=after.runner,
@@ -357,7 +370,8 @@ class ShadowRunner:
     # --- the journal --------------------------------------------------------------------------
 
     def _write(self, at: datetime, event: str, **fields: Any) -> None:
-        self.journal.write(at, event, shadow=True, **fields)
+        # `trade` is the shadow id, a string: the books and the restart read only int numbers
+        self.journal.write(at, event, shadow=True, trade=fields["id"], **fields)
 
     def _restore(self, now: datetime) -> datetime | None:
         """The open shadow trade, or the waiting signal, the journal left; the time of its last
@@ -387,6 +401,22 @@ class ShadowRunner:
             log.warning("shadow: could not read back %s", record.get("id"))
             return None
         return parse_time(str(record["time"]))
+
+
+RUNNER_WORDS = {
+    "trail": "runner trail stop",
+    "target": "runner target",
+    "max time": "runner max time",
+}
+
+
+def exit_word(label: str, runner: bool) -> str:
+    """The `exit` word the analyst reads: "runner" in a runner's exit, "stop" in a stop's."""
+    if label == "break-even":
+        return "break-even stop"
+    if runner and label in RUNNER_WORDS:
+        return RUNNER_WORDS[label]
+    return label
 
 
 def shadow_lines(journal: BotJournal, day: date) -> list[dict[str, Any]]:

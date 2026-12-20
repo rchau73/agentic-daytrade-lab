@@ -112,6 +112,9 @@ class ShadowTrade:
     target: float | None
     candles: int = 0
     best_r: float = 0.0
+    """The maximum favourable excursion in R (MFE)."""
+    worst_r: float = 0.0
+    """The maximum adverse excursion in R, as a positive number (MAE)."""
     breakeven: bool = False
     partial: bool = False
     runner: bool = False
@@ -323,6 +326,7 @@ def on_close(
         legs.append(_exit(t, candle.end, label, price, t.remaining))
         t = replace(t, remaining=0.0, closed=True)
 
+    t = replace(t, worst_r=round(max(t.worst_r, -t.r_at(adverse)), 4))
     if sign * (adverse - t.stop) <= 0:
         label: ExitLabel = "trail" if t.runner else "break-even" if t.breakeven else "stop"
         close_all(label, t.stop)
@@ -387,16 +391,23 @@ class Result:
     """The result in BTC is after fees: pnl_btc already has them taken off."""
 
 
-def result(trade: ShadowTrade, settings: DefendedSettings) -> Result:
-    """The trade's result in R and in BTC (inverse perpetual, taker fees on every fill)."""
+def leg_btc(trade: ShadowTrade, leg: Leg, settings: DefendedSettings) -> tuple[float, float] | None:
+    """One exit's (P&L, fees) in BTC: its share of the amount x (1/entry - 1/exit), signed by
+    the side, less the taker fee of its exit and its share of the entry's. None with no size."""
     if trade.amount_usd <= 0:
+        return None
+    part = trade.amount_usd * leg.fraction
+    fees = part * settings.taker_fee / trade.entry + part * settings.taker_fee / leg.price
+    gross = trade.sign * part * (1 / trade.entry - 1 / leg.price)
+    return gross - fees, fees
+
+
+def result(trade: ShadowTrade, settings: DefendedSettings) -> Result:
+    """The trade's result in R and in BTC (inverse perpetual, taker fees on every fill): the sum
+    of its exits' (`leg_btc`)."""
+    legs = [leg_btc(trade, leg, settings) for leg in trade.legs]
+    if trade.amount_usd <= 0 or any(x is None for x in legs):
         return Result(trade.result_r, None, None)
-    amount = trade.amount_usd
-    fee = settings.taker_fee
-    gross = 0.0
-    fees = amount * fee / trade.entry
-    for leg in trade.legs:
-        part = amount * leg.fraction
-        gross += trade.sign * part * (1 / trade.entry - 1 / leg.price)
-        fees += part * fee / leg.price
-    return Result(trade.result_r, round(gross - fees, 8), round(fees, 8))
+    pnl = sum(x[0] for x in legs if x is not None)
+    fees = sum(x[1] for x in legs if x is not None)
+    return Result(trade.result_r, round(pnl, 8), round(fees, 8))
