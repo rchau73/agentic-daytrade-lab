@@ -416,6 +416,30 @@ def test_reconnect_resubscribes_and_reconciles() -> None:
     run(scenario)
 
 
+def test_an_order_gone_during_the_gap_is_not_open_after_the_reconnect() -> None:
+    """An entry the exchange cancelled while the connection was down sent its update to no
+    one: the reconnect, which no longer finds it among the open orders, marks it gone (#175),
+    or the bot would wait on it forever."""
+
+    async def scenario() -> None:
+        fake = FakeDeribit()
+        bot = make_client(fake)
+        await bot.start()
+        entry = await bot.place_entry(buy_stop())
+        assert entry.state == "untriggered"
+        fake.drop()
+        await until(lambda: not bot.ready.is_set())
+        fake.connections[-1].inbox = asyncio.Queue()
+        fake.open.pop(entry.order_ids[0])  # cancelled on the exchange; the update is lost
+
+        await until(lambda: bot.reconnects == 1 and bot.ready.is_set())
+        assert entry.state == "cancelled"
+        assert bot.halted is None
+        await bot.close()
+
+    run(scenario)
+
+
 def test_reconnect_halts_on_an_order_it_did_not_open() -> None:
     async def scenario() -> None:
         fake = FakeDeribit()
