@@ -73,7 +73,7 @@ From 768 px the owner arranges the Overview: the top bar, the banners and the Sh
 - **Switch "Shadow"** (on by default): hides the levels, the shadow trades and the chips on every chart.
 - **Detail page:** a filter **All · Live · Shadow** (`aria-pressed`, `?source=live|shadow` in the URL). The shadow section has a dashed `shadow` border, "Shadow trades · defended levels", "Hypothetical: the bot placed no order. Never counted in the P&L or on Performance.", the day's levels by status ("3 defended levels: 1 new, 1 entered, 1 skipped"), and a table: **Entry BRT · Side ("Shadow ▲ Long") · Score · Entry · Stop · Exits · Result R · Result BTC · Status**, the results in `up-text` / `down-text` with their sign.
 - **Never in the books:** the top bar's P&L tiles and the Performance page read the account stream and `/api/performance`, which skip the shadow lines (#178); the page adds nothing.
-- **Later:** the DOM / tape overlay of the flow signs (#182) is not part of this.
+- **Later:** the DOM / tape overlay of the flow signs is #182, at the end of this file.
 
 ```gherkin
 Scenario: a defended level on the charts
@@ -437,3 +437,172 @@ Scenario: move and resize from the keyboard (#156)
 ```
 
 Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); the results by period are the Performance page (#155, above).
+
+# Design handoff: what the shadow sees on the DOM and the tape (#182) (prototype https://claude.ai/artifact/Sht7ynPqcwsf9xi54TcTCZ, waiting for the owner's approval)
+
+**Task and goal.** The owner watches the DOM and the tape, and the action is too fast to read. He wants to **see what the shadow detector sees** (a defended level, a refill, absorption, a delta turn, the shadow trade's prices, a breakout) in the place where it happened, with a legend, marks that stay long enough to read, a short history he can click, and a pause.
+Measured by: with the DOM moving, the owner can answer within 5 s, without opening Detail:
+- Which level is the shadow defending, how many tests, what score?
+- What flow sign did it see there (absorbed, refill, delta turned), with its numbers?
+- What were the last detections, and where are they on the 30 s chart?
+
+Depends on #178 (the detector) and #179 (the charts). Nothing here changes the bot or the detector: it is a view.
+
+## Directions (explored, B recommended)
+
+| | Idea | Why not / why |
+|---|---|---|
+| A · marks inside the ladder | Glyphs in the price cell, the zone shading whole rows. | The price cell already holds ◀ and ⚑; row shading fights the last-price highlight and the size bars; no room for the evidence. |
+| **B · a detector lane** | One **Shadow** column on the ladder's right, aligned with its price rows, and the same lane as the tape's first column. Every mark is a glyph and a few words. An event strip under the DOM keeps the last 20. | The bid/ask numbers are untouched; there is room for "2 tests · 80" and the USD absorbed; one language for the DOM and the tape; built from fields the detector already writes. |
+| C · heat-strip (bold) | A time × price strip beside the ladder (last 60 s), marks drift left as they age. | The best picture of "too fast", but the detector reports once per 30 s close, so the strip would hold one or two dots. Worth it once the detector reports per second (below); B's lane can grow into it. |
+
+## Layout
+
+| Width | Behaviour |
+|---|---|
+| ≥ 768 px | The DOM panel gains a 6th column, **Shadow** (header in `shadow`), about 40 % of the ladder's width, after Bought: Sold 10 % · Bid 12 % · Price 16 % · Ask 12 % · Bought 10 % · Shadow 40 %. Under the ladder: the **legend** (open by default) and the **event strip** "Shadow saw · last 20" (a box of 6 entries, about 236 px, scrolling inside). The DOM header gains **❚❚ Pause** left of ⟳ Center. Both tapes gain a first column **S** (24 px). The panel's minimum width on the grid (#156) goes from 3 to 5 columns. |
+| < 768 px (phone, the "Book" tab) | The lane is 17 % wide and shows **glyphs only** (the words are in the strip and the screen-reader label); the legend starts closed. Nothing else changes. |
+
+## The marks
+
+Every mark is a glyph **and** words; the glyph is the colour's back-up, never the reverse. Detector marks are in `shadow`; the book's own flags keep their yellow (`wall`). **One mark per lane row**: when a row is taken, a mark moves to the nearest free row at most 2 rows away (its tooltip and the strip keep its exact price); beyond that the row shows "+N". Order of precedence: the defended level's label, the trade's prices (trigger, stop, target), trade events, flow signs, proposed marks, book flags.
+
+| Mark | Lane text (example) | Where | Stays |
+|---|---|---|---|
+| **Defended level** `┃ S` / `┃ R` | "S 46,344 · 2 tests · 80 · new" on the level's row; `┃` and a `shadow` 12 % tint on every row of its tolerance (level ± `touch_pct`, ±0.03 %: 46,330–46,350 at group 10) | DOM | While its status is **new** or **entered** (as the chart's line, #179); then fades over 5 s. Skipped, expired, invalidated: in the strip only. |
+| **Absorbed** `▣` | "▣ 1.21M sold in · 540k absorbed" | DOM: the level's row. Tape: `▣` on each print of the rejection candle (its start to its end) within the tolerance, on the aggressor side into the level (sells for a support). | 10 s, then fades over 5 s. On the tape the `▣` stays with its print. |
+| **DOM refill** `◆` | "◆ refill 182k→64k→171k" | DOM | 10 s + 5 s fade |
+| **Delta turned** `↺` | "↺ delta turned · buyers +41k" | DOM: the level's row. Tape: a full-width line between prints at `rejection end − delta_turn_seconds`: "↺ Delta turned at 14:32:20: sellers 96k USD, then buyers 41k USD in the last 10 s" | 10 s + 5 s fade on the DOM; the tape line scrolls away with the prints. |
+| **Entry trigger** `▲` / `▼` · **stop** `✕` · **target** `◎` | "▲ trigger 46,371.5", "✕ stop 46,333.0", "◎ target 46,500 · round" | DOM | While the signal waits for its entry or the shadow trade is open. |
+| **Shadow trade events** | "▲ entered 46,371.5", "━ stop → break-even", "⇡ breakout confirmed" | DOM | 8 s + 4 s fade |
+| **Pulled / added** `⚑` (the monitor's flags, ≥ 5 BTC in one update, ADR 0008) | "⚑ pulled", "⚑ added" | DOM: **moved from the price cell to the lane** | 3 s + 2 s fade (was 1 s). Not in the strip: there are too many. |
+
+**Fading:** a mark goes from 100 % to 15 % opacity, linearly, then disappears. Under `prefers-reduced-motion` it drops to 50 % in one step and disappears at the end. While the DOM is paused nothing fades.
+
+## The event strip ("Shadow saw · last 20")
+
+- An `<ol>`, newest first, at most 20 entries. **One entry per mark**, so a signal with three flow signs is four entries (the defended level last, so it reads first). Each entry is one `<button>`: "┃ 14:32:33 · **Support defended** · 46,344" and, under it in `muted`, the evidence: "open −1.5 % · 2 rejected tests (14:21:30, 14:31:30) · score 80 · new · trigger 46,371.5 · stop 46,333.0".
+- Kinds and titles: Support defended / Resistance defended · Absorbed · DOM refill · Delta turned · Resistance skipped (with its why) · Expired · Invalidated · Shadow entry · Shadow stop to break-even · Shadow partial +2 R · Breakout confirmed / No breakout · Shadow exit.
+- The time is the detection's (the rejection candle's end, `signal.time`) in BRT; the exact UTC in the tooltip. The header's right side: "read 14:32:33 BRT" (`ShadowDay.as_of`).
+- A new entry flashes `shadow` at 35 % once (1.2 s); none under reduced motion.
+- **Click (or Enter/Space)** selects it (`aria-pressed`): the ladder row of its price gets a `shadow` outline; the 30 s chart gets a 10 px `shadow` band at 22 % at its price and a dotted vertical line at its time, with "Support defended · 46,344 · 14:32:33" over the band; the chart header reads "Selected: Support defended 46,344 · Esc clears". A price off the ladder shows a pill above it: "↑ 46,580 is above the ladder · Center on it" (recenters on it and turns Auto-center off). Clicking it again, or **Escape**, clears the selection. The selection survives new entries.
+- Entries arrive from `/api/shadow` (#179: 3 s after each 30 s close); the strip is built from today's signals and trades, so a reload rebuilds it.
+
+## Pause
+
+- **❚❚ Pause** (`aria-pressed`) freezes the **ladder and both tapes** as they are: no row moves, no number changes, no mark fades. The stream keeps running underneath (nothing is lost).
+- An amber (`warn`) banner over the panels: "**DOM and tape paused at 14:32:26 BRT** (7 s ago). Nothing moves or fades until you resume; new detections queue in the strip: **2 new**. ▶ Resume". The button reads "▶ Resume".
+- New detections still enter the strip, with a 3 px `warn` left border and "new while paused".
+- Resume jumps to the live state: marks that would have faded are gone (they stay in the strip), the "new while paused" tags go. The pause is not remembered on reload. No auto-resume.
+- The charts are not paused (their own zoom and pan already stop them).
+
+## States
+
+| State | What shows |
+|---|---|
+| Quiet | An empty lane, and in the strip: "Nothing seen today. At each 30 s close the shadow looks for a level tested at least twice with a flow sign (absorption, a DOM refill or delta turning). Last read 14:32:03 BRT: nothing new." With earlier entries today the strip keeps them. |
+| Live | Marks appear when `/api/shadow` brings them (up to ~33 s after their seconds; see the timing note under "Needs detector work"). |
+| Fast burst | The lane keeps one mark per row ("+N" beyond), the strip keeps 20 and scrolls; the screen reader hears at most one announcement per 5 s. |
+| Flow stream lost | As today (Stream lost banner, 45 % opacity), and: the lane's marks freeze with the ladder; the strip keeps working (the shadow is read on its own request) with its banner line "The shadow's detections keep coming in the strip: they are read separately." |
+| Shadow read failed | The marks and the strip stay, the strip's header reads "read 14:32:03 BRT · could not refresh at 14:32:33, retrying at the next close" in `warn`. |
+| Shadow switch off (#179) | No lane column, no tape S column, no strip, no legend: the DOM is as before #182 (the ⚑ flags go back to the price cell). |
+| Detector off (`enabled: false`) or no journal | The lane stays, and the strip says "The shadow detector is off: nothing to show." / "No journal found: the monitor reads the bot's journal read only." |
+
+## Copy
+
+- Column: "Shadow" (DOM), "S" with the tooltip "Shadow marks" (tapes). Strip title: "Shadow saw · last 20". Legend summary line: "┃S defended · ▣ absorbed · ◆ refill · ↺ delta turned · ▲ entry trigger · ✕ stop · ◎ target · ⚑ pulled / added".
+- Legend entries (one line each, with an example):
+  - "**Defended level.** A level tested at least twice, rejected each time, with a flow sign. The bracket covers its tolerance (±0.03 %). E.g. "S 46,344 · 2 tests · 80 · new"."
+  - "**Absorbed.** Sells hit the bids at the level hard (≥ 1.5× the 30 s average) and the bids held: no new low. E.g. "1.21M sold into it, 540k absorbed"." (A resistance: buys into the asks.)
+  - "**DOM refill.** The resting size at the level was hit and came back before the candle closed. E.g. "bids 182k → 64k → 171k USD"."
+  - "**Delta turned.** Sellers led the candle, then buyers took its last 10 s. On the tape it is a line between the prints."
+  - "**The shadow trade's prices.** Entry trigger, stop and target of the hypothetical trade. Never an order."
+  - "**Pulled / added.** 5 BTC or more left or came to a level in one update, not traded. The monitor's own flag, not the detector's."
+- The numbers in the legend come from the active settings (`absorption_volume_ratio`, `touch_pct`, `delta_turn_seconds`), not hard-coded.
+
+## Accessibility
+
+- Glyph + words everywhere; the lane cell has an `aria-label` with the full text and the price ("Absorbed: 1.21M USD sold in, 540k absorbed, at 46,344.0"); a moved mark's label names its real price.
+- The strip is an `<ol>` of `<button>`s with `aria-pressed`; Tab reaches them in order, Enter/Space selects, Escape clears. Focus stays on the selected entry while the strip updates (entries keyed by their id, not their position).
+- A polite live region announces only defended levels and shadow entries ("Shadow: support defended at 46,344, score 80"), at most one per 5 s, and nothing while paused.
+- ❚❚ Pause is a `<button>` with `aria-pressed`; the paused banner is `role="status"`.
+- Contrast: `shadow` #F472B6 on `surface` is 6.8:1; on the 12 % zone tint 5.7:1; `muted` evidence text 7.4:1. Proposed marks (dashed) are never shipped without their detector work.
+- Reduced motion: no flash, no fade animation (steps instead).
+
+## Data (each mark's source)
+
+Today the page reads `GET /api/shadow?date=` (`ShadowDay`, #179) and the flow stream; **no new endpoint is needed for the marks the detector supplies.** The browser does no detection.
+
+| Mark | Source field(s) | Unit and precision |
+|---|---|---|
+| Defended level | `ShadowSignalData.kind` (S/R), `level`, `level_names` (e.g. "open -1.5 %" → "open −1.5 %"), `tests`, `test_times`, `score` (integer), `status`, `reason`; tolerance = `level × touch_pct / 100` from the settings (needs `touch_pct` in `ShadowDay`, or the tolerance per signal: a one-field addition to the response) | USD, 1 decimal for the price |
+| Absorbed | `signs[name="absorption"].text`: the page shows the detector's numbers as it wrote them ("1.21M USD sold into 46,344.0 (2.1x the 30 s average), 540k absorbed, no new low"); the lane's short form takes the two USD amounts. Tape: prints from `rejection_start` to `time`, within the tolerance, on the side into the level. | USD k/M as written by the detector |
+| DOM refill | `signs[name="dom refill"].text` ("bids at 46,344.0 182k -> 64k -> 171k USD"; shown with →) | USD |
+| Delta turned | `signs[name="delta turning"].text`; tape line at `time − delta_turn_seconds` (needs the setting in `ShadowDay`, as `touch_pct`) | USD |
+| Trigger, stop, target | `trigger`, `stop`, `target` (null: not traded) | USD, 1 decimal |
+| Trade events | `ShadowTradeData.entry`, `exits[].label`, `exits[].note` ("breakout confirmed (…)", "no breakout (…)") | USD, R to 2 decimals |
+| Pulled / added | the flow stream's `book.added` / `book.pulled` (unchanged) | BTC ≥ 5 |
+| Strip "read" time | `ShadowDay.as_of` | BRT, seconds |
+
+Stale rule: the marks follow the flow stream's state (greyed with it); the strip follows `/api/shadow`'s last good read.
+
+## Needs detector work (not built until it exists; drawn dashed with "needs detector work" in the prototype)
+
+- **Timing ("within one second").** The detector runs at each 30 s close and the page reads it 3 s later, so a mark arrives up to ~33 s after the seconds it describes. The issue's "within one second" holds only from the moment the monitor has the line. Real time needs (1) the shadow's lines pushed over the WebSocket instead of polled, and (2) flow signs evaluated per second, not per rejection candle.
+- **Iceberg as its own mark** (`◇ iceberg? asks ×3`). Today "DOM refill" is one hit-and-refill at a defended level inside its rejection candle, with no count. Repeated refills at any level near the price, with a count, are not computed.
+- **Absorption anywhere.** Absorption is reported only as a sign of a defended level. The recorder's per-second `bid_absorption` / `ask_absorption` (`data/flow.py`) exist but are neither streamed to the monitor nor judged against a threshold.
+- **A breakout area before entry** (`⇡ breakout area 46,450–46,470`). The simulator checks the breakout only at the shadow trade's partial (+2 R), after the fact. A live zone "where a breakout would confirm" does not exist; today the page can show "Breakout confirmed / No breakout" as an event.
+- **Levels being tested** (`S? 46,344 · 1 test`). The detector computes candidate levels and their tests at every close but journals only defended ones.
+- **Liquidity pulled / created** is **not** detector work: the monitor already flags it (≥ 5 BTC, ADR 0008); #182 only lets it linger. If the owner wants it judged (e.g. pulled within N ticks of the price before a test), that is detector work.
+- **A heartbeat.** Nothing is journaled when nothing is found, so the quiet state can only say "last read", not "last checked 14:32:30".
+
+## Components
+
+- `BookColumn`: new props `shadow: ShadowMarks | null` (null: the Shadow switch is off), `paused`, `selected: StripEntry | null`, `onCenter(price)`; the lane cell is `ShadowLaneCell` (memoised on its mark ids and opacity step, so a frame redraws only changed rows, #113). The ⚑ flags move into the lane when `shadow` is set.
+- `TapeTable`: a first column `S` when `shadow` is set; `▣` per print id, the `↺` line by time.
+- New `ShadowStrip` (`entries`, `selected`, `onSelect`, `paused`), `ShadowLegend` (reads the active settings' numbers), `PauseButton`.
+- `lib/shadowMarks.ts` (pure, tested): `ShadowDay` + flow flags + server time → marks with price, row, kind, words, opacity; the lane's one-mark-per-row placement; the strip's entries. Opacity uses the server's clock (as the flags, `FLAG_MS`), frozen while paused.
+- `PriceChart` (30 s only): a `selectedPrice`/`selectedTime` band and line on the existing `ShadowPrimitive`.
+
+```gherkin
+Scenario: a defended support on the DOM
+  Given /api/shadow returns a new support at 46,344 with 2 tests, score 80 and an absorption sign
+  When the monitor reads it
+  Then within one second the DOM's Shadow lane shows "S 46,344 · 2 tests · 80 · new" on the 46,340 row at group 10
+  And the rows 46,330 to 46,350 carry the ┃ bracket
+  And the strip's newest entries are "Support defended · 46,344" and "Absorbed · 46,344"
+
+Scenario: absorption on the tape
+  Given that signal's rejection candle ran from 14:32:00 to 14:32:30 BRT
+  Then each sell print in those seconds between 46,330.1 and 46,357.9 shows ▣ in the tape's S column
+
+Scenario: marks fade and stay in the strip
+  Given an absorption mark shown at 14:32:33 BRT
+  When 15 s pass on the server's clock
+  Then the mark is gone from the lane and "Absorbed · 46,344" is still in the strip
+
+Scenario: pause
+  Given the DOM is paused
+  Then no ladder or tape row changes until Resume
+  And a new detection enters the strip marked "new while paused" and the banner counts it
+
+Scenario: find a detection
+  When the owner clicks "Support defended · 46,344" in the strip
+  Then the 46,340 row is outlined in pink and the 30 s chart shows a band at 46,344 and a line at 14:32:33
+  And Escape clears both
+
+Scenario: a selected price off the ladder
+  Given the ladder shows 46,210 to 46,600
+  When the owner selects "Resistance defended · 46,650"
+  Then a pill "↑ 46,650 is above the ladder · Center on it" shows, and clicking it recenters the ladder on 46,650
+
+Scenario: the Shadow switch
+  When the owner turns "Shadow" off
+  Then the Shadow lane, the tape's S column, the legend and the strip are gone and the ⚑ flags are back in the price cell
+
+Scenario: quiet
+  Given no shadow signal today
+  Then the lane is empty and the strip says "Nothing seen today." with the last read time
+```
+
+**Out of scope / later:** everything under "Needs detector work"; the heat-strip (direction C) once the detector reports per second; marks on the 5 min, 15 min and 1 h charts (they have #179's lines).
