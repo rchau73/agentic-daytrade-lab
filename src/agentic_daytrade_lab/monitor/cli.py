@@ -106,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.cases import CasesPage
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
+    from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
     from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
@@ -155,12 +156,17 @@ def main(argv: list[str] | None = None) -> int:
     account = AccountService(
         asset,
         reader,
-        inputs=books_inputs(BooksStore(root), asset),
+        # #227: the counted P&L (less the test trades of the journal) and the owner's switch
+        inputs=books_inputs(BooksStore(root), asset, LedgerReader(journal_root, asset), root),
         walls=wall_source(root, asset),
     )
     journal = JournalReader(journal_root, asset, BooksStore(root))  # the Detail page (#154)
     performance = Performance(  # the Performance page (#155): books, snapshots, journal
-        asset, books=BooksStore(root), snapshots=AccountStore(root), journal=journal
+        asset,
+        books=BooksStore(root),
+        snapshots=AccountStore(root),
+        journal=journal,
+        settings_root=root,  # the Test panel's switch (#227)
     )
     ranges = RangeSettingsPage(root, asset, settings)  # the Settings page (#166)
     reports = ReportStore(Path(args.reports_root) if args.reports_root else root)  # #180
@@ -176,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         reports,
         cases=cases,
         markets=CrossAssetStore(Path(args.markets_root)),  # #217
+        settings_root=root,  # the test-mode switch (#227)
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

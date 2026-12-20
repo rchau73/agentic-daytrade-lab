@@ -33,6 +33,8 @@ export const tokens = {
   shadow: "#F472B6",
   // #203: the owner's own cases ("I'd take this"), a ★ at the candle
   case: "#BEF264",
+  // #227: test trades (C12: real testnet orders, in no metric), their own marker colour
+  test: "#E879F9",
 } as const;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */

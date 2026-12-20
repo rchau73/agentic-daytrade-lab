@@ -29,6 +29,9 @@ of fees** (#215): each fill's fee is the exchange's when the `fill` line carries
 taker rate (maker on a fill marked "M") x its amount / its price (`bot.journal.fill_fee`); the
 gross P&L, the fees and where they came from (`fees_source`) ride along.
 
+**Test trades** (#227, PRD C12): a trade whose `trade` line says `mode: "test"` is a test trade;
+the day lists it apart (`JournalDay.test_trades`), never among the counted `trades`.
+
 A trade's lines may cross 00:00 UTC (C8): the day before and the day after are read too, so a
 trade with any line on the day shows whole. A trade carried over more than a day shows only its
 rows, outside a trade group.
@@ -44,7 +47,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agentic_daytrade_lab.bot.journal import BotJournal, fill_fee, parse_time
+from agentic_daytrade_lab.bot.journal import TEST_MODE, BotJournal, fill_fee, parse_time
 from agentic_daytrade_lab.monitor.books import BooksStore, book_index
 from agentic_daytrade_lab.monitor.schema import (
     FeeSource,
@@ -98,6 +101,7 @@ class _Trade:
     gate: dict[str, Any] = field(default_factory=dict)
     """The last gate reading a `slice`, `moved` or `gate` line gave (lines before #154)."""
     b: float | None = None
+    test: bool = False
 
 
 class JournalReader:
@@ -123,12 +127,14 @@ class JournalReader:
         of_day = [line.record for line in lines if line.day == day]
         last = max((t for r in of_day if (t := _time(r)) is not None), default=None)
         trades, loose = _rows(lines, {day})
+        shown = [self._trade(t) for t in trades]
         return JournalDay(
             asset=self.asset,
             day=day.isoformat(),
             journal_found=directory.is_dir(),
             day_found=self.journal.path(day).exists(),
-            trades=[self._trade(t) for t in trades],
+            trades=[t for t in shown if t.mode != TEST_MODE],
+            test_trades=[t for t in shown if t.mode == TEST_MODE],
             events=loose,
             last_line=last,
             as_of=now,
@@ -136,7 +142,8 @@ class JournalReader:
 
     def trades(self, first: date, last: date) -> list[JournalTradeData]:
         """The trades with a line from `first` to `last` (UTC days), by decision time: the
-        Performance page's closed trades (#155). Each file is read once."""
+        Performance page's closed trades (#155), counted and test (`mode`, #227). Each file is
+        read once."""
         days = {first + timedelta(days=n) for n in range((last - first).days + 1)}
         lines = [
             _Line(each, record)
@@ -236,6 +243,7 @@ def figures(
         last_fill=last,
         duration_s=duration,
         events=sorted(trade.rows, key=lambda r: r.time),
+        mode=TEST_MODE if trade.test else "counted",
     )
 
 
@@ -312,6 +320,7 @@ def _new_trade(record: dict[str, Any]) -> _Trade | None:
             stop_reason=record.get("stop_reason"),
             zone=None if not zone else (float(zone[0]), float(zone[1])),
             edge=_float(record.get("edge")),
+            test=record.get("mode") == TEST_MODE,
         )
     except (KeyError, TypeError, ValueError):
         log.warning("journal: skipped a trade line it cannot read")

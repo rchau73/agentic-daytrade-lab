@@ -72,6 +72,13 @@ function account(over: Partial<AccountData> = {}): AccountData {
     to_week_limit_btc: 0.02440897,
     size_factor: 1,
     size_reason: null,
+    trading_mode: "counted",
+    account_day_pnl_btc: null,
+    account_day_pnl: null,
+    test_day_pnl_btc: null,
+    test_day_pnl: null,
+    test_week_pnl_btc: null,
+    test_week_pnl: null,
     ...over,
   };
 }

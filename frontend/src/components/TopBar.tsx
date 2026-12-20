@@ -13,7 +13,9 @@ import {
 } from "../lib/account";
 import type { StreamView } from "../lib/status";
 import { BOOKS_RESET } from "../lib/time";
+import type { TradingModeState } from "../lib/useTradingMode";
 import { FreshnessChips, InstrumentCard } from "./StreamStatus";
+import { TradingModeSwitch } from "./TestMode";
 
 const CARD = "min-w-0 rounded-[var(--radius-card)] border bg-surface px-3 py-2";
 
@@ -233,16 +235,28 @@ function PnlMeter({
 }
 
 /** The money first (handoff "Top bar"): instrument, balance and B, the gamma regime, the day
- * and week P&L against their limits, and the data's age. */
-export function TopBar({ asset, view, account }: { asset: string; view: StreamView; account: AccountStore }) {
+ * and week P&L against their limits, and the data's age. The P&L are counted only (#227): the
+ * test trades' are on the Performance page's Test panel; the trading-mode switch beside them. */
+export function TopBar({
+  asset,
+  view,
+  account,
+  mode,
+}: {
+  asset: string;
+  view: StreamView;
+  account: AccountStore;
+  mode?: TradingModeState;
+}) {
   useSyncExternalStore(account.subscribe, () => account.revision);
   return (
-    <header className="grid grid-cols-2 gap-2 md:grid-cols-3 3xl:grid-cols-6" data-testid="top-bar">
+    <header className="grid grid-cols-2 gap-2 md:grid-cols-3 3xl:grid-cols-7" data-testid="top-bar">
       <InstrumentCard asset={asset} view={view} />
       <Balance store={account} />
       <GammaRegime store={account} />
-      <PnlMeter title="Day P&L" view={dayMeter(account.account)} testId="day-pnl" split={pnlSplit(account.account)} />
-      <PnlMeter title="Week P&L" view={weekMeter(account.account)} testId="week-pnl" />
+      <PnlMeter title="Day P&L · counted only" view={dayMeter(account.account)} testId="day-pnl" split={pnlSplit(account.account)} />
+      <PnlMeter title="Week P&L · counted only" view={weekMeter(account.account)} testId="week-pnl" />
+      {mode && <TradingModeSwitch mode={mode} />}
       <FreshnessChips view={view} />
     </header>
   );

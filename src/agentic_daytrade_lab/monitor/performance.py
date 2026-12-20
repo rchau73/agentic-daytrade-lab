@@ -22,17 +22,35 @@ The bot's accumulated P&L, its coin balance and its closed trades over a period,
   drawdown in BTC (#168), the top bar's figures (`account.account_data`, through the
   constitution). The period's fees, and today's: the trades closed since 00:00 UTC (gross, fees,
   net) against the account's change since 00:00, the remainder "funding & other" (#215).
+
+**Counted only (#227, PRD C12).** Test trades (`mode: "test"` in the journal) count in nothing
+above: each point of the line has the test trades' net P&L since the line's start taken off
+(their fills, `mode_ledger.py`, and the open test trade's floating P&L at that point, from the
+snapshot), the trades, the win rate and the fees are the counted trades', and today's and the
+week's P&L are the books' counted ones. The **Test panel** (`PerformanceData.test`) has the test
+trades closed in the period, their net P&L and fees, the wins, and the test limits used today
+and this week (-0.5 % and -1.5 % of B, `constitution.c12_limits`).
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
+from agentic_daytrade_lab.bot.journal import TEST_MODE
+from agentic_daytrade_lab.bot.trading_mode import read_mode
 from agentic_daytrade_lab.data.candles import bucket_start
 from agentic_daytrade_lab.data.store import AccountStore, EquitySnapshot
 from agentic_daytrade_lab.monitor.account import AccountReading, account_data
-from agentic_daytrade_lab.monitor.books import BooksStore, Transfer, books_state, midnight
+from agentic_daytrade_lab.monitor.books import (
+    BooksStore,
+    Transfer,
+    books_state,
+    midnight,
+    week_start,
+)
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
+from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.monitor.schema import (
     AccountData,
     FeeSource,
@@ -42,12 +60,13 @@ from agentic_daytrade_lab.monitor.schema import (
     PerformanceData,
     PerformancePeriod,
     PerformancePoint,
+    PerformanceTest,
     PerformanceTiles,
     PerformanceTrade,
     PerformanceUnit,
     PointSource,
 )
-from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, c12_limits
 
 PERIODS: dict[PerformancePeriod, timedelta | None] = {
     "1h": timedelta(hours=1),
@@ -83,6 +102,8 @@ class _Equity:
     usd: float | None
     balance: float
     source: PointSource
+    open_coin: float = 0.0  # the open position's floating P&L at the point (a book's: unknown)
+    open_usd: float = 0.0
 
 
 def bucket_for(span: timedelta) -> timedelta:
@@ -125,12 +146,20 @@ class Performance:
         snapshots: AccountStore | None = None,
         journal: JournalReader | None = None,
         config: ConstitutionConfig | None = None,
+        ledger: LedgerReader | None = None,
+        settings_root: Path | None = None,
     ) -> None:
         self.asset = asset
         self.books = books
         self.snapshots = snapshots
         self.journal = journal
         self.config = config or ConstitutionConfig()
+        if ledger is None and journal is not None:
+            ledger = LedgerReader(journal.journal.root, asset, journal.taker_fee)
+        self.ledger = ledger
+        """The test trades' P&L (#227): what the counted figures leave out."""
+        self.settings_root = settings_root
+        """Where the owner's switch is read for the Test panel; None: not read."""
 
     def read(
         self, period: PerformancePeriod, unit: PerformanceUnit, now: datetime
@@ -159,16 +188,18 @@ class Performance:
             today_reading = _reading(last_snap)
         elif book_days:
             missing.append(NO_TODAY)
+        first_day = series[0].time.date() if series else now.date()
+        test = self._ledger(min(first_day, week_start(now.date())), now.date())
         inputs = None
         account: AccountData | None = None
         if self.books is not None:
-            inputs = books_state(self.books, self.asset, now, today_reading)
+            inputs = books_state(self.books, self.asset, now, today_reading, test)
             account = account_data(today_reading, inputs, now, self.config)
             missing.extend(m for m in account.missing if m not in missing)
         b = account.b if account is not None else None
         b_btc = account.b_btc if account is not None else None
 
-        pnl_coin, pnl_usd = self._pnl(series, now)
+        pnl_coin, pnl_usd = self._pnl(series, now, test)
         values = pnl_coin if unit == "btc" else pnl_usd
         kept = thin([e.time for e in series], self._bucket(span, series, now))
         points = [
@@ -181,7 +212,7 @@ class Performance:
             for i in kept
             if (value := values[i]) is not None
         ]
-        trades = self._trades(series, since, now, points)
+        trades, test_trades = self._trades(series, since, now, points)
         closed = [t for t in trades if t.pnl_usd is not None]
         wins = sum(1 for t in closed if (t.pnl_usd or 0.0) > 0)
         losses = sum(1 for t in closed if (t.pnl_usd or 0.0) < 0)
@@ -232,6 +263,48 @@ class Performance:
             stale=age is not None and age > STALE_AFTER.total_seconds(),
             stale_after_s=STALE_AFTER.total_seconds(),
             missing=missing,
+            test=self._test(test_trades, account),
+        )
+
+    def _ledger(self, first: date, last: date) -> ModeLedger | None:
+        if self.ledger is None:
+            return None
+        try:
+            return self.ledger.read(first, last)
+        except (OSError, ValueError):
+            return None
+
+    def _test(self, trades: list[PerformanceTrade], account: AccountData | None) -> PerformanceTest:
+        """The Test panel (#227): the test trades of the period and the test limits used."""
+        closed = [t for t in trades if t.pnl_btc is not None]
+        b_btc = None if account is None else account.b_btc
+        limits = c12_limits(b_btc, self.config) if b_btc else None
+        today = None if account is None else account.test_day_pnl_btc
+        week = None if account is None else account.test_week_pnl_btc
+        daily = None if limits is None else limits.daily_drawdown
+        weekly = None if limits is None else limits.weekly_drawdown
+        mode = None if self.settings_root is None else read_mode(self.settings_root).mode
+        return PerformanceTest(
+            mode=mode,
+            trades=trades,
+            wins=sum(1 for t in closed if (t.pnl_btc or 0.0) > 0),
+            losses=sum(1 for t in closed if (t.pnl_btc or 0.0) < 0),
+            pnl_btc=_sum([t.pnl_btc for t in trades], 8),
+            pnl_usd=_sum([t.pnl_usd for t in trades], 2),
+            fees_btc=_sum([t.fees_btc for t in trades], 8),
+            fees_usd=_sum([t.fees_usd for t in trades], 2),
+            today_btc=today,
+            today_usd=None if account is None else account.test_day_pnl,
+            week_btc=week,
+            week_usd=None if account is None else account.test_week_pnl,
+            daily_limit_pct=self.config.test_daily_drawdown_pct * 100,
+            weekly_limit_pct=self.config.test_weekly_drawdown_pct * 100,
+            daily_limit_btc=daily,
+            weekly_limit_btc=weekly,
+            of_daily_pct=_share(today, daily, False),
+            of_weekly_pct=_share(week, weekly, False),
+            daily_reached=None if today is None or daily is None else today <= daily,
+            weekly_reached=None if week is None or weekly is None else week <= weekly,
         )
 
     def _books_before(
@@ -258,23 +331,35 @@ class Performance:
         return out
 
     def _pnl(
-        self, series: list[_Equity], now: datetime
+        self, series: list[_Equity], now: datetime, test: ModeLedger | None = None
     ) -> tuple[list[float | None], list[float | None]]:
-        """Each point's P&L from the first, less the deposits kept out of it since then."""
+        """Each point's P&L from the first, less the deposits kept out of it since then and the
+        test trades' net P&L since then (#227: their fills, and the open test trade's floating
+        P&L at the point less at the first)."""
         if not series:
             return [], []
         base = series[0]
+        base_open = (0.0, 0.0)
+        if test is not None and test.open_at(base.time):
+            base_open = (base.open_coin, base.open_usd)
         deposits = [t for t in self._transfers(base.time.date(), now.date()) if t.excluded]
         deposits = [t for t in deposits if t.time > base.time]
         coin: list[float | None] = []
         usd: list[float | None] = []
         for point in series:
             before = [t for t in deposits if t.time <= point.time]
-            coin.append(round(point.coin - sum(t.amount_coin for t in before) - base.coin, 8))
+            test_coin = test_usd = 0.0
+            if test is not None:
+                test_coin, test_usd = test.realized(base.time, point.time)
+                if test.open_at(point.time):
+                    test_coin, test_usd = test_coin + point.open_coin, test_usd + point.open_usd
+                test_coin, test_usd = test_coin - base_open[0], test_usd - base_open[1]
+            taken_coin = sum(t.amount_coin for t in before) + test_coin
+            coin.append(round(point.coin - taken_coin - base.coin, 8))
             if point.usd is None or base.usd is None:
                 usd.append(None)
             else:
-                taken = sum(t.amount_usd or 0.0 for t in before)
+                taken = sum(t.amount_usd or 0.0 for t in before) + test_usd
                 usd.append(round(point.usd - taken - base.usd, 2))
         return coin, usd
 
@@ -298,19 +383,21 @@ class Performance:
         since: datetime | None,
         now: datetime,
         points: list[PerformancePoint],
-    ) -> list[PerformanceTrade]:
+    ) -> tuple[list[PerformanceTrade], list[PerformanceTrade]]:
         """The closed trades whose last fill is in the period, each on the chart point at or
-        after its close (the last point when none is)."""
+        after its close (the last point when none is): the counted ones, then the test ones
+        (#227)."""
         start = since if since is not None else (series[0].time if series else None)
         if self.journal is None or start is None or not points:
-            return []
-        out = []
+            return [], []
+        out: list[PerformanceTrade] = []
+        test: list[PerformanceTrade] = []
         for trade in self.journal.trades(start.date(), now.date()):
             closed = trade.last_fill
             if trade.status != "closed" or closed is None or not start <= closed <= now:
                 continue
             at = next((p.time for p in points if p.time >= closed), points[-1].time)
-            out.append(
+            (test if trade.mode == TEST_MODE else out).append(
                 PerformanceTrade(
                     trade_id=trade.trade_id,
                     side=trade.side,
@@ -327,7 +414,7 @@ class Performance:
                     fees_source=trade.fees_source,
                 )
             )
-        return sorted(out, key=lambda t: t.closed_at)
+        return sorted(out, key=lambda t: t.closed_at), sorted(test, key=lambda t: t.closed_at)
 
     def _fees_today(self, account: AccountData | None, now: datetime) -> FeesToday | None:
         """The trades closed since 00:00 UTC, net, against the account's change since then: the
@@ -338,7 +425,10 @@ class Performance:
         today = [
             t
             for t in self.journal.trades(start.date(), start.date())
-            if t.status == "closed" and t.last_fill is not None and start <= t.last_fill <= now
+            if t.status == "closed"
+            and t.mode != TEST_MODE
+            and t.last_fill is not None
+            and start <= t.last_fill <= now
         ]
         account_usd = None if account is None else account.day_pnl
         account_btc = None if account is None else account.day_pnl_btc
@@ -392,6 +482,8 @@ def _from_snapshot(snapshot: EquitySnapshot) -> _Equity:
         snapshot.equity_usd,
         snapshot.balance_coin,
         "snapshot",
+        snapshot.open_pnl_coin or 0.0,
+        snapshot.open_pnl_usd or 0.0,
     )
 
 

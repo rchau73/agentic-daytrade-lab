@@ -69,6 +69,8 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
+from agentic_daytrade_lab.bot.journal import default_roots
+from agentic_daytrade_lab.bot.trading_mode import read_mode
 from agentic_daytrade_lab.config import NYSE_HOLIDAYS, Settings
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.deribit import MAINNET, from_ms, to_ms
@@ -82,6 +84,7 @@ from agentic_daytrade_lab.monitor.account import (
     KeyCanTrade,
     account_reader,
 )
+from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.trading.constitution import (
     BTC_PLACES,
     USD_PLACES,
@@ -173,6 +176,11 @@ class DayBook:
     # "holiday", "year-end"; None at full size). None in a book from before #214: full size.
     size_factor: float | None = None
     size_reason: SizeReason | None = None
+    # #227 (C12): the test trades' net P&L since the book before (fees in, an open test trade's
+    # floating P&L at this reading in): it is in this book's collateral, so in its B, though no
+    # metric counts it. USD at this book's index. None: no journal read (a book before #227).
+    test_pnl_btc: float | None = None
+    test_pnl_usd: float | None = None
 
     @property
     def limits(self) -> Limits | None:
@@ -285,6 +293,8 @@ BOOK_SCHEMA = pa.schema(
         ("weekly_drawdown_btc", pa.float64()),
         ("size_factor", pa.float64()),
         ("size_reason", pa.string()),
+        ("test_pnl_btc", pa.float64()),
+        ("test_pnl_usd", pa.float64()),
     ]
 )
 TRANSFER_SCHEMA = pa.schema(
@@ -423,6 +433,7 @@ def open_book(
     config: ConstitutionConfig,
     late: bool = False,
     size: DaySize | None = None,
+    test_pnl_btc: float | None = None,
 ) -> DayBook | str:
     """The day's book from the balance read now, the DVOL closes and the initial-margin rate,
     or why there is none.
@@ -433,7 +444,8 @@ def open_book(
     00:00 (#152): B = band x collateral / rate, the limits in % of B. B is fixed in BTC at the
     index read with the balance (#168; else the balance's own USD / coin price), and the limits
     are written in BTC, what the constitution compares, and in USD, the reference. `size` is the
-    day's slice size (#214: half on a quiet day); None: full size."""
+    day's slice size (#214: half on a quiet day); None: full size. `test_pnl_btc` (#227): the test
+    trades' net P&L since the book before, recorded with its USD at the index."""
     if reading.balance_usd is None:
         return "no USD margin balance in the account reading"
     if not closes:
@@ -479,6 +491,8 @@ def open_book(
         weekly_drawdown_btc=limits_btc.weekly_drawdown,
         size_factor=(size or DaySize()).factor,
         size_reason=(size or DaySize()).reason,
+        test_pnl_btc=test_pnl_btc,
+        test_pnl_usd=None if test_pnl_btc is None else round(test_pnl_btc * index, USD_PLACES),
     )
 
 
@@ -595,10 +609,19 @@ NO_BALANCE = "Day and week P&L: no balance read from the account"
 
 
 def books_state(
-    store: BooksStore, asset: str, now: datetime, reading: AccountReading | None
+    store: BooksStore,
+    asset: str,
+    now: datetime,
+    reading: AccountReading | None,
+    test: ModeLedger | None = None,
+    test_open_btc: float | None = None,
 ) -> AccountInputs:
     """The constitution's inputs from the books and the balance read now, in BTC (#168): the
-    equity in the coin now less the day's (Monday's) start in the coin and the deposits since."""
+    equity in the coin now less the day's (Monday's) start in the coin and the deposits since.
+
+    The day's and the week's P&L are the **counted** ones (#227, C12): that change less the test
+    trades' net P&L since the same start (`test`, from the journal; None: no test trade), the
+    open test trade's floating P&L included (`test_open_btc`, else the reading's)."""
     day = now.date()
     monday = week_start(day)
     book = store.read(asset, day)
@@ -618,6 +641,23 @@ def books_state(
         )
         # To the satoshi: float noise (0.00807000000001) must not move a limit's edge.
         return round(equity - start.day_start_equity_btc - deposits, BTC_PLACES)
+
+    floating = test_open_btc
+    if floating is None and reading is not None:
+        floating = reading.open_pnl_coin
+    open_test = test is not None and test.open_now()
+
+    def tested(start: DayBook | None) -> float | None:
+        if start is None:
+            return None
+        return 0.0 if test is None else test.window_btc(start.recorded_at, now, floating)
+
+    def counted(account: float | None, of_test: float | None) -> float | None:
+        return None if account is None else round(account - (of_test or 0.0), BTC_PLACES)
+
+    day_account = None if book is None else less_deposits(book)
+    week_account = None if week_book is None else less_deposits(week_book)
+    day_test, week_test = tested(book), tested(week_book)
 
     missing: list[str] = []
     flags = [transfer_flag(t) for t in transfers]
@@ -640,8 +680,13 @@ def books_state(
         margin_band_pct=None if book is None else book.margin_band_pct,
         im_rate=None if book is None else book.im_rate,
         limits=None if book is None else book.limits,
-        day_pnl_btc=None if book is None else less_deposits(book),
-        week_pnl_btc=None if week_book is None else less_deposits(week_book),
+        day_pnl_btc=counted(day_account, day_test),
+        week_pnl_btc=counted(week_account, week_test),
+        account_day_pnl_btc=day_account,
+        account_week_pnl_btc=week_account,
+        test_day_pnl_btc=day_test,
+        test_week_pnl_btc=week_test,
+        test_open_pnl_btc=round(floating or 0.0, BTC_PLACES) if open_test else 0.0,
         missing=tuple(missing),
         flags=tuple(flags),
         book_late=book is not None and book.late,
@@ -656,9 +701,25 @@ def size_factor(book: DayBook) -> float:
     return FULL_SIZE if book.size_factor is None else book.size_factor
 
 
-def books_inputs(store: BooksStore, asset: str) -> Inputs:
-    """The monitor's `AccountService` inputs: the books under `store`'s root."""
-    return lambda now, reading: books_state(store, asset, now, reading)
+def books_inputs(
+    store: BooksStore,
+    asset: str,
+    ledger: LedgerReader | None = None,
+    settings_root: Path | None = None,
+) -> Inputs:
+    """The monitor's `AccountService` inputs: the books under `store`'s root, the counted P&L
+    less the test trades of the journal `ledger` reads (#227), and the owner's switch read from
+    `settings_root`'s settings folder (None: not read)."""
+
+    def inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
+        day = now.date()
+        test = None if ledger is None else ledger.read(week_start(day), day)
+        found = books_state(store, asset, now, reading, test)
+        if settings_root is None:
+            return found
+        return replace(found, trading_mode=read_mode(settings_root).mode)
+
+    return inputs
 
 
 # --- the job ---------------------------------------------------------------------------------
@@ -702,8 +763,11 @@ class BooksRecorder:
         poll_every: float = POLL_EVERY,
         snapshots: AccountStore | None = None,
         quiet: QuietDays | None = None,
+        ledger: LedgerReader | None = None,
     ) -> None:
         self.store = store
+        self.ledger = ledger
+        """The bot's journal, for the test trades' P&L a book records (#227); None: not read."""
         self.snapshots = snapshots
         self.asset = asset
         self._reader = reader
@@ -765,7 +829,17 @@ class BooksRecorder:
             return
         rate = await self._rate(day)
         size = day_size(day, self.quiet, self.config.quiet_day_size)
-        book = open_book(self.asset, now, reading, closes, rate, self.config, late=late, size=size)
+        book = open_book(
+            self.asset,
+            now,
+            reading,
+            closes,
+            rate,
+            self.config,
+            late=late,
+            size=size,
+            test_pnl_btc=self._test_pnl(day, reading),
+        )
         if isinstance(book, str):
             log.warning("books %s %s: no book yet: %s; retrying", self.asset, day, book)
             return
@@ -801,6 +875,21 @@ class BooksRecorder:
                 text=gap,
             )
             log.warning("books %s %s: %s", self.asset, day, gap)
+
+    def _test_pnl(self, day: date, reading: AccountReading) -> float | None:
+        """The test trades' net P&L since the book before (its reading; else 00:00 the day
+        before) to this reading, the open test trade's floating P&L in (#227). None without a
+        journal, or when it cannot be read."""
+        if self.ledger is None:
+            return None
+        try:
+            before = self.store.read(self.asset, day - ONE_DAY)
+            start = before.recorded_at if before is not None else midnight(day - ONE_DAY)
+            ledger = self.ledger.read(start.date(), day)
+        except (OSError, ValueError) as error:
+            log.warning("books %s %s: test trades not read (%s)", self.asset, day, error)
+            return None
+        return ledger.window_btc(start, reading.as_of, reading.open_pnl_coin)
 
     async def _rate(self, day: date) -> Rate | None:
         """The initial-margin rate from `get_margins`, else the last one a book recorded."""
@@ -845,6 +934,11 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--root", default="data", help="where the books are written (Parquet)")
+    parser.add_argument(
+        "--journal-root",
+        default=default_roots()[1],
+        help="the bot's journal, for the test trades' P&L a book records (#227); default: --root",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -862,6 +956,7 @@ def main(argv: list[str] | None = None) -> int:
         deribit_dvol(http, asset),
         snapshots=AccountStore(root),
         quiet=quiet_days(settings),
+        ledger=LedgerReader(Path(args.journal_root) if args.journal_root else root, asset),
     )
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(recorder.run())

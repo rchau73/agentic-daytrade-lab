@@ -21,6 +21,9 @@ by the side, **net of fees** (#215): every fill's fee, entries and exits, the ex
 A **stop** is a protective stop's fill; once step 4 has filled, a stop fill is the **runner's**
 trailing stop, and so is a step 5 fill.
 
+**Test trades** (#227, PRD C12: lines with `mode: "test"`) are left out: they count in no
+result. Their `trade` line is skipped, so none of their later lines is folded.
+
 **Shadow trades** (#178: the defended-level setup in shadow mode, never an order; #204: the
 sweep reclaim, `setup` "sweep reclaim") are lines with `"shadow": true` or an event starting with
 "shadow". The contract the analyst reads:
@@ -50,7 +53,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agentic_daytrade_lab.bot.journal import BotJournal, fill_fee, parse_time
+from agentic_daytrade_lab.bot.journal import TEST_MODE, BotJournal, fill_fee, parse_time
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
 
 log = logging.getLogger(__name__)
@@ -205,6 +208,8 @@ def _fold(
         return
     number = record.get("trade")
     if event == "trade" and isinstance(number, int):
+        if record.get("mode") == TEST_MODE:
+            return  # a test trade (#227): in no result
         new = _Live(
             number=number,
             side=str(record["direction"]),

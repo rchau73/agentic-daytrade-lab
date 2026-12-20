@@ -161,4 +161,21 @@ describe("the bot's trades on a chart (#109)", () => {
       ],
     ]);
   });
+
+  it("a test trade's markers have their own colour and a T· label (#227)", () => {
+    const events = [
+      tradeEvent({ kind: "signal", label: "Look to buy", mode: "test", reason: "close inside" }),
+      tradeEvent({ kind: "entry", label: "E1", mode: "test" }),
+      tradeEvent({ kind: "entry", label: "E1", trade_id: "2" }),
+    ];
+    const markers = tradeMarkers(events, 300, null);
+    expect(markers.map((m) => [m.text, m.color])).toEqual([
+      ["T·Look to buy", tokens.test],
+      ["T·E1", tokens.test],
+      ["E1", tokens.entry],
+    ]);
+    const tips = markerTooltips(events);
+    expect(tips.get("signal-0")).toBe("Test trade · Look to buy: close inside");
+    expect(tips.get("trade-1")?.startsWith("Test trade · E1")).toBe(true);
+  });
 });

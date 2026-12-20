@@ -31,6 +31,7 @@ from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BOT, BotJournal, default_roots, read_open_trade
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot
+from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
@@ -106,7 +107,8 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     stores = Stores(root, asset, instrument)
     # Defended levels in shadow mode (#178): the stores and the journal only, no order client.
     shadow = ShadowRunner(stores, journal, RuntimeDefended(root))
-    bot = Bot(made, stores, journal, control, shadow=shadow)
+    # The owner's test-mode switch (#227): the settings volume, reread every minute.
+    bot = Bot(made, stores, journal, control, shadow=shadow, trading_mode=RuntimeMode(root))
     try:
         await bot.start(now)
     except StartupRefused as refused:

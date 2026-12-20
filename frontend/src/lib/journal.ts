@@ -79,7 +79,7 @@ export function emptyState(day: JournalDay): string | null {
   if (!day.journal_found) {
     return "No journal found: the monitor reads the bot's journal volume read only, and it is empty or not mounted (--journal-root).";
   }
-  if (day.trades.length > 0 || day.events.length > 0) return null;
+  if (day.trades.length > 0 || day.test_trades.length > 0 || day.events.length > 0) return null;
   if (!day.day_found) {
     return `No journal for ${day.day} (UTC): the bot wrote nothing that day. It was not running, or the day has not started.`;
   }

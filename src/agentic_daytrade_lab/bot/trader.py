@@ -55,6 +55,14 @@ swings of `EntrySettings.swing_fractal` candles on each side (`entries.initial_s
 journaled on the `trade` line with its reason; X4, the continuation and the chart read the same
 swings.
 
+**Test mode (#227, PRD C12).** The owner's switch (`trading_mode.py`, the settings volume) is
+reread every minute; a change is journaled ("trading mode changed"). A trade's mode is fixed when
+it opens: opened under `test`, it is a test trade until it closes, every line of it carries
+`mode: "test"` (`BotJournal.test_trades`), and its orders answer to the test limits
+(`AccountState.test`). The day's and week's P&L the constitution reads are the counted ones: the
+account's change less the test trades' net P&L from the journal (`mode_ledger.py`, reread with
+the balance), and the open test trade's floating P&L at the last 30 s close.
+
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
@@ -79,6 +87,7 @@ from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
 from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
+from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import Swing, by_timeframe, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
@@ -90,7 +99,8 @@ from agentic_daytrade_lab.execution.client import (
 )
 from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
-from agentic_daytrade_lab.monitor.books import books_state
+from agentic_daytrade_lab.monitor.books import books_state, week_start
+from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exits, playbook
 from agentic_daytrade_lab.trading.constitution import (
@@ -216,6 +226,7 @@ class OpenTrade:
     x5: tuple[float, float] | None = None  # the next wall range now: the last exit's target
     beyond_x5: tuple[float, float] | None = None  # the range after it: the runner's
     add_label: str | None = None  # the breakout add's entry while it works (#210)
+    test: bool = False  # a test trade (#227): fixed when it opened
 
     @property
     def side(self) -> exits.Side:
@@ -237,6 +248,7 @@ class Bot:
         exit_settings: exits.ExitSettings | None = None,
         continuation_settings: continuation.ContinuationSettings | None = None,
         shadow: ShadowRunner | None = None,
+        trading_mode: RuntimeMode | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -250,6 +262,12 @@ class Bot:
         self.continuation: continuation.Watch | None = None
         """A confirmed trend continuation waiting for its pullback (#143)."""
         self.entry_orders = EntryOrders(client, journal.path(datetime.now(UTC)))
+        self.entry_orders.tag = journal.tag_line  # a test trade's lines say so (#227)
+        self.trading_mode = trading_mode
+        """The owner's test-mode switch (#227); None: always counted (a replay, a test)."""
+        self.ledger = LedgerReader(journal.root, stores.asset)
+        self.test_ledger: ModeLedger | None = None
+        """The test trades' fills, reread with the balance: what the counted P&L leaves out."""
         self.late_journaled: set[str] = set()
         """The entries sent as a limit after a passed trigger whose line is written (#216)."""
         self.trade: OpenTrade | None = None
@@ -294,6 +312,7 @@ class Bot:
             self.journal.write(now, bj.BOT, status="refused", reason=str(error))
             raise
         self.mode = self.control.read()
+        switch = self._switch_changed(now)
         self.continuation = continuation.watch_from_record(self.journal.continuation(now))
         last = self.stores.last_closed(THIRTY_S, now)
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
@@ -311,6 +330,7 @@ class Bot:
             run=self.client.state.run,
             trade=journaled.trade if journaled else None,
             stopped=self.mode,
+            trading_mode=None if switch is None else switch.mode,
             reason=(
                 "flat account: no position, no open order"
                 if journaled is None
@@ -404,7 +424,10 @@ class Bot:
             entry_marks=dict(journaled.entry_marks),
             fills_seen=set(journaled.fills),
             last_stops=list(journaled.last_stops),
+            test=journaled.test,
         )
+        if journaled.test:
+            self.journal.test_trades.add(journaled.trade)  # its mode is kept (#227)
 
     # --- the loop ---------------------------------------------------------------------------
 
@@ -423,7 +446,35 @@ class Bot:
         if self.shadow is not None:
             self.shadow.tick(now)
 
+    def _switch_changed(self, now: datetime) -> ModeReading | None:
+        """The owner's test-mode switch when it changed since the last call (#227)."""
+        return None if self.trading_mode is None else self.trading_mode.changed(now)
+
+    def _next_is_test(self, now: datetime) -> bool:
+        """A trade opened now is a test trade: the switch says `test` (#227)."""
+        return self.trading_mode is not None and self.trading_mode.current(now).mode == TEST
+
     async def _control(self, now: datetime) -> None:
+        switch = self._switch_changed(now)
+        if switch is not None:
+            trade = self.trade
+            self.journal.write(
+                now,
+                bj.BOT,
+                status="trading mode changed",
+                trading_mode=switch.mode,
+                reason=(
+                    "test: new trades are test trades, in no metric, with their own limits"
+                    if switch.mode == TEST
+                    else "counted: new trades count in the metrics"
+                )
+                + (
+                    f"; the open trade {trade.trade} stays {'test' if trade.test else 'counted'}"
+                    if trade is not None
+                    else ""
+                ),
+                problem=switch.problem,
+            )
         mode = self.control.read()
         if mode != self.mode:
             self.mode = mode
@@ -463,10 +514,22 @@ class Bot:
             )
         except (*ERRORS, KeyError) as error:
             log.warning("account not read: %s", error)
+        day = now.astimezone(UTC).date()
+        try:
+            self.test_ledger = self.ledger.read(week_start(day), day)
+        except (OSError, ValueError) as error:
+            log.warning("test trades not read: %s", error)
 
     def account_state(self, now: datetime) -> AccountState:
         """What the constitution reads now: the books, the balance, the feeds' ages."""
-        inputs = books_state(self.stores.books, self.asset, now, self.reading)
+        inputs = books_state(
+            self.stores.books,
+            self.asset,
+            now,
+            self.reading,
+            self.test_ledger,
+            self._test_floating(now),
+        )
         ages: dict[str, timedelta] = {}
         if self.last_30s is not None:
             ages["candles_30s"] = now - self.last_30s
@@ -493,6 +556,25 @@ class Bot:
             kill_switch=self.mode is not None,
             size_factor=1.0 if inputs.size_factor is None else inputs.size_factor,
             size_reason=inputs.size_reason,
+            test=trade.test if trade is not None else self._next_is_test(now),
+            test_day_pnl_btc=inputs.test_day_pnl_btc or 0.0,
+            test_week_pnl_btc=inputs.test_week_pnl_btc or 0.0,
+        )
+
+    def _test_floating(self, now: datetime) -> float | None:
+        """The open test trade's floating P&L in BTC at the last 30 s close (#227): what the
+        account holds of it beyond its fills; None with no open test trade."""
+        trade = self.trade
+        if trade is None or not trade.test:
+            return None
+        last = self.stores.last_closed(THIRTY_S, now)
+        if last is None or last.close <= 0:
+            return None
+        sign = 1.0 if trade.direction == "buy" else -1.0
+        return sum(
+            sign * s.size * (1 / s.fill_price - 1 / last.close)
+            for s in self._open_slices()
+            if s.fill_price > 0
         )
 
     def _index(self) -> float | None:
@@ -667,6 +749,10 @@ class Bot:
         if label is None:
             return
         number = trade_number(decision.time)
+        opens = self.trade is None and self.mode is None
+        test = opens and self._next_is_test(now)
+        if test:
+            self.journal.test_trades.add(number)  # its signal's line says so too (#227)
         self._mark(
             now,
             kind="signal",
@@ -674,7 +760,7 @@ class Bot:
             price=decision.snapshot.close,
             side=direction,
             label=label,
-            trade=number if self.trade is None and self.mode is None else None,
+            trade=number if opens else None,
             reason=decision.reason,
             evidence=self._evidence(now, direction),
         )
@@ -685,7 +771,7 @@ class Bot:
             build = continuation.start_build(watch, decision, number)
         else:
             build = entries.start_build(decision, number, swings=swings)
-        self.trade = OpenTrade(number, self.client.state.run, direction, build)
+        self.trade = OpenTrade(number, self.client.state.run, direction, build, test=test)
         self.journal.write(
             now,
             bj.TRADE,

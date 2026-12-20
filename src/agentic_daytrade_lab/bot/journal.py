@@ -29,6 +29,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
 
+**Test mode** (#227, PRD C12): every line of a test trade (any line whose int `trade` is one)
+carries `mode: "test"`, the `trade` line first. `BotJournal.test_trades` names them: the bot adds
+a trade there before its first line, and a restart from its `trade` line (`JournaledTrade.mode`).
+The bot's own switch changes are `bot` lines with `status` "trading mode changed" and `mode`.
+
 A fill's fee is read back by `fill_fee` (the Detail and Performance pages, the analyst): the
 exchange's `fee` when the line has one, else an estimate, the rate (maker on an "M" fill, else
 taker) x the fill's USD amount / its price, the inverse perpetual's fee in the coin.
@@ -54,7 +59,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from agentic_daytrade_lab.trading import journal as trading_journal
 from agentic_daytrade_lab.trading.entries import Direction
@@ -73,6 +78,8 @@ CONTINUATION = "continuation"
 BOT = "bot"
 ERROR = "error"
 STOP_SUFFIX = "-stop"
+TEST_MODE: Final = "test"
+"""The `mode` of every line of a test trade (#227); counted trades' lines carry none."""
 RESUME_DAYS = 7
 """How many days back a restart looks for the open trade's first line."""
 DATA_ROOT_ENV = "ADL_DATA_ROOT"
@@ -106,19 +113,41 @@ class BotJournal:
     def __init__(self, root: Path, asset: str) -> None:
         self.root = root
         self.asset = asset
+        self.test_trades: set[int] = set()
+        """The test trades (#227): their lines are written with `mode: "test"`."""
+
+    def tag(self, record: dict[str, Any]) -> dict[str, Any]:
+        """The record with `mode: "test"` when it is a test trade's line."""
+        number = record.get("trade")
+        if isinstance(number, int) and number in self.test_trades:
+            return {**record, "mode": TEST_MODE}
+        return record
+
+    def tag_line(self, line: str) -> str:
+        """An already-built line, with `mode: "test"` when it is a test trade's."""
+        if not self.test_trades:
+            return line
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            return line
+        if not isinstance(record, dict):
+            return line
+        tagged = self.tag(record)
+        return line if tagged is record else dumps(tagged)
 
     def path(self, when: datetime | date) -> Path:
         day = when.astimezone(UTC).date() if isinstance(when, datetime) else when
         return self.directory() / f"{day.isoformat()}.jsonl"
 
     def write(self, now: datetime, event: str, **fields: Any) -> dict[str, Any]:
-        record = {"time": now, "asset": self.asset, "event": event, **fields}
+        record = self.tag({"time": now, "asset": self.asset, "event": event, **fields})
         trading_journal.append_line(self.path(now), dumps(record))
         return record
 
     def write_line(self, now: datetime, line: str) -> None:
         """A line one of the rules built (its own `time` may be the close it is about)."""
-        trading_journal.append_line(self.path(now), line)
+        trading_journal.append_line(self.path(now), self.tag_line(line))
 
     def directory(self) -> Path:
         return self.root / "journal" / self.asset
@@ -212,6 +241,8 @@ class JournaledTrade:
     card: dict[str, Any] | None = None
     """The last `open trade` card the loop wrote: average entry, filled, stops, exits taken."""
     closed: bool = False
+    test: bool = False
+    """A test trade (#227): its `trade` line says `mode: "test"`."""
 
     def label(self, number: int) -> str:
         return f"adl-{self.run}-{self.trade}-{number}"
@@ -238,6 +269,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
                 else None
             ),
             initial_stop=float(record["stop"]) if record.get("stop") is not None else None,
+            test=record.get("mode") == TEST_MODE,
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None

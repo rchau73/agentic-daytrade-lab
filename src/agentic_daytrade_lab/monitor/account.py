@@ -35,6 +35,7 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
+from agentic_daytrade_lab.bot.trading_mode import TradingMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.store import WallStore
 from agentic_daytrade_lab.data.walls import WallRow
@@ -340,6 +341,14 @@ class AccountInputs:
     book_taken_at: datetime | None = None
     size_factor: float | None = None  # the day's slice size (#214): 1, or 0.5 on a quiet day
     size_reason: SizeReason | None = None  # "weekend", "holiday", "year-end"; None at full size
+    # #227 (C12): `day_pnl_btc` and `week_pnl_btc` are the COUNTED P&L, the account's change less
+    # the test trades' net P&L; these are the parts. 0.0 test with no test trade.
+    account_day_pnl_btc: float | None = None  # the account's change since the day's book
+    account_week_pnl_btc: float | None = None  # ... since Monday's
+    test_day_pnl_btc: float | None = None  # the test trades' net P&L since the day's book
+    test_week_pnl_btc: float | None = None  # ... since Monday's
+    test_open_pnl_btc: float = 0.0  # the open test trade's floating P&L (in the test day's)
+    trading_mode: TradingMode | None = None  # the owner's switch, as the settings file says
 
 
 def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
@@ -408,6 +417,8 @@ def account_data(
         open_btc = round(reading.open_pnl_usd / index, 8)
     elif reading is not None:
         missing.append(MISSING_OPEN_PNL)
+    if open_btc is not None and inputs.test_open_pnl_btc:
+        open_btc = round(open_btc - inputs.test_open_pnl_btc, 8)  # #227: a test trade's is not
     realized_btc = None
     if day_btc is not None and open_btc is not None:
         realized_btc = round(day_btc - open_btc, 8)
@@ -492,6 +503,13 @@ def account_data(
         as_of=None if reading is None else reading.as_of,
         size_factor=inputs.size_factor if b is not None else None,
         size_reason=inputs.size_reason if b is not None else None,
+        trading_mode=inputs.trading_mode,
+        account_day_pnl_btc=inputs.account_day_pnl_btc,
+        account_day_pnl=_usd(inputs.account_day_pnl_btc, index),
+        test_day_pnl_btc=inputs.test_day_pnl_btc,
+        test_day_pnl=_usd(inputs.test_day_pnl_btc, index),
+        test_week_pnl_btc=inputs.test_week_pnl_btc,
+        test_week_pnl=_usd(inputs.test_week_pnl_btc, index),
     )
 
 

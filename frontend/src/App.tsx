@@ -17,6 +17,7 @@ import { ShadowLevels } from "./components/ShadowLevels";
 import { ShadowStrip } from "./components/ShadowStrip";
 import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
+import { TestModeBanner } from "./components/TestMode";
 import { TopBar } from "./components/TopBar";
 import { MarketConnection } from "./lib/connection";
 import { debouncedSave } from "./lib/debounce";
@@ -37,6 +38,7 @@ import {
   type TapeId,
 } from "./lib/tapeFilters";
 import { useAccount } from "./lib/useAccount";
+import { type TradingModeState, useTradingMode } from "./lib/useTradingMode";
 import { useCases, type CasesRead } from "./lib/useCases";
 import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
@@ -168,15 +170,18 @@ export function App() {
   const breakpoint = useBreakpoint();
   const { layouts, onLayout, reset } = useLayouts();
   const cases = useCases(); // #203: the ★ on the charts and the list on the Research page
+  const tradingMode = useTradingMode(); // #227: the test-mode switch and its banner, every page
   return (
     <div className="mx-auto flex min-h-screen flex-col gap-2 p-2">
       <MenuBar current={route} onResetLayout={route === "overview" && breakpoint ? reset : undefined} />
+      <TestModeBanner mode={tradingMode} />
       <div hidden={route !== "overview"} data-testid="overview">
         <Overview
           breakpoint={breakpoint}
           layout={breakpoint ? layouts[breakpoint] : null}
           onLayout={(layout, commit) => breakpoint && onLayout(breakpoint, layout, commit)}
           cases={cases}
+          tradingMode={tradingMode}
         />
       </div>
       {route === "detail" && <DetailPage search={search} />}
@@ -194,11 +199,13 @@ function Overview({
   layout,
   onLayout,
   cases,
+  tradingMode,
 }: {
   breakpoint: Breakpoint | null;
   layout: Layout | null;
   onLayout: (layout: Layout, commit: boolean) => void;
   cases: CasesRead;
+  tradingMode: TradingModeState;
 }) {
   const store = useMarket();
   const flowStore = useFlow();
@@ -387,7 +394,7 @@ function Overview({
 
   return (
     <main className="flex min-w-0 flex-col gap-2">
-      <TopBar asset={store.asset} view={view} account={accountStore} />
+      <TopBar asset={store.asset} view={view} account={accountStore} mode={tradingMode} />
       <StreamBanner view={view} />
       <LevelsBanner store={store} />
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">

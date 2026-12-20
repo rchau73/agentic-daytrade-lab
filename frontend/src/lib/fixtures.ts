@@ -128,6 +128,7 @@ export function tradeEvent(over: Partial<TradeEventData> = {}): TradeEventData {
     amount: 200,
     stops: [],
     reason: null,
+    mode: "counted",
     ...over,
   };
 }
@@ -153,6 +154,7 @@ export function openTrade(over: Partial<OpenTradeData> = {}): OpenTradeData {
     exits: [],
     exit_steps: [],
     as_of: T0,
+    mode: "counted",
     ...over,
   };
 }

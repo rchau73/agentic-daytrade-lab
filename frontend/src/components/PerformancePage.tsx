@@ -22,7 +22,8 @@ import {
 } from "../lib/performance";
 import { navigate } from "../lib/route";
 import { clock, utcExact, ZONE_LABEL } from "../lib/time";
-import type { PerformanceData, PerformancePeriod, PerformanceUnit } from "../schema";
+import { testPanel } from "../lib/tradingMode";
+import type { PerformanceData, PerformancePeriod, PerformanceTest, PerformanceUnit } from "../schema";
 
 /** The snapshots come once a minute: the page reads them again as often. */
 export const REFRESH_MS = 60_000;
@@ -192,7 +193,11 @@ export function PerformancePage({ search }: { search: string }) {
               Loading the new period…
             </p>
           )}
-          <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6" aria-label="Summary" data-testid="performance-tiles">
+          <p className="text-[12px] text-muted" data-testid="performance-counted-only">
+            <strong className="font-semibold text-text">Counted only:</strong> the line, the tiles and the trades leave the test
+            trades out (#227); they are in the Test panel below.
+          </p>
+          <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6" aria-label="Summary (counted only)" data-testid="performance-tiles">
             {periodTiles(data).map((tile) => (
               <TileCard key={tile.label} tile={tile} />
             ))}
@@ -235,6 +240,8 @@ export function PerformancePage({ search }: { search: string }) {
           </section>
 
           <TradesTable data={data} />
+
+          {data.test && <TestPanel test={data.test} asset={data.asset} />}
 
           {data.missing.length > 0 && (
             <section className={`${CARD} px-3 py-2 text-[12px] text-muted`} aria-label="Not known" data-testid="performance-missing">
@@ -328,6 +335,71 @@ function TradesTable({ data }: { data: PerformanceData }) {
           ))}
         </tbody>
       </table>
+    </section>
+  );
+}
+
+/** The Test panel (#227, PRD C12): the test trades, their P&L after fees, and the test limits
+ * used. Apart from every counted figure on this page. */
+function TestPanel({ test, asset }: { test: PerformanceTest; asset: string }) {
+  const view = testPanel(test);
+  return (
+    <section
+      className={`${CARD} border-2 border-dashed border-test/70 px-3 py-2`}
+      aria-labelledby="performance-test-title"
+      data-testid="performance-test"
+    >
+      <h2 id="performance-test-title" className="flex flex-wrap items-baseline gap-2 text-[13px] font-semibold">
+        <span className="rounded-sm bg-test px-1.5 text-[11px] tracking-wide text-bg">TEST</span>
+        Test trades · in no metric above
+        {test.mode === "test" && <span className="text-[12px] font-normal text-test">the switch is on test now</span>}
+      </h2>
+      <dl className="mt-1 grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2 xl:grid-cols-4">
+        <div>
+          <dt className="text-muted">Today (test trades, after fees)</dt>
+          <dd className="font-semibold" data-testid="test-today">
+            {view.today}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Test daily drawdown</dt>
+          <dd data-testid="test-daily">{view.daily}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">This week (test trades)</dt>
+          <dd className="font-semibold" data-testid="test-week">
+            {view.week}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Test weekly drawdown</dt>
+          <dd data-testid="test-weekly">{view.weekly}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Closed in the period</dt>
+          <dd data-testid="test-trades">{view.trades}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Their P&amp;L, net · fees</dt>
+          <dd data-testid="test-pnl">
+            {view.pnl} · fees {view.fees}
+          </dd>
+        </div>
+      </dl>
+      {view.reached && (
+        <p role="status" className="mt-1 text-[12px] font-semibold text-warn" data-testid="test-reached">
+          ⚠ {view.reached}
+        </p>
+      )}
+      {test.trades.length > 0 && (
+        <ul className="mt-1 text-[12px]" data-testid="test-trade-list">
+          {test.trades.map((t) => (
+            <li key={t.trade_id} title={tradeFees(t)}>
+              {tradeLine(t, asset)}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

@@ -16,6 +16,7 @@ The rules are all in `entries.on_close` and `entries.on_flow`, pure. This adapte
 No loop and no clock: the bot's loop (#109) calls it at each 30 s close and flow second.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -66,6 +67,8 @@ class EntryOrders:
         self.client = client
         self.journal_path = journal_path
         self.labels: dict[tuple[int, int], str] = {}  # (trade, slice number) -> entry label
+        self.tag: Callable[[str], str] = str
+        """Each line before it is written: the bot's journal adds a test trade's mode (#227)."""
         self._stops: dict[str, _StopSeen] = {}
 
     def pending_filled(self, build: Build) -> float:
@@ -201,4 +204,4 @@ class EntryOrders:
         return build
 
     def _write(self, event: Event) -> None:
-        journal.append_line(self.journal_path, entries.journal_line(event))
+        journal.append_line(self.journal_path, self.tag(entries.journal_line(event)))
