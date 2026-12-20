@@ -36,6 +36,7 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.shadow.settings import RuntimeDefended
+from agentic_daytrade_lab.trading.pullback import PullbackSettings
 
 log = logging.getLogger(__name__)
 
@@ -108,7 +109,18 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     # Defended levels in shadow mode (#178): the stores and the journal only, no order client.
     shadow = ShadowRunner(stores, journal, RuntimeDefended(root))
     # The owner's test-mode switch (#227): the settings volume, reread every minute.
-    bot = Bot(made, stores, journal, control, shadow=shadow, trading_mode=RuntimeMode(root))
+    # Pullback slices (#222): ADL_PULLBACK_SLICES=off|shadow|live, shadow by default.
+    pullback = PullbackSettings(mode=settings.pullback_slices)
+    log.info("pullback slices: %s", pullback.mode)
+    bot = Bot(
+        made,
+        stores,
+        journal,
+        control,
+        shadow=shadow,
+        trading_mode=RuntimeMode(root),
+        pullback_settings=pullback,
+    )
     try:
         await bot.start(now)
     except StartupRefused as refused:

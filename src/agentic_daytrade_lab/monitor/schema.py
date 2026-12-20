@@ -1765,8 +1765,9 @@ ShadowExitLabel = Literal[
     "exit 4",
 ]
 """A defended level's exits, then the sweep reclaim's ladder steps 1-4 (#204, E4 §6)."""
-ShadowSetup = Literal["defended level", "sweep reclaim"]
-"""Which shadow hypothesis made the signal: a defended level (#178) or a sweep reclaim (#204)."""
+ShadowSetup = Literal["defended level", "sweep reclaim", "pullback slice"]
+"""Which shadow hypothesis made the signal: a defended level (#178), a sweep reclaim (#204), or
+a pullback slice added to the live trade (#222: trades only, no signal listed)."""
 ShadowExtremeType = Literal["day extreme", "open %", "sigma", "wall edge", "previous day"]
 """The extremes a sweep may take (#204, `shadow/sweep.py`)."""
 

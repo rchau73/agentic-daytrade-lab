@@ -212,3 +212,43 @@ def test_the_exits_comparison_report() -> None:
     assert "**The breakout add**" in text and "fired on 1 trades" in text
     assert sidecar["breakout_add"]["no_limits"]["filled"] == 1
     assert sidecar["exits"]["today"]["by_exit"]["step 1"] == 1
+
+
+# --- pullback slices (#222) ---------------------------------------------------------------------
+
+
+def fire_pullbacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every 5-minute close reads as a touch of EMA 9 with a rejection in a clear trend: the
+    detector itself is tested in `tests/test_pullback.py`; here the replay's mechanics."""
+    from agentic_daytrade_lab.trading import pullback
+
+    def reading_at(ind, i, in_range, settings=None):  # type: ignore[no-untyped-def]
+        c = ind.candles[i]
+        return pullback.Reading(c.end, c.close - 2, c.close + 2, c.close - 20, c.close,
+                                c.close - 10, c.close - 100, 5.0, 0, in_range)  # fmt: skip
+
+    monkeypatch.setattr(pullback, "reading_at", reading_at)
+
+
+def test_pullback_slices_in_the_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    off = run(breakout(), START)
+    fire_pullbacks(monkeypatch)
+    assert [t.pnl_btc for t in run(breakout(), START).filled] == [t.pnl_btc for t in off.filled]
+    on = run(breakout(), START, config=ReplayConfig(pullback=True))
+    [t, *_] = on.filled
+    assert t.pb_signals >= 1 and t.pb_stops, "the rise fills pullback slices"
+    labels = list(t.pb_stops)
+    first = next(f for f in t.fills if f.label == labels[0] and f.kind == "entry")
+    stop = t.pb_stops[labels[0]]
+    assert first.price - stop >= first.price * 0.0025  # at least 25 bp from its fill
+    assert len(t.entries) <= 5
+    closed = [f for f in t.fills if f.label == labels[0] and f.kind != "entry"]
+    assert sum(f.usd for f in closed) == pytest.approx(first.usd)  # one exit for its whole size
+
+    from agentic_daytrade_lab.research.pullback_slices import pullback_results, render
+
+    own = pullback_results(on.filled)
+    assert len(own) == sum(len(x.pb_stops) for x in on.filled)
+    text, sidecar = render({"today": (off, off), "pullback": (on, on)}, {})
+    assert "Pullback slices vs today's rules" in text and "own result" in text
+    assert sidecar["frequency"]["no_limits"]["filled"] == len(own)

@@ -60,6 +60,15 @@ describe("defended levels and shadow trades on a chart (#179)", () => {
     );
   });
 
+  it("draws a pullback slice (#222) like a shadow trade, its entry labelled PB with its own stop", () => {
+    const pb = shadowTrade({ id: "P-1-1", setup: "pullback slice", stop: 98_550, exits: [] });
+    const { marks } = buildShadow({ ...SHADOW_DAY, trades: [pb] }, ALL, 300, null);
+    expect(marks.map((m) => m.text)).toEqual(["Shadow PB"]);
+    expect(marks[0]!.tooltip).toBe(
+      "Shadow pullback slice · buy 1,000 USD at 98,575.0 · its own stop 98,550.0 · added to the live trade · not an order",
+    );
+  });
+
   it("draws a short's entry ▼ over its price and its exits ▲", () => {
     const day = { ...SHADOW_DAY, trades: [shadowTrade({ side: "sell", entry: 98_630 })] };
     expect(buildShadow(day, ALL, 30, null).marks.map((m) => m.shape)).toEqual(["arrowDown", "arrowUp", "arrowUp"]);

@@ -164,3 +164,7 @@ class Settings(BaseSettings):
     # to 0.78, off-topic questions at most 0.29 (2026-12-18). A starting value, to recalibrate
     # when the corpus or the model changes. The hashing embedder uses its own (rag.service).
     rag_min_score: float = Field(default=0.3, ge=-1, le=1)
+
+    # Pullback slices (#222, PRD v3.25 E4 §3): off, shadow (journalled with `shadow: true`, never
+    # an order) or live (the slice is placed). Live only on the owner's word after the replay.
+    pullback_slices: Literal["off", "shadow", "live"] = "shadow"

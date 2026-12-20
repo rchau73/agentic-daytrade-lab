@@ -462,6 +462,9 @@ class Context:
     settings: EntrySettings = DEFAULT_SETTINGS
     constitution: ConstitutionConfig | None = None
     taker_fee: float | None = None
+    held: tuple[tuple[Leg, float], ...] = ()
+    """The trade's open slices outside this build (a pullback slice, #222), each with its own
+    stop: C2's cap counts them too."""
 
 
 class _Steps:
@@ -575,7 +578,7 @@ class _Steps:
 
     def cap(self, price: float, amount: float) -> Cap:
         """C2's drawdown cap for a slice of `amount` at `price`, with the filled slices, all
-        stopped at the trade's stop."""
+        stopped at the trade's stop, and the trade's other open slices at their own (#222)."""
         context = self.context
         filled = [Leg(s.filled, s.fill) for s in self.build.slices if s.filled > EPSILON]
         return cap_slice(
@@ -585,6 +588,7 @@ class _Steps:
             self.stop_for(),
             context.constitution or ConstitutionConfig(),
             context.taker_fee,
+            context.held,
         )
 
     def capped_out(self, cap: Cap, signal: str, gate: Gate) -> None:

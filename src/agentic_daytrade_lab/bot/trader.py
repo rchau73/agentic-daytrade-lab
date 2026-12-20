@@ -63,6 +63,14 @@ it opens: opened under `test`, it is a test trade until it closes, every line of
 account's change less the test trades' net P&L from the journal (`mode_ledger.py`, reread with
 the balance), and the open test trade's floating P&L at the last 30 s close.
 
+**Pullback slices (#222, `trading/pullback.py`).** `pullback_settings.mode` (`ADL_PULLBACK_SLICES`):
+off; shadow (the default): at each 5-minute close of an open trade the detector reads the close,
+and a signal is a hypothetical slice journalled with `shadow: true` against the trade, followed
+at each 30 s close to its own stop, its planned exit (1 = 1) or the trade's end, never an order;
+live: the signal stands until the next 5-minute close, its entry (a stop at the close, moved to
+each 30 s close while the gate is go) is sent with its own stop, sized by `check_order` and C2
+with every open slice to its own stop, and the build's next slice counts it too (`_held`).
+
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
@@ -89,7 +97,7 @@ from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
-from agentic_daytrade_lab.data.indicators import Swing, by_timeframe, indicator_set
+from agentic_daytrade_lab.data.indicators import IndicatorSet, Swing, by_timeframe, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.execution.client import (
     ConnectionLost,
@@ -102,7 +110,14 @@ from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
-from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exits, playbook
+from agentic_daytrade_lab.trading import (
+    continuation,
+    entries,
+    exit_orders,
+    exits,
+    playbook,
+    pullback,
+)
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -118,6 +133,7 @@ from agentic_daytrade_lab.trading.constitution import (
 from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
 from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
+from agentic_daytrade_lab.trading.pullback import PullbackSettings
 
 log = logging.getLogger(__name__)
 
@@ -227,6 +243,10 @@ class OpenTrade:
     beyond_x5: tuple[float, float] | None = None  # the range after it: the runner's
     add_label: str | None = None  # the breakout add's entry while it works (#210)
     test: bool = False  # a test trade (#227): fixed when it opened
+    pb_state: pullback.State = field(default_factory=pullback.State)  # #222: its setup
+    pb_arm: pullback.Check | None = None  # live: a pullback signal until the next 5 min close
+    pb_label: str | None = None  # live: the pullback slice's working entry
+    pb_shadow: list[pullback.ShadowSlice] = field(default_factory=list)  # shadow mode
 
     @property
     def side(self) -> exits.Side:
@@ -249,6 +269,7 @@ class Bot:
         continuation_settings: continuation.ContinuationSettings | None = None,
         shadow: ShadowRunner | None = None,
         trading_mode: RuntimeMode | None = None,
+        pullback_settings: PullbackSettings | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -286,6 +307,8 @@ class Bot:
         self.reconciled_at: datetime | None = None
         """When the exchange was last asked whether a trade that should be flat is (#175)."""
         self.shadow = shadow
+        self.pullback_settings = pullback_settings or pullback.DEFAULT_PULLBACK
+        """Pullback slices (#222): off, shadow (journalled, never an order) or live."""
         """Defended levels in shadow mode (#178): built without the order client, it only
         journals hypothetical trades; it runs after the bot's own work and never raises."""
 
@@ -364,14 +387,17 @@ class Bot:
         pending = None
         working = [
             n
-            for n in journaled.slices
-            if (e := state.entries.get(labels[n])) is not None and e.state in OPEN_STATES
+            for n, js in journaled.slices.items()
+            if (e := state.entries.get(labels[n])) is not None
+            and e.state in OPEN_STATES
+            and not js.extra  # a pullback slice's or an add's entry is not the build's (#222)
         ]
         for number, js in sorted(journaled.slices.items()):
             entry = state.entries.get(labels[number])
             if entry is None:
                 continue
-            if entry.state in OPEN_STATES and number == max(working) and journaled.ended is None:
+            if entry.state in OPEN_STATES and number == max(working, default=0) and not js.extra \
+                    and journaled.ended is None:  # fmt: skip
                 # the working stop keeps working (#129); its fill is counted at the next close
                 pending = entries.Slice(
                     number, js.trigger, js.limit, js.stop, js.amount, js.placed_at
@@ -614,6 +640,8 @@ class Bot:
                 await self._x5(trade, recent, walls, now)
         if trade is not None and trade is self.trade and candle.end > trade.build.decided_at:
             await self._breakout_add(trade, candle, now)
+        if trade is not None and trade is self.trade:
+            await self._pullback_30s(trade, candle, now)
         if candle.end == bucket_start(candle.end, FIVE_MIN):
             found = self.stores.closed(FIVE_MIN, candle.end - FIVE_MIN, candle.end)
             if found and found[-1].end == candle.end:
@@ -624,7 +652,22 @@ class Bot:
         state = self.account_state(now)
         b = state.b if state.b > 0 else None
         size = slice_size(b, self.config, state.size_factor, state.size_reason)
-        return Context(state, size, self.entry_settings, self.config, self.taker_fee)
+        return Context(state, size, self.entry_settings, self.config, self.taker_fee, self._held())
+
+    def _held(self) -> tuple[tuple[Leg, float], ...]:
+        """The open slices outside the build (a pullback slice, #222), each with its own stop:
+        C2's cap on the build's next slice counts them too."""
+        trade = self.trade
+        if trade is None:
+            return ()
+        build = trade.build
+        numbers = [s.number for s in build.slices]
+        if build.pending is not None:
+            numbers.append(build.pending.number)
+        mine = {self.entry_orders.labels.get((trade.trade, n)) for n in numbers}
+        return tuple(
+            (Leg(s.size, s.fill_price), s.stop) for s in self._open_slices() if s.label not in mine
+        )
 
     async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
         step = entries.on_close(
@@ -733,6 +776,7 @@ class Bot:
                 watch=continuation.watch_record(step.watch),
             )
         await self._on_decision(decision, ind.swings, now)
+        await self._pullback_5m(ind, now)
 
     async def _on_decision(
         self, decision: Decision, swings: Sequence[Swing], now: datetime
@@ -1026,6 +1070,211 @@ class Bot:
             self._entry_event(trade, now, entries.CANCELLED,
                               "breakout add not filled within its 30 s candle: cancelled",
                               number)  # fmt: skip
+
+    # --- pullback slices (#222) -------------------------------------------------------------
+
+    async def _pullback_5m(self, ind: IndicatorSet, now: datetime) -> None:
+        """At a 5-minute close: an unfilled pullback entry is cancelled, then the detector
+        (`pullback.assess`) reads this close for the open trade. Shadow: a hypothetical slice is
+        journalled; live: the signal stands until the next 5-minute close and its entry is
+        placed at this close."""
+        settings = self.pullback_settings
+        trade = self.trade
+        if settings.mode == "off" or trade is None or not ind.candles:
+            return
+        await self._pullback_cancel(trade, "not filled by the next 5-minute close", now)
+        trade.pb_arm = None
+        i = len(ind.candles) - 1
+        walls = self.stores.walls_at(now)
+        inside = pullback.in_a_wall_range(ind.candles[i].close, walls)
+        reading = pullback.reading_at(ind, i, inside, settings)
+        position = self.position()
+        if reading is None or position is None:
+            return
+        gate = entries.flow_gate(
+            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
+        )
+        trade.pb_state, check = pullback.assess(
+            trade.pb_state,
+            reading,
+            trade.direction,
+            filled=len(position.entered),  # a trade is up to 5 slices entered (C2)
+            gate=gate.go,
+            settings=settings,
+        )
+        if not check.fired and not check.ended:
+            return
+        if settings.mode == "shadow":
+            self._pullback_shadow_signal(trade, check, now)
+            return
+        status = "signal" if check.fired else "ended"
+        self.journal.write(now, pullback.LIVE_EVENT, trade=trade.trade, status=status,
+                           reason=check.reason, **check.data())  # fmt: skip
+        if check.fired and self.mode is None:
+            trade.pb_arm = check
+            await self._pullback_place(trade, check.reading.close, now)
+
+    def _pullback_shadow_signal(
+        self, trade: OpenTrade, check: pullback.Check, now: datetime
+    ) -> None:
+        if check.ended:
+            self.journal.write(now, pullback.SLICE_EVENT, shadow=True, setup=pullback.SETUP,
+                               id=f"P-{trade.trade}", trade=f"P-{trade.trade}",
+                               live_trade=trade.trade, side=trade.direction, status="ended",
+                               reason=check.reason, **check.data())  # fmt: skip
+            return
+        amount = self._context(now).size.amount
+        made, line = pullback.start_shadow(check, trade.trade, len(trade.pb_shadow) + 1, amount)
+        trade.pb_shadow.append(made)
+        self._write_shadow(line, now)
+
+    def _write_shadow(self, line: dict[str, Any], now: datetime) -> None:
+        fields = dict(line)
+        event = str(fields.pop("event"))
+        self.journal.write(now, event, **fields)
+
+    async def _pullback_30s(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+        """At a 30 s close: shadow slices take the candle; a live signal's entry is placed,
+        moved to this close or cancelled (the gate no-go, beyond X5)."""
+        if trade.pb_shadow:
+            position = self.position()
+            open_ = position is not None and position.size > EPSILON
+            rules = self.exit_rules
+            for n, s in enumerate(trade.pb_shadow):
+                if s.done:
+                    continue
+                exit_price = pullback.planned_exit(s, position, self.market, rules)
+                be = pullback.break_even_for(s, position, rules)
+                trade.pb_shadow[n], lines = pullback.shadow_on_close(
+                    s, candle, trade_open=open_, exit_price=exit_price, break_even=be,
+                    settings=self.pullback_settings, taker_fee=rules.taker_fee,
+                )  # fmt: skip
+                for line in lines:
+                    self._write_shadow(line, now)
+        if trade.pb_arm is None or candle.end <= trade.pb_arm.reading.time:
+            return
+        label = trade.pb_label
+        entry = self.client.state.entries.get(label) if label else None
+        if entry is not None and entry.filled > EPSILON:
+            if entry.state in OPEN_STATES:  # a part fill is the slice: the rest is cancelled
+                with contextlib.suppress(*ERRORS):
+                    await self.client.cancel_entry(entry.label)
+            trade.pb_arm, trade.pb_label = None, None
+            return
+        if entry is not None and entry.state not in OPEN_STATES:
+            trade.pb_label = entry = None
+        if entry is None:
+            await self._pullback_place(trade, candle.close, now)
+        else:
+            await self._pullback_move(trade, entry.label, candle.close, now)
+
+    def _pullback_order(
+        self, trade: OpenTrade, price: float, now: datetime
+    ) -> tuple[float, float, float, str | None]:
+        """The pullback entry at `price`: its limit, its own stop (from the trigger: a stop entry
+        fills at or beyond it), its amount after `check_order` and C2 (every open slice to its own
+        stop), or why not (amount 0)."""
+        check = trade.pb_arm
+        assert check is not None
+        settings = self.entry_settings
+        offset = settings.limit_offset_ticks * settings.tick
+        limit = price + offset if trade.direction == "buy" else price - offset
+        stop = pullback.pullback_stop(trade.direction, check.extreme, price, self.pullback_settings)
+        position = self.position()
+        if position is None or position.size <= EPSILON:
+            return limit, stop, 0.0, "no slice open: a pullback only adds"
+        working = 1 if trade.build.pending is not None else 0
+        if len(position.entered) + working >= self.pullback_settings.max_slices:
+            return limit, stop, 0.0, f"{self.pullback_settings.max_slices} slices"
+        gate = entries.flow_gate(
+            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
+        )
+        if not gate.go:
+            return limit, stop, 0.0, f"flow gate {gate.reason}"
+        if not pullback.within_bounds(trade.direction, price, trade.x5):
+            return limit, stop, 0.0, f"beyond the next wall range {trade.x5}"
+        context = self._context(now)
+        held = tuple((Leg(s.size, s.fill_price), s.stop) for s in position.open_slices)
+        amount, refused = pullback.slice_amount(
+            context.account, held, price, stop, context.size.amount, self.config,
+            self.taker_fee, now,
+        )  # fmt: skip
+        return limit, stop, amount, refused
+
+    async def _pullback_place(self, trade: OpenTrade, price: float, now: datetime) -> None:
+        limit, stop, amount, why = self._pullback_order(trade, price, now)
+        if why is not None:
+            if why.startswith("refused"):  # C2-C5 or check_order: the signal is spent
+                self._entry_event(trade, now, entries.REFUSED, f"pullback slice: {why}",
+                                  trade.build.orders + 1, rule="pullback slice", detail=why,
+                                  pullback=True)  # fmt: skip
+                trade.pb_arm = None
+            return
+        number = trade.build.orders + 1
+        trade.build = replace(trade.build, orders=number)
+        check = trade.pb_arm
+        assert check is not None
+        self._entry_event(trade, now, entries.SLICE,
+                          f"{check.reason}: stop entry at {price:g}, limit {limit:g}, its own "
+                          f"stop {stop:g}", number, amount=amount, trigger=price, limit=limit,
+                          stop=stop, pullback=True)  # fmt: skip
+        request = EntryRequest(
+            trade=trade.trade,
+            slice=number,
+            direction=trade.direction,
+            amount=amount,
+            price=limit,
+            stop_price=stop,
+            trigger_price=price,
+        )
+        try:
+            entry = await self.client.place_entry(request)
+        except ERRORS as error:
+            self._entry_event(trade, now, entries.REFUSED,
+                              f"pullback slice not sent: the order client refused ({error})",
+                              number, rule="order client", detail=str(error),
+                              pullback=True)  # fmt: skip
+            return
+        self.entry_orders.labels[(trade.trade, number)] = entry.label
+        trade.pb_label = entry.label
+        self._journal_late(trade, now)
+
+    async def _pullback_move(
+        self, trade: OpenTrade, label: str, price: float, now: datetime
+    ) -> None:
+        entry = self.client.state.entries[label]
+        number = entry.request.slice
+        limit, stop, amount, why = self._pullback_order(trade, price, now)
+        if why is not None or amount < entry.request.amount - EPSILON:
+            reason = why or f"C2: only {amount:g} USD fits now"
+            await self._pullback_cancel(trade, reason, now)
+            return
+        if entry.request.trigger_price == price:
+            return
+        try:
+            moved = await self.client.move_entry(label, price, limit, stop)
+        except ERRORS as error:
+            moved = False
+            log.info("pullback entry %s not moved: %s", label, error)
+        if moved:
+            self._entry_event(trade, now, entries.MOVED,
+                              f"pullback slice: the working stop moves to {price:g}, limit "
+                              f"{limit:g}, its own stop {stop:g}", number, trigger=price,
+                              limit=limit, stop=stop, pullback=True)  # fmt: skip
+
+    async def _pullback_cancel(self, trade: OpenTrade, reason: str, now: datetime) -> None:
+        """Cancel the pullback entry still working and unfilled (a part fill is the slice)."""
+        label = trade.pb_label
+        entry = self.client.state.entries.get(label) if label else None
+        trade.pb_label = None
+        if entry is None or entry.state not in OPEN_STATES:
+            return
+        with contextlib.suppress(*ERRORS):
+            await self.client.cancel_entry(entry.label)
+        if entry.filled <= EPSILON:
+            self._entry_event(trade, now, entries.CANCELLED,
+                              f"pullback slice: {reason}: the working stop is cancelled",
+                              entry.request.slice, pullback=True)  # fmt: skip
 
     def _entry_event(
         self, trade: OpenTrade, now: datetime, kind: str, reason: str, number: int, **data: Any

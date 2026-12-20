@@ -365,6 +365,14 @@ def worst_case_loss(
     return loss
 
 
+def held_loss(
+    held: Sequence[tuple[Leg, float]], config: ConstitutionConfig, taker_fee: float | None = None
+) -> float:
+    """The loss in BTC if each open slice in `held` were stopped at its own stop (#222: a
+    pullback slice, a breakout add), as `worst_case_loss` counts a filled slice."""
+    return sum(worst_case_loss([leg], None, stop, config, taker_fee) for leg, stop in held)
+
+
 def cap_slice(
     state: AccountState,
     filled: Sequence[Leg],
@@ -372,16 +380,20 @@ def cap_slice(
     stop: float,
     config: ConstitutionConfig,
     taker_fee: float | None = None,
+    held: Sequence[tuple[Leg, float]] = (),
 ) -> Cap:
     """C2's drawdown cap, before a slice is placed or moved: the largest amount, up to
     `new.amount`, rounded down to the contract, whose trade's loss in BTC still fits in the
-    drawdown left in BTC. Below one contract: 0, no slice."""
+    drawdown left in BTC. Below one contract: 0, no slice.
+
+    `held`: the trade's other open slices, each counted to its own stop (#222)."""
     room = drawdown_room(state, config)
-    needs = worst_case_loss(filled, new, stop, config, taker_fee)
+    extra = held_loss(held, config, taker_fee)
+    needs = worst_case_loss(filled, new, stop, config, taker_fee) + extra
     if needs <= room + EPSILON:
         return Cap(new.amount, room, needs)
     fee = config.taker_fee if taker_fee is None else taker_fee
-    base = worst_case_loss(filled, None, stop, config, taker_fee)
+    base = worst_case_loss(filled, None, stop, config, taker_fee) + extra
     per_usd = _loss_per_usd(new.price, stop, True, fee, config.tick)
     fits = (room - base) / per_usd if per_usd > 0 else 0.0
     step = config.contract_usd

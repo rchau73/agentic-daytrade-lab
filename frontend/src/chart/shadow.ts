@@ -8,11 +8,12 @@
 // - a shadow trade, drawn like the bot's (`trades.ts`): each entry and exit on its bar at its
 //   exact price, a buy as ▲ under the price and a sell as ▼ over it, the tip on the price; but
 //   hollow, in the `shadow` colour and labelled "Shadow E", "Shadow partial", "Shadow stop"…;
-//   its stops are dashed lines labelled "Shadow stop".
+//   its stops are dashed lines labelled "Shadow stop". A pullback slice (#222), a hypothetical
+//   slice added to the live trade, is drawn the same way, its entry labelled "Shadow PB".
 // Each level and mark carries its tooltip (the detector's reason, the hypothetical order).
 import type { ShadowDay, ShadowSignalData, ShadowSignalStatus, ShadowTradeData } from "../schema";
 import { toTime } from "../lib/messages";
-import { entryText, exitSide, exitText, levelBadge, levelTooltip } from "../lib/shadow";
+import { entryText, exitSide, exitText, isPullback, levelBadge, levelTooltip } from "../lib/shadow";
 import { barTime } from "./trades";
 import type { Dash } from "./levels";
 
@@ -118,7 +119,7 @@ function marks(t: ShadowTradeData, step: number, lastBar: number | null): Shadow
       time: barTime(t.entry_time, step, lastBar),
       price: t.entry,
       shape: buy ? "arrowUp" : "arrowDown",
-      text: "Shadow E",
+      text: isPullback(t) ? "Shadow PB" : "Shadow E",
       tooltip: entryText(t),
     },
   ];

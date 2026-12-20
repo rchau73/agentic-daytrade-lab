@@ -12,6 +12,7 @@
     adl-research walls-rebuild                                 # #198: walls from the chains
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
     adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md  # #210
+    adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md  # #222
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
 
@@ -35,6 +36,7 @@ from agentic_daytrade_lab.research import (
     maker_orders,
     open_ranges,
     playbook_study,
+    pullback_slices,
     sweep_reclaim,
     volatility,
     walls_history,
@@ -127,6 +129,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="#210: only the comparison of one exit per slice with today's exits (4 replays)",
     )
+    pr.add_argument(
+        "--pullback-slices",
+        action="store_true",
+        help="#222: only the comparison of pullback slices with today's rules (4 replays)",
+    )
     mk = sub.add_parser(
         "markets", help="#217: FRED and gold closes, BTC's closes, correlations and the regime"
     )
@@ -187,6 +194,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and args.pullback_slices:
+        return pullback_slices.run(store, args.report)
     if args.command == "playbook-replay" and args.exits_per_slice:
         return exits_per_slice.run(store, args.report)
     if args.command == "playbook-replay":
