@@ -27,6 +27,9 @@ By hand:
   fills; the runner earned 0.00192308.
 - Shadow: 2 trades, 1 win, 50 %; expectancy 0.75 R and 0.00015 BTC; MAE 0.6 R, MFE 1.75 R.
 - The week before: trade 90, -1 R, so the live expectancy rose by 1.227 R.
+
+The week's fills say the exchange charged a fee of 0, so the figures above are by hand; the fees
+(#215: the exchange's, or estimated at the taker rate) are tested on their own.
 """
 
 import json
@@ -139,6 +142,7 @@ class Journal:
                 "amount": 10_000.0,
                 "price": 50_000.0,
                 "trade_id": f"T{number}-1",
+                "fee": 0.0,
             },
         )
         for i, (kind, step, amount, price, when) in enumerate(exits):
@@ -165,6 +169,7 @@ class Journal:
                     "amount": amount,
                     "price": price,
                     "trade_id": f"T{number}-x{i}",
+                    "fee": 0.0,
                 },
             )
             mark = "Stop" if kind == "stop" else f"X{step}"
@@ -434,7 +439,15 @@ def test_the_real_journal_fixture_reads(tmp_path: Path) -> None:
         "positive",
         "US",
     )
-    assert trade.exit == "stop" and trade.r == -1.0  # both slices stopped at the initial stop
+    # both slices stopped at the initial stop: -1 R before fees; the four fills' estimated
+    # taker fees (no fee journaled before #215) take it further
+    assert trade.exit == "stop" and trade.r is not None and trade.r < -1.0
+    fees = sum(0.0005 * a / p for a, p in [(7_910, 45_626.5), (6_760, 45_560.0)])
+    fees += 0.0005 * 14_670 / 45_462.0
+    assert trade.fees_btc == pytest.approx(fees, abs=1e-8)
+    page = JournalReader(tmp_path, "BTC").day(date(2026, 12, 18), t(20, 0)).trades[0]
+    assert trade.pnl_btc == page.pnl_btc  # the same net as the Detail page
+    assert stats.live.all.fees_btc == stats.books.live_fees_btc == trade.fees_btc
     assert any("20:40:10 UTC Stop at 45462.0" in line for line in trade.lines)
 
 

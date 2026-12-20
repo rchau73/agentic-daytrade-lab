@@ -291,6 +291,12 @@ class Fill:
     amount: float
     price: float
     timestamp_ms: int
+    fee: float | None = None
+    """The exchange's fee on this trade, in `fee_currency` (the coin on an inverse perpetual;
+    negative: a rebate); None when the trade did not carry one (#215)."""
+    fee_currency: str | None = None
+    liquidity: str | None = None
+    """Deribit's `liquidity`: "M" (maker) or "T" (taker); None when not given."""
 
 
 class ExecutionState:
@@ -647,6 +653,11 @@ class ExecutionState:
                 amount=amount,
                 price=float(trade["price"]),
                 timestamp_ms=int(trade.get("timestamp", 0)),
+                fee=_optional_float(trade.get("fee")),
+                fee_currency=None
+                if trade.get("fee_currency") is None
+                else str(trade["fee_currency"]),
+                liquidity=None if trade.get("liquidity") is None else str(trade["liquidity"]),
             )
         )
         if kind == "close":
@@ -849,3 +860,11 @@ def _with_stop(request: EntryRequest, stop_price: float) -> EntryRequest:
         stop_price=stop_price,
         trigger_price=request.trigger_price,
     )
+
+
+def _optional_float(value: Any) -> float | None:
+    """A number the exchange may leave out (a trade's `fee`), None when absent or unreadable."""
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None

@@ -253,6 +253,10 @@ class FakeDeribit:
             "timestamp": self.now_ms,
             "order_type": "limit",
             "state": "open",
+            # Deribit's fee per trade, in the coin: taker 0.05 % of the USD amount at the price
+            "fee": round(0.0005 * amount / price, 8),
+            "fee_currency": "BTC",
+            "liquidity": "T",
         }
         self.position += amount if direction == "buy" else -amount
         self.history.append(trade)

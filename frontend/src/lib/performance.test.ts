@@ -10,6 +10,7 @@ import {
   choiceFrom,
   choiceUrl,
   emptyState,
+  feesTile,
   formatCoin,
   formatPnl,
   lineStart,
@@ -18,6 +19,7 @@ import {
   progress,
   series,
   staleState,
+  tradeFees,
   tradeLine,
   tradeMarkers,
   tradesAt,
@@ -60,12 +62,16 @@ describe("Scenario: from the start", () => {
       position: "belowBar",
       shape: "arrowDown",
       tone: "loss",
-      text: "−43.06",
+      text: "−57.73", // net of fees (#215)
       id: "5992083",
     });
     const [trade] = tradesAt(ALL, marker!.time);
     expect(tradeLine(trade!)).toBe(
-      "Trade 5992083 · ▲ Long · closed 18/12 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)",
+      "Trade 5992083 · ▲ Long · closed 18/12 17:40:10 BRT · −57.73 USD (−0.00126936 BTC · −0.14 % of B)",
+    );
+    // the gross and the fees in the tooltip: estimated, the fixture's fills carry no fee
+    expect(tradeFees(trade!)).toBe(
+      "Net of fees: gross −43.06 USD, fees −14.67 USD (estimated: taker 0.05 % of each fill, the exchange's fee was not journaled)",
     );
     expect(tradesAt(ALL, marker!.time + 60)).toEqual([]);
   });
@@ -155,5 +161,41 @@ describe("the states", () => {
     expect(formatCoin(-0.00094715)).toBe("−0.00094715 BTC");
     expect(formatCoin(0)).toBe("0.00000000 BTC");
     expect(formatCoin(null)).toBe("–");
+  });
+});
+
+describe("fees today (#215)", () => {
+  it("says what today's trades paid and the account's rest as funding & other", () => {
+    const tile = feesTile({
+      trades: 16,
+      gross_usd: -120.4,
+      gross_btc: -0.00136,
+      fees_usd: 250.6,
+      fees_btc: 0.00283,
+      net_usd: -371.0,
+      net_btc: -0.00419,
+      account_usd: -371.3,
+      account_btc: -0.004193,
+      other_usd: -0.3,
+      other_btc: -0.000003,
+      fees_source: "exchange",
+    });
+    expect(tile!.label).toBe("Fees today");
+    expect(tile!.value).toBe("−250.60 USD");
+    expect(tile!.detail).toBe("16 trades net −371.00 USD · funding & other −0.30 USD");
+    expect(tile!.tone).toBe("loss");
+    expect(tile!.title).toContain("gross −120.40 USD, fees −250.60 USD, net −371.00 USD");
+    expect(tile!.title).toContain("The account's change: −371.30 USD.");
+    expect(tile!.title).toContain("Fees: the exchange's.");
+  });
+
+  it("with no trade today the account is all funding & other", () => {
+    const tile = feesTile(ALL.tiles.fees_today);
+    expect([tile!.value, tile!.tone]).toEqual(["0.00 USD", "flat"]);
+    expect(tile!.detail).toBe("0 trades net 0.00 USD · funding & other +0.84 USD");
+  });
+
+  it("no tile when the server sent none", () => {
+    expect(feesTile(null)).toBeNull();
   });
 });

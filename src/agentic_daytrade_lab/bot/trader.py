@@ -1180,6 +1180,9 @@ class Bot:
             amount=fill.amount,
             price=fill.price,
             trade_id=fill.trade_id,
+            fee=fill.fee,
+            fee_currency=fill.fee_currency,
+            liquidity=fill.liquidity,
         )
         self._mark_fill(trade, fill, at, now)
 

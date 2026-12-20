@@ -81,9 +81,13 @@ describe("the trade's line", () => {
     expect(view.side).toBe("▲ Long");
     expect(view.decided).toBe("17:15 BRT");
     expect(view.average).toBe("45,595.8");
-    expect(view.pnl).toBe("−43.06 USD");
-    expect(view.pnlBtc).toBe("−0.000947 BTC");
-    expect(view.pnlB).toBe("−0.11 % of B");
+    // net of fees (#215): the fixture's fills carry none, so they are estimated at taker 0.05 %
+    expect(view.pnl).toBe("−57.73 USD");
+    expect(view.pnlBtc).toBe("−0.001269 BTC");
+    expect(view.pnlB).toBe("−0.15 % of B");
+    expect(view.pnlTitle).toBe(
+      "Net of fees: gross −43.06 USD, fees −14.67 USD (estimated: taker 0.05 % of each fill, the exchange's fee was not journaled)",
+    );
     expect(view.tone).toBe("loss");
     expect(view.duration).toBe("24 min 40 s");
     expect(view.slices).toBe("2 · 14,670 USD");

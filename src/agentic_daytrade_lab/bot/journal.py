@@ -13,7 +13,8 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | level, limit price and amount                                            |
 | `exit state`   | the exits' ladder after a decision (steps taken, base, levels used)      |
 | `fill`         | a fill of the bot's orders, as the order client linked it: the price it  |
-|                | touched and the exchange's time (`fill_time`)                            |
+|                | touched and the exchange's time (`fill_time`); since #215 the exchange's |
+|                | `fee` (in `fee_currency`, the coin), and `liquidity` (M maker, T taker)  |
 | `mark`         | what the monitor draws: signal, entry, exit or stop (`trade_event`)      |
 |                | a signal's, entry's and exit's `evidence` (#154, `evidence.py`): the 5 m |
 |                | levels and swings, the flow gate, B, the slice, the drawdown left        |
@@ -27,6 +28,10 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
+
+A fill's fee is read back by `fill_fee` (the Detail and Performance pages, the analyst): the
+exchange's `fee` when the line has one, else an estimate, the rate (maker on an "M" fill, else
+taker) x the fill's USD amount / its price, the inverse perpetual's fee in the coin.
 
 Intent is written before action (a slice's line before its order, an exit's before its
 order), so after a crash the journal never misses an order that was sent: at worst it names
@@ -290,6 +295,30 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.last_stops = list(record.get("stops") or [])
     elif event == OPEN_TRADE:
         trade.card = record
+
+
+@dataclass(frozen=True)
+class FillFee:
+    """A fill's fee in the coin (negative: a rebate) and whether the exchange said it."""
+
+    coin: float
+    exchange: bool
+
+
+def fill_fee(record: dict[str, Any], taker_fee: float, maker_fee: float = 0.0) -> FillFee:
+    """A `fill` line's fee in the coin (#215): the exchange's `fee` when the line carries one,
+    else the rate x amount / price (inverse: a USD amount's fee in the coin), maker when the
+    line says `liquidity` "M", taker otherwise (lines before #215 say neither: taker, the
+    conservative case); a `fee` it cannot read is estimated too. Raises KeyError, TypeError or
+    ValueError on a line without an amount or a price."""
+    fee = record.get("fee")
+    if fee is not None:
+        try:
+            return FillFee(float(fee), exchange=True)
+        except (TypeError, ValueError):
+            pass
+    rate = maker_fee if record.get("liquidity") == "M" else taker_fee
+    return FillFee(rate * float(record["amount"]) / float(record["price"]), exchange=False)
 
 
 @dataclass(frozen=True)
