@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.25 (draft) · 2026-12-20 · owner: PM · status: approved on merge
+Version 3.26 (draft) · 2026-12-20 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -164,6 +164,7 @@ Win rate is reported for context only.
 | C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
 | C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
+| C12 | **Test mode** (2026-12-20, `decisions/2026-12-20-test-mode.md`): one owner switch, `counted` or `test`, fixed per trade when it opens. Test trades send real testnet orders but count in no metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, test trades only). The monitor shows a TEST MODE banner and a Test panel. | decided 2026-12-20 |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
 
