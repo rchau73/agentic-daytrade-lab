@@ -121,6 +121,8 @@ class ShadowTrade:
     remaining: float = 1.0
     legs: tuple[Leg, ...] = ()
     closed: bool = False
+    fee: float = 0.0
+    """The taker fee rate counted in R (`fees_in_r`); 0: R is gross of fees."""
 
     @property
     def sign(self) -> float:
@@ -128,6 +130,10 @@ class ShadowTrade:
 
     def r_at(self, price: float) -> float:
         return self.sign * (price - self.entry) / self.risk
+
+    def net_r_at(self, price: float) -> float:
+        """R at this exit price, less the entry's and this exit's fees (0 without `fee`)."""
+        return self.r_at(price) - self.fee * (self.entry + price) / self.risk
 
     @property
     def result_r(self) -> float:
@@ -175,6 +181,9 @@ def pending(signal: Signal, levels: Sequence[Level], settings: DefendedSettings)
     else:
         trigger = signal.rejection.low - settings.entry_ticks * ticks
         stop = signal.extreme + settings.stop_ticks * ticks
+    floor = trigger * settings.min_stop_bp / 10_000
+    if abs(trigger - stop) < floor:  # the study's minimum stop: widen it, never narrow it
+        stop = trigger - floor if signal.side == "buy" else trigger + floor
     risk = abs(trigger - stop)
     sign = 1.0 if signal.side == "buy" else -1.0
     target = runner_target(signal.side, trigger + sign * settings.partial_r * risk, levels)
@@ -247,8 +256,10 @@ def enter(
     candle: Candle,
     amount: float,
     size_note: str,
+    settings: DefendedSettings | None = None,
 ) -> ShadowTrade:
     entry = candle.close
+    fee = settings.taker_fee if settings is not None and settings.fees_in_r else 0.0
     return ShadowTrade(
         id=p.id,
         side=p.side,
@@ -257,13 +268,14 @@ def enter(
         entry=entry,
         stop=p.stop,
         initial_stop=p.stop,
-        risk=abs(entry - p.stop),
+        risk=abs(entry - p.stop) + 2 * fee * entry,
         amount_usd=amount,
         size_note=size_note,
         score=p.score,
         inside_wall_range=p.inside_wall_range,
         against_gamma=p.against_gamma,
         target=p.target,
+        fee=fee,
     )
 
 
@@ -299,7 +311,7 @@ def breakout(
 def _exit(
     trade: ShadowTrade, time: datetime, label: ExitLabel, price: float, fraction: float
 ) -> Leg:
-    return Leg(time, label, price, round(fraction, 6), round(fraction * trade.r_at(price), 4))
+    return Leg(time, label, price, round(fraction, 6), round(fraction * trade.net_r_at(price), 4))
 
 
 def on_close(
@@ -361,6 +373,7 @@ def on_close(
                 t = replace(t, stop=trailed)
     if (
         not t.partial
+        and settings.time_stop_candles > 0
         and t.candles >= settings.time_stop_candles
         and t.best_r < settings.time_stop_min_r
     ):

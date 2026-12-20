@@ -105,8 +105,16 @@ class DefendedSettings(BaseModel):
     """A signal whose entry no 30 s close confirms within this many candles expires."""
     stop_ticks: int = Field(default=6, ge=0)
     """The stop: this many ticks beyond the defended extreme (fail fast)."""
-    time_stop_candles: int = Field(default=6, ge=1)
-    """The time stop: no +`time_stop_min_r` within this many 30 s candles: out at the close."""
+    min_stop_bp: float = Field(default=0.0, ge=0, le=500)
+    """The stop is at least this many basis points from the entry trigger, widened if the
+    defended extreme is closer (0: off). The study (docs/research/defended-levels.md) found a
+    round trip costs about 10 bp, so stops near 8 bp lose to fees; it suggests about 25 bp."""
+    fees_in_r: bool = False
+    """R includes the round trip's taker fees: risk = |entry - stop| + 2 x fee x entry, and each
+    exit's R is net of its fees (the study's suggestion)."""
+    time_stop_candles: int = Field(default=6, ge=0)
+    """The time stop: no +`time_stop_min_r` within this many 30 s candles: out at the close.
+    0 turns it off (the study: a clock time stop closed ~80 % of trades, each paying fees)."""
     time_stop_min_r: float = Field(default=0.5, ge=0)
     breakeven_r: float = Field(default=1.0, gt=0)
     partial_r: float = Field(default=2.0, gt=0)
