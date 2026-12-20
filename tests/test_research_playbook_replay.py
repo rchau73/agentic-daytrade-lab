@@ -160,3 +160,55 @@ def test_dvol_is_the_candle_closed_by_midnight() -> None:
     assert dvol_at_midnight(DVOL_T, DVOL, day) == 50.0
     t = np.array([int(START.timestamp())], dtype=np.int64)  # the 00:00-01:00 candle: not yet
     assert dvol_at_midnight(t, DVOL, day) is None
+
+
+def breakout() -> Bars:
+    """The dip into the put range, then a straight rise through its top: one slice, then the
+    breakout add at the first 30 s close above the range."""
+    rows: list[tuple[float, float, float, float, float]] = []
+    price = 45_700.0
+    rows += [(price, price + 2, price - 2, price, 1.0)] * 240
+    for _ in range(10):
+        o, price = price, price - 15
+        rows.append((o, o, price, price, 1.0))
+    for _ in range(80):
+        o, price = price, price + 10
+        rows.append((o, price, o, price, 1.0))
+    rows += [(price, price + 2, price - 2, price, 1.0)] * 240
+    return bars(rows)
+
+
+def test_the_breakout_add_in_the_replay() -> None:
+    out = run(breakout(), START)
+    [t] = out.filled
+    assert t.add == "filled" and len(t.entries) == 2
+    first, added = t.entries
+    assert first.price == pytest.approx(45_550.5)
+    assert added.price > t.range_high  # bought above the range: it buys strength
+    exits_ = [f for f in t.fills if f.kind.startswith("step")]
+    assert all(f.usd in (first.usd, added.usd) for f in exits_)  # one whole slice each
+
+
+def test_todays_rules_still_replay_for_the_comparison() -> None:
+    """`exits="steps_v3_23"`: the steps of a share of the position (15 % first), no add."""
+    old = run(scenario(), START, config=ReplayConfig(exits="steps_v3_23"))
+    [t, *_] = old.filled
+    step1 = [f for f in t.fills if f.kind == "step 1"]
+    assert step1 and sum(f.usd for f in step1) == pytest.approx(0.15 * t.filled_usd, abs=10)
+    assert t.add == ""
+    new = run(scenario(), START)
+    assert all(f.usd in {e.usd for e in new.filled[0].entries}
+               for f in new.filled[0].fills if f.kind.startswith("step"))  # fmt: skip
+
+
+def test_the_exits_comparison_report() -> None:
+    """#210's comparison renders both rule sets, the exits that filled and the add."""
+    from agentic_daytrade_lab.research.exits_per_slice import render
+
+    today = run(scenario(), START, config=ReplayConfig(exits="steps_v3_23"))
+    per_slice = run(breakout(), START)
+    text, sidecar = render({"steps_v3_23": (today, today), "per_slice": (per_slice, per_slice)}, {})
+    assert "One exit per slice vs today's exits" in text
+    assert "**The breakout add**" in text and "fired on 1 trades" in text
+    assert sidecar["breakout_add"]["no_limits"]["filled"] == 1
+    assert sidecar["exits"]["today"]["by_exit"]["step 1"] == 1

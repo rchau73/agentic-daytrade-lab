@@ -6,7 +6,7 @@ filled 210 + 14,540 + 10,320 USD (one stop in two parts). The exchange was flat 
 but the journal's card stayed `open`, `stops: []`, with no `trade closed`: the order client
 still held an order open that the exchange no longer had (its end never reached the bot), and
 the trade waited on it for hours. The replay here is the same shape in the fake world's sizes:
-slices of 200 USD, exit 1 of 60 USD, the stops 10 + 190 and 140 USD.
+slices of 200 USD, exit 1 one whole slice (#210), the other's stop filled in two parts, 10 + 190.
 """
 
 import math
@@ -26,13 +26,14 @@ from tests.test_bot import (  # noqa: F401  (the autouse fixture: no real key in
     x_orders,
 )
 
-AVERAGE = 2 * SLICE / (SLICE / 43_551.0 + SLICE / 43_501.0)
-BREAK_EVEN = math.ceil(AVERAGE * 2) / 2
+# exit 1 closes slice 2 (the latest, on equal risk); slice 1's stop goes to the break-even that
+# pays its fees (#210): its fill 43,551 x 1.0005 / 0.999 = 43,616.39, up to the tick
+BREAK_EVEN = math.ceil(43_551.0 * 1.0005 / 0.999 * 2) / 2
 
 
 async def exit_1(world: World) -> None:
-    """The price touches exit 1 (60 USD off slice 2); the next tick takes it: the build ends,
-    both stops go to break-even."""
+    """The price touches exit 1 (slice 2, whole); the next tick takes it: the build ends, the
+    other stop goes to the break-even that pays its fees."""
     bot = world.bot
     assert bot is not None and bot.trade is not None
     [x1] = [o for o in x_orders(world) if o["label"].endswith("-x1")]
@@ -42,18 +43,16 @@ async def exit_1(world: World) -> None:
     assert trade is not None and trade.meta.steps_taken == 1
     assert "exit step 1" in str(trade.build.ended)
     assert sorted((s["amount"], s["trigger_price"]) for s in world.fake.stops()) == [
-        (140.0, BREAK_EVEN),
-        (SLICE, BREAK_EVEN),
+        (SLICE, BREAK_EVEN)
     ]
 
 
 async def stops_fill(world: World) -> None:
-    """The break-even stops fill the rest: slice 1's in two parts, slice 2's at once."""
+    """The break-even stop fills the rest: slice 1's, in two parts."""
     assert world.client is not None
-    big, small = sorted(world.fake.stops(), key=lambda s: -s["amount"])
-    world.fake.fill(big["order_id"], 10.0, BREAK_EVEN)
-    world.fake.fill(big["order_id"], 190.0, BREAK_EVEN)
-    world.fake.fill(small["order_id"], 140.0, BREAK_EVEN)
+    [stop] = world.fake.stops()
+    world.fake.fill(stop["order_id"], 10.0, BREAK_EVEN)
+    world.fake.fill(stop["order_id"], 190.0, BREAK_EVEN)
     await until(lambda: world.client is not None and abs(world.client.state.position) < 1e-9)
     assert world.fake.position == 0
 

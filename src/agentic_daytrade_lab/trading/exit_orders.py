@@ -2,11 +2,12 @@
 
 `exits.py` decides; this module only turns its output into the order client's calls.
 
-**Resting exits (#130, steps 1-3 on touch).** `rest_calls` compares the plan
-(`exits.resting_exits`) with the exits resting on the exchange, by label
-(`adl-<run>-<trade>-x<step>`): a planned step with nothing resting is placed, one resting at
-another price or size is moved (`private/edit`), and one resting but no longer planned (its level
-went behind the entry, or X5 took the steps) is cancelled. An order that already rests as
+**Resting exits (#130; #210: one per slice).** `rest_calls` compares the plan
+(`exits.resting_exits`: one reduce-only limit per open slice, its whole size) with the exits
+resting on the exchange, by label (`adl-<run>-<trade>-x<exit>`): a planned exit with nothing
+resting is placed, one resting at another price or size is moved (`private/edit`), and one
+resting but no longer planned (its level went behind the entry, its slice was stopped, or X5's
+signal took the exits) is cancelled. An order that already rests as
 planned sends nothing, so a restart that finds its orders resting places none twice.
 
 **Decisions** (`calls`), in the order the PRD gives (E4 §4: the stops move *after* the exit):

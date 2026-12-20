@@ -13,8 +13,14 @@ way `bot/trader.py` calls it, bar by bar:
   a pullback) followed at once by `entries.on_flow`, as the bot's `_on_flow(force=True)`;
 - **between closes**, the exchange: the working stop-limit fills, each slice's stop fires, and
   the resting exits fill (`exits.on_touch`, which plans them with `exits.resting_exits` and takes
-  each fill with `exits.on_exit_fill`: break-even after exits 1 and 2, the merge rule, the steps
-  15/20/20/20/25 %);
+  each fill with `exits.on_exit_fill`: one exit per slice, the first one paying the fees, the
+  last at X5, the merge rule, the break-even that pays its fees after the first exit, #210);
+- **the breakout add** (#210): at a 30 s close, a 1-slice trade's close outside its range in its
+  favour (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that
+  close with its stop at the candle's extreme; it fills in the next bar or is cancelled;
+- **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
+  `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
+  breakout add), for the comparison;
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
   carries over), `close_all_due` at each 30 s close (C3).
@@ -46,6 +52,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
 
 import numpy as np
 
@@ -53,17 +60,23 @@ from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.research import exits_v3_23
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
 from agentic_daytrade_lab.trading import continuation, entries, exits, playbook
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
+    Intent,
     Leg,
+    Order,
+    Refused,
     b_in_btc,
+    check_order,
     close_all_due,
     day_budget,
     day_limits,
+    drawdown_room,
     margin_band,
     slice_amount,
     worst_case_loss,
@@ -103,6 +116,9 @@ class ReplayConfig:
     optimistic: bool = False
     """A bound, not the bot: inside a 30 s bar the resting exits fill first and on a touch, and
     a slice is never stopped in the bar it filled."""
+    exits: Literal["per_slice", "steps_v3_23"] = "per_slice"
+    """The exits: one per slice with the breakout add (PRD v3.24, #210), or today's rules
+    before it, frozen in `exits_v3_23` (the steps of a share of the position)."""
 
 
 @dataclass(frozen=True)
@@ -305,6 +321,7 @@ class Fill:
     usd: float
     pnl_btc: float  # net of this fill's fee (an entry: minus its fee)
     fee_btc: float
+    levels: str = ""  # an exit's target: "X1", "X1+X2", "X5", "runner"
 
 
 @dataclass
@@ -328,6 +345,8 @@ class ReplayTrade:
     ended: str = ""
     closed_at: datetime | None = None
     slices: int = 0
+    add: str = ""
+    """The breakout add (#210): "" none, "refused", "unfilled", "filled", "stopped"."""
 
     @property
     def side(self) -> int:
@@ -456,6 +475,7 @@ class _Open:
     pending_filled: float = 0.0
     pending_price: float | None = None
     fills_by_label: dict[str, float] = field(default_factory=dict)
+    add: entries.Slice | None = None  # the breakout add while it works (one bar)
 
     @property
     def side(self) -> exits.Side:
@@ -483,7 +503,14 @@ class Replay:
         self.cfg = config or ReplayConfig()
         self.const = constitution or ConstitutionConfig()
         self.entry_settings = entries.DEFAULT_SETTINGS
-        self.exit_settings = exits.DEFAULT_EXIT_SETTINGS
+        self.per_slice = self.cfg.exits == "per_slice"
+        self.X: Any = exits if self.per_slice else exits_v3_23
+        """The exits' module: the bot's (#210), or today's before it (the comparison)."""
+        self.exit_settings: Any = (
+            replace(exits.DEFAULT_EXIT_SETTINGS, taker_fee=self.cfg.taker_fee)
+            if self.per_slice
+            else exits_v3_23.DEFAULT_EXIT_SETTINGS
+        )
         self.cont_settings = continuation.DEFAULT_CONTINUATION
         b = series.bars
         self.t = [int(x) for x in b.t]
@@ -590,7 +617,7 @@ class Replay:
 
     # -- fills
     def _fill(self, op: _Open, when: datetime, kind: str, price: float, usd: float,
-              entry_price: float | None, maker: bool) -> None:  # fmt: skip
+              entry_price: float | None, maker: bool, levels: str = "") -> None:  # fmt: skip
         fee_rate = self.cfg.maker_fee if maker else self.cfg.taker_fee
         fee = fee_rate * usd / price
         if entry_price is None:  # an entry
@@ -599,7 +626,7 @@ class Replay:
             sign = 1 if op.side == "long" else -1
             pnl = sign * usd * (1 / entry_price - 1 / price) - fee
         self.realized += pnl
-        op.trade.fills.append(Fill(when, kind, price, usd, pnl, fee))
+        op.trade.fills.append(Fill(when, kind, price, usd, pnl, fee, levels))
 
     def _exit_fills(self, op: _Open, d: exits.ExitDecision, when: datetime,
                     market_price: float | None, maker: bool) -> None:  # fmt: skip
@@ -612,7 +639,7 @@ class Replay:
                 if usd <= EPS:
                     continue
                 self._fill(op, when, f"step {step.step}", price, usd,
-                           op.fills_by_label[label], maker)  # fmt: skip
+                           op.fills_by_label[label], maker, "+".join(step.levels))  # fmt: skip
 
     def _close_all(self, op: _Open, when: datetime, price: float, why: str) -> None:
         pos = op.position
@@ -663,8 +690,15 @@ class Replay:
                     )
                     op.build = step.build
                 op.pending_filled, op.pending_price = 0.0, None
+                if op.add is not None:  # the breakout add works one bar: not filled, cancelled
+                    op.trade.add = "unfilled"
+                    op.add = None
+                if self.per_slice and op.size > EPS and row is not None:
+                    self._aim(op, k, row)
                 if op.size > EPS and row is not None and k >= 2:
                     self._x5(op, k, now, row)
+                if self.per_slice and op.size > EPS and candle.end > op.build.decided_at:
+                    self._breakout_add(op, k, now, row)
             five = self.s.closing.get(k)
             if five is not None:
                 self._on_5m(five, k, now, row)
@@ -730,6 +764,8 @@ class Replay:
                 pos = op.position
                 if not stopped and pos is not None and pos.size > EPS:
                     stepped = self._resting(op, pos, fav, now)
+        if op.add is not None:
+            stopped = self._add_fill(op, k, now) or stopped
         pending = op.build.pending
         if pending is not None and op.build.ended is None:
             trig, limit = pending.trigger, pending.limit
@@ -740,11 +776,11 @@ class Replay:
                 if math.isfinite(price):
                     label = f"{op.trade.number}-{pending.number}"
                     usd = pending.amount
-                    new = exits.Slice(label, price, usd, usd, pending.stop)
+                    new = self.X.Slice(label, price, usd, usd, pending.stop)
                     op.fills_by_label[label] = price
                     self._fill(op, now, "entry", price, usd, None, False)
                     if op.position is None:
-                        op.position = exits.Position(side=op.side, slices=(new,))
+                        op.position = self.X.Position(side=op.side, slices=(new,))
                     else:
                         op.position = replace(op.position, slices=(*op.position.slices, new))
                     op.pending_filled, op.pending_price = usd, price
@@ -779,6 +815,8 @@ class Replay:
             self._fill(op, now, "stop", price, s.size, s.fill_price, False)
             slices[i] = replace(s, size=0.0)
             stopped = True
+            if s.label.endswith("-add"):
+                op.trade.add = "stopped"
         op.position = replace(pos, slices=tuple(slices))
         return stopped
 
@@ -789,7 +827,7 @@ class Replay:
             return False
         side = 1 if op.side == "long" else -1
         through = fav if self.cfg.optimistic else fav - side * self.cfg.tick
-        d = exits.on_touch(pos, self.market, through, now, self.exit_settings)
+        d = self.X.on_touch(pos, self.market, through, now, self.exit_settings)
         if d.steps:
             self._exit_fills(op, d, now, None, True)
         op.position = d.position
@@ -801,15 +839,95 @@ class Replay:
         recent = self.s.c30[k - 2 : k + 1]
         if recent[0].end != recent[1].start or recent[1].end != recent[2].start:
             return
-        ranges = exits.wall_ranges(row, op.side)
+        ranges = self.X.wall_ranges(row, op.side)
         own = (op.build.range_low, op.build.range_high)
-        d = exits.on_close_30s(pos, recent, ranges, self.exit_settings, own)
+        d = self.X.on_close_30s(pos, recent, ranges, self.exit_settings, own)
         if not d.steps:
             return
         side = 1 if op.side == "long" else -1
         self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
         op.position = d.position
         self._end_build(op, "exit step taken (X5): the build ends", now)
+
+    # -- the breakout add (#210)
+    def _aim(self, op: _Open, k: int, row: WallRow) -> None:
+        """X5 and the range after it at this close (the last exit rests at X5's far edge)."""
+        assert op.position is not None
+        own = (op.build.range_low, op.build.range_high)
+        ranges = exits.wall_ranges(row, op.side)
+        op.position = exits.aim(op.position, ranges, own, self.c[k])
+
+    def _breakout_add(self, op: _Open, k: int, now: datetime, row: WallRow | None) -> None:
+        """A 1-slice trade's close outside its range in its favour: the build ends and one more
+        slice works for one bar, a stop entry at the close (as the bot's `_breakout_add`)."""
+        pos = op.position
+        if pos is None:
+            return
+        candle = self.s.c30[k]
+        add = exits.breakout_add(pos, candle, op.build.range_low, op.build.range_high)
+        if add is None:
+            return
+        self._end_build(op, "breakout add: the build ends", now)
+        op.position = pos = replace(pos, added=True)
+        context = self.context(now, self.c[k], row)
+        size = context.size.amount
+        verdict = check_order(
+            context.account,
+            Order(Intent.ENTRY, slices=1, amount=size, has_stop=True),
+            now,
+            self.const,
+        )
+        fee = self.cfg.taker_fee
+        room = drawdown_room(context.account, self.const)
+        base = sum(
+            worst_case_loss([Leg(s.size, s.fill_price)], None, s.stop, self.const, fee)
+            for s in pos.slices
+            if s.size > EPS
+        )
+        per_usd = worst_case_loss([], Leg(1.0, add.trigger), add.stop, self.const, fee)
+        step = self.const.contract_usd
+        fits = (room - base) / per_usd if per_usd > 0 else 0.0
+        amount = min(size, math.floor(max(fits, 0.0) / step + EPS) * step)
+        if isinstance(verdict, Refused) or amount < step:
+            op.trade.add = "refused"
+            return
+        offset = self.entry_settings.limit_offset_ticks * self.cfg.tick
+        side = 1 if op.side == "long" else -1
+        op.add = entries.Slice(0, add.trigger, add.trigger + side * offset, add.stop, amount, now)
+        op.trade.add = "placed"
+
+    def _add_fill(self, op: _Open, k: int, now: datetime) -> bool:
+        """The add's stop entry in bar k, as a slice's (trigger + a tick, capped by its limit,
+        stopped in the same bar on the worse order). True when it was stopped in the bar."""
+        add, pos = op.add, op.position
+        assert add is not None and pos is not None
+        tick = self.cfg.tick
+        side = 1 if op.side == "long" else -1
+        o, h, lo = self.o[k], self.h[k], self.lo[k]
+        fav, adverse = (h, lo) if side == 1 else (lo, h)
+        if side * (fav - add.trigger) < 0:
+            return False
+        price = (o if side * (o - add.trigger) >= 0 else add.trigger) + side * tick
+        if side * (price - add.limit) > 0:
+            if side * (adverse - add.limit) > 0:
+                return False  # gapped past its limit: no fill
+            price = add.limit
+        label = f"{op.trade.number}-add"
+        op.add = None
+        op.fills_by_label[label] = price
+        self._fill(op, now, "entry", price, add.amount, None, False)
+        op.position = replace(
+            pos, slices=(*pos.slices, exits.Slice(label, price, add.amount, add.amount, add.stop))
+        )
+        op.trade.add = "filled"
+        if not self.cfg.optimistic and side * (adverse - add.stop) <= 0:
+            self._fill(op, now, "stop", add.stop - side * tick, add.amount, price, False)
+            kept = tuple(replace(s, size=0.0) if s.label == label else s
+                         for s in op.position.slices)  # fmt: skip
+            op.position = replace(op.position, slices=kept)
+            op.trade.add = "stopped"
+            return True
+        return False
 
     def _near(self, candle: Candle, row: WallRow | None) -> bool:
         """The candle reached a range or its edges: only then can a decision or a continuation
@@ -835,12 +953,12 @@ class Replay:
         if need:
             ind = self._indicators(five)
             try:
-                self.market = exits.market_5m(ind, now)
+                self.market = self.X.market_5m(ind, now)
             except ValueError:
                 self.market = None
         if op is not None and op.size > EPS and self.market is not None:
             assert op.position is not None
-            d = exits.on_close_5m(op.position, self.market, self.exit_settings)
+            d = self.X.on_close_5m(op.position, self.market, self.exit_settings)
             side = 1 if op.side == "long" else -1
             self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
             op.position = d.position
