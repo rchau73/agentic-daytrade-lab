@@ -20,6 +20,9 @@ export type RangeSide = "call" | "put";
 export type DayType = "quiet" | "normal" | "high";
 export type WidthSource = "file" | "env";
 export type WidthField = "quiet" | "normal" | "high" | "order";
+export type AnalystPeriod = "day" | "week";
+export type TradeSource = "live" | "shadow";
+export type NarrativeCheck = "passed" | "failed" | "no_llm";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -588,6 +591,165 @@ export interface RangeSettingsView {
 export interface RangeRefusal {
   message: string;
   problems: RangeProblem[];
+}
+
+/** One row of a statistics table: the closed trades of one key (a setup, a session...). */
+export interface AnalystGroup {
+  key: string;
+  count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  expectancy_r: number | null;
+  expectancy_btc: number | null;
+  expectancy_b_pct: number | null;
+  total_r: number | null;
+  total_btc: number;
+  avg_win_r: number | null;
+  avg_loss_r: number | null;
+  avg_win_btc: number | null;
+  avg_loss_btc: number | null;
+  mae_r: number | null;
+  mfe_r: number | null;
+  excursions: number;
+  stops_btc: number;
+  stops: number;
+  runners_btc: number;
+  runners: number;
+}
+
+/** The statistics of one source (live or shadow): all its trades, then by setup, by session */
+export interface AnalystTables {
+  source: TradeSource;
+  all: AnalystGroup;
+  by_setup: AnalystGroup[];
+  by_session: AnalystGroup[];
+  by_regime: AnalystGroup[];
+  by_day_type: AnalystGroup[];
+}
+
+/** One figure against the previous period of the same length: null when either is unknown. */
+export interface AnalystChange {
+  source: TradeSource;
+  metric: string;
+  current: number | null;
+  previous: number | null;
+  change: number | null;
+}
+
+/** One closed trade the statistics counted, with the journal lines the narrative may cite. */
+export interface AnalystTrade {
+  trade_id: string;
+  source: TradeSource;
+  setup: string;
+  side: TradeSide;
+  session: string;
+  regime: string;
+  day_type: string;
+  decided_at: string;
+  closed_at: string | null;
+  pnl_btc: number;
+  r: number | null;
+  pnl_b_pct: number | null;
+  exit: string;
+  lines: string[];
+}
+
+/** One result a study reports in its JSON summary (`docs/research/<name>.json`). */
+export interface AnalystFinding {
+  name: string;
+  value: number | null;
+  unit: string | null;
+  n: number | null;
+  low: number | null;
+  high: number | null;
+  note: string | null;
+}
+
+/** A study's (or a harness run's) JSON summary, as it wrote it; `doc` its report. */
+export interface AnalystStudy {
+  study: string;
+  title: string;
+  status: string;
+  updated: string | null;
+  doc: string | null;
+  summary: string | null;
+  findings: AnalystFinding[];
+}
+
+/** The books (BTC, #168) over the period: the days with a book, their mean B in BTC, and */
+export interface AnalystBooks {
+  days: number;
+  b_btc: number | null;
+  live_pnl_btc: number;
+  live_pnl_b_pct: number | null;
+}
+
+/** The statistics of a period, computed in Python from the journal, the books and the */
+export interface AnalystStatistics {
+  asset: string;
+  period: AnalystPeriod;
+  first_day: string;
+  last_day: string;
+  previous_first_day: string;
+  previous_last_day: string;
+  live: AnalystTables;
+  shadow: AnalystTables;
+  changes: AnalystChange[];
+  books: AnalystBooks;
+  trades: AnalystTrade[];
+  studies: AnalystStudy[];
+  missing: string[];
+}
+
+/** A proposed change: which parameter, the change, the evidence. Only a proposal: it needs */
+export interface AnalystProposal {
+  parameter: string;
+  change: string;
+  evidence: string;
+}
+
+/** What the model wrote, and the number check on it (#180). */
+export interface AnalystNarrative {
+  check: NarrativeCheck;
+  model: string | null;
+  reason: string | null;
+  worked: string[];
+  failed: string[];
+  proposals: AnalystProposal[];
+  unmatched: string[];
+  rejected: string | null;
+}
+
+/** `GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180). */
+export interface AnalystReport {
+  id: string;
+  period: AnalystPeriod;
+  day: string;
+  generated_at: string;
+  statistics: AnalystStatistics;
+  narrative: AnalystNarrative;
+}
+
+/** One row of the Research page's list of reports. */
+export interface AnalystReportSummary {
+  id: string;
+  period: AnalystPeriod;
+  day: string;
+  generated_at: string;
+  check: NarrativeCheck;
+  live_trades: number;
+  shadow_trades: number;
+  live_expectancy_r: number | null;
+  shadow_expectancy_r: number | null;
+  proposals: number;
+}
+
+/** `GET /api/analyst/reports`: the reports, newest first. `found` is false when the */
+export interface AnalystReportList {
+  reports: AnalystReportSummary[];
+  found: boolean;
+  unreadable: string[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

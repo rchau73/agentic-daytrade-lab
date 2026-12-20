@@ -115,7 +115,14 @@ def test_the_build_context_excludes_secrets_and_local_state() -> None:
     patterns = {line.strip() for line in lines if line.strip() and not line.startswith("#")}
     assert "*" in patterns  # everything out first, then only the package let back in
     allowed = {p for p in patterns if p.startswith("!")}
-    assert allowed == {"!pyproject.toml", "!README.md", "!LICENSE", "!src/", "!frontend/"}
+    assert allowed == {
+        "!pyproject.toml",
+        "!README.md",
+        "!LICENSE",
+        "!src/",
+        "!frontend/",
+        "!docs/research/",  # the studies the analyst reads (#180): text, no secrets
+    }
     for name in (".env", ".env.*", ".venv", "data/", ".git", ".claude/", ".adl/"):
         assert name in patterns
     # the page's sources only: a local build or node_modules never reaches the image
@@ -168,7 +175,16 @@ def compose() -> dict[str, Any]:
 
 def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
     services = compose()["services"]
-    assert set(services) == {"recorder", "walls", "flow", "retention", "monitor", "books", "bot"}
+    assert set(services) == {
+        "recorder",
+        "walls",
+        "flow",
+        "retention",
+        "monitor",
+        "books",
+        "bot",
+        "analyst",
+    }
     commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
     assert commands == {
         "recorder": ["adl-candles", "record"],
@@ -177,6 +193,7 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "monitor": ["adl-monitor", "--host"],
         "books": ["adl-books"],
         "bot": ["adl-bot", "--root"],
+        "analyst": ["adl-analyst", "--root"],
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
     for name, service in services.items():
@@ -209,8 +226,27 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
         "${ADL_DATA_DIR:-data}:/app/data:ro",
         "bot:/app/bot:ro",
         "settings:/app/settings",  # the Settings page's only writable mount (#166)
+        "reports:/app/reports:ro",  # the analyst's reports (#180)
     ]
     assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
+
+
+def test_the_analyst_reads_the_bot_and_the_data_and_writes_only_its_reports() -> None:
+    """#180: the analyst never changes the bot. It mounts the journal and the data read only,
+    writes only its reports volume (which the monitor reads, read only), gets no API key (a
+    local model, Ollama on the host, at night) and runs its own night schedule."""
+    services = compose()["services"]
+    analyst = services["analyst"]
+    assert analyst["volumes"] == [
+        "${ADL_DATA_DIR:-data}:/app/data:ro",
+        "bot:/app/bot:ro",
+        "reports:/app/reports",
+    ]
+    assert analyst["command"][-1] == "schedule"
+    assert "/app/reports" in analyst["command"] and "/app/bot" in analyst["command"]
+    assert "profiles" not in analyst
+    assert "/app/reports" in services["monitor"]["command"]
+    assert "reports" in compose()["volumes"]
 
 
 def test_each_recorder_has_a_health_check_on_its_own_data() -> None:

@@ -5,6 +5,8 @@
 !README.md
 !LICENSE
 !src/
+# The studies (Markdown and their JSON summaries) the analyst reads (#180).
+!docs/research/
 # The monitor's page sources, built in the image's first stage; never local builds or packages.
 !frontend/
 frontend/node_modules/

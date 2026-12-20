@@ -76,6 +76,7 @@ adl-monitor = "agentic_daytrade_lab.monitor.cli:main"
 adl-books = "agentic_daytrade_lab.monitor.books:main"
 adl-bot = "agentic_daytrade_lab.bot.cli:main"
 adl-guard = "agentic_daytrade_lab.guard:main"
+adl-analyst = "agentic_daytrade_lab.analyst.cli:main"
 
 [build-system]
 requires = ["hatchling"]

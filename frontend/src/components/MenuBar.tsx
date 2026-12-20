@@ -1,7 +1,7 @@
 import type { MouseEvent } from "react";
 import { navigate, ROUTES, type RouteId } from "../lib/route";
 
-/** The menu bar (#154): Overview · Detail · Performance · Settings (#166). Real links, so Tab, Enter, a middle
+/** The menu bar (#154): Overview · Detail · Performance · Research (#180) · Settings (#166). Real links, so Tab, Enter, a middle
  * click and "open in a new tab" all work; a plain click changes the page without a reload. The
  * current page is marked with `aria-current` and an underline, not by colour alone. On the
  * Overview at desktop widths, "Reset layout" (#156) puts its panels back where they start. */

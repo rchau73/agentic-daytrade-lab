@@ -1,0 +1,170 @@
+"""`adl-analyst` (#180): the analyst's report, now or on its schedule.
+
+    adl-analyst run --period day [--date 2026-12-19]  # one report (default: yesterday, UTC)
+    adl-analyst --no-llm run --period week            # the 7 days to yesterday, statistics only
+    adl-analyst schedule                              # the loop the compose service runs
+
+The schedule runs only at night, 01:00-06:00 BRT (04:00-09:00 UTC), when the market is quiet and
+a local model may load the machine: each night the day's report for the UTC day before, and on
+Saturday's night also the week's (the 7 days ending Friday). A report already written is not
+written again; `run` always writes (it replaces the report).
+
+Roots, as the other commands: `--root` (the books; default `ADL_DATA_ROOT`, else `data`),
+`--journal-root` (the bot's journal; `ADL_JOURNAL_ROOT`, else the root), `--reports-root` (where
+`reports/analyst/` goes; `ADL_REPORTS_ROOT`, else the root) and `--studies` (the studies' JSON
+summaries; `ADL_RESEARCH_DIR`, else `docs/research`).
+
+The model is the light tier (ADR 0004: Ollama first, local and free, then Groq with a key), read
+from the usual settings. No model reachable: the report is the statistics only.
+"""
+
+import argparse
+import logging
+import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from agentic_daytrade_lab.analyst.narrative import statistics_only, write_narrative
+from agentic_daytrade_lab.analyst.report import (
+    REPORTS_ROOT_ENV,
+    ReportStore,
+    build_report,
+    report_id,
+)
+from agentic_daytrade_lab.analyst.stats import statistics
+from agentic_daytrade_lab.bot.journal import default_roots
+from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.monitor.books import BooksStore
+from agentic_daytrade_lab.monitor.schema import AnalystNarrative, AnalystPeriod, AnalystReport
+
+log = logging.getLogger(__name__)
+
+RESEARCH_DIR_ENV = "ADL_RESEARCH_DIR"
+BRT = timedelta(hours=-3)
+"""Brasília time, UTC-3 all year (no summer time since 2019)."""
+NIGHT_START_HOUR, NIGHT_END_HOUR = 1, 6
+"""The window in BRT hours: [01:00, 06:00)."""
+SATURDAY = 5
+CHECK_EVERY_S = 300.0
+
+
+@dataclass(frozen=True)
+class Roots:
+    data: Path
+    journal: Path
+    reports: Path
+    studies: Path
+
+
+def run_report(
+    period: AnalystPeriod,
+    day: date,
+    roots: Roots,
+    asset: str,
+    now: datetime,
+    narrate: Callable[..., AnalystNarrative] | None,
+) -> AnalystReport:
+    """Compute, narrate (unless `narrate` is None), check and write one report."""
+    stats = statistics(
+        asset, period, day, roots.journal, BooksStore(roots.data), studies_dir=roots.studies
+    )
+    narrative = narrate(stats) if narrate is not None else statistics_only("no model asked")
+    report = build_report(stats, narrative, now)
+    json_path, md_path = ReportStore(roots.reports).write(report)
+    log.info("analyst: wrote %s and %s (check %s)", json_path, md_path, narrative.check)
+    return report
+
+
+def llm_narrator(settings: Settings) -> Callable[..., AnalystNarrative]:
+    """The light tier's narrator; without a configured provider, statistics only."""
+    from agentic_daytrade_lab.llm import build_tier, is_configured
+
+    providers = [p for p in settings.light_providers if is_configured(p, settings)]
+    names = {
+        "ollama": settings.ollama_model,
+        "groq": settings.groq_model,
+        "gemini": settings.gemini_model,
+    }
+    name = ", ".join(f"{p} {names[p]}" for p in providers) or None
+    try:
+        model = build_tier(settings.light_providers, settings)
+    except (ValueError, ImportError) as error:
+        reason = f"no model configured ({error})"
+        return lambda stats: statistics_only(reason)
+    return lambda stats: write_narrative(stats, model, name)
+
+
+def due(now: datetime, store: ReportStore) -> list[tuple[AnalystPeriod, date]]:
+    """The reports to write now: none outside the night window; in it, yesterday's (UTC) day
+    report, and on Saturday's night (BRT) the week's, each unless it is written already."""
+    local = now.astimezone(UTC) + BRT
+    if not NIGHT_START_HOUR <= local.hour < NIGHT_END_HOUR:
+        return []
+    yesterday = now.astimezone(UTC).date() - timedelta(days=1)
+    out: list[tuple[AnalystPeriod, date]] = []
+    if not store.exists(report_id("day", yesterday)):
+        out.append(("day", yesterday))
+    if local.weekday() == SATURDAY and not store.exists(report_id("week", yesterday)):
+        out.append(("week", yesterday))
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    data_default, journal_default = default_roots()
+    parser = argparse.ArgumentParser(
+        prog="adl-analyst", description="The AI analyst's report on live and shadow trades."
+    )
+    parser.add_argument("--root", default=data_default, help="the books (recorders' data)")
+    parser.add_argument("--journal-root", default=journal_default, help="default: --root")
+    parser.add_argument("--reports-root", default=os.environ.get(REPORTS_ROOT_ENV) or None,
+                        help="where reports/analyst/ is written; default: --root")  # fmt: skip
+    parser.add_argument(
+        "--studies",
+        default=os.environ.get(RESEARCH_DIR_ENV) or "docs/research",
+        help="the studies' JSON summaries",
+    )
+    parser.add_argument("--no-llm", action="store_true", help="statistics only, no model call")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="write one report now")
+    run.add_argument("--period", choices=("day", "week"), default="day")
+    run.add_argument("--date", type=date.fromisoformat, default=None,
+                     help="the period's last UTC day (default: yesterday)")  # fmt: skip
+    commands.add_parser("schedule", help="write the reports each night (01:00-06:00 BRT)")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    data = Path(args.root)
+    roots = Roots(
+        data=data,
+        journal=Path(args.journal_root) if args.journal_root else data,
+        reports=Path(args.reports_root) if args.reports_root else data,
+        studies=Path(args.studies),
+    )
+    settings = Settings()
+    narrate = None if args.no_llm else llm_narrator(settings)
+    if args.command == "run":
+        now = datetime.now(UTC)
+        day = args.date or now.date() - timedelta(days=1)
+        report = run_report(args.period, day, roots, settings.asset, now, narrate)
+        print(f"{report.id}: narrative check {report.narrative.check}")
+        return 0
+    store = ReportStore(roots.reports)
+    try:
+        while True:
+            now = datetime.now(UTC)
+            for period, day in due(now, store):
+                try:
+                    run_report(period, day, roots, settings.asset, now, narrate)
+                except Exception:  # one bad night must not stop the next
+                    log.exception("analyst: the %s report of %s failed", period, day)
+            time.sleep(CHECK_EVERY_S)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

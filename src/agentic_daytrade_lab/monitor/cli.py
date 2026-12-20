@@ -26,6 +26,7 @@ The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' wi
 
 import argparse
 import logging
+import os
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -66,6 +67,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="the bot's journal (<journal-root>/journal/<ASSET>/<day>.jsonl); default --root",
     )
+    parser.add_argument(
+        "--reports-root",
+        default=os.environ.get("ADL_REPORTS_ROOT") or None,
+        help="the analyst's reports (<reports-root>/reports/analyst/, #180); default --root",
+    )
     parser.add_argument("--static", default="frontend/dist", help="the built page")
     parser.add_argument(
         "--backfill-hours",
@@ -79,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn  # the monitor extra; imported here so --help works without it
 
+    from agentic_daytrade_lab.analyst.report import ReportStore
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
@@ -133,7 +140,10 @@ def main(argv: list[str] | None = None) -> int:
         asset, books=BooksStore(root), snapshots=AccountStore(root), journal=journal
     )
     ranges = RangeSettingsPage(root, asset, settings)  # the Settings page (#166)
-    app = create_app(service, Path(args.static), flow, account, journal, performance, ranges)
+    reports = ReportStore(Path(args.reports_root) if args.reports_root else root)  # #180
+    app = create_app(
+        service, Path(args.static), flow, account, journal, performance, ranges, reports
+    )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 
