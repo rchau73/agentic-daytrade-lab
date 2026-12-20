@@ -461,7 +461,7 @@ function ShadowSection({ day, data, failed }: { day: string; data: ShadowDay | n
     <section className={`${CARD} overflow-x-auto border-dashed border-shadow/50`} aria-labelledby="shadow-title" data-testid="shadow-section">
       <header className="flex flex-wrap items-baseline gap-x-3 px-3 py-2">
         <h2 id="shadow-title" className="text-[14px] font-semibold text-shadow">
-          Shadow trades · defended levels
+          Shadow trades · defended levels and sweeps
         </h2>
         <p className="text-[12px] text-muted">
           Hypothetical: the bot placed no order. Never counted in the P&amp;L or on Performance.
@@ -520,6 +520,7 @@ function ShadowTable({ trades }: { trades: ShadowTradeData[] }) {
               </td>
               <td className={`whitespace-nowrap px-2 py-1 ${t.side === "buy" ? "text-up-text" : "text-down-text"}`}>
                 Shadow {t.side === "buy" ? "▲ Long" : "▼ Short"}
+                {t.setup === "sweep reclaim" ? " · sweep" : ""}
               </td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{Math.round(t.score)}</td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{price(t.entry)}</td>

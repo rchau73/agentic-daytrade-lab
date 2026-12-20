@@ -3,8 +3,10 @@ import type { ShadowDay } from "../schema";
 import { bucketOf } from "./book";
 import type { Flag } from "./flow";
 import type { Print } from "./prints";
-import { shadowSignal, shadowTrade } from "./shadow.fixture";
+import { shadowSignal, shadowTrade, sweepSignal } from "./shadow.fixture";
+import { clock } from "./time";
 import {
+  breakoutWord,
   FADE_FLOOR,
   isAbsorbed,
   laneMarks,
@@ -85,6 +87,17 @@ afterEach(() => {
 describe("the lane's words", () => {
   it("names a defended level with its tests, score and status", () => {
     expect(levelText(SUPPORT)).toBe("S 46,344 · 2 tests · 80 · new");
+  });
+
+  it("names a sweep reclaim (#204) with its glyph, how far it swept, score and status", () => {
+    expect(levelText(sweepSignal())).toBe("⤴ sweep 98,540 · 2.0 bp · 60 · entered");
+    expect(levelText(sweepSignal({ kind: "resistance", status: "new" }))).toBe("⤵ sweep 98,540 · 2.0 bp · 60 · new");
+  });
+
+  it("reads the breakout word in a sweep ladder's note too", () => {
+    expect(breakoutWord("exit 4 at X5 call wall 47,000 range 46,906.0; no breakout (range 1.1x): the runner exits")).toBe("none");
+    expect(breakoutWord("breakout confirmed (range 2x)")).toBe("confirmed");
+    expect(breakoutWord("exit 1 at X1 EMA 9 46,400.0")).toBeNull();
   });
 
   it("shortens the detector's flow signs, keeping its numbers", () => {
@@ -234,6 +247,18 @@ describe("the event strip", () => {
     );
     expect(entries.find((e) => e.id === "a:sign:dom refill")?.evidence).toBe("bids at 46,344.0 182k → 64k → 171k USD");
     expect(selectionText(level)).toBe("Support defended · 46,344 · 14:32:30");
+  });
+
+  it("lists a sweep reclaim (#204) with its glyph and evidence", () => {
+    const [entry] = stripEntries(day({ signals: [sweepSignal()], trades: [] }));
+    expect(`${entry!.glyph} ${entry!.title}`).toBe("⤴ Sweep below reclaimed");
+    expect(entry!.evidence).toBe(
+      `day low −1.85 % · open −1.5 % · swept 2.0 bp below at ${clock("2026-12-18T13:40:30.000Z")} to 98,520.0 · reclaimed by the same candle, close at 94 % of its range · buys 1.86M vs sells 1.49M · score 60 · entered · trigger 98,552.5 · stop 98,306.0`,
+    );
+    const lane = laneMarks(day({ signals: [sweepSignal()], trades: [] }), NO_SEEN, [], Date.parse("2026-12-18T13:41:05Z"));
+    const level = lane.find((m) => m.kind === "level")!;
+    expect(level.glyph).toBe("⤴");
+    expect(level.label).toBe("Sweep below 98,540.0 reclaimed, score 60, entered");
   });
 
   it("names an ended level by its status, with its why", () => {

@@ -16,7 +16,7 @@ import type { ShadowDay, ShadowSign, ShadowSignalData, ShadowTradeData } from ".
 import type { Flag } from "./flow";
 import { price } from "./journal";
 import type { Print } from "./prints";
-import { formatR, levelPrice, STATUS_WORD } from "./shadow";
+import { formatR, isSweep, levelPrice, STATUS_WORD, sweepGlyph } from "./shadow";
 import { clock } from "./time";
 
 // --- timing ------------------------------------------------------------------------------------
@@ -149,8 +149,12 @@ const SIGN: Record<ShadowSign["name"], { glyph: string; title: string }> = {
   "delta turning": { glyph: "↺", title: "Delta turned" },
 };
 
-/** "S 46,344 · 2 tests · 80 · new". */
+/** "S 46,344 · 2 tests · 80 · new"; a sweep reclaim's (#204) "⤴ sweep 46,179 · 10.7 bp · 50 · new". */
 export function levelText(s: ShadowSignalData): string {
+  if (isSweep(s)) {
+    const beyond = s.sweep ? ` · ${s.sweep.beyond_bp.toFixed(1)} bp` : "";
+    return `${sweepGlyph(s)} sweep ${levelPrice(s.level)}${beyond} · ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
+  }
   const letter = s.kind === "support" ? "S" : "R";
   return `${letter} ${levelPrice(s.level)} · ${s.tests} test${s.tests === 1 ? "" : "s"} · ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
 }
@@ -186,11 +190,11 @@ export function signWords(sign: ShadowSign): string {
 }
 
 /** "breakout confirmed" / "no breakout" when a shadow exit's note reads so (the simulator checks
- * the breakout at the partial, after the fact). */
+ * the breakout at the partial, after the fact; a sweep's ladder at step 4, after "exit 4 at …; "). */
 export function breakoutWord(note: string | null): "confirmed" | "none" | null {
   if (!note) return null;
-  if (note.startsWith("breakout confirmed")) return "confirmed";
-  if (note.startsWith("no breakout")) return "none";
+  if (/(^|; )breakout confirmed/.test(note)) return "confirmed";
+  if (/(^|; )no breakout/.test(note)) return "none";
   return null;
 }
 
@@ -218,14 +222,17 @@ export function laneMarks(
     const id = levelId(s);
     const tol = tolerance(s.level, day?.touch_pct ?? 0);
     const text = levelText(s);
+    const sweep = isSweep(s);
     push(
       {
         id,
         kind: "level",
         price: s.level,
-        glyph: "┃",
+        glyph: sweep ? sweepGlyph(s) : "┃",
         text,
-        label: `${name} defended at ${price(s.level)}: ${s.tests} tests, score ${Math.round(s.score)}, ${STATUS_WORD[s.status]}`,
+        label: sweep
+          ? `Sweep ${s.kind === "support" ? "below" : "above"} ${price(s.level)} reclaimed, score ${Math.round(s.score)}, ${STATUS_WORD[s.status]}`
+          : `${name} defended at ${price(s.level)}: ${s.tests} tests, score ${Math.round(s.score)}, ${STATUS_WORD[s.status]}`,
         zone: { low: s.level - tol, high: s.level + tol },
       },
       isLive(s) ? null : (seen.ended.get(id) ?? ms(s.time) - LEVEL_TIMING.fade),
@@ -399,7 +406,33 @@ export interface StripEntry {
 /** "open −1.5 %": the level's names with a real minus. */
 const names = (s: ShadowSignalData) => s.level_names.map((n) => n.replace(/-(?=\d)/g, "−"));
 
+function sweepEntry(s: ShadowSignalData): StripEntry {
+  const below = s.kind === "support";
+  const sw = s.sweep;
+  const evidence = [
+    ...names(s),
+    sw ? `swept ${sw.beyond_bp.toFixed(1)} bp ${below ? "below" : "above"} at ${clock(sw.sweep_start)} to ${price(s.extreme)}` : null,
+    sw ? `reclaimed ${sw.after === 0 ? "by the same candle" : `${sw.after} candle${sw.after === 1 ? "" : "s"} later`}, close at ${Math.round(sw.close_fraction * 100)} % of its range` : null,
+    sw ? `${below ? "buys" : "sells"} ${compact(sw.ours)} vs ${below ? "sells" : "buys"} ${compact(sw.theirs)}` : null,
+    `score ${Math.round(s.score)}`,
+    STATUS_WORD[s.status],
+    s.why ? `why: ${s.why}` : null,
+    s.trigger !== null ? `trigger ${price(s.trigger)}` : null,
+    s.stop !== null ? `stop ${price(s.stop)}` : null,
+  ].filter(Boolean);
+  const verb = isLive(s) ? "reclaimed" : s.status;
+  return { id: levelId(s), time: s.time, glyph: sweepGlyph(s), title: `Sweep ${below ? "below" : "above"} ${verb}`, price: s.level, evidence: evidence.join(" · "), announce: isLive(s) };
+}
+
+/** "1.86M", "540k": the detector's own short form of a USD amount. */
+function compact(usd: number): string {
+  if (Math.abs(usd) >= 1_000_000) return `${(usd / 1_000_000).toFixed(2)}M`;
+  if (Math.abs(usd) >= 1_000) return `${Math.round(usd / 1_000)}k`;
+  return `${Math.round(usd)}`;
+}
+
 function levelEntry(s: ShadowSignalData): StripEntry {
+  if (isSweep(s)) return sweepEntry(s);
   const name = s.kind === "support" ? "Support" : "Resistance";
   const verb = isLive(s) ? "defended" : s.status;
   const tests = `${s.tests} rejected test${s.tests === 1 ? "" : "s"}${s.test_times.length ? ` (${s.test_times.map(clock).join(", ")})` : ""}`;

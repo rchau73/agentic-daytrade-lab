@@ -44,17 +44,27 @@ export function levelPrice(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
-/** The badge by the level's line: "S 46,520 · 74 · new" (S support, R resistance). */
+/** A sweep reclaim (#204), not a defended level. */
+export const isSweep = (s: ShadowSignalData) => s.setup === "sweep reclaim";
+
+/** A sweep's glyph: ⤴ swept below and reclaimed (a long), ⤵ swept above (a short). */
+export const sweepGlyph = (s: ShadowSignalData) => (s.kind === "support" ? "⤴" : "⤵");
+
+/** The badge by the level's line: "S 46,520 · 74 · new" (S support, R resistance); a sweep
+ * reclaim's "⤴ sweep 46,179 · 50 · new". */
 export function levelBadge(s: ShadowSignalData): string {
-  const letter = s.kind === "support" ? "S" : "R";
-  return `${letter} ${levelPrice(s.level)} · ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
+  const head = isSweep(s) ? `${sweepGlyph(s)} sweep` : s.kind === "support" ? "S" : "R";
+  return `${head} ${levelPrice(s.level)} · ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
 }
 
 /** What hovering or focusing a level shows: what it is, its score, the detector's reason, and why
  * it was skipped, expired or invalidated. */
 export function levelTooltip(s: ShadowSignalData): string {
   const name = s.kind === "support" ? "Support" : "Resistance";
-  const head = `Shadow · ${name} ${levelPrice(s.level)} defended · score ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
+  const what = isSweep(s)
+    ? `Sweep ${s.kind === "support" ? "below" : "above"} ${levelPrice(s.level)} reclaimed`
+    : `${name} ${levelPrice(s.level)} defended`;
+  const head = `Shadow · ${what} · score ${Math.round(s.score)} · ${STATUS_WORD[s.status]}`;
   return [head, s.reason, s.why ? `Why ${s.status}: ${s.why}` : null].filter(Boolean).join("\n");
 }
 
@@ -104,13 +114,23 @@ export function exitsText(t: ShadowTradeData): string {
   return t.exits.map((e) => `${e.label} ${PCT(e.fraction)} at ${price(e.price)} (${formatR(e.r)})`).join(" · ");
 }
 
-/** The day's levels in one line: "4 defended levels: 1 entered, 2 skipped, 1 expired". */
+/** The day's levels in one line: "4 defended levels: 1 entered, 2 skipped, 1 expired"; the sweep
+ * reclaims (#204) after them: "· 2 sweeps: 1 entered, 1 expired". */
 export function signalsSummary(day: ShadowDay): string {
-  const n = day.signals.length;
-  if (n === 0) return "No defended level detected this day.";
+  if (day.signals.length === 0) return "No defended level detected this day.";
+  const defended = day.signals.filter((s) => !isSweep(s));
+  const sweeps = day.signals.filter(isSweep);
+  const parts: string[] = [];
+  if (defended.length > 0 || sweeps.length === 0) parts.push(counted(defended, "defended level", "defended levels"));
+  if (sweeps.length > 0) parts.push(counted(sweeps, "sweep", "sweeps"));
+  return parts.join(" · ");
+}
+
+function counted(signals: ShadowSignalData[], one: string, many: string): string {
+  const n = signals.length;
   const counts = new Map<ShadowSignalStatus, number>();
-  for (const s of day.signals) counts.set(s.status, (counts.get(s.status) ?? 0) + 1);
+  for (const s of signals) counts.set(s.status, (counts.get(s.status) ?? 0) + 1);
   const order: ShadowSignalStatus[] = ["new", "entered", "skipped", "expired", "invalidated"];
   const parts = order.filter((s) => counts.has(s)).map((s) => `${counts.get(s)} ${s}`);
-  return `${n} defended level${n === 1 ? "" : "s"}: ${parts.join(", ")}`;
+  return `${n} ${n === 1 ? one : many}: ${parts.join(", ")}`;
 }
