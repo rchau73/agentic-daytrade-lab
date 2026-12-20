@@ -8,6 +8,8 @@
 //   2. the candles
 //   3. VWAP, SMA 20, EMA 9
 //   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
+//   5. #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), the
+//      `ShadowPrimitive` in the "top" layer
 import {
   CandlestickSeries,
   createChart,
@@ -29,12 +31,15 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Levels, Series, Trades } from "../lib/market";
+import type { ShadowDay } from "../schema";
 import type { Switches } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
+import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
+import { ShadowPrimitive } from "./shadowPrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 
 export interface ChartSetup {
@@ -84,6 +89,10 @@ export interface ChartProbe {
     }[];
     stops: { time: number; price: number }[][];
   };
+  /** The defended levels and shadow trades as drawn (#179); empty with the "Shadow" switch off. */
+  shadow(): ShadowModel;
+  /** The tooltip hovering an object of the chart shows (a marker, a level), by its id. */
+  tooltip(id: string): string | null;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -137,6 +146,9 @@ export class ChartController {
   private readonly delta: ISeriesApi<"Histogram"> | null = null;
   private readonly markers: ISeriesMarkersPluginApi<Time>;
   private readonly levels: LevelsPrimitive;
+  private readonly shadow: ShadowPrimitive;
+  private shadowData: ShadowDay | null = null;
+  private shadowTips = new Map<string, string>();
   private levelsData: Levels | null = null;
   private tradesData: Trades | null = null;
   private readonly stopSeries: ISeriesApi<"Line">[] = [];
@@ -202,10 +214,14 @@ export class ChartController {
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
     this.markers = createSeriesMarkers(this.candles, []);
-    // A marker's tooltip while the pointer is on it: a signal's rule (#122), an order's fill (#153).
+    // 5. the defended levels and shadow trades (#179), placed on x as the levels are
+    this.shadow = new ShadowPrimitive((time) => this.levels.xOf(time));
+    this.candles.attachPrimitive(this.shadow);
+    // A marker's tooltip while the pointer is on it: a signal's rule (#122), an order's fill (#153),
+    // a defended level's reason and a shadow order (#179).
     this.chart.subscribeCrosshairMove((param) => {
-      const id = param.hoveredInfo?.objectId;
-      const text = typeof id === "string" ? this.tooltips.get(id) : undefined;
+      const id = param.hoveredInfo?.objectId ?? param.hoveredObjectId;
+      const text = typeof id === "string" ? this.tooltipOf(id) : undefined;
       const host = this.chart.chartElement();
       if (host.title !== (text ?? "")) host.title = text ?? "";
     });
@@ -289,7 +305,13 @@ export class ChartController {
           })),
         stops: this.drawnStops,
       }),
+      shadow: () => this.shadow.drawn(),
+      tooltip: (id) => this.tooltipOf(id) ?? null,
     };
+  }
+
+  private tooltipOf(id: string): string | undefined {
+    return this.tooltips.get(id) ?? this.shadowTips.get(id);
   }
 
   private addLine(key: LineKey, pane = PRICE_PANE): ISeriesApi<"Line"> {
@@ -341,6 +363,7 @@ export class ChartController {
     }
     this.drawMarkers();
     this.drawStops();
+    this.drawShadow();
     if (!this.framed && series.loaded) {
       this.framed = true;
       this.chart.timeScale().setVisibleRange({
@@ -385,6 +408,24 @@ export class ChartController {
     }
     this.drawMarkers();
     this.drawStops();
+    this.drawShadow();
+  }
+
+  /** The day's defended levels and shadow trades (#179), as the "Shadow" switch says. */
+  syncShadow(day: ShadowDay | null): void {
+    if (day === this.shadowData) return;
+    this.shadowData = day;
+    this.drawShadow();
+  }
+
+  private drawShadow(): void {
+    const show = {
+      shadow: (this.switches?.shadow ?? true) && this.bars.length > 0,
+      trades: this.setup.signals,
+    };
+    const model = buildShadow(this.shadowData, show, this.setup.step, this.lastBar());
+    this.shadowTips = shadowTooltips(model);
+    this.shadow.setModel(model);
   }
 
   /** The bot's trade events (#109): markers and the stop lines, as the switches say. */

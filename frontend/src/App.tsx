@@ -12,6 +12,7 @@ import { BookColumn } from "./components/BookColumn";
 import { LevelsBanner } from "./components/LevelsBanner";
 import { PanelGrid } from "./components/PanelGrid";
 import { PhoneSwitch } from "./components/PhoneSwitch";
+import { ShadowLevels } from "./components/ShadowLevels";
 import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TopBar } from "./components/TopBar";
@@ -33,6 +34,7 @@ import {
 } from "./lib/tapeFilters";
 import { useAccount } from "./lib/useAccount";
 import { useFlow } from "./lib/useFlow";
+import { useShadow } from "./lib/useShadow";
 import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
 const HISTORY_RETRY_MS = 3000;
@@ -196,6 +198,7 @@ function Overview({
       return next;
     });
   }, []);
+  const shadow = useShadow(switches.shadow);
   const phone = breakpoint === null;
   const stale = view.state === "lost" || view.state === "closed";
 
@@ -205,6 +208,7 @@ function Overview({
       store={store}
       tf={tf}
       switches={switches}
+      shadow={shadow}
       panes={panes}
       signals={SIGNAL_TIMEFRAMES.includes(tf)}
       className={height}
@@ -292,6 +296,7 @@ function Overview({
       <LevelsBanner store={store} />
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         <IndicatorSwitches switches={switches} onToggle={onToggle} />
+        <ShadowLevels day={shadow} />
         {phone || !layout ? (
           <>
             {chart("5m", true, "h-[420px]")}

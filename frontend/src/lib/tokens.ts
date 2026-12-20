@@ -29,6 +29,8 @@ export const tokens = {
   entry: "#4DA3FF",
   exit: "#FF9F43",
   stop: "#FF5C5C",
+  // #179: defended levels and shadow trades (shadow mode: never an order, never in the books)
+  shadow: "#F472B6",
 } as const;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */

@@ -323,6 +323,12 @@ export async function fakeServer(
   await page.route("**/api/walls*", (route) =>
     route.fulfill({ json: { asset: "BTC", walls: levels.walls.slice(0, -1) } }),
   );
+  // #179: no defended level unless a test routes its own day (a later route wins)
+  await page.route("**/api/shadow?*", (route) =>
+    route.fulfill({
+      json: { asset: "BTC", day: iso(NOW).slice(0, 10), journal_found: true, signals: [], trades: [], as_of: iso(NOW) },
+    }),
+  );
   await page.route("**/api/candles?*", (route) => {
     const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;
     return route.fulfill({ json: history(tf, 120, last) });
