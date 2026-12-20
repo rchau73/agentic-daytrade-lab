@@ -18,7 +18,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pyarrow.parquet as pq
+from agentic_daytrade_lab.data import atomic
 
 THIRTY_S = timedelta(seconds=30)
 MAX_AGE_S = {
@@ -39,7 +39,7 @@ def candles_last_end(root: Path, instrument: str, now: datetime) -> datetime | N
     for day in _today_and_yesterday(now):
         path = base / f"date={day}" / "part.parquet"
         if path.exists():
-            starts = pq.read_table(path, columns=["start"]).column("start").to_pylist()
+            starts = atomic.read_parquet(path, columns=["start"]).column("start").to_pylist()
             if starts:
                 newest: datetime = max(starts)
                 return newest.astimezone(UTC) + THIRTY_S
@@ -51,7 +51,7 @@ def walls_last_time(root: Path, asset: str, now: datetime) -> datetime | None:
     for day in _today_and_yesterday(now):
         path = root / "walls" / asset / f"{day}.parquet"
         if path.exists():
-            times = pq.read_table(path, columns=["time"]).column("time").to_pylist()
+            times = atomic.read_parquet(path, columns=["time"]).column("time").to_pylist()
             if times:
                 newest: datetime = max(times)
                 return newest.astimezone(UTC)

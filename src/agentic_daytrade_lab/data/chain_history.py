@@ -19,9 +19,9 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data import atomic
 
 EXPIRY_HOUR_UTC = 8  # Deribit options expire at 08:00 UTC; the source only gives the date
 
@@ -109,8 +109,7 @@ def import_history(source: Path, root: Path, asset: str) -> ImportSummary:
         if not rows:
             continue
         target = _target(root, asset, day)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), target)
+        atomic.write_parquet(target, pa.Table.from_pylist(rows, schema=SCHEMA))  # #176
         days.append(day)
         total += len(rows)
     return ImportSummary(len(days), total, days[0] if days else None, days[-1] if days else None)

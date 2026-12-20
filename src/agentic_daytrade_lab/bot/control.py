@@ -10,9 +10,10 @@ stopped by the owner stays stopped until the owner starts it.
 Layout: `<root>/control/<ASSET>/stop` holding `pause` or `flatten`.
 """
 
-import os
 from pathlib import Path
 from typing import Literal
+
+from agentic_daytrade_lab.data import atomic
 
 Mode = Literal["pause", "flatten"]
 MODES: tuple[Mode, ...] = ("pause", "flatten")
@@ -33,10 +34,7 @@ class Control:
         return text if text in MODES else "pause"
 
     def stop(self, mode: Mode = "pause") -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(mode + "\n")
-        os.replace(tmp, self.path)
+        atomic.write_text(self.path, mode + "\n")  # the bot reads it every tick (#176)
 
     def start(self) -> None:
         self.path.unlink(missing_ok=True)
