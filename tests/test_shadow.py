@@ -599,10 +599,14 @@ def test_the_shadow_day_carries_the_detector_s_tolerance_and_delta_seconds(
     body = client.get("/api/shadow", params={"date": DAY.isoformat()}).json()
     assert body["touch_pct"] == DEFAULT_SETTINGS.touch_pct == 0.03
     assert body["delta_turn_seconds"] == DEFAULT_SETTINGS.delta_turn_seconds == 10
+    assert body["absorption_volume_ratio"] == DEFAULT_SETTINGS.absorption_volume_ratio == 1.5
     folder.mkdir()
-    settings_path(tmp_path).write_text(json.dumps({"touch_pct": 0.05, "delta_turn_seconds": 8}))
+    settings_path(tmp_path).write_text(
+        json.dumps({"touch_pct": 0.05, "delta_turn_seconds": 8, "absorption_volume_ratio": 2.0})
+    )
     body = client.get("/api/shadow", params={"date": DAY.isoformat()}).json()
     assert body["touch_pct"] == 0.05 and body["delta_turn_seconds"] == 8
+    assert body["absorption_volume_ratio"] == 2.0
     schema.ShadowDay.model_validate(body)
     no_journal = MarketService(
         Market("BTC", candles(20, end=now), started=now), quiet, clock=Clock(now)

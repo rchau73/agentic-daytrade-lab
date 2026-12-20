@@ -57,6 +57,7 @@ export function ShadowStrip({
   paused,
   failedAt,
   flowLost = false,
+  detectorOff = false,
 }: {
   day: ShadowDay | null;
   entries: StripEntry[];
@@ -69,6 +70,8 @@ export function ShadowStrip({
   failedAt: number | null;
   /** The flow stream is lost: the lane froze with the ladder, but the strip is read on its own. */
   flowLost?: boolean;
+  /** The live marks' message says the detector (or its per-second marks) is off (#201). */
+  detectorOff?: boolean;
 }) {
   // The entries the strip had when it first filled do not flash; later ones do.
   const [first, setFirst] = useState<Set<string> | null>(null);
@@ -94,6 +97,11 @@ export function ShadowStrip({
           The shadow's detections keep coming in the strip: they are read separately.
         </p>
       )}
+      {detectorOff && entries.length > 0 && (
+        <p className="mt-0.5 text-muted" data-testid="strip-off">
+          The shadow detector is off: these are earlier detections.
+        </p>
+      )}
       <p className="sr-only" aria-live="polite" data-testid="strip-announce">
         {said?.text ?? ""}
       </p>
@@ -102,10 +110,15 @@ export function ShadowStrip({
           <p className="py-1 text-muted" data-testid="strip-empty">
             No journal found: the monitor reads the bot's journal read only.
           </p>
+        ) : entries.length === 0 && detectorOff ? (
+          <p className="py-1 text-muted" data-testid="strip-empty">
+            The shadow detector is off: nothing to show.
+          </p>
         ) : entries.length === 0 ? (
           <p className="py-1 text-muted" data-testid="strip-empty">
             Nothing seen today. At each 30 s close the shadow looks for a level tested at least twice with a flow sign
-            (absorption, a DOM refill or delta turning).
+            (absorption, a DOM refill or delta turning); every second it looks for icebergs, absorption near the price,
+            levels being tested and the breakout area.
             {day && ` Last read ${clock(day.as_of)} ${ZONE_LABEL}: nothing new.`}
           </p>
         ) : (

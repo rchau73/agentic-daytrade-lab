@@ -1,6 +1,6 @@
 // One store for `WS /ws/flow` (ADR 0008: one store per stream, read with useSyncExternalStore):
 // the prints of the tapes (#113: fills of one millisecond and side aggregated), the day's delta,
-// the book the DOM ladders, and the added/pulled flags.
+// the book the DOM ladders, the added/pulled flags, and the shadow detector's live marks (#201).
 import {
   SCHEMA_VERSION,
   type BookData,
@@ -14,6 +14,7 @@ import type { BookSide, Level } from "./book";
 import type { ParsedAs } from "./connection";
 import { Ladder } from "./ladder";
 import { byTimeAndSeq, joinFill, printKey, type Print } from "./prints";
+import { applyLive, isShadowLive, NO_LIVE, type LiveState } from "./shadowLive";
 
 /** Prints kept, newest first: 5 minutes of the busiest feed seen (about 54 trades a second,
  * fewer prints once aggregated), so the 5-minute lines and the 60 s meter are whole. */
@@ -62,6 +63,9 @@ export class FlowStore {
   flags: Flag[] = [];
   /** The server's time of the last message (ms): the tapes' and flags' "now". */
   serverNow = 0;
+  /** The shadow detector's live marks (#201): replaced (a new object) by each `shadow` message,
+   * so the page can compare it. */
+  live: LiveState = NO_LIVE;
   revision = 0;
   private seen = new Set<string>();
   /** The recent prints by millisecond and side: where a late fill of a sweep joins. */
@@ -69,7 +73,11 @@ export class FlowStore {
   private listeners = new Set<Listener>();
   private scheduled = false;
 
-  constructor(private readonly schedule: Schedule = now) {}
+  constructor(
+    private readonly schedule: Schedule = now,
+    /** The page's monotonic clock (ms): when a `shadow` message came (its heartbeat's age). */
+    private readonly clock: () => number = () => performance.now(),
+  ) {}
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener);
@@ -82,7 +90,7 @@ export class FlowStore {
     if (message.type === "trade") this.addTrades(message.data);
     else if (message.type === "book") this.applyBook(message.data);
     else if (message.type === "day_delta") this.loadDay(message.data);
-    // "shadow" (#197): the shadow lane draws it (a follow-up of #182); parseFlowMessage skips it.
+    else this.live = applyLive(this.live, message.data, Date.parse(message.ts), this.clock());
     this.changed();
   }
 
@@ -323,6 +331,9 @@ export function parseFlowMessage(text: string): ParsedAs<FlowMessage> {
     case "day_delta":
       if (!isDay(data)) return { ok: false, reason: "malformed", detail: "bad day delta" };
       return { ok: true, message: { ...head, type: "day_delta", data } };
+    case "shadow":
+      if (!isShadowLive(data)) return { ok: false, reason: "malformed", detail: "bad shadow data" };
+      return { ok: true, message: { ...head, type: "shadow", data } };
     default:
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
   }

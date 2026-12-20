@@ -67,10 +67,12 @@ class ShadowReader:
 
 def settings_fields(settings: DefendedSettings = DEFAULT_SETTINGS) -> dict[str, Any]:
     """The detector's settings the DOM's Shadow lane needs (#182): the tolerance of a level and
-    the seconds a delta turn is read in."""
+    the seconds a delta turn is read in; and the volume ratio an absorption needs (#201: the
+    legend states it)."""
     return {
         "touch_pct": settings.touch_pct,
         "delta_turn_seconds": settings.delta_turn_seconds,
+        "absorption_volume_ratio": settings.absorption_volume_ratio,
     }
 
 

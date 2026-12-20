@@ -17,7 +17,7 @@ import {
   tapeRows,
 } from "../lib/tape";
 import { sinceLabel, utcExact } from "../lib/time";
-import { isAbsorbed, withTurns, type TapeShadow } from "../lib/shadowMarks";
+import { isAbsorbed, isIceberg, withTurns, type TapeShadow } from "../lib/shadowMarks";
 import {
   formatThreshold,
   MAX_BTC,
@@ -270,6 +270,7 @@ const TapeRow = memo(function TapeRow({
   flash,
   lane,
   absorbed,
+  iceberg = false,
 }: {
   print: Print;
   minBtc: number;
@@ -277,8 +278,10 @@ const TapeRow = memo(function TapeRow({
   flash: string;
   /** The S column (#182: the "Shadow" switch on). */
   lane: boolean;
-  /** ▣: the print is part of an absorption the shadow saw at a defended level. */
+  /** ▣: the print is part of an absorption the shadow saw (at a defended level, or live: #201). */
   absorbed: boolean;
+  /** ◇: the print hit an iceberg the shadow saw (#201). */
+  iceberg?: boolean;
 }) {
   // Kept from the row's first render: a row flashes once, when it arrives.
   const [arrived] = useState(flash);
@@ -293,11 +296,22 @@ const TapeRow = memo(function TapeRow({
       style={{ backgroundColor: rowBackground(print.side, print.btc, minBtc), height: ROW_PX }}
     >
       {lane && (
-        <td className="text-center text-shadow" data-testid="tape-s" data-absorbed={absorbed || undefined}>
-          {absorbed && (
-            <span role="img" aria-label="Absorbed at a defended level (shadow)" title="Absorbed at a defended level (shadow)">
+        <td
+          className="text-center text-shadow"
+          data-testid="tape-s"
+          data-absorbed={absorbed || undefined}
+          data-iceberg={iceberg || undefined}
+        >
+          {absorbed ? (
+            <span role="img" aria-label="Absorbed (shadow)" title="Absorbed: the shadow saw this print absorbed">
               ▣
             </span>
+          ) : (
+            iceberg && (
+              <span role="img" aria-label="Iceberg (shadow)" title="Iceberg?: this print hit a size that came back">
+                ◇
+              </span>
+            )
           )}
         </td>
       )}
@@ -362,7 +376,12 @@ export function TapeTable({
     setFrozen(paused ? live : null);
   }
   const shown = paused && frozen ? frozen : live;
-  const items = useMemo(() => (shadow ? withTurns(shown.rows, shadow) : null), [shown, shadow]);
+  // The shadow's marks freeze with the rows (#201: they come every second now).
+  const [frozenShadow, setFrozenShadow] = useState<TapeShadow | null>(null);
+  if (paused && frozenShadow === null && shadow) setFrozenShadow(shadow);
+  if (!paused && frozenShadow !== null) setFrozenShadow(null);
+  const marks = paused && frozenShadow && shadow ? frozenShadow : shadow;
+  const items = useMemo(() => (marks ? withTurns(shown.rows, marks) : null), [shown, marks]);
   const title = `${name} ≥ ${formatThreshold(minBtc)} BTC`;
   return (
     <Card
@@ -412,7 +431,8 @@ export function TapeTable({
                       minBtc={minBtc}
                       flash={paused ? "" : flashClass(reduced, isFresh(item.print.at, store.serverNow))}
                       lane
-                      absorbed={shadow !== null && isAbsorbed(item.print, shadow)}
+                      absorbed={marks !== null && isAbsorbed(item.print, marks)}
+                      iceberg={marks !== null && isIceberg(item.print, marks)}
                     />
                   ),
                 )
