@@ -86,4 +86,5 @@ export const SHADOW_DAY: ShadowDay = {
   as_of: at("14:00"),
   touch_pct: 0.03,
   delta_turn_seconds: 10,
+  absorption_volume_ratio: 1.5,
 };

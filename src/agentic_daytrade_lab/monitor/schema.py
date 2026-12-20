@@ -1354,7 +1354,8 @@ class ShadowDay(_Model):
     journal's directory does not exist. `signals` by time; `trades` those entered that day or
     with an exit that day, by entry time. `touch_pct` and `delta_turn_seconds` are the detector's
     active settings (#182): a level's tolerance is `level x touch_pct / 100`, and a delta turn is
-    read in the rejection candle's last `delta_turn_seconds`.
+    read in the rejection candle's last `delta_turn_seconds`. `absorption_volume_ratio` (#201) is
+    how many times the average the aggression into a price must be for an absorption.
     """
 
     asset: str
@@ -1365,6 +1366,7 @@ class ShadowDay(_Model):
     as_of: UtcTime
     touch_pct: float
     delta_turn_seconds: int
+    absorption_volume_ratio: float
 
 
 SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (

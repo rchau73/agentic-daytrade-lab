@@ -114,11 +114,12 @@ export function track(prev: Seen, day: ShadowDay | null): Seen {
 
 // --- the lane's marks --------------------------------------------------------------------------
 
-export type LaneKind = "level" | "trigger" | "stop" | "target" | "trade" | "sign" | "book";
+export type LaneKind = "level" | "trigger" | "stop" | "target" | "trade" | "sign" | "live" | "book";
 
 /** Which mark takes a contested row (handoff "One mark per lane row"): the level's label, the
- * trade's prices, trade events, flow signs, then the book's flags. */
-const RANK: Record<LaneKind, number> = { level: 0, trigger: 1, stop: 1, target: 1, trade: 2, sign: 3, book: 5 };
+ * trade's prices, trade events, flow signs, the detector's per-second marks (#201:
+ * `shadowLive.ts`), then the book's flags. */
+const RANK: Record<LaneKind, number> = { level: 0, trigger: 1, stop: 1, target: 1, trade: 2, sign: 3, live: 4, book: 5 };
 
 export interface LaneMark {
   id: string;
@@ -134,6 +135,8 @@ export interface LaneMark {
   opacity: number;
   /** A defended level's tolerance (level ± touch_pct), shaded with ┃ on the lane. */
   zone?: { low: number; high: number };
+  /** A breakout area's rows (#201), marked ┊ on the lane. */
+  area?: { low: number; high: number };
 }
 
 export const levelId = (s: ShadowSignalData) => `${s.id}:level`;
@@ -326,6 +329,8 @@ export interface Lane {
   cells: Map<number, LaneCell>;
   /** The rows of a level's tolerance (┃ and the 12 % tint), with the level's opacity. */
   zone: Map<number, number>;
+  /** The rows of a breakout area (┊, #201), with the area's opacity. */
+  area: Map<number, number>;
 }
 
 /** The order rows are tried in: the mark's own, then one away, then two. */
@@ -338,6 +343,7 @@ export function placeLane(marks: readonly LaneMark[], prices: readonly number[],
   const index = new Map(prices.map((p, i) => [p, i]));
   const cells = new Map<number, LaneCell>();
   const zone = new Map<number, number>();
+  const area = new Map<number, number>();
   const sorted = [...marks].sort((a, b) => RANK[a.kind] - RANK[b.kind]);
   for (const mark of sorted) {
     const own = rowOf(mark.price);
@@ -351,13 +357,16 @@ export function placeLane(marks: readonly LaneMark[], prices: readonly number[],
       cells.set(free, { mark, extra: 0, moved: free !== own });
     }
   }
+  const shade = (into: Map<number, number>, span: { low: number; high: number }, opacity: number) => {
+    const low = rowOf(span.low);
+    const high = rowOf(span.high);
+    for (const p of prices) if (p >= low && p <= high) into.set(p, Math.max(into.get(p) ?? 0, opacity));
+  };
   for (const mark of marks) {
-    if (!mark.zone) continue;
-    const low = rowOf(mark.zone.low);
-    const high = rowOf(mark.zone.high);
-    for (const p of prices) if (p >= low && p <= high) zone.set(p, Math.max(zone.get(p) ?? 0, mark.opacity));
+    if (mark.zone) shade(zone, mark.zone, mark.opacity);
+    if (mark.area) shade(area, mark.area, mark.opacity);
   }
-  return { cells, zone };
+  return { cells, zone, area };
 }
 
 /** Where a price is against the ladder: "above" or "below" it, or null when one of its rows. */
@@ -488,8 +497,12 @@ export function selectionText(entry: StripEntry): string {
 
 export interface TapeShadow {
   /** An absorption's prints: from its rejection candle's start to its end, within the level's
-   * tolerance, on the aggressor side into the level (sells into a support). */
+   * tolerance, on the aggressor side into the level (sells into a support); #201: also a live
+   * absorption's, over its window. */
   absorbed: { id: string; from: number; to: number; low: number; high: number; side: "buy" | "sell" }[];
+  /** An iceberg's prints (#201): at its price, from its first hit to its last refill, on the
+   * side that hit it (sells into the bids). */
+  icebergs?: { id: string; from: number; to: number; price: number; side: "buy" | "sell" }[];
   /** A delta turn: a line between the prints at the rejection's end − `delta_turn_seconds`. */
   turns: { id: string; at: number; text: string }[];
 }
@@ -525,6 +538,13 @@ export function isAbsorbed(print: Print, tape: TapeShadow): boolean {
   const lo = Math.min(print.first, print.last);
   const hi = Math.max(print.first, print.last);
   return tape.absorbed.some((a) => print.side === a.side && print.at >= a.from && print.at < a.to && hi >= a.low && lo <= a.high);
+}
+
+/** True when a print hit an iceberg the shadow saw (◇ in the tape's S column, #201). */
+export function isIceberg(print: Print, tape: TapeShadow): boolean {
+  const lo = Math.min(print.first, print.last);
+  const hi = Math.max(print.first, print.last);
+  return (tape.icebergs ?? []).some((i) => print.side === i.side && print.at >= i.from && print.at < i.to && hi >= i.price && lo <= i.price);
 }
 
 export type TapeItem = { kind: "print"; print: Print } | { kind: "turn"; id: string; text: string };

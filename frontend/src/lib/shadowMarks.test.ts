@@ -65,6 +65,7 @@ function day(over: Partial<ShadowDay> = {}): ShadowDay {
     as_of: at("17:32:33"),
     touch_pct: 0.03,
     delta_turn_seconds: 10,
+    absorption_volume_ratio: 1.5,
     ...over,
   };
 }

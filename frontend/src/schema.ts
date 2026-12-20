@@ -882,6 +882,7 @@ export interface ShadowDay {
   as_of: string;
   touch_pct: number;
   delta_turn_seconds: number;
+  absorption_volume_ratio: number;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

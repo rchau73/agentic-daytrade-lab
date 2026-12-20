@@ -37,7 +37,8 @@ import {
 import { useAccount } from "./lib/useAccount";
 import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
-import { queuedWhilePaused, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
+import { queuedWhilePaused, STRIP_MAX, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
+import { liveEntries, mergeEntries, withLiveTape } from "./lib/shadowLive";
 import { clock, ZONE_LABEL } from "./lib/time";
 import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
@@ -208,8 +209,16 @@ function Overview({
 
   // #182: what the shadow sees on the DOM and the tapes, the event strip, its selection, the pause
   const seen = useSeen(shadow);
-  const entries = useMemo(() => stripEntries(shadow), [shadow]);
-  const tape = useMemo(() => (switches.shadow ? tapeShadow(shadow) : null), [shadow, switches.shadow]);
+  // #201: the detector's live marks, from the flow stream's `shadow` message (about once a second)
+  const live = useSyncExternalStore(flowStore.subscribe, () => flowStore.live);
+  const entries = useMemo(
+    () => mergeEntries(stripEntries(shadow), liveEntries(live), STRIP_MAX),
+    [shadow, live],
+  );
+  const tape = useMemo(
+    () => (switches.shadow ? withLiveTape(tapeShadow(shadow), live) : null),
+    [shadow, live, switches.shadow],
+  );
   const [selected, setSelected] = useState<StripEntry | null>(null);
   const chosen = switches.shadow ? selected : null;
   const onSelect = useCallback((entry: StripEntry) => setSelected((cur) => (cur?.id === entry.id ? null : entry)), []);
@@ -242,6 +251,7 @@ function Overview({
           paused={pause !== null}
           failedAt={shadowFailedAt}
           flowLost={stale}
+          detectorOff={live.data?.enabled === false}
         />
       </>
     ) : null;

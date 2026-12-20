@@ -1,7 +1,8 @@
 import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { belowTick, bucketOf, DEFAULT_GROUP, GROUPS, priceDecimals, type BookSide, type Group } from "../lib/book";
 import { FLAG_KEEP_MS, type FlagKind, type FlowStore } from "../lib/flow";
-import { useMediaQuery } from "../lib/hooks";
+import { useMediaQuery, useNow } from "../lib/hooks";
+import { heartbeat, liveLaneMarks, type LiveState } from "../lib/shadowLive";
 import { levelPrice } from "../lib/shadow";
 import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEntry } from "../lib/shadowMarks";
 import type { ShadowDay } from "../schema";
@@ -46,14 +47,17 @@ interface LaneProps {
   level: boolean;
   /** The opacity of a level's ┃ tolerance bracket on this row, 0 when none. */
   zone: number;
+  /** The opacity of a breakout area's ┊ on this row (#201), 0 when none. */
+  area: number;
 }
 
-const NO_LANE: LaneProps = { laneId: null, glyph: "", text: "", label: "", opacity: 0, extra: 0, book: false, level: false, zone: 0 };
+const NO_LANE: LaneProps = { laneId: null, glyph: "", text: "", label: "", opacity: 0, extra: 0, book: false, level: false, zone: 0, area: 0 };
 
-function laneProps(cell: LaneCell | undefined, zone: number | undefined): LaneProps {
+function laneProps(cell: LaneCell | undefined, zone: number | undefined, area: number | undefined): LaneProps {
   const step = (v: number) => Math.round(v / OPACITY_STEP) * OPACITY_STEP;
   const z = zone === undefined ? 0 : step(zone);
-  if (!cell) return { ...NO_LANE, zone: z };
+  const a = area === undefined ? 0 : step(area);
+  if (!cell) return { ...NO_LANE, zone: z, area: a };
   const m = cell.mark;
   return {
     laneId: m.id,
@@ -65,6 +69,7 @@ function laneProps(cell: LaneCell | undefined, zone: number | undefined): LanePr
     book: m.kind === "book",
     level: m.kind === "level",
     zone: z,
+    area: a,
   };
 }
 
@@ -81,7 +86,8 @@ function bySide(store: FlowStore, side: BookSide, group: number, rows: Set<numbe
 const blank = (btc: number) => (btc > 0 ? formatBtc(btc) : "");
 
 /** The Shadow lane's cell: a glyph and a few words (glyph only on a phone), the level's ┃
- * bracket and tint over its tolerance, "+N" when more marks wanted this row. */
+ * bracket and tint over its tolerance, a breakout area's ┊ (#201), "+N" when more marks wanted
+ * this row. */
 function LaneCellView({ lane, compact }: { lane: LaneProps; compact: boolean }) {
   const tint = lane.zone > 0 ? { backgroundColor: `rgb(244 114 182 / ${0.12 * lane.zone})` } : undefined;
   const glyph = lane.level ? (compact ? `┃${lane.text.slice(0, 1)}` : "") : lane.glyph;
@@ -92,6 +98,7 @@ function LaneCellView({ lane, compact }: { lane: LaneProps; compact: boolean }) 
       data-testid="lane"
       data-mark={lane.laneId ?? undefined}
       data-zone={lane.zone > 0 || undefined}
+      data-area={lane.area > 0 || undefined}
       aria-label={lane.laneId ? lane.label : undefined}
       title={lane.laneId ? lane.label : undefined}
     >
@@ -100,18 +107,54 @@ function LaneCellView({ lane, compact }: { lane: LaneProps; compact: boolean }) 
           ┃
         </span>
       )}
+      {lane.area > 0 && lane.zone === 0 && (
+        <span aria-hidden className="text-shadow" style={{ opacity: lane.area }} data-testid="lane-area">
+          ┊
+        </span>
+      )}
       {lane.laneId && (
         <span
           aria-hidden
           className={lane.book ? "text-wall" : "text-shadow"}
           style={{ opacity: lane.opacity }}
           data-testid={lane.book ? "book-flag" : "lane-mark"}
+          data-opacity={lane.opacity}
         >
           {lane.level ? (compact ? glyph : `┃ ${lane.text}`) : compact ? glyph : `${glyph} ${lane.text}`}
           {lane.extra > 0 && <span className="ml-1 text-muted">+{lane.extra}</span>}
         </span>
       )}
     </td>
+  );
+}
+
+/** The Shadow lane's header with the detector's heartbeat (#201): "Shadow · quiet · last checked
+ * 1 s ago", amber when stale (no check for 5 s, or an old flow read), "detector off" when the
+ * detector or its per-second marks are off. It keeps ticking while the DOM is paused, and when no
+ * message comes at all. On a phone "S" and the words in its label. */
+function LaneHead({ live, compact }: { live: LiveState; compact: boolean }) {
+  const beat = heartbeat(live, useNow(1000));
+  const tone = beat.state === "stale" ? "text-warn" : beat.state === "off" ? "text-muted" : "text-shadow";
+  return (
+    <th
+      scope="col"
+      className={`truncate pl-1 text-left font-normal ${tone}`}
+      data-testid="lane-head"
+      data-state={beat.state}
+      title={`Shadow: ${beat.text}`}
+      aria-label={`Shadow: ${beat.text}`}
+    >
+      {compact ? (
+        "S"
+      ) : (
+        <>
+          Shadow{" "}
+          <span className={beat.state === "stale" ? "" : "text-muted"} data-testid="shadow-heartbeat">
+            · {beat.text}
+          </span>
+        </>
+      )}
+    </th>
   );
 }
 
@@ -131,6 +174,7 @@ const LadderRow = memo(function LadderRow({
   book,
   level,
   zone,
+  area,
   ...row
 }: LadderRowData &
   LaneProps & {
@@ -141,7 +185,7 @@ const LadderRow = memo(function LadderRow({
     /** The row of the detection selected in the strip (#182): a `shadow` outline. */
     outlined: boolean;
   }) {
-  const lane: LaneProps = { laneId, glyph, text, label, opacity, extra, book, level, zone };
+  const lane: LaneProps = { laneId, glyph, text, label, opacity, extra, book, level, zone, area };
   const bar = (btc: number) => (scale > 0 ? Math.min(100, (100 * btc) / scale) : 0);
   const bold = (btc: number) => (btc >= BOLD_BTC ? "font-bold" : "");
   const highlight = outlined
@@ -260,7 +304,14 @@ export function BookColumn({
     for (const f of store.activeFlags()) flags.set(`${f.side}${bucketOf(f.price, group, f.side, tick)}`, f.kind);
   }
   const placed = lane
-    ? placeLane(laneMarks(lane.day, lane.seen, store.activeFlags(FLAG_KEEP_MS), store.serverNow, reduced), prices, rowOf)
+    ? placeLane(
+        [
+          ...laneMarks(lane.day, lane.seen, store.activeFlags(FLAG_KEEP_MS), store.serverNow, reduced),
+          ...liveLaneMarks(store.live, store.serverNow, reduced),
+        ],
+        prices,
+        rowOf,
+      )
     : null;
   const last = ladder.last;
   const lastRow = last === null ? null : ladder.rowOf(last.price, last.side === "buy" ? "ask" : "bid");
@@ -272,7 +323,7 @@ export function BookColumn({
     bought: ladder.traded.get(price)?.buy ?? 0,
     flag: flags.get(`bid${price}`) ?? flags.get(`ask${price}`) ?? null,
     last: price === lastRow,
-    lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price)) : NO_LANE,
+    lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price), placed.area.get(price)) : NO_LANE,
   }));
   const bid = store.bestBid();
   const ask = store.bestAsk();
@@ -302,7 +353,8 @@ export function BookColumn({
   const widths = lane ? (compact ? WIDTHS.compact : WIDTHS.lane) : WIDTHS.none;
   return (
     <section
-      className={`flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-surface p-3 ${className}`}
+      // relative: its screen-reader-only text stays inside the panel's scroll, not below the page
+      className={`relative flex min-w-0 flex-col rounded-[var(--radius-card)] border border-line bg-surface p-3 ${className}`}
       aria-label="DOM"
       data-testid="dom"
     >
@@ -401,11 +453,7 @@ export function BookColumn({
               <th scope="col" className="text-center font-normal">Price</th>
               <th scope="col" className="text-left font-normal">Ask</th>
               <th scope="col" className="text-left font-normal">Bought</th>
-              {lane && (
-                <th scope="col" className="pl-1 text-left font-normal text-shadow" data-testid="lane-head">
-                  {compact ? "S" : "Shadow"}
-                </th>
-              )}
+              {lane && <LaneHead live={store.live} compact={compact} />}
             </tr>
           </thead>
           <tbody>
