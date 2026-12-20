@@ -43,7 +43,7 @@ describe("the Overview's default layouts (#156, handoff 'Layout')", () => {
   it("are whole and sound at every desktop width", () => {
     for (const bp of BREAKPOINTS) {
       const layout = defaultLayouts()[bp];
-      expect(parseLayout(layout)).toEqual(layout);
+      expect(parseLayout(layout, layout)).toEqual(layout);
       expect(layout.map((i) => i.id).sort()).toEqual(PANELS.map((p) => p.id).sort());
     }
   });
@@ -124,39 +124,96 @@ describe("the saved layout (localStorage, versioned key)", () => {
     expect(loaded.xl).toEqual(defaultLayouts().xl);
   });
 
-  it("falls back to the default for a bad, old or unreadable layout", () => {
+  it("falls back to the default only for an unreadable layout", () => {
     const storage = memory();
     const good = defaultLayouts();
     good.xl = moveItem(good.xl, "dom", 17, 0);
-    const bad = (bp: string, layout: unknown) =>
-      storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, layouts: { ...good, [bp]: layout } }));
-
-    bad("3xl", good["3xl"].slice(1)); // a panel missing
+    storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, layouts: { ...good, "3xl": "oops" } }));
     expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
     expect(at(loadLayouts(storage).xl, "dom").x).toBe(17); // the other widths keep theirs
-    bad("3xl", [...good["3xl"].slice(1), { ...good["3xl"][0], id: "chart30s" }]); // twice
+    storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, layouts: { ...good, "3xl": [] } }));
     expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-    bad("3xl", good["3xl"].map((i) => (i.id === "dom" ? { ...i, x: 0 } : i))); // on another panel
-    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-    bad("3xl", good["3xl"].map((i) => (i.id === "dom" ? { ...i, w: 1 } : i))); // under its minimum
-    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-    bad("3xl", good["3xl"].map((i) => (i.id === "dom" ? { ...i, x: 20 } : i))); // off the grid
-    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-    bad("3xl", good["3xl"].map((i) => (i.id === "dom" ? { ...i, y: 0.5 } : i))); // not a cell
-    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-    bad("3xl", good["3xl"].map((i) => (i.id === "dom" ? { ...i, id: "ladder" } : i))); // unknown panel
-    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
-
-    // an older format, or no format at all
-    storage.setItem(STORAGE_KEY, JSON.stringify({ version: 0, layouts: good }));
-    expect(loadLayouts(storage)).toEqual(defaultLayouts());
-    storage.setItem(STORAGE_KEY, JSON.stringify(good));
+    storage.setItem(STORAGE_KEY, JSON.stringify(good)); // not this format at all
     expect(loadLayouts(storage)).toEqual(defaultLayouts());
     storage.setItem(STORAGE_KEY, "{oops");
     expect(loadLayouts(storage)).toEqual(defaultLayouts());
     expect(loadLayouts(undefined)).toEqual(defaultLayouts());
   });
+});
 
+describe("migrating a saved layout after a deploy (#218)", () => {
+  const storage = memory();
+  const save = (layout: unknown, version = 1) =>
+    storage.setItem(STORAGE_KEY, JSON.stringify({ version, layouts: { "3xl": layout } }));
+  const mine = () => resizeItem(moveItem(defaultLayouts()["3xl"], "dom", 0, 0), "dom", 6, 40);
+
+  it("keeps the owner's places and sizes, whatever the version", () => {
+    save(mine());
+    expect(loadLayouts(storage)["3xl"]).toEqual(mine());
+    save(mine(), 0); // an older format: migrated, not wiped
+    expect(loadLayouts(storage)["3xl"]).toEqual(mine());
+  });
+
+  it("gives a panel new in this deploy its default place, the others keeping theirs", () => {
+    // Given a layout saved before the "aggression" panel existed, the panel under it moved up
+    const before = defaultLayouts()["3xl"]
+      .filter((i) => i.id !== "aggression")
+      .map((i) => (i.id === "big" ? { ...i, y: 10 } : i));
+    save(before);
+    const after = loadLayouts(storage)["3xl"];
+    sound(after);
+    // the owner's panels where they were
+    for (const id of ["chart5m", "chart30s", "chart15m", "chart1h", "range", "big", "small", "dom"] as const) {
+      expect(at(after, id)).toEqual(at(before, id));
+    }
+    // the new panel in its default columns, under the panel that now holds its default place
+    expect(at(after, "aggression")).toEqual({ id: "aggression", x: 14, y: 25, w: 5, h: 5 });
+    // and at its default place when that is free
+    save(defaultLayouts()["3xl"].filter((i) => i.id !== "aggression"));
+    expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
+    expect(after.map((i) => i.id)).toEqual(PANELS.map((p) => p.id));
+  });
+
+  it("drops a panel this deploy no longer has", () => {
+    save([...mine(), { id: "ladder", x: 0, y: 200, w: 4, h: 4 }]);
+    expect(loadLayouts(storage)["3xl"]).toEqual(mine());
+  });
+
+  it("grows a panel to a new minimum instead of discarding the layout", () => {
+    // #182 made the DOM 5 columns at least; a DOM saved 4 wide at the right edge
+    const narrow = defaultLayouts()["3xl"].map((i) => (i.id === "dom" ? { ...i, x: 20, w: 4 } : i));
+    save(narrow);
+    const after = loadLayouts(storage)["3xl"];
+    sound(after);
+    expect(at(after, "dom")).toMatchObject({ x: 19, w: 5, y: 0, h: 56 });
+    expect(at(after, "chart5m")).toEqual(at(narrow, "chart5m"));
+    // under its minimum height too
+    save(defaultLayouts()["3xl"].map((i) => (i.id === "dom" ? { ...i, h: 2 } : i)));
+    expect(at(loadLayouts(storage)["3xl"], "dom").h).toBe(8);
+  });
+
+  it("mends a bad save instead of discarding it", () => {
+    const good = defaultLayouts()["3xl"];
+    const load = (layout: unknown) => {
+      save(layout);
+      const out = loadLayouts(storage)["3xl"];
+      sound(out);
+      expect(out.map((i) => i.id)).toEqual(PANELS.map((p) => p.id));
+      return out;
+    };
+    // twice: the first copy kept
+    expect(at(load([...good, { ...at(good, "chart5m"), y: 300 }]), "chart5m")).toEqual(at(good, "chart5m"));
+    // on another panel: the later one pushed down under it, the first kept
+    const over = load(good.map((i) => (i.id === "range" ? { ...i, x: 0 } : i)));
+    expect(at(over, "chart5m")).toEqual(at(good, "chart5m"));
+    expect(at(over, "range")).toMatchObject({ x: 0, y: 19 });
+    // not on whole cells, or not a panel at all: that one takes its default place
+    expect(at(load(good.map((i) => (i.id === "dom" ? { ...i, y: 0.5 } : i))), "dom")).toEqual(at(good, "dom"));
+    expect(load([null, 3, ...good])).toEqual(good);
+  });
+});
+
+describe("the saved layout, reset", () => {
   it("is removed by Reset layout", () => {
     const storage = memory();
     const layouts = defaultLayouts();

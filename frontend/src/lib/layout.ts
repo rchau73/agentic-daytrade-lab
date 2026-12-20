@@ -1,6 +1,7 @@
 // The Overview's panel layout (#156): where each panel sits on a grid of 24 columns and rows of
 // 20 px, one layout per desktop width (handoff "Layout"), moved and resized by the owner and
 // remembered on this device (localStorage, a versioned key). The phone keeps its stacked layout.
+// #218: a saved layout is migrated, never thrown away, when a deploy adds, drops or grows a panel.
 //
 // Placement is free: a panel goes exactly where it is put, gaps allowed, and any panel it lands
 // on is pushed down under it (and so on down the page). Nothing floats up by itself, so one
@@ -125,20 +126,27 @@ export function overlaps(a: Item, b: Item): boolean {
   return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+/** `rest`, top to bottom, each placed where it is or, if it lands on a placed panel, just under
+ * the one in its way. */
+function pushDown(placed: Item[], rest: readonly Item[]): Item[] {
+  const out = [...placed];
+  for (const other of [...rest].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    let next = other;
+    for (let hit = out.find((p) => overlaps(p, next)); hit; hit = out.find((p) => overlaps(p, next))) {
+      next = { ...next, y: hit.y + hit.h };
+    }
+    out.push(next);
+  }
+  return out;
+}
+
 /** `moved` where it is; every other panel it, or a panel pushed by it, lands on goes down just
  * under the one in its way. The others keep their place. */
 function settle(layout: Layout, moved: Item): Item[] {
-  const placed: Item[] = [moved];
-  const rest = layout
-    .filter((i) => i.id !== moved.id)
-    .sort((a, b) => a.y - b.y || a.x - b.x);
-  for (const other of rest) {
-    let next = other;
-    for (let hit = placed.find((p) => overlaps(p, next)); hit; hit = placed.find((p) => overlaps(p, next))) {
-      next = { ...next, y: hit.y + hit.h };
-    }
-    placed.push(next);
-  }
+  const placed = pushDown(
+    [moved],
+    layout.filter((i) => i.id !== moved.id),
+  );
   // The panels' order stays the layout's (the page's DOM order does not depend on it).
   return layout.map((i) => placed.find((p) => p.id === i.id) ?? i);
 }
@@ -182,34 +190,48 @@ export function describe(i: Item): string {
 
 // --- Saving ---------------------------------------------------------------------------------
 
-/** The key carries the format's version: a new format gets a new key, and an old saved layout
- * is simply not read (the default applies). */
+/** The key carries the format's version. #218: a saved layout of this or an older version is
+ * migrated (`parseLayout`), never thrown away; only an unreadable one gives the default. */
 export const STORAGE_KEY = "adl.monitor.layout.v1";
 const VERSION = 1;
 
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
-/** A saved layout for one width, if it is whole and sound: every panel once, on the grid, at
- * least its minimum size and none on another. Anything else is null, and the default applies. */
-export function parseLayout(value: unknown): Item[] | null {
-  if (!Array.isArray(value) || value.length !== PANELS.length) return null;
-  const out: Item[] = [];
+const ORDER = new Map(PANELS.map((p, i) => [p.id, i]));
+
+/** A saved layout for one width, migrated to today's panels (#218) over `fallback`, that
+ * width's default:
+ *   - every saved panel that still exists keeps its place and size;
+ *   - an unknown panel, a second copy of one, or one not on whole cells is dropped;
+ *   - a panel under its (new) minimum grows to it, and one past the grid's right edge moves left;
+ *   - panels that now overlap (one grew) push the lower one down, as a move does;
+ *   - a panel the save does not have (new in this deploy, or dropped above) takes its default
+ *     place; if one of the owner's panels is there, the first free rows under it in the same
+ *     columns (the owner's panels never move for a new one).
+ * Null only when there is nothing to keep (not a list, or no panel left): the default applies. */
+export function parseLayout(value: unknown, fallback: Layout): Item[] | null {
+  if (!Array.isArray(value)) return null;
+  const kept: Item[] = [];
   for (const raw of value as unknown[]) {
-    if (typeof raw !== "object" || raw === null) return null;
+    if (typeof raw !== "object" || raw === null) continue;
     const { id, x, y, w, h } = raw as Record<string, unknown>;
     const def = typeof id === "string" ? BY_ID.get(id as PanelId) : undefined;
-    if (!def || out.some((i) => i.id === def.id)) return null;
-    if (!isInt(x) || !isInt(y) || !isInt(w) || !isInt(h)) return null;
-    if (x < 0 || y < 0 || w < def.minW || h < def.minH || x + w > COLS || y + h > MAX_ROWS) return null;
-    const next = { id: def.id, x, y, w, h };
-    if (out.some((i) => overlaps(i, next))) return null;
-    out.push(next);
+    if (!def || kept.some((i) => i.id === def.id)) continue;
+    if (!isInt(x) || !isInt(y) || !isInt(w) || !isInt(h) || x < 0 || y < 0) continue;
+    const width = clamp(w, def.minW, COLS);
+    const height = clamp(h, def.minH, MAX_ROWS);
+    kept.push({ id: def.id, x: Math.min(x, COLS - width), y: Math.min(y, MAX_ROWS - height), w: width, h: height });
   }
-  return out;
+  if (kept.length === 0) return null;
+  let out = pushDown([], kept);
+  for (const missing of fallback) {
+    if (!out.some((i) => i.id === missing.id)) out = pushDown(out, [missing]);
+  }
+  return out.sort((a, b) => (ORDER.get(a.id) ?? 0) - (ORDER.get(b.id) ?? 0));
 }
 
-/** The saved layouts over the defaults: a width whose saved layout is bad, missing or of an
- * older format gets its default; unreadable storage gives every default. */
+/** The saved layouts over the defaults, each migrated to today's panels; a width with no saved
+ * layout, or an unreadable storage, gets its default. */
 export function loadLayouts(storage: Pick<Storage, "getItem"> | undefined): Layouts {
   const out = defaultLayouts();
   let saved: unknown;
@@ -220,9 +242,11 @@ export function loadLayouts(storage: Pick<Storage, "getItem"> | undefined): Layo
   }
   if (typeof saved !== "object" || saved === null) return out;
   const { version, layouts } = saved as { version?: unknown; layouts?: unknown };
-  if (version !== VERSION || typeof layouts !== "object" || layouts === null) return out;
+  // Any version up to this one is migrated; a newer one (a rolled-back deploy) too, as far as
+  // its panels are understood.
+  if (!isInt(version) || typeof layouts !== "object" || layouts === null) return out;
   for (const bp of BREAKPOINTS) {
-    const parsed = parseLayout((layouts as Record<string, unknown>)[bp]);
+    const parsed = parseLayout((layouts as Record<string, unknown>)[bp], out[bp]);
     if (parsed) out[bp] = parsed;
   }
   return out;
