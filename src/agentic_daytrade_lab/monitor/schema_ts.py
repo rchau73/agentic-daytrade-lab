@@ -32,6 +32,7 @@ ALIASES: dict[str, Any] = {
     "OpenTradeStatus": schema.OpenTradeStatus,
     "JournalRowKind": schema.JournalRowKind,
     "TradeStatus": schema.TradeStatus,
+    "FeeSource": schema.FeeSource,
     "PerformancePeriod": schema.PerformancePeriod,
     "PerformanceUnit": schema.PerformanceUnit,
     "PointSource": schema.PointSource,

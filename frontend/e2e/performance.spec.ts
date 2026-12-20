@@ -73,7 +73,11 @@ test("Scenario: from the start, and the unit switch", async ({ page }) => {
   // the closed trade: a marker and a row that opens its day in Detail
   await expect(chart).toHaveAttribute("data-markers", "1");
   const trades = page.getByTestId("performance-trades");
-  await expect(trades).toContainText("▲ Long · closed 18/12 17:40:10 BRT · −43.06 USD");
+  await expect(trades).toContainText("▲ Long · closed 18/12 17:40:10 BRT · −57.73 USD");
+  await expect(trades).toContainText("P&L (net of fees)");
+  // today's fees (#215): no trade today in this world, the account's change is all funding & other
+  await expect(page.getByTestId("tile-fees-today")).toContainText("Fees today");
+  await expect(page.getByTestId("tile-fees-today")).toContainText("funding & other +0.84 USD");
   await expect(trades.getByRole("link", { name: "Open 2026-12-18 in Detail" })).toHaveAttribute(
     "href",
     "/detail?date=2026-12-18",

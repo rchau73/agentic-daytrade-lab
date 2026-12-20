@@ -14,11 +14,14 @@ The bot's accumulated P&L, its coin balance and its closed trades over a period,
   does not, which is why the books measure the day and the week in the coin (C3-C5, #168).
 - **The buckets:** the points are thinned to the finest bucket that leaves at most `MAX_POINTS`
   (the last point of each bucket, at its own time); the drawdown is taken on every point.
-- **The trades:** the journal's closed trades whose last fill is in the period, as markers.
+- **The trades:** the journal's closed trades whose last fill is in the period, as markers, net
+  of fees (#215: the exchange's fee per fill when journaled, else estimated), with the gross and
+  the fees.
 - **The tiles:** the period's P&L (coin, USD, % of today's B in the coin), the trades and the win
   rate, the largest drawdown, and today's and this week's P&L against the books' target and
   drawdown in BTC (#168), the top bar's figures (`account.account_data`, through the
-  constitution).
+  constitution). The period's fees, and today's: the trades closed since 00:00 UTC (gross, fees,
+  net) against the account's change since 00:00, the remainder "funding & other" (#215).
 """
 
 from collections.abc import Sequence
@@ -32,6 +35,9 @@ from agentic_daytrade_lab.monitor.books import BooksStore, Transfer, books_state
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.schema import (
     AccountData,
+    FeeSource,
+    FeesToday,
+    JournalTradeData,
     LimitProgress,
     PerformanceData,
     PerformancePeriod,
@@ -181,6 +187,7 @@ class Performance:
         losses = sum(1 for t in closed if (t.pnl_usd or 0.0) < 0)
         last_coin = pnl_coin[-1] if pnl_coin else None
         last_usd = pnl_usd[-1] if pnl_usd else None
+        fees = [t for t in trades if t.fees_btc is not None]
         if b is None and book_days:
             missing.append(NO_B)
         coin_values = [v for v in pnl_coin if v is not None]
@@ -201,6 +208,9 @@ class Performance:
             max_drawdown_usd=None if drawdown_usd is None else round(drawdown_usd, 2),
             today=_day_progress(account, self.config),
             week=_week_progress(account, self.config),
+            fees_usd=_sum([t.fees_usd for t in fees], 2) if fees else None,
+            fees_btc=_sum([t.fees_btc for t in fees], 8) if fees else None,
+            fees_today=self._fees_today(account, now),
         )
         age = None if last_snap is None else (now - last_snap.time).total_seconds()
         return PerformanceData(
@@ -310,9 +320,63 @@ class Performance:
                     pnl_usd=trade.pnl_usd,
                     pnl_btc=trade.pnl_btc,
                     pnl_b_pct=trade.pnl_b_pct,
+                    gross_pnl_usd=trade.gross_pnl_usd,
+                    gross_pnl_btc=trade.gross_pnl_btc,
+                    fees_usd=trade.fees_usd,
+                    fees_btc=trade.fees_btc,
+                    fees_source=trade.fees_source,
                 )
             )
         return sorted(out, key=lambda t: t.closed_at)
+
+    def _fees_today(self, account: AccountData | None, now: datetime) -> FeesToday | None:
+        """The trades closed since 00:00 UTC, net, against the account's change since then: the
+        remainder is "funding & other" (#215). None without a journal."""
+        if self.journal is None:
+            return None
+        start = midnight(now.astimezone(UTC).date())
+        today = [
+            t
+            for t in self.journal.trades(start.date(), start.date())
+            if t.status == "closed" and t.last_fill is not None and start <= t.last_fill <= now
+        ]
+        account_usd = None if account is None else account.day_pnl
+        account_btc = None if account is None else account.day_pnl_btc
+        net_usd = _sum([t.pnl_usd for t in today], 2)
+        net_btc = _sum([t.pnl_btc for t in today], 8)
+        return FeesToday(
+            trades=len(today),
+            gross_usd=_sum([t.gross_pnl_usd for t in today], 2),
+            gross_btc=_sum([t.gross_pnl_btc for t in today], 8),
+            fees_usd=_sum([t.fees_usd for t in today], 2),
+            fees_btc=_sum([t.fees_btc for t in today], 8),
+            net_usd=net_usd,
+            net_btc=net_btc,
+            account_usd=account_usd,
+            account_btc=account_btc,
+            other_usd=_less(account_usd, net_usd, 2),
+            other_btc=_less(account_btc, net_btc, 8),
+            fees_source=_source(today),
+        )
+
+
+def _sum(values: Sequence[float | None], digits: int) -> float | None:
+    """The sum, rounded; None when one is not known (0 for none at all)."""
+    if any(v is None for v in values):
+        return None
+    return round(sum(v for v in values if v is not None), digits)
+
+
+def _less(total: float | None, part: float | None, digits: int) -> float | None:
+    return None if total is None or part is None else round(total - part, digits)
+
+
+def _source(trades: Sequence[JournalTradeData]) -> FeeSource | None:
+    """Where the trades' fees came from: all the exchange's, all estimated, or some of each."""
+    sources = {t.fees_source for t in trades if t.fees_source is not None}
+    if not sources:
+        return None
+    return sources.pop() if len(sources) == 1 else "mixed"
 
 
 def _edge(snapshots: list[EquitySnapshot], first: bool) -> EquitySnapshot | None:

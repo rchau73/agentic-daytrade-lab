@@ -6,6 +6,7 @@
 // browser). This file only turns them into the page's words and the chart's series; times go
 // through time.ts.
 import type {
+  FeesToday,
   LimitProgress,
   PerformanceData,
   PerformancePeriod,
@@ -13,7 +14,7 @@ import type {
   PerformanceUnit,
 } from "../schema";
 import { approxUsd, formatBtc, formatPct, formatPnlBtc, formatPnlUsd, signed } from "./account";
-import { duration } from "./journal";
+import { duration, feesWords } from "./journal";
 import { clock, dayTime, ZONE_LABEL } from "./time";
 
 const DASH = "–";
@@ -107,6 +108,30 @@ export interface Tile {
   title?: string;
 }
 
+/** Today's fees (#215): what today's closed trades paid, and their net sum against the account's
+ * change since 00:00 UTC, the rest being "funding & other". Null when the server sent none. */
+export function feesTile(today: FeesToday | null): Tile | null {
+  if (today === null) return null;
+  const words = (v: number | null) => (v === null ? DASH : formatPnlUsd(v));
+  const trades = today.trades === 1 ? "1 trade" : `${today.trades} trades`;
+  return {
+    label: "Fees today",
+    value: today.fees_usd === null ? DASH : formatPnlUsd(-today.fees_usd),
+    detail: `${trades} net ${words(today.net_usd)} · funding & other ${words(today.other_usd)}`,
+    tone: today.fees_usd === null ? "unknown" : today.fees_usd > 0 ? "loss" : "flat",
+    title:
+      `Since 00:00 UTC (21:00 BRT). ${trades} closed: gross ${words(today.gross_usd)}, fees ${today.fees_usd === null ? DASH : formatPnlUsd(-today.fees_usd)}, ` +
+      `net ${words(today.net_usd)}. The account's change: ${words(today.account_usd)}. ` +
+      `Funding & other ${words(today.other_usd)}: the account less the trades, i.e. funding, the open trade's P&L and fees, rounding.` +
+      (today.fees_source === null ? "" : ` Fees: ${today.fees_source === "exchange" ? "the exchange's" : today.fees_source === "estimated" ? "estimated at taker 0.05 %" : "the exchange's where journaled, else estimated"}.`),
+  };
+}
+
+/** The P&L of one closed trade, net, with what it is made of for the tooltip (#215). */
+export function tradeFees(t: PerformanceTrade): string {
+  return feesWords(t.gross_pnl_usd, t.fees_usd, t.fees_source);
+}
+
 /** The period's P&L, trades and win rate, and largest drawdown. */
 export function periodTiles(data: PerformanceData): Tile[] {
   const t = data.tiles;
@@ -133,7 +158,7 @@ export function periodTiles(data: PerformanceData): Tile[] {
           ? "no closed trade with a P&L"
           : `${t.win_rate_pct.toLocaleString("en-US", { maximumFractionDigits: 1 })} % won · ${t.wins} won, ${t.losses} lost${closed < t.trades ? `, ${t.trades - closed} even` : ""}`,
       tone: "unknown",
-      title: "The bot's closed trades whose last fill is in the period, from its journal (before fees).",
+      title: "The bot's closed trades whose last fill is in the period, from its journal; won or lost net of fees.",
     },
     {
       label: "Largest drawdown",

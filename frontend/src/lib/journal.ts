@@ -3,7 +3,7 @@
 // The server reads the journal and computes every figure: the amounts in BTC, the average entry,
 // the P&L in USD, BTC and % of B, the duration, the stop's basis (ADR 0008: no trading arithmetic
 // in the browser). This file only turns them into the table's words; times go through time.ts.
-import type { JournalDay, JournalEventData, JournalEvidence, JournalTradeData, TradeSide } from "../schema";
+import type { FeeSource, JournalDay, JournalEventData, JournalEvidence, JournalTradeData, TradeSide } from "../schema";
 import { formatPct, formatPnlUsd, signed } from "./account";
 import { clock, dayTime, hhmm, utcExact, ZONE_LABEL } from "./time";
 
@@ -140,6 +140,21 @@ export function fillLine(event: JournalEventData): string {
 
 // --- the trade ----------------------------------------------------------------------------------
 
+const SOURCE_WORDS: Record<FeeSource, string> = {
+  exchange: "the exchange's",
+  estimated: "estimated: taker 0.05 % of each fill, the exchange's fee was not journaled",
+  mixed: "the exchange's where journaled, else estimated at taker 0.05 %",
+};
+
+/** What a net P&L is made of (#215): "Net of fees: gross +12.40 USD, fees −8.10 USD (the
+ * exchange's)". The server computes every figure; this only says them. */
+export function feesWords(gross: number | null, fees: number | null, source: FeeSource | null): string {
+  if (fees === null) return "Net of fees: no fill yet";
+  const paid = formatPnlUsd(-fees);
+  const from = source === null ? "" : ` (${SOURCE_WORDS[source]})`;
+  return `Net of fees: gross ${gross === null ? DASH : formatPnlUsd(gross)}, fees ${paid}${from}`;
+}
+
 export interface TradeView {
   title: string;
   side: string;
@@ -151,6 +166,8 @@ export interface TradeView {
   pnl: string;
   pnlBtc: string;
   pnlB: string;
+  /** "Net of fees: gross +12.40 USD, fees −8.10 USD (the exchange's)": the P&L's tooltip. */
+  pnlTitle: string;
   tone: "gain" | "loss" | "flat" | "open";
   duration: string;
   status: string;
@@ -169,6 +186,7 @@ export function tradeView(trade: JournalTradeData): TradeView {
     pnl: pnl === null ? DASH : formatPnlUsd(pnl),
     pnlBtc: trade.pnl_btc === null ? DASH : `${signed(trade.pnl_btc, 6)} BTC`,
     pnlB: trade.pnl_b_pct === null ? "% of B unknown" : formatPct(trade.pnl_b_pct),
+    pnlTitle: feesWords(trade.gross_pnl_usd, trade.fees_usd, trade.fees_source),
     tone: pnl === null ? "open" : pnl > 0 ? "gain" : pnl < 0 ? "loss" : "flat",
     duration: trade.status === "open" ? "open" : duration(trade.duration_s),
     status: trade.status === "open" ? "open" : "closed",

@@ -649,6 +649,10 @@ stop: a stop placed or moved; build: the build ended; refused: a slice refused o
 drawdown left; continuation: a trend continuation confirmed, its pullback or its end; close: a
 close-all or a playbook close ordered; closed: the trade is flat."""
 TradeStatus = Literal["open", "closed"]
+FeeSource = Literal["exchange", "estimated", "mixed"]
+"""Where a trade's fees came from (#215): every fill's from the exchange (`fee` on its `fill`
+line), every fill's estimated (rate x amount / price: taker, maker on a fill marked "M"), or some
+of each."""
 
 
 class JournalEvidence(_Model):
@@ -725,10 +729,12 @@ class JournalTradeData(_Model):
     """One trade of the day, its rows and its figures, computed on the server (ADR 0008).
 
     `average_entry` is the USD-weighted harmonic mean of the entry fills (Deribit's, inverse);
-    `pnl_btc` sums each closing fill's amount x (1/entry - 1/exit) for a long (mirrored for a
-    short), `pnl_usd` each fill's BTC P&L at its exit price, before fees; `pnl_b_pct` is
-    `pnl_usd` in % of the trade's B. `duration_s` from the first entry fill to the last fill
-    (null while open). Null figures: not known (no fill, no B journaled).
+    `gross_pnl_btc` sums each closing fill's amount x (1/entry - 1/exit) for a long (mirrored
+    for a short), `gross_pnl_usd` each fill's BTC P&L at its exit price, before fees. `fees_btc`
+    is every fill's fee, entries and exits (the exchange's, or estimated: `fees_source`, #215),
+    `fees_usd` each at its fill's price. `pnl_btc` and `pnl_usd` are **net**: gross less fees;
+    `pnl_b_pct` is the net P&L in % of the trade's B. `duration_s` from the first entry fill to
+    the last fill (null while open). Null figures: not known (no fill, no B journaled).
     """
 
     trade_id: str
@@ -753,6 +759,11 @@ class JournalTradeData(_Model):
     last_fill: UtcTime | None
     duration_s: float | None
     events: list[JournalEventData]
+    gross_pnl_usd: float | None = None
+    gross_pnl_btc: float | None = None
+    fees_usd: float | None = None
+    fees_btc: float | None = None
+    fees_source: FeeSource | None = None
 
 
 class JournalDay(_Model):
@@ -805,8 +816,8 @@ class PerformancePoint(_Model):
 
 class PerformanceTrade(_Model):
     """A closed trade of the period, for a marker: `closed_at` is its last fill, `at` the chart
-    point its marker sits on (the first point at or after the close). P&L before fees, from the
-    journal (`JournalTradeData`)."""
+    point its marker sits on (the first point at or after the close). The P&L is net of fees
+    (#215), from the journal (`JournalTradeData`), with the gross, the fees and their source."""
 
     trade_id: str
     side: TradeSide
@@ -816,6 +827,11 @@ class PerformanceTrade(_Model):
     pnl_usd: float | None
     pnl_btc: float | None
     pnl_b_pct: float | None
+    gross_pnl_usd: float | None = None
+    gross_pnl_btc: float | None = None
+    fees_usd: float | None = None
+    fees_btc: float | None = None
+    fees_source: FeeSource | None = None
 
 
 class LimitProgress(_Model):
@@ -845,10 +861,35 @@ class LimitProgress(_Model):
     to_drawdown_btc: float | None = None
 
 
+class FeesToday(_Model):
+    """Today (since 00:00 UTC) in the trades and in the account (#215). `trades` closed today;
+    their `gross_*`, `fees_*` and `net_*` sums; `account_*` the account's change since 00:00 as
+    the books measure it (equity, deposits out: the top bar's day P&L, its USD at the index);
+    `other_*` = account - net, "funding & other": funding, the open trade's P&L and fees so far,
+    a trade closed today but opened before the books' day, rounding. Null when not known.
+    `fees_source` as for a trade, over today's trades."""
+
+    trades: int
+    gross_usd: float | None
+    gross_btc: float | None
+    fees_usd: float | None
+    fees_btc: float | None
+    net_usd: float | None
+    net_btc: float | None
+    account_usd: float | None
+    account_btc: float | None
+    other_usd: float | None
+    other_btc: float | None
+    fees_source: FeeSource | None
+
+
 class PerformanceTiles(_Model):
     """The summary tiles. The period P&L in the coin, USD and % of today's B (the coin's, of
-    `b_btc`, #168); the closed trades of the period and the share of winners; the largest
-    drawdown (peak to trough of the line, a negative number or 0) in the coin and USD."""
+    `b_btc`, #168); the closed trades of the period and the share of winners (by net P&L); the
+    largest drawdown (peak to trough of the line, a negative number or 0) in the coin and USD.
+
+    The period's fees (`fees_*`: the closed trades', #215), and today's reconciliation
+    (`FeesToday`): the trades closed since 00:00 UTC, net, against the account's change."""
 
     pnl_btc: float | None
     pnl_usd: float | None
@@ -863,6 +904,9 @@ class PerformanceTiles(_Model):
     today: LimitProgress
     week: LimitProgress
     b_btc: float | None = None
+    fees_usd: float | None = None
+    fees_btc: float | None = None
+    fees_today: FeesToday | None = None
 
 
 class PerformanceData(_Model):
@@ -901,6 +945,7 @@ PERFORMANCE_EXPORTED: tuple[type[BaseModel], ...] = (
     PerformancePoint,
     PerformanceTrade,
     LimitProgress,
+    FeesToday,
     PerformanceTiles,
     PerformanceData,
 )
@@ -1046,7 +1091,8 @@ class AnalystGroup(_Model):
     adverse and favourable excursion in R, over the `excursions` trades that journaled them.
     `stops_btc`: what the stop fills cost (or made, after break-even), over `stops` fills;
     `runners_btc`: what the runner earned (its step and its trailing stop), over `runners` trades.
-    Null: no trade had it.
+    Every result is net of fees (#215); `fees_btc` is what the live trades' fills paid (shadow
+    trades say their result net already: 0 here). Null: no trade had it.
     """
 
     key: str
@@ -1070,6 +1116,7 @@ class AnalystGroup(_Model):
     stops: int
     runners_btc: float
     runners: int
+    fees_btc: float = 0.0
 
 
 class AnalystTables(_Model):
@@ -1099,7 +1146,8 @@ class AnalystTrade(_Model):
 
     `r` is null when the trade's initial stop is not journaled; `exit` how it ended: stop,
     runner, target (an exit step), close (a close-all or a playbook close) or `shadow`'s own
-    word. `lines` are the selected journal lines, `HH:MM:SS UTC event: what it says`."""
+    word. `lines` are the selected journal lines, `HH:MM:SS UTC event: what it says`.
+    `pnl_btc` and `r` are net of fees (#215), `fees_btc` what its fills paid."""
 
     trade_id: str
     source: TradeSource
@@ -1115,6 +1163,7 @@ class AnalystTrade(_Model):
     pnl_b_pct: float | None
     exit: str
     lines: list[str]
+    fees_btc: float = 0.0
 
 
 class AnalystFinding(_Model):
@@ -1143,12 +1192,14 @@ class AnalystStudy(_Model):
 
 class AnalystBooks(_Model):
     """The books (BTC, #168) over the period: the days with a book, their mean B in BTC, and
-    the live trades' result in BTC and in % of that B. Shadow trades never count here."""
+    the live trades' result in BTC (net of fees, #215: `live_fees_btc` paid) and in % of that B.
+    Shadow trades never count here."""
 
     days: int
     b_btc: float | None
     live_pnl_btc: float
     live_pnl_b_pct: float | None
+    live_fees_btc: float = 0.0
 
 
 class AnalystStatistics(_Model):

@@ -199,6 +199,57 @@ def test_from_the_start(root: Path) -> None:
     assert data["tiles"]["win_rate_pct"] == 0.0
 
 
+def today_s_trade(root: Path, fee: float | None = None) -> None:
+    """Trade 5992083 again, as if today (2026-12-22, its fills 20:15-20:40 UTC); with `fee`,
+    every fill carries the exchange's fee (#215)."""
+    lines = []
+    for raw in JOURNAL.read_text().replace("2026-12-18", "2026-12-22").splitlines():
+        record = json.loads(raw)
+        if fee is not None and record.get("event") == "fill":
+            record |= {"fee": fee, "fee_currency": "BTC", "liquidity": "T"}
+        lines.append(json.dumps(record))
+    (root / "journal" / "BTC" / "2026-12-22.jsonl").write_text("\n".join(lines) + "\n")
+
+
+def test_today_s_trades_net_and_funding_add_up_to_the_account(root: Path) -> None:
+    """#215: given today's trades, when the performance page loads, then the trades' net sum +
+    funding & other equals the balance change since 00:00 (±0.5 USD), and the fees show."""
+    today_s_trade(root)
+    data = get(root, "8h")
+    fees = data["tiles"]["fees_today"]
+    [trade] = data["trades"]
+    assert trade["day"] == "2026-12-22" and trade["fees_source"] == "estimated"
+    assert trade["pnl_usd"] == round(trade["gross_pnl_usd"] - trade["fees_usd"], 2)
+    assert trade["fees_usd"] == pytest.approx(0.0005 * 2 * 14_670, abs=0.01)
+    assert fees["trades"] == 1 and fees["fees_source"] == "estimated"
+    assert (fees["net_usd"], fees["fees_usd"]) == (trade["pnl_usd"], trade["fees_usd"])
+    assert fees["gross_usd"] == trade["gross_pnl_usd"]
+    account = data["tiles"]["today"]
+    assert (fees["account_usd"], fees["account_btc"]) == (account["pnl_usd"], account["pnl_btc"])
+    assert fees["net_usd"] + fees["other_usd"] == pytest.approx(fees["account_usd"], abs=0.5)
+    assert fees["net_btc"] + fees["other_btc"] == pytest.approx(fees["account_btc"], abs=1e-8)
+    # the period's fees: the closed trades of the last 8 hours
+    assert data["tiles"]["fees_usd"] == trade["fees_usd"]
+
+
+def test_the_exchange_s_fees_are_used_and_said(root: Path) -> None:
+    today_s_trade(root, fee=0.0001)
+    fees = get(root, "8h")["tiles"]["fees_today"]
+    assert (fees["fees_btc"], fees["fees_source"]) == (0.0004, "exchange")
+    assert fees["net_btc"] == round(fees["gross_btc"] - 0.0004, 8)
+
+
+def test_no_trade_today_leaves_the_account_as_funding_and_other(root: Path) -> None:
+    fees = get(root, "8h")["tiles"]["fees_today"]
+    assert (fees["trades"], fees["fees_usd"], fees["net_usd"], fees["fees_source"]) == (
+        0,
+        0.0,
+        0.0,
+        None,
+    )
+    assert fees["other_btc"] == fees["account_btc"]
+
+
 # --- the others ---------------------------------------------------------------------------------
 
 

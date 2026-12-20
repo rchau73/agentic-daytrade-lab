@@ -16,7 +16,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { PerformanceData } from "../schema";
-import { chartLabel, series, tradeLine, tradeMarkers, tradesAt, type Tone } from "../lib/performance";
+import { chartLabel, series, tradeFees, tradeLine, tradeMarkers, tradesAt, type Tone } from "../lib/performance";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens, withAlpha } from "../lib/tokens";
 
@@ -103,7 +103,7 @@ export function PerformanceChart({ data, className }: { data: PerformanceData; c
         return;
       }
       const left = Math.max(4, Math.min(param.point.x + 12, element.clientWidth - 344));
-      setTip({ left, y: param.point.y, lines: found.map((t) => tradeLine(t, dataRef.current.asset)) });
+      setTip({ left, y: param.point.y, lines: found.flatMap((t) => [tradeLine(t, dataRef.current.asset), tradeFees(t)]) });
     });
     chartRef.current = { chart, pnl, balance, markers };
     return () => {
@@ -161,8 +161,10 @@ export function PerformanceChart({ data, className }: { data: PerformanceData; c
           className="pointer-events-none absolute z-10 max-w-[340px] rounded-md border border-line bg-surface px-2 py-1 text-[12px] text-text shadow"
           style={{ left: tip.left, top: Math.max(tip.y - 40, 4) }}
         >
-          {tip.lines.map((line) => (
-            <div key={line}>{line}</div>
+          {tip.lines.map((line, i) => (
+            <div key={`${i} ${line}`} className={i % 2 === 1 ? "text-muted" : ""}>
+              {line}
+            </div>
           ))}
         </div>
       )}

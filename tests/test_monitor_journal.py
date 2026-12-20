@@ -114,16 +114,62 @@ def test_the_trade_s_average_entry_pnl_and_duration_come_from_the_server(root: P
     with client_for(root) as client:
         [trade] = get_day(client)["trades"]
     average = 14_670 / (7_910 / 45_626.5 + 6_760 / 45_560.0)  # harmonic: the inverse perpetual
-    pnl_btc = 14_670 * (1 / average - 1 / 45_462.0)
+    gross_btc = 14_670 * (1 / average - 1 / 45_462.0)
+    # the fixture's fills carry no fee (journaled before #215): taker 0.05 % of each, in BTC
+    fills = [(7_910, 45_626.5), (6_760, 45_560.0), (7_910, 45_462.0), (6_760, 45_462.0)]
+    fees_btc = sum(0.0005 * a / p for a, p in fills)
+    fees_usd = sum(0.0005 * a for a, _ in fills)
     assert trade["average_entry"] == round(average, 2)
-    assert trade["pnl_btc"] == pytest.approx(pnl_btc, abs=1e-8)
-    assert trade["pnl_usd"] == pytest.approx(pnl_btc * 45_462.0, abs=0.01)
+    assert trade["gross_pnl_btc"] == pytest.approx(gross_btc, abs=1e-8)
+    assert trade["gross_pnl_usd"] == pytest.approx(gross_btc * 45_462.0, abs=0.01)
+    assert trade["fees_btc"] == pytest.approx(fees_btc, abs=1e-8)
+    assert trade["fees_source"] == "estimated"
+    assert trade["fees_usd"] == pytest.approx(fees_usd, abs=0.01)  # 14.67 USD: 29,340 traded
+    assert trade["pnl_btc"] == pytest.approx(gross_btc - fees_btc, abs=1e-8)  # net
+    assert trade["pnl_usd"] == pytest.approx(gross_btc * 45_462.0 - fees_usd, abs=0.01)
     assert trade["pnl_usd"] < 0
     assert trade["pnl_b_pct"] == pytest.approx(trade["pnl_usd"] / 39_550 * 100, abs=1e-3)
     assert trade["b"] == 39_550.0
     assert trade["duration_s"] == pytest.approx(24 * 60 + 39.85)
     assert trade["status"] == "closed" and trade["slices"] == 2
     assert (trade["filled_usd"], trade["exited_usd"]) == (14_670.0, 14_670.0)
+
+
+def test_the_exchange_s_fee_is_used_when_the_fill_carries_it(root: Path) -> None:
+    """#215: a fill line with the exchange's `fee` counts that fee (a maker rebate too); one
+    without is estimated at the taker rate (maker on an "M" fill), and the trade says which."""
+    path = root / "journal" / "BTC" / FIXTURE.name
+    lines = []
+    for raw in path.read_text().splitlines():
+        record = json.loads(raw)
+        if record.get("event") == "fill" and record["trade_id"] == "TEST-401":
+            record |= {"fee": 0.00008, "fee_currency": "BTC", "liquidity": "T"}
+        elif record.get("event") == "fill" and record["trade_id"] == "TEST-402":
+            record |= {"liquidity": "M"}  # no fee journaled: the maker rate, 0
+        lines.append(json.dumps(record))
+    path.write_text("\n".join(lines) + "\n")
+    [trade] = JournalReader(root, "BTC").day(DAY, NOW).trades
+    stops = 0.0005 * 7_910 / 45_462.0 + 0.0005 * 6_760 / 45_462.0
+    assert trade.fees_btc == pytest.approx(0.00008 + 0 + stops, abs=1e-8)
+    assert trade.fees_usd == pytest.approx(0.00008 * 45_626.5 + 0.0005 * 14_670, abs=0.01)
+    assert trade.fees_source == "mixed"
+    assert trade.gross_pnl_btc is not None and trade.pnl_btc is not None
+    assert trade.pnl_btc == pytest.approx(trade.gross_pnl_btc - trade.fees_btc, abs=1e-8)
+
+
+def test_every_fill_with_the_exchange_s_fee_reads_exchange(root: Path) -> None:
+    path = root / "journal" / "BTC" / FIXTURE.name
+    lines = []
+    for raw in path.read_text().splitlines():
+        record = json.loads(raw)
+        if record.get("event") == "fill":
+            record["fee"] = -0.00001  # a rebate on every fill
+        lines.append(json.dumps(record))
+    path.write_text("\n".join(lines) + "\n")
+    [trade] = JournalReader(root, "BTC").day(DAY, NOW).trades
+    assert (trade.fees_source, trade.fees_btc) == ("exchange", -0.00004)
+    assert trade.gross_pnl_btc is not None and trade.pnl_btc is not None
+    assert trade.pnl_btc > trade.gross_pnl_btc  # a rebate adds
 
 
 def test_one_row_per_event_in_order(root: Path) -> None:

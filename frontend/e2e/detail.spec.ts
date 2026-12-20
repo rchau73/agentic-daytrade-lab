@@ -31,7 +31,8 @@ test("Scenario: the decision's evidence", async ({ page }) => {
   const toggle = page.getByTestId("trade-5992083-toggle");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(toggle).toContainText("avg entry 45,595.8");
-  await expect(toggle).toContainText("−43.06 USD");
+  await expect(toggle).toContainText("−57.73 USD"); // net of fees (#215)
+  await expect(page.getByTestId("trade-pnl")).toHaveAttribute("title", /^Net of fees: gross −43.06 USD, fees −14.67 USD/);
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 

@@ -139,6 +139,7 @@ COLUMNS = (
     ("MFE R", "mfe_r"),
     ("Stops BTC", "stops_btc"),
     ("Runners BTC", "runners_btc"),
+    ("Fees BTC", "fees_btc"),
 )
 
 
@@ -187,7 +188,8 @@ def markdown(report: AnalystReport) -> str:
         "## The books",
         "",
         f"Days with a book: {books.days}; mean B {_cell(books.b_btc)} BTC; live result "
-        f"{_cell(books.live_pnl_btc)} BTC ({_cell(books.live_pnl_b_pct)} % of B). "
+        f"{_cell(books.live_pnl_btc)} BTC ({_cell(books.live_pnl_b_pct)} % of B), net of "
+        f"{_cell(books.live_fees_btc)} BTC fees. "
         "Shadow trades never count in the books.",
         "",
         "## Trades",
@@ -198,7 +200,8 @@ def markdown(report: AnalystReport) -> str:
     for t in stats.trades:
         out.append(
             f"- **{t.source} {t.trade_id}** ({t.setup}, {t.side}, {t.session}, {t.regime}, "
-            f"{t.day_type}): {_cell(t.pnl_btc)} BTC, {_cell(t.r)} R, exit {t.exit}"
+            f"{t.day_type}): {_cell(t.pnl_btc)} BTC net (fees {_cell(t.fees_btc)} BTC), "
+            f"{_cell(t.r)} R, exit {t.exit}"
         )
         out += [f"  - `{line}`" for line in t.lines]
     out += ["", "## Studies", ""]

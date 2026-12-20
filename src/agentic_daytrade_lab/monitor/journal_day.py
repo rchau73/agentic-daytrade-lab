@@ -24,7 +24,10 @@ have no `evidence`: the row then shows what the other lines hold, and the gate f
 `slice`, `moved` or `gate` line of the trade.
 
 Per trade the server computes what the page shows (ADR 0008: no trading arithmetic in the
-browser): the average entry, the P&L in USD, BTC and % of B, and the duration.
+browser): the average entry, the P&L in USD, BTC and % of B, and the duration. The P&L is **net
+of fees** (#215): each fill's fee is the exchange's when the `fill` line carries it, else the
+taker rate (maker on a fill marked "M") x its amount / its price (`bot.journal.fill_fee`); the
+gross P&L, the fees and where they came from (`fees_source`) ride along.
 
 A trade's lines may cross 00:00 UTC (C8): the day before and the day after are read too, so a
 trade with any line on the day shows whole. A trade carried over more than a day shows only its
@@ -41,16 +44,17 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agentic_daytrade_lab.bot.journal import BotJournal, parse_time
+from agentic_daytrade_lab.bot.journal import BotJournal, fill_fee, parse_time
 from agentic_daytrade_lab.monitor.books import BooksStore, book_index
 from agentic_daytrade_lab.monitor.schema import (
+    FeeSource,
     JournalDay,
     JournalEventData,
     JournalEvidence,
     JournalRowKind,
     JournalTradeData,
 )
-from agentic_daytrade_lab.trading.constitution import b_in_btc
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +92,8 @@ class _Trade:
     """(USD, price, time) of each entry fill."""
     exits: list[tuple[float, float, datetime]] = field(default_factory=list)
     """(USD, price, time) of each closing fill: an exit step, a close, a stop."""
+    fills: list[dict[str, Any]] = field(default_factory=list)
+    """Every `fill` line, entries and exits: their fees (#215)."""
     closed: bool = False
     gate: dict[str, Any] = field(default_factory=dict)
     """The last gate reading a `slice`, `moved` or `gate` line gave (lines before #154)."""
@@ -96,12 +102,20 @@ class _Trade:
 
 class JournalReader:
     """One asset's journal, read for the Detail page. `books` (the recorders' stores) gives B
-    for a trade whose lines carry none (journaled before #154)."""
+    for a trade whose lines carry none (journaled before #154); `taker_fee` estimates the fee of
+    a fill journaled without the exchange's (before #215)."""
 
-    def __init__(self, root: Path, asset: str, books: BooksStore | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        asset: str,
+        books: BooksStore | None = None,
+        taker_fee: float | None = None,
+    ) -> None:
         self.journal = BotJournal(root, asset)
         self.asset = asset
         self.books = books
+        self.taker_fee = ConstitutionConfig().taker_fee if taker_fee is None else taker_fee
 
     def day(self, day: date, now: datetime) -> JournalDay:
         directory = self.journal.directory()
@@ -149,31 +163,47 @@ class JournalReader:
                 b = b if b is not None else book.b_usd
                 index = book_index(book)  # B in BTC at the book's index, the same B (#168)
                 b_btc = b_in_btc(b, index) if b and index else None
-        return figures(trade, b, b_btc)
+        return figures(trade, b, b_btc, self.taker_fee)
 
 
-def figures(trade: _Trade, b: float | None, b_btc: float | None = None) -> JournalTradeData:
+def figures(
+    trade: _Trade,
+    b: float | None,
+    b_btc: float | None = None,
+    taker_fee: float | None = None,
+) -> JournalTradeData:
     """The trade's average entry, P&L (USD, BTC, % of B) and duration, from its fill lines. % of
     B is in BTC (#168: the P&L in BTC over the day's B_btc) when the book has B_btc, else the
-    USD P&L over B."""
+    USD P&L over B. The P&L is net of every fill's fee (#215), entries and exits; the fees in
+    USD are each fill's at its own price."""
+    rate = ConstitutionConfig().taker_fee if taker_fee is None else taker_fee
+    fees = [(fill_fee(r, rate), float(r["price"])) for r in trade.fills]
+    fees_btc = sum(f.coin for f, _ in fees)
+    fees_usd = sum(f.coin * p for f, p in fees)
+    source: FeeSource | None = None
+    if fees:
+        told = sum(1 for f, _ in fees if f.exchange)
+        source = "exchange" if told == len(fees) else "estimated" if told == 0 else "mixed"
     filled = sum(a for a, _, _ in trade.entries)
     average = None
     if filled > EPSILON:
         average = filled / sum(a / p for a, p, _ in trade.entries)  # inverse: harmonic
     exited = sum(a for a, _, _ in trade.exits)
-    pnl_btc = pnl_usd = pnl_b = None
+    pnl_btc = pnl_usd = pnl_b = gross_btc = gross_usd = None
     if average is not None and trade.exits:
         sign = 1.0 if trade.side == "buy" else -1.0
-        pnl_btc = pnl_usd = 0.0
+        gross_btc = gross_usd = 0.0
         for amount, price, _ in trade.exits:
             btc = sign * amount * (1 / average - 1 / price)
-            pnl_btc += btc
-            pnl_usd += btc * price
+            gross_btc += btc
+            gross_usd += btc * price
+        pnl_btc, pnl_usd = gross_btc - fees_btc, gross_usd - fees_usd
         if b_btc:
             pnl_b = round(pnl_btc / b_btc * 100, 3)
         elif b:
             pnl_b = round(pnl_usd / b * 100, 3)
         pnl_btc, pnl_usd = round(pnl_btc, 8), round(pnl_usd, 2)
+        gross_btc, gross_usd = round(gross_btc, 8), round(gross_usd, 2)
     times = [t for _, _, t in trade.entries + trade.exits]
     first = min((t for _, _, t in trade.entries), default=None)
     last = max(times, default=None)
@@ -196,6 +226,11 @@ def figures(trade: _Trade, b: float | None, b_btc: float | None = None) -> Journ
         pnl_usd=pnl_usd,
         pnl_btc=pnl_btc,
         pnl_b_pct=pnl_b,
+        gross_pnl_usd=gross_usd,
+        gross_pnl_btc=gross_btc,
+        fees_usd=round(fees_usd, 2) if fees else None,
+        fees_btc=round(fees_btc, 8) if fees else None,
+        fees_source=source,
         b=b,
         first_fill=first,
         last_fill=last,
@@ -348,6 +383,7 @@ def _follow(record: dict[str, Any], trade: _Trade) -> None:
         (trade.entries if record.get("kind") == "entry" else trade.exits).append(
             (amount, price, at)
         )
+        trade.fills.append(record)
     elif event == "filled" and record.get("stop") is not None:
         trade.stop = float(record["stop"])
     elif event == "stop" and "old" in record:

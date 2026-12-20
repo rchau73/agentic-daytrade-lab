@@ -640,6 +640,20 @@ def test_a_repeated_trade_is_counted_once() -> None:
     assert entry.filled == 10.0 and state.position == 10.0
 
 
+def test_a_fill_keeps_the_exchange_s_fee() -> None:
+    """#215: Deribit's trade carries its fee (in the coin) and liquidity; a trade without them
+    leaves them None."""
+    state = ExecutionState(INSTRUMENT, RUN)
+    entry = state.register_entry(buy_stop())
+    base = {"order_id": "5", "label": entry.label, "price": 1.0, "direction": "buy"}
+    fee = {"fee": 0.003, "fee_currency": "BTC", "liquidity": "T"}
+    state.on_trade(base | {"trade_id": "T1", "amount": 6.0} | fee)
+    state.on_trade(base | {"trade_id": "T2", "amount": 4.0})
+    first, second = state.fills
+    assert (first.fee, first.fee_currency, first.liquidity) == (0.003, "BTC", "T")
+    assert (second.fee, second.fee_currency, second.liquidity) == (None, None, None)
+
+
 def test_a_stop_placed_before_its_answer_is_resized_when_the_answer_comes() -> None:
     state = ExecutionState(INSTRUMENT, RUN)
     entry = state.register_entry(buy_stop())

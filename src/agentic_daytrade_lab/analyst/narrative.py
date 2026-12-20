@@ -40,7 +40,8 @@ log = logging.getLogger(__name__)
 
 SYSTEM = """You are the analyst of a crypto day-trading bot. You get one period's statistics as
 JSON, computed in code: trades per setup, session, gamma regime and weekday or weekend, in R and
-in BTC; each trade's selected journal lines; the studies' results. Live trades are real; shadow
+in BTC, net of the exchange's fees (each trade's and table's `fees_btc` are what was paid);
+each trade's selected journal lines; the studies' results. Live trades are real; shadow
 trades are hypothetical (a setup in shadow mode) and never count in the books.
 
 Write, from these statistics ONLY:
