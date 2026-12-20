@@ -15,11 +15,13 @@ Loading returns `Bars`: plain numpy arrays, because the studies replay hundreds 
 30-second bars and a Python object per bar would be too slow.
 """
 
-import os
-from collections.abc import Sequence
+import json
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import numpy as np
@@ -27,7 +29,8 @@ import numpy.typing as npt
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
-import pyarrow.parquet as pq
+
+from agentic_daytrade_lab.data.atomic import read_parquet, write_parquet, write_text
 
 DEFAULT_ROOT = Path("research-data")
 BINANCE_SPOT = "binance-spot"
@@ -211,7 +214,7 @@ class ResearchStore:
             day_d = date.fromisoformat(str(day))
             part = table.filter(pc.equal(pc.cast(table["start"], pa.date32()), pa.scalar(day_d)))
             path = self.day_dir(source, interval, day_d) / "part.parquet"
-            _atomic_write(part, path)
+            write_parquet(path, part)
             written.append(path)
         return written
 
@@ -263,7 +266,7 @@ class ResearchStore:
             schema=DVOL_SCHEMA,
         )
         path = self.dvol_path(currency)
-        _atomic_write(table, path)
+        write_parquet(path, table)
         return path
 
     def load_dvol(self, currency: str = "BTC") -> tuple[Ints, Floats]:
@@ -271,7 +274,7 @@ class ResearchStore:
         path = self.dvol_path(currency)
         if not path.exists():
             return np.zeros(0, np.int64), np.zeros(0, np.float64)
-        table = pq.read_table(path)
+        table = read_parquet(path)
         t = table["time"].cast(pa.int64()).to_numpy() // 1000
         return np.asarray(t, np.int64), _floats(table["close"].to_numpy())
 
@@ -284,11 +287,45 @@ def _floats(values: object) -> Floats:
     return np.asarray(arr, dtype=np.float64)
 
 
-def _atomic_write(table: pa.Table, path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    pq.write_table(table, tmp)
-    os.replace(tmp, path)
+RESULTS_START = "<!-- results:start -->"
+RESULTS_END = "<!-- results:end -->"
+
+Finding = dict[str, Any]
+
+
+def finding(
+    name: str,
+    value: float | None,
+    unit: str,
+    n: int | None = None,
+    low: float | None = None,
+    high: float | None = None,
+    note: str | None = None,
+) -> Finding:
+    """One headline number for the analyst's JSON summary (#180, `analyst/studies.py`)."""
+
+    def num(x: float | None) -> float | None:
+        return None if x is None or not math.isfinite(x) else round(float(x), 4)
+
+    return {
+        "name": name,
+        "value": num(value),
+        "unit": unit,
+        "n": n,
+        "low": num(low),
+        "high": num(high),
+        "note": note,
+    }
+
+
+def write_report(report: Path, results: str, summary: Mapping[str, Any]) -> None:
+    """The results block of `report` (Markdown, for people) rewritten, and the JSON summary
+    beside it (`<name>.json`, for the analyst), both atomically."""
+    doc = report.read_text() if report.exists() else f"{RESULTS_START}\n{RESULTS_END}\n"
+    start = doc.index(RESULTS_START) + len(RESULTS_START)
+    write_text(report, f"{doc[:start]}\n{results}\n{doc[doc.index(RESULTS_END) :]}")
+    body = {"updated": date.today().isoformat(), "doc": str(report), **summary}
+    write_text(report.with_suffix(".json"), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
 
 
 # --------------------------------------------------------------------------- bars in memory

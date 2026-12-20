@@ -23,15 +23,20 @@ from pathlib import Path
 
 import numpy as np
 
-from agentic_daytrade_lab.research.store import BINANCE_SPOT, Floats, Ints, ResearchStore
+from agentic_daytrade_lab.research.store import (
+    BINANCE_SPOT,
+    Floats,
+    Ints,
+    ResearchStore,
+    finding,
+    write_report,
+)
 
 FIVE_MIN = timedelta(minutes=5)
 BARS_PER_DAY = 288
 DAYS_PER_YEAR = 365
 RV_DAYS = 20
 CHECKPOINTS = (8, 12, 16)
-RESULTS_START = "<!-- results:start -->"
-RESULTS_END = "<!-- results:end -->"
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
@@ -474,7 +479,67 @@ def run(store: ResearchStore, report: Path | None, source: str = BINANCE_SPOT) -
     text = study(days)
     print(text)
     if report is not None:
-        doc = report.read_text() if report.exists() else f"{RESULTS_START}\n{RESULTS_END}\n"
-        start = doc.index(RESULTS_START) + len(RESULTS_START)
-        report.write_text(f"{doc[:start]}\n{text}\n{doc[doc.index(RESULTS_END) :]}")
+        write_report(report, text, summary(days))
     return 0
+
+
+def summary(days: Sequence[Day]) -> dict[str, object]:
+    """The headline numbers for the analyst (#180)."""
+    ds = [d for d in days if d.sigma]
+    rows = {r[0]: (r[1], r[2], r[3]) for r in touch_rows(ds, _sig)}
+    wkend = [d for d in ds if d.weekday >= 5]
+    findings = [
+        finding(
+            "realised vol / sigma_day (DVOL), median",
+            statistics.median(d.rv / (d.sigma or 1) for d in ds),
+            "ratio",
+            len(ds),
+            note="random walk 1.00",
+        ),
+        finding(
+            "realised vol / sigma_day on weekends, median",
+            statistics.median(d.rv / (d.sigma or 1) for d in wkend) if wkend else None,
+            "ratio",
+            len(wkend),
+        ),
+    ]
+    for event in (
+        "either touched ±1 sigma",
+        "close beyond ±1 sigma",
+        "either touched ±2 sigma",
+        "close beyond ±2 sigma",
+        "both touched ±1 sigma",
+    ):
+        obs, theory, n = rows[event]
+        lo, hi = wilson(obs, n)
+        note = "95 % Wilson interval" + (
+            f"; random walk {theory:.3f}" if math.isfinite(theory) else ""
+        )
+        findings.append(finding(event, obs, "rate", n, lo, hi, note))
+    for hour in (12, 16):
+        rw = random_walk_persistence(hour)[0]
+        for side, label in ((1, "beyond +1 sigma"), (0, "beyond ±1 sigma (pooled)")):
+            p = persistence(days, hour, side)
+            lo, hi = wilson(p.end_beyond_1, p.n)
+            findings.append(
+                finding(
+                    f"{label} at {hour:02d}:00 UTC: ends beyond it",
+                    p.end_beyond_1,
+                    "rate",
+                    p.n,
+                    lo,
+                    hi,
+                    f"95 % Wilson interval; random walk {rw:.3f}",
+                )
+            )
+    return {
+        "study": "volatility-and-sigma",
+        "title": "The day's sigma from DVOL against what BTC did",
+        "status": "descriptive",
+        "summary": (
+            "DVOL's sigma overstates realised volatility (median 0.88, weekends 0.55); ±1 sigma is "
+            "touched less often than a random walk, ±2 sigma as often (fat tails); a day beyond "
+            "1 sigma at noon ends beyond it about as often as a random walk would."
+        ),
+        "findings": findings,
+    }

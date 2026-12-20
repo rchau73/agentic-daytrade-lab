@@ -248,3 +248,25 @@ def test_random_walk_reference_values() -> None:
     assert 0.5 < end1 < 0.8 and end0 > end1 and 0 < touch0 < 0.2
     lo, hi = volatility.wilson(0.5, 100)
     assert lo == pytest.approx(0.404, abs=1e-3) and hi == pytest.approx(0.596, abs=1e-3)
+
+
+def test_report_and_its_json_summary_for_the_analyst(tmp_path: Path) -> None:
+    from agentic_daytrade_lab.analyst.studies import read_studies
+    from agentic_daytrade_lab.research.store import finding, write_report
+
+    report = tmp_path / "my-study.md"
+    report.write_text("# Title\n\nprose\n\n<!-- results:start -->\nold\n<!-- results:end -->\n")
+    summary = {
+        "study": "my-study",
+        "title": "A study",
+        "status": "rejected",
+        "findings": [finding("expectancy", -0.19, "R", 469, -0.29, -0.09, "out of sample")],
+    }
+    write_report(report, "new results", summary)
+    text = report.read_text()
+    assert "prose" in text and "new results" in text and "old" not in text
+    studies, missing = read_studies(tmp_path)
+    assert missing == []
+    (s,) = studies
+    assert s.study == "my-study" and s.status == "rejected"
+    assert s.findings[0].value == -0.19 and s.findings[0].n == 469 and s.findings[0].low == -0.29

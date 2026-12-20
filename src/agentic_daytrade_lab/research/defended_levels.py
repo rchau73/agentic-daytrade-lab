@@ -61,7 +61,10 @@ from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DERIBIT_PERP,
     Bars,
+    Finding,
     ResearchStore,
+    finding,
+    write_report,
 )
 
 THIRTY_S = timedelta(seconds=30)
@@ -73,8 +76,6 @@ VOLUME_LOOKBACK = 60  # 30 minutes of 30 s bars
 OOS_START = datetime(2026, 10, 20, tzinfo=UTC)
 """The last two months of the 30 s export are out of sample: chosen nothing, seen once."""
 MIN_TRADES = 100
-RESULTS_START = "<!-- results:start -->"
-RESULTS_END = "<!-- results:end -->"
 
 
 @dataclass(frozen=True)
@@ -393,19 +394,28 @@ def run(store: ResearchStore, report: Path | None, source: str = BINANCE_SPOT) -
         return 1
     dvol_t, dvol = store.load_dvol()
     ctx = context(bars, dvol_t, dvol)
-    text, chosen, plan = study(bars, ctx)
+    text, chosen, plan, findings = study(bars, ctx)
     perp = store.load(DERIBIT_PERP, THIRTY_S)
     if len(perp) > 0:
         text += "\n\n" + perp_check(perp, context(perp, dvol_t, dvol), chosen, plan)
     print(text)
+    sidecar = {
+        "study": "defended-levels",
+        "title": "Defended levels: a short stop behind a price the market keeps defending",
+        "status": "rejected",
+        "summary": (
+            "No edge after Deribit taker costs, in or out of sample: every in-sample cell loses, "
+            "the chosen cell loses about 0.2 R (8 bp) a trade out of sample; the gross edge "
+            "(~2 bp) is mostly the stop entry's own momentum, smaller than the ~10 bp round trip."
+        ),
+        "findings": findings,
+    }
     if report is not None:
-        doc = report.read_text() if report.exists() else f"{RESULTS_START}\n{RESULTS_END}\n"
-        start = doc.index(RESULTS_START) + len(RESULTS_START)
-        report.write_text(f"{doc[:start]}\n{text}\n{doc[doc.index(RESULTS_END) :]}")
+        write_report(report, text, sidecar)
     return 0
 
 
-def study(bars: Bars, ctx: Context) -> tuple[str, Params, ExitPlan]:
+def study(bars: Bars, ctx: Context) -> tuple[str, Params, ExitPlan, list[Finding]]:
     book = LevelBook(bars, ctx)
     h = Harness(ctx, Costs())
     first = datetime.fromtimestamp(int(bars.t[0]), tz=UTC)
@@ -536,7 +546,27 @@ def study(bars: Bars, ctx: Context) -> tuple[str, Params, ExitPlan]:
         "### By stop distance (structure stops, all 7 months)",
         *split_tables(structure, [("Stop distance", _stop_bucket)]),
     ]
-    return "\n".join(lines), p, plan
+    rows = [
+        ("chosen cell, in sample", ins, "the grid chose it"),
+        ("chosen cell, out of sample", oos, "run once"),
+        ("(a) fixed 2R, out of sample", _after(fixed, OOS_START), "baseline"),
+        ("(b) random market entries, out of sample", _after(rnd, OOS_START), "baseline"),
+        ("(c) random stop entries, out of sample", _after(rnd_stop, OOS_START), "baseline"),
+        ("no time stop, out of sample", _after(no_time, OOS_START), "diagnostic"),
+        ("structure stop (~8 bp), in sample", _before(structure, OOS_START), "diagnostic"),
+        ("structure stop (~8 bp), out of sample", _after(structure, OOS_START), "diagnostic"),
+    ]
+    findings: list[Finding] = []
+    for name, chunk, note in rows:
+        s = summarize(chunk)
+        if s is None:
+            continue
+        findings.append(
+            finding(f"{name}: expectancy", s.expectancy_r, "R", s.n, *s.ci_r, f"{note}; 95 % CI")
+        )
+        findings.append(finding(f"{name}: expectancy", s.expectancy_bp, "bp", s.n, note=note))
+        findings.append(finding(f"{name}: expectancy before costs", s.gross_r, "R", s.n, note=note))
+    return "\n".join(lines), p, plan, findings
 
 
 def _stop_bucket(t: Trade) -> str:

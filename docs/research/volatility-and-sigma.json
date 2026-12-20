@@ -1,0 +1,109 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/volatility-and-sigma.md",
+  "study": "volatility-and-sigma",
+  "title": "The day's sigma from DVOL against what BTC did",
+  "status": "descriptive",
+  "summary": "DVOL's sigma overstates realised volatility (median 0.88, weekends 0.55); ±1 sigma is touched less often than a random walk, ±2 sigma as often (fat tails); a day beyond 1 sigma at noon ends beyond it about as often as a random walk would.",
+  "findings": [
+    {
+      "name": "realised vol / sigma_day (DVOL), median",
+      "value": 0.8762,
+      "unit": "ratio",
+      "n": 729,
+      "low": null,
+      "high": null,
+      "note": "random walk 1.00"
+    },
+    {
+      "name": "realised vol / sigma_day on weekends, median",
+      "value": 0.5542,
+      "unit": "ratio",
+      "n": 208,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "either touched ±1 sigma",
+      "value": 0.476,
+      "unit": "rate",
+      "n": 729,
+      "low": 0.44,
+      "high": 0.5123,
+      "note": "95 % Wilson interval; random walk 0.629"
+    },
+    {
+      "name": "close beyond ±1 sigma",
+      "value": 0.2222,
+      "unit": "rate",
+      "n": 729,
+      "low": 0.1935,
+      "high": 0.2538,
+      "note": "95 % Wilson interval; random walk 0.317"
+    },
+    {
+      "name": "either touched ±2 sigma",
+      "value": 0.1001,
+      "unit": "rate",
+      "n": 729,
+      "low": 0.0804,
+      "high": 0.1241,
+      "note": "95 % Wilson interval; random walk 0.091"
+    },
+    {
+      "name": "close beyond ±2 sigma",
+      "value": 0.0535,
+      "unit": "rate",
+      "n": 729,
+      "low": 0.0394,
+      "high": 0.0723,
+      "note": "95 % Wilson interval; random walk 0.046"
+    },
+    {
+      "name": "both touched ±1 sigma",
+      "value": 0.0192,
+      "unit": "rate",
+      "n": 729,
+      "low": 0.0115,
+      "high": 0.032,
+      "note": "95 % Wilson interval"
+    },
+    {
+      "name": "beyond +1 sigma at 12:00 UTC: ends beyond it",
+      "value": 0.7619,
+      "unit": "rate",
+      "n": 21,
+      "low": 0.5491,
+      "high": 0.8937,
+      "note": "95 % Wilson interval; random walk 0.660"
+    },
+    {
+      "name": "beyond ±1 sigma (pooled) at 12:00 UTC: ends beyond it",
+      "value": 0.6538,
+      "unit": "rate",
+      "n": 52,
+      "low": 0.518,
+      "high": 0.7685,
+      "note": "95 % Wilson interval; random walk 0.660"
+    },
+    {
+      "name": "beyond +1 sigma at 16:00 UTC: ends beyond it",
+      "value": 0.8571,
+      "unit": "rate",
+      "n": 56,
+      "low": 0.7426,
+      "high": 0.9258,
+      "note": "95 % Wilson interval; random walk 0.718"
+    },
+    {
+      "name": "beyond ±1 sigma (pooled) at 16:00 UTC: ends beyond it",
+      "value": 0.7752,
+      "unit": "rate",
+      "n": 129,
+      "low": 0.6958,
+      "high": 0.8387,
+      "note": "95 % Wilson interval; random walk 0.718"
+    }
+  ]
+}

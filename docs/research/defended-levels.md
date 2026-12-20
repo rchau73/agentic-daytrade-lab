@@ -39,7 +39,7 @@ The whole region around it scores about the same (the 15 best cells are all with
 - **Put a floor under the stop in bp, not only in structure.** With taker fees at 10 bp a round trip, a stop under ~25 bp makes the fees ≥ 0.4 R. Any rule that sizes by R (C2) should treat **the fees as part of R** (risk = stop distance + 2 fees), or a "small stop" silently becomes a large loss. Proposed for the constitution's sizing check and the E5 M6 stop study.
 - **Fail fast with the stop, not with the clock.** The time stop as specified (no +0.5R in 10 minutes) cost 0.14 R a trade here. If a time stop is kept, measure it in volatility time (see the volatility study: 10 minutes at 04 UTC is half the movement of 10 minutes at 14 UTC) and test it against "no time stop" in M6.
 - **Reduce the cost per trade before adding trades.** The gross edge is ~2–3 bp; Deribit's maker fee on the perpetual is 0 %. A *limit* entry at the defended level (a resting bid, not a buy-stop) would remove one taker fee and the tick, but it fills on the bars that go against you (adverse selection): it needs its own test, with the queue modelled, before anyone believes it.
-- **Use the Deribit aggressor data next.** On spot, "absorption" is only volume and a wick. The perpetual's buy/sell aggression (the 90-day download) is the proper test of "heavy selling into a support that does not break"; the first 2 days (9 trades) are in the results block: far too few to conclude.
+- **Use the Deribit aggressor data next.** On spot, "absorption" is only volume and a wick. The perpetual's buy/sell aggression (the 90-day download) is the proper test of "heavy selling into a support that does not break"; the first 5 days (17 trades; 1 with the absorption filter) are in the results block: far too few to conclude.
 
 ## Caveats
 
@@ -267,11 +267,11 @@ Exit reasons (chosen cell, all 7 months): time 1548, stop 361, max-hold 2
 
 ### Deribit BTC-PERPETUAL (30 s rebuilt from trades, buy/sell aggression)
 
-8,640 bars, 2026-12-17 → 2026-12-19 (the days downloaded so far). The chosen cell as is, then with the absorption filter (at a support, sellers' share of the test bar's volume ≥ 60 %, mirrored at a resistance).
+14,400 bars, 2026-12-15 → 2026-12-19 (the days downloaded so far). The chosen cell as is, then with the absorption filter (at a support, sellers' share of the test bar's volume ≥ 60 %, mirrored at a resistance).
 
 | | n | win % | E [R] (95 % CI) | E [bp] | gross E [R] | avg win / loss [R] | PF | max DD [R] | MFE p50/p90 [R] | reach 2R / 3R / 5R | hold p50 [min] | stop p50 [bp] |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| chosen cell | 9 | 33 | -0.04 (-0.29, +0.22) | -1.4 | +0.21 | +0.34 / -0.22 | 0.76 | 1.0 | 0.30 / 2.34 | 11 / 11 / 11 % | 10.0 | 40.0 |
+| chosen cell | 17 | 24 | -0.27 (-0.71, +0.18) | -10.6 | -0.02 | +0.90 / -0.62 | 0.44 | 5.8 | 0.30 / 3.20 | 12 / 12 / 12 % | 10.0 | 40.0 |
 | chosen cell + absorption ≥ 60 % | 1 | 0 | -0.26 (-, -) | -10.3 | -0.01 | +0.00 / -0.26 | 0.00 | 0.3 | 0.23 / 0.23 | 0 / 0 / 0 % | 10.0 | 40.0 |
 | chosen cell + absorption ≥ 55 % | 1 | 0 | -0.26 (-, -) | -10.3 | -0.01 | +0.00 / -0.26 | 0.00 | 0.3 | 0.23 / 0.23 | 0 / 0 / 0 % | 10.0 | 40.0 |
 <!-- results:end -->
