@@ -27,8 +27,8 @@
 **Answer to the owner's question.** Of the 21 days that were already above +1σ at 12:00 UTC, **16 (76 %, 95 % CI 55–89 %) ended above +1σ**, against a 10.6 % base rate for any day.
 Below −1σ at noon it was 18 of 31 (58 %); both sides pooled, 34 of 52 (65 %).
 That is **what a random walk does** (66 %): a day that is already 1σ away with half the day left usually stays there.
-There is no extra "trend-day" persistence at noon that the sample can show; at 16:00 the upside case (86 %, n = 56) is above the random walk's 72 %, but its interval just includes it.
-What *is* reliable: a day beyond ±1σ at noon **ended on the same side of the open in 94 %** of cases and **came back to the open only 13.5 %** of the time.
+There is no extra "trend-day" persistence at noon that the sample can show. At 16:00 the upside case (86 %, n = 56, interval 74–93 %) sits just above the random walk's 72 %; it is one of nine such comparisons, so treat it as a lead to re-test, not a finding.
+What *is* reliable: a day beyond ±1σ at noon **ended on the same side of the open in 94 %** of cases and **came back to the open only 13.5 %** of the time (a random walk: 7.9 %, so there is a little more mean reversion than none, not less).
 So: do not fade a day that is beyond 1σ by midday back to the open.
 
 ## What this suggests for the bot
@@ -36,7 +36,7 @@ So: do not fade a day that is beyond 1σ by midday back to the open.
 - **σ from DVOL is ~12 % too wide on a typical day, and ~45 % too wide on weekends.** Saturday realised ÷ σ is 0.47 (touch ±1σ on only 13.5 % of Saturdays). Anything sized in σ (wall-range width, the "close" threshold, stops) should use a **weekend factor ≈ 0.55** or a realised-vol σ. The 20-day realised σ is unbiased (median ratio 0.99) but has fatter tails; a blend is the M1 baseline to beat.
 - **±1σ is an edge, ±2σ is a tail.** The day touches ±1σ less often than a random walk would (48 % vs 63 %) but ±2σ as often or more (10 % vs 9 %): fat tails. A fade at ±1σ is in the body of the distribution; a day that breaks through to 2σ is the 1-in-10 trend day the runner exists for.
 - **A day almost never touches both ±1σ (1.9 %).** After one side is hit, the other side is not a realistic target that day.
-- **Volatility clock:** the quiet hours are **03–11 UTC** (0.73–0.83 of the average hour), the peak is **13–16 UTC** (US open, 14 UTC at 1.47×), with a second bump at **21 UTC** (US close). Weekend hours are flat (~0.7×). Time stops and "no +0.5R within M bars" should be measured in volatility time, not clock time: the same M is about twice as long in volatility at 04 UTC as at 14 UTC.
+- **Volatility clock:** the quiet hours are **03–11 UTC** (0.73–0.83 of the average hour), the peak is **13–16 UTC** (US open, 14 UTC at 1.47×), with a second bump at **21 UTC** (US close). Weekend hours are flatter (mostly 0.6–0.9× the average hour, no US-open peak). Time stops and "no +0.5R within M bars" should be measured in volatility time, not clock time: the same M is about twice as long in volatility at 04 UTC as at 14 UTC.
 - **Midday persistence is arithmetic, not a signal.** Use "beyond 1σ at noon" to *forbid* fades toward the open (13.5 % come back), not to *add* trend trades.
 
 ## Caveats
