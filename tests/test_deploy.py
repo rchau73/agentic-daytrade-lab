@@ -210,7 +210,11 @@ def test_the_bot_is_not_started_by_default_and_writes_only_its_own_volume() -> N
     bot = services["bot"]
     assert bot["profiles"] == ["bot"]
     assert all("profiles" not in s for name, s in services.items() if name != "bot")
-    assert bot["volumes"] == ["${ADL_DATA_DIR:-data}:/app/data:ro", "bot:/app/bot"]
+    assert bot["volumes"] == [
+        "${ADL_DATA_DIR:-data}:/app/data:ro",
+        "bot:/app/bot",
+        "settings:/app/settings:ro",  # the shadow thresholds, read only (#178)
+    ]
     assert bot["command"][-1] == "run" and "/app/bot" in bot["command"]
     assert "bot:/app/bot:ro" in services["monitor"]["volumes"]
     assert "/app/bot" in services["monitor"]["command"]
@@ -812,15 +816,17 @@ def _mounts(service: dict[str, Any]) -> list[tuple[str, str, bool]]:
 def test_the_monitor_writes_only_the_settings_volume() -> None:
     """The monitor mounts the data and the journal read only; its one writable mount is the
     `settings` volume, which the walls recorder mounts at the same place and reads each minute.
-    No other service mounts it, and both name it with ADL_SETTINGS_DIR."""
+    The bot mounts it read only (the defended levels' shadow thresholds, #178). No other service
+    mounts it, and all three name it with ADL_SETTINGS_DIR."""
     services = compose()["services"]
     writable = [(src, dst) for src, dst, rw in _mounts(services["monitor"]) if rw]
     assert writable == [("settings", "/app/settings")]
     assert ("settings", "/app/settings", True) in _mounts(services["walls"])
+    assert ("settings", "/app/settings", False) in _mounts(services["bot"])
     using = {name for name, s in services.items() if any(m[0] == "settings" for m in _mounts(s))}
-    assert using == {"walls", "monitor"}
+    assert using == {"walls", "monitor", "bot"}
     assert "settings" in compose()["volumes"]
-    for name in ("walls", "monitor"):
+    for name in ("walls", "monitor", "bot"):
         env = services[name]["environment"]
         assert "ADL_SETTINGS_DIR=/app/settings" in env, name
     # the walls recorder still writes its rows into the data volume

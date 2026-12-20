@@ -33,6 +33,8 @@ from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
+from agentic_daytrade_lab.shadow.runner import ShadowRunner
+from agentic_daytrade_lab.shadow.settings import RuntimeDefended
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +103,10 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         log.error("not trading: %s", made)
         journal.write(now, BOT, status="refused", reason=made)
         return 2
-    bot = Bot(made, Stores(root, asset, instrument), journal, control)
+    stores = Stores(root, asset, instrument)
+    # Defended levels in shadow mode (#178): the stores and the journal only, no order client.
+    shadow = ShadowRunner(stores, journal, RuntimeDefended(root))
+    bot = Bot(made, stores, journal, control, shadow=shadow)
     try:
         await bot.start(now)
     except StartupRefused as refused:

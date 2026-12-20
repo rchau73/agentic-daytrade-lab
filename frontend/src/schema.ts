@@ -23,6 +23,10 @@ export type WidthField = "quiet" | "normal" | "high" | "order";
 export type AnalystPeriod = "day" | "week";
 export type TradeSource = "live" | "shadow";
 export type NarrativeCheck = "passed" | "failed" | "no_llm";
+export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
+export type LevelKind = "support" | "resistance";
+export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
+export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -750,6 +754,82 @@ export interface AnalystReportList {
   reports: AnalystReportSummary[];
   found: boolean;
   unreadable: string[];
+}
+
+/** One flow sign of a defended level: its name, its numbers in words, its score points. */
+export interface ShadowSign {
+  name: ShadowSignName;
+  text: string;
+  points: number;
+}
+
+/** A defended level (E4 §8) found on a 30 s close: shadow mode, never an order. */
+export interface ShadowSignalData {
+  id: string;
+  time: string;
+  status: ShadowSignalStatus;
+  why: string | null;
+  side: TradeSide;
+  kind: LevelKind;
+  level: number;
+  level_names: string[];
+  tests: number;
+  test_times: string[];
+  extreme: number;
+  score: number;
+  reason: string;
+  signs: ShadowSign[];
+  rejection_start: string;
+  rejection_high: number;
+  rejection_low: number;
+  trigger: number | null;
+  stop: number | null;
+  target: number | null;
+  inside_wall_range: boolean;
+  against_gamma: boolean;
+  regime: string | null;
+}
+
+/** One hypothetical exit: `fraction` of the trade's size at `price`, worth `r` R. */
+export interface ShadowExitData {
+  time: string;
+  label: ShadowExitLabel;
+  price: number;
+  fraction: number;
+  r: number;
+  note: string | null;
+}
+
+/** A hypothetical trade of a defended level, never in the books (shadow mode). */
+export interface ShadowTradeData {
+  id: string;
+  side: TradeSide;
+  status: TradeStatus;
+  signal_time: string;
+  entry_time: string;
+  entry: number;
+  stop: number;
+  initial_stop: number;
+  risk: number;
+  amount_usd: number;
+  size_note: string;
+  score: number;
+  target: number | null;
+  runner: boolean;
+  exits: ShadowExitData[];
+  result_r: number | null;
+  result_btc: number | null;
+  fees_btc: number | null;
+}
+
+/** `GET /api/shadow?date=YYYY-MM-DD`: the day's defended-level signals and shadow trades. */
+export interface ShadowDay {
+  asset: string;
+  day: string;
+  journal_found: boolean;
+  signals: ShadowSignalData[];
+  trades: ShadowTradeData[];
+  as_of: string;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

@@ -24,7 +24,7 @@ x-recorder: &recorder
     - ADL_WALL_HALF_WIDTH_PCT_HIGH
     - ADL_HOLIDAYS
     # Where the wall ranges' widths live (#166): the `settings` volume, mounted by walls and the
-    # monitor only. A file `adl-walls ranges set` wrote before #166 under /app/data/settings is
+    # monitor (and read only by the bot, for the defended levels' shadow thresholds, #178). A file `adl-walls ranges set` wrote before #166 under /app/data/settings is
     # moved there when the walls recorder starts.
     - ADL_SETTINGS_DIR=/app/settings
   volumes:
@@ -179,10 +179,13 @@ services:
       - DERIBIT_CLIENT_ID=${DERIBIT_CLIENT_ID:-}
       - DERIBIT_CLIENT_SECRET=${DERIBIT_CLIENT_SECRET:-}
       - DERIBIT_ENV=testnet
+      # The defended levels' shadow thresholds (#178), reread each minute: read only here.
+      - ADL_SETTINGS_DIR=/app/settings
     stop_signal: SIGINT
     volumes:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot
+      - settings:/app/settings:ro
 
   # The AI analyst (#180, PRD E6): a report each night on the live and shadow trades, and the
   # week's on Saturday's night. It sleeps by day and works only from 01:00 to 06:00 BRT, when the
@@ -214,5 +217,5 @@ services:
 volumes:
   data:
   bot:          # the bot's journal and its stop switch (#109)
-  settings:     # the wall ranges' widths, written by the Settings page and adl-walls (#166)
+  settings:     # the wall ranges' widths (Settings page, adl-walls, #166); defended_levels.json (#178)
   reports:      # the analyst's reports (#180), written by the analyst, read by the monitor

@@ -89,6 +89,7 @@ from agentic_daytrade_lab.execution.client import (
 from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state
+from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exits, playbook
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
@@ -211,6 +212,7 @@ class Bot:
         entry_settings: EntrySettings | None = None,
         exit_settings: exits.ExitSettings | None = None,
         continuation_settings: continuation.ContinuationSettings | None = None,
+        shadow: ShadowRunner | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -239,6 +241,9 @@ class Bot:
         """The same close as the journal's evidence (#154): its indicators and its swings."""
         self.reconciled_at: datetime | None = None
         """When the exchange was last asked whether a trade that should be flat is (#175)."""
+        self.shadow = shadow
+        """Defended levels in shadow mode (#178): built without the order client, it only
+        journals hypothetical trades; it runs after the bot's own work and never raises."""
 
     # --- start ------------------------------------------------------------------------------
 
@@ -387,6 +392,8 @@ class Bot:
             await self._on_30s(candle, now)
         await self._on_flow(now)
         await self._sync(now)
+        if self.shadow is not None:
+            self.shadow.tick(now)
 
     async def _control(self, now: datetime) -> None:
         mode = self.control.read()
