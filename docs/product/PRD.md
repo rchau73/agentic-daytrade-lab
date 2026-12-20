@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.22 (draft) · 2026-12-19 · owner: PM · status: approved on merge
+Version 3.23 (draft) · 2026-12-20 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -251,6 +251,14 @@ Each step is a share of the position held, whatever number of slices built it: a
 - **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
 **Always exit:** stop hit · a high-impact release approaching (C9) · daily loss limit · kill switch.
+
+**8. Defended levels: a flow setup, inside and outside the wall ranges** (decided 2026-12-20, `decisions/2026-12-20-defended-levels-shadow.md`; **shadow mode** until the owner promotes it)
+- **Levels:** 5-minute swings (5/5), the previous day's high and low, the day's open and its % levels, the σ levels, round numbers.
+- **Defended:** ≥2 tests rejected at the level, plus a flow sign: absorption, the DOM refilling, or delta turning. Each signal has a score and a reason.
+- **Entry:** a stop order beyond the rejection candle on a 30-second close. **Stop:** a few ticks beyond the defended extreme, plus a time stop (fail fast).
+- **Exits:** break-even at +1R, a partial near 2R, a runner only on a confirmed breakout, trailed by 5-minute swings toward the next wall, σ or % level (run far).
+- **Shadow mode:** drawn on the monitor and journaled as hypothetical trades, no orders, for at least 1–2 weeks. Promotion to live is a later owner decision.
+- **When live, outside a wall range:** at most 1 slice, risk at most 0.1 % of B. **Against the gamma rule:** only with a high score, at half size.
 
 ### E5 · Adaptive models: every "figure it out" becomes a model
 <!-- epic: {"id": "E5", "status": "approved", "rank": 5, "rule_areas": ["entry", "exits", "sizing"], "ui": false} -->
