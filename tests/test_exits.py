@@ -1,13 +1,16 @@
-"""Exits (#108, PRD E4 §4-§6): one test per Gherkin scenario, named after it, then shorts
-mirrored, a 3-slice trade's 5 steps, rounding, stops never moved against the trade, the runner's
-trail only on impulsive candles, X5's 30-second exception, the journal and the order adapter.
+"""Exits (#108, #130, #210; PRD v3.24 E4 §4-§7): one test per Gherkin scenario of #210, named
+after it, then the fees on the inverse contract, the break-even stop that pays them, shorts
+mirrored, the merge rule, the runner's trail only on impulsive candles, X5's 30-second
+exception, the journal and the order adapter.
 
-Since #130 exits 1-3 rest on the exchange and fill on touch: `touch` plays a 5-minute candle
-whose price reaches its close (a step too small to rest is taken at the close, then every
-resting exit the price reached fills). The resting orders themselves: tests/test_exits_on_touch.py.
+The exits rest on the exchange and fill on touch (#130): `touch` plays the price trading up to
+a 5-minute close, every resting exit it reaches filling at its limit. The resting orders on the
+fake exchange: tests/test_exits_on_touch.py; the bot: tests/test_bot.py.
 
-A long of 1,000 USD slices filled at 40,000 (break-even 40,000) with stops at 39,800 unless a
-test says otherwise; the call wall ranges 43,450-44,550 (X5) and 45,450-46,550 (the runner's).
+A long of 1,000 USD slices filled at 40,000 with stops at 39,800 unless a test says otherwise;
+the call wall ranges 43,450-44,550 (X5, its order at the top, 44,550) and 45,450-46,550 (the
+runner's). Taker 0.05 % a side: a first exit closing one slice pays the round trip of every
+slice entered at 40,040.02 (1 slice), 40,080.08 (2), 40,120.18 (3), 40,200.50 (5).
 """
 
 import asyncio
@@ -25,20 +28,28 @@ from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.trading import journal
 from agentic_daytrade_lab.trading.exit_orders import MoveStop, Reduce, calls, execute
 from agentic_daytrade_lab.trading.exits import (
+    X5,
     ExitDecision,
+    ExitSettings,
     Instrument,
     Market5m,
     Position,
     Side,
     Slice,
+    aim,
+    break_even_stop,
+    breakout_add,
     is_impulsive,
     journal_lines,
     market_5m,
     on_close_5m,
     on_close_30s,
+    on_exit_fill,
     on_touch,
+    pays_fees,
     resting_exits,
-    step_size,
+    round_trip_fees,
+    slice_gain,
     wall_ranges,
     x5_range,
 )
@@ -48,6 +59,10 @@ FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)
 CALL_RANGES = [(43_450.0, 44_550.0), (45_450.0, 46_550.0)]
 PUT_RANGES = [(33_455.0, 34_545.0), (35_455.0, 36_545.0), (37_450.0, 38_550.0)]
+PUT = (39_900.0, 40_100.0)  # the long's own range (a put range)
+FEE = 0.0005
+BE_LONG = 40_060.5  # 40,000 x 1.0005 / 0.999 = 40,060.06, up to the tick
+BE_SHORT = 43_934.0  # 44,000 x 0.9995 / 1.001 = 43,934.07, down to the tick
 
 
 def label(i: int) -> str:
@@ -60,13 +75,18 @@ def position(
     size: float = 1_000.0,
     price: float | None = None,
     stop: float | None = None,
+    ranges: list[tuple[float, float]] | None = None,
 ) -> Position:
+    """`n` slices, aimed at the next wall range (X5) from the entry price."""
     price = price if price is not None else (40_000.0 if side == "long" else 44_000.0)
     stop = stop if stop is not None else (price - 200 if side == "long" else price + 200)
-    return Position(
+    p = Position(
         side=side,
         slices=tuple(Slice(label(i), price, size, size, stop) for i in range(1, n + 1)),
     )
+    if ranges is None:
+        ranges = CALL_RANGES if side == "long" else PUT_RANGES
+    return aim(p, ranges, None, price)
 
 
 def market(
@@ -121,8 +141,8 @@ def buy_signal(at: float = 36_000.0) -> list[Candle]:
 
 
 def touch(p: Position, m: Market5m) -> ExitDecision:
-    """The price trades up to the close `m.close` and closes there: the zero-size steps the
-    close takes, then every resting exit the price reached, filled at its limit."""
+    """The 5-minute close (its break-even catch-up), then the price trades up to `m.close`:
+    every resting exit it reaches fills at its limit."""
     closed = on_close_5m(p, m)
     touched = on_touch(closed.position, m, m.close, m.time)
     return ExitDecision(
@@ -139,80 +159,337 @@ def stops(p: Position) -> dict[str, float]:
     return {s.label: s.stop for s in p.slices if s.size > 0}
 
 
-def sizes(p: Position) -> dict[str, float]:
-    return {s.label: s.size for s in p.slices}
+def plan(p: Position, m: Market5m) -> list[tuple[int, tuple[str, ...], float, float, str]]:
+    """(exit, levels, limit, size, the slice it closes) of each resting exit."""
+    out = []
+    for o in resting_exits(p, m):
+        [(name, usd)] = o.allocations
+        assert usd == o.size
+        out.append((o.step, o.levels, o.price, o.size, name))
+    return out
 
 
-# --- the Gherkin scenarios ----------------------------------------------------------------------
+def net_at_stop(p: Position, s: Slice, stop: float, fee: float = FEE) -> float:
+    """BTC a stop-out of slice `s` at `stop` nets after the taker fee on both sides."""
+    sign = 1 if p.side == "long" else -1
+    gross = sign * s.size * (1 / s.fill_price - 1 / stop)
+    return gross - s.size * fee * (1 / s.fill_price + 1 / stop)
 
 
-def test_exit_1_cuts_the_risk() -> None:
-    """Given a long of 5 slices and a 5-minute close at EMA 9 with RSI 33, then 15 % is sold and
-    two slices' stops move to break-even."""
-    d = touch(position(), market(40_300.0, ema9=40_200.0, rsi=33.0))
-    [step] = d.steps
-    assert (step.step, step.levels, step.size) == (1, ("X1",), 750.0)  # 15 % of 5,000
-    assert step.allocations == ((label(5), 750.0),)  # the latest slice on equal risk
-    assert [(m.label, m.old, m.new) for m in d.stop_moves] == [
-        (label(1), 39_800.0, 40_000.0),
-        (label(2), 39_800.0, 40_000.0),
+# --- the Gherkin scenarios of #210 --------------------------------------------------------------
+
+
+def test_given_2_slices_then_exactly_2_exits_rest_the_first_fee_paying_level_and_x5() -> None:
+    """EMA 9 at 40,050 does not pay the two slices' round trip (40,080.08 needed): exit 1 is
+    SMA 20, the first level that does, and exit 2 is X5, each one whole slice."""
+    p = position(n=2)
+    m = market(40_020.0, ema9=40_050.0, sma20=40_150.0, vwap=40_400.0)
+    assert plan(p, m) == [
+        (1, ("X2",), 40_150.0, 1_000.0, label(2)),  # the latest slice first on equal risk
+        (2, ("X5",), 44_550.0, 1_000.0, label(1)),  # X5: the next call range's top
     ]
-    assert d.position.size == 4_250.0 and d.position.steps_taken == 1
+    # the same EMA 9 pays a 1-slice trade's fees, but one slice targets X4 (none here: X5)
+    assert plan(position(n=1), m) == [(1, ("X5",), 44_550.0, 1_000.0, label(1))]
 
 
-def test_after_exit_2_the_trade_cannot_lose() -> None:
-    """Given exit 2 is taken, then every resting stop is at break-even or better."""
-    first = touch(position(), market(40_300.0, ema9=40_200.0, rsi=33.0)).position
-    d = touch(first, market(41_100.0, ema9=40_250.0, sma20=41_000.0, rsi=50.0))
+def test_given_1_slice_one_exit_rests_at_x4_then_the_breakout_add() -> None:
+    """One slice: one exit, at X4 (the swing). A 30 s close above the range adds a second slice
+    with its stop at that candle's low; the exits become [the first fee-paying level, X5]."""
+    p = position(n=1)
+    m = market(40_050.0, ema9=40_100.0, sma20=40_200.0, highs=(40_800.0,))
+    assert plan(p, m) == [(1, ("X4",), 40_800.0, 1_000.0, label(1))]
+
+    inside = c30(1, 40_090.0, low=40_060.0)
+    assert breakout_add(p, inside, *PUT) is None  # still inside the range
+    out = c30(2, 40_130.0, low=40_104.3)
+    add = breakout_add(p, out, *PUT)
+    assert add is not None and (add.trigger, add.stop) == (40_130.0, 40_104.0)
+    assert "breakout add" in add.reason and "40104" in add.reason
+
+    added = replace(
+        p,
+        slices=(*p.slices, Slice(label(2), 40_130.5, 1_000.0, 1_000.0, add.stop)),
+        added=True,
+    )
+    assert breakout_add(added, out, *PUT) is None  # once per trade
+    # E1 still has the most risk (its stop at 39,800): it takes the first fee-paying level;
+    # the add, stopped close under its fill, rides to X5
+    assert plan(added, m) == [
+        (1, ("X1",), 40_100.0, 1_000.0, label(1)),
+        (2, ("X5",), 44_550.0, 1_000.0, label(2)),
+    ]
+
+
+def test_the_added_slice_stopped_is_back_to_1_slice_and_x4() -> None:
+    p = position(n=1)
+    stopped = replace(
+        p,
+        slices=(*p.slices, Slice(label(2), 40_130.5, 1_000.0, 0.0, 40_104.0)),
+        added=True,
+    )
+    m = market(40_050.0, ema9=40_100.0, sma20=40_200.0, highs=(40_800.0,))
+    assert plan(stopped, m) == [(1, ("X4",), 40_800.0, 1_000.0, label(1))]
+    assert breakout_add(stopped, c30(3, 40_200.0), *PUT) is None  # no second add
+
+
+def test_given_the_first_exit_fills_every_remaining_stop_pays_its_fees() -> None:
+    """Exit 1 fills: every open stop moves to the average entry + the round trip's taker fees
+    + 0.05 %, and covers exactly the open amount; a stop-out there nets a small win."""
+    p = position(n=3)
+    d = touch(p, market(40_300.0, ema9=40_200.0))
     [step] = d.steps
-    assert (step.step, step.levels, step.size) == (2, ("X2",), 1_000.0)  # 35 % - 15 %
-    # most risk per USD first (slices 3-5 still at 39,800), the latest first
-    assert step.allocations == ((label(5), 250.0), (label(4), 750.0))
-    assert all(stop >= d.position.break_even for stop in stops(d.position).values())
-    assert d.position.size == 3_250.0
+    assert (step.step, step.levels, step.size, step.allocations) == (
+        1,
+        ("X1",),
+        1_000.0,
+        ((label(3), 1_000.0),),
+    )
+    assert [(m.label, m.old, m.new) for m in d.stop_moves] == [
+        (label(1), 39_800.0, BE_LONG),
+        (label(2), 39_800.0, BE_LONG),
+    ]
+    assert stops(d.position) == {label(1): BE_LONG, label(2): BE_LONG}
+    assert d.position.size == 2_000.0 and d.position.steps_taken == 1
+    for s in d.position.open_slices:
+        assert net_at_stop(d.position, s, BE_LONG) >= s.size * 0.0005 / 40_000 - 1e-12
+    assert "fees 0.10% + 0.05%" in d.stop_moves[0].reason
+
+
+def test_given_5_slices_three_ladder_exits_x5_and_the_runner() -> None:
+    p = position(n=5)
+    m = market(40_100.0, ema9=40_250.0, sma20=40_500.0, vwap=41_000.0, highs=(41_500.0,))
+    assert plan(p, m) == [
+        (1, ("X1",), 40_250.0, 1_000.0, label(5)),
+        (2, ("X2",), 40_500.0, 1_000.0, label(4)),
+        (3, ("X3",), 41_000.0, 1_000.0, label(3)),
+        (4, ("X5",), 44_550.0, 1_000.0, label(2)),
+    ]  # slice 1 is the runner: no exit until X5 is taken
+    taken = touch(p, replace(m, close=41_200.0))
+    assert [s.step for s in taken.steps] == [1, 2, 3]
+    p = taken.position
+    d = on_close_30s(p, sell_signal(), CALL_RANGES)
+    [x5] = d.steps
+    assert (x5.step, x5.levels, x5.price, x5.allocations) == (
+        4,
+        ("X5",),
+        44_040.0,
+        ((label(2), 1_000.0),),
+    )
+    assert [s.label for s in d.position.open_slices] == [label(1)]
+    assert d.position.runner_target == (45_450.0, 46_550.0)
+    assert resting_exits(d.position, m) == ()  # the runner never rests
+    done = on_close_5m(d.position, market(45_500.0))
+    [runner] = done.steps
+    assert (runner.step, runner.levels, runner.size) == (5, ("runner",), 1_000.0)
+    assert done.position.size == 0.0
+
+
+def test_a_re_entered_slice_adds_one_exit() -> None:
+    """After exit 1 of a 3-slice trade, 2 exits rest; a re-entered slice (§7) adds one: 1 = 1,
+    on the next ladder level, the last still X5."""
+    m = market(40_300.0, ema9=40_200.0, sma20=40_600.0, vwap=41_000.0)
+    p = touch(position(n=3), m).position
+    assert [(o[0], o[1]) for o in plan(p, m)] == [(2, ("X2",)), (3, ("X5",))]
+    back = replace(p, slices=(*p.slices, Slice(label(4), 40_150.0, 1_000.0, 1_000.0, 39_900.0)))
+    after = plan(back, m)
+    assert [(o[0], o[1]) for o in after] == [(2, ("X2",)), (3, ("X3",)), (4, ("X5",))]
+    assert len(after) == len(back.open_slices) == 3
+    # once the first exit is taken, the re-entered slice's stop moves too, at the next close
+    moved = on_close_5m(back, m)
+    assert {s.label: s.stop for s in moved.position.open_slices}[label(4)] == pytest.approx(
+        break_even_stop(back), abs=0.5
+    )
+
+
+# --- the fees, on the inverse contract ----------------------------------------------------------
+
+
+def test_the_fees_are_every_slices_round_trip_on_the_inverse_contract() -> None:
+    p = position(n=2)
+    exit_price = 40_200.0
+    fees = round_trip_fees(p, exit_price)
+    assert fees == pytest.approx(2 * 1_000.0 * FEE * (1 / 40_000 + 1 / exit_price))
+    s = p.slices[0]
+    assert slice_gain(p, s, exit_price) == pytest.approx(1_000.0 * (1 / 40_000 - 1 / exit_price))
+    # the decision's example: 2 slices of 15,000 USD, 30 USD of fees, ~0.20 % on one slice
+    big = position(n=2, size=15_000.0)
+    usd = round_trip_fees(big, 40_080.08) * 40_000
+    assert usd == pytest.approx(30.0, abs=0.05)
+    assert not pays_fees(big, big.slices[0], 40_080.0)
+    assert pays_fees(big, big.slices[0], 40_080.5)
+
+
+def test_the_fee_threshold_grows_with_the_slices_entered() -> None:
+    for n, threshold in ((1, 40_040.02), (2, 40_080.08), (3, 40_120.18), (5, 40_200.50)):
+        p = position(n=n)
+        assert not pays_fees(p, p.slices[0], threshold - 0.05)
+        assert pays_fees(p, p.slices[0], threshold + 0.05)
+    # a closed slice still counts: its fees were paid
+    p = position(n=2)
+    closed = replace(p, slices=(p.slices[0], replace(p.slices[1], size=0.0)))
+    assert round_trip_fees(closed, 40_100.0) == round_trip_fees(p, 40_100.0)
+
+
+def test_a_short_pays_the_fees_below_its_entry() -> None:
+    p = position(n=2, side="short")
+    m = market(43_990.0, ema9=43_950.0, sma20=43_900.0)  # 43,912.2 is the 2-slice threshold
+    assert plan(p, m) == [
+        (1, ("X2",), 43_900.0, 1_000.0, label(2)),
+        (2, ("X5",), 37_450.0, 1_000.0, label(1)),  # the next put range's bottom
+    ]
+
+
+def test_the_break_even_stop_formula() -> None:
+    assert break_even_stop(position(n=2)) == BE_LONG
+    assert break_even_stop(position(n=2, side="short")) == BE_SHORT
+    wider = ExitSettings(taker_fee=0.0003, break_even_profit=0.001)
+    assert break_even_stop(position(n=1), wider) == 40_064.5  # 40,000 x 1.0003 / 0.9987
+    # the open slices' average, not the trade's: a 40,000 and a 40,400 slice, the cheap one closed
+    p = Position(
+        "long",
+        (
+            Slice("a", 40_000.0, 1_000.0, 0.0, 39_800.0),
+            Slice("b", 40_400.0, 1_000.0, 1_000.0, 39_800.0),
+        ),
+    )
+    assert p.open_average == 40_400.0
+    assert break_even_stop(p) == 40_461.0  # 40,400 x 1.0005 / 0.999 = 40,460.66
+    for s in (position(n=1), position(n=1, side="short")):
+        stop = break_even_stop(s)
+        net = net_at_stop(s, s.slices[0], stop)
+        assert net >= 1_000.0 * 0.0005 / s.slices[0].fill_price - 1e-12
+
+
+def test_short_first_exit_moves_the_stops_down_to_break_even_that_pays() -> None:
+    d = touch(position(n=2, side="short"), market(43_850.0, ema9=43_880.0))
+    assert [s.step for s in d.steps] == [1]
+    assert [(m.label, m.new) for m in d.stop_moves] == [(label(1), BE_SHORT)]
+
+
+# --- the ladder: merge, entry side, RSI, X4 -------------------------------------------------------
 
 
 def test_close_levels_merge() -> None:
-    """Given EMA 9 and SMA 20 within 0.25 x ATR, then they count as one target and the next exit
-    moves to VWAP."""
-    d1 = touch(position(), market(40_300.0, ema9=40_200.0, sma20=40_220.0, vwap=40_500.0, rsi=33.0))
-    [step1] = d1.steps  # 20 apart, ATR 100: 20 <= 25, one target
-    assert step1.levels == ("X1", "X2") and step1.price == 40_200.0
-    # SMA 20 now qualifies by RSI and is reached, but it was used: the next exit is VWAP.
-    d2 = touch(
-        d1.position, market(40_600.0, ema9=40_250.0, sma20=40_260.0, vwap=40_500.0, rsi=50.0)
-    )
-    [step2] = d2.steps
-    assert (step2.step, step2.levels) == (2, ("X3",))
+    """EMA 9 and SMA 20 within 0.25 x ATR are one target: exit 1 uses both, exit 2 VWAP."""
+    m = market(40_300.0, ema9=40_200.0, sma20=40_220.0, vwap=40_500.0)
+    assert [(o[0], o[1], o[2]) for o in plan(position(n=3), m)] == [
+        (1, ("X1", "X2"), 40_200.0),
+        (2, ("X3",), 40_500.0),
+        (3, ("X5",), 44_550.0),
+    ]
 
 
-def test_the_runner() -> None:
-    """Given X5 is taken, then 25 % stays open, its stop trails at the open of the last
-    impulsive candle."""
-    p = position()
-    p = touch(p, market(40_300.0, ema9=40_200.0, rsi=33.0)).position
-    p = touch(p, market(41_100.0, sma20=41_000.0, rsi=50.0)).position
-    p = touch(p, market(42_100.0, highs=(42_000.0,))).position
-    assert p.steps_taken == 3
-    d = on_close_30s(p, sell_signal(), CALL_RANGES)
+def test_a_level_behind_the_entry_is_not_a_target() -> None:
+    m = market(40_100.0, ema9=39_900.0, vwap=39_950.0)
+    assert [o[1] for o in plan(position(n=2), m)] == [("X5",), ("X5",)]
+    assert touch(position(n=2), m).steps == ()
+
+
+def test_x1_and_x2_rest_whatever_the_rsi() -> None:
+    """#130, the owner's correction: the RSI filters do not apply to exits at all."""
+    for rsi in (None, 20.0, 33.0, 50.0, 64.3, 80.0):
+        [x1, _] = plan(position(n=2), market(40_300.0, ema9=40_200.0, rsi=rsi))
+        [x2, _] = plan(position(n=2), market(40_300.0, sma20=40_200.0, rsi=rsi))
+        assert (x1[1], x2[1]) == (("X1",), ("X2",))
+
+
+def test_without_an_atr_nothing_merges() -> None:
+    m = market(40_300.0, ema9=40_200.0, sma20=40_210.0, vwap=40_250.0, atr=None)
+    assert [o[1] for o in plan(position(n=4), m)] == [("X1",), ("X2",), ("X3",), ("X5",)]
+
+
+def test_x4_is_the_latest_swing_beyond_the_entry() -> None:
+    m = market(41_000.0, highs=(39_500.0, 40_800.0, 41_500.0))
+    assert plan(position(n=1), m)[0][1:3] == (("X4",), 40_800.0)
+
+
+def test_one_slice_with_x4_short_of_the_fees_targets_x5() -> None:
+    m = market(40_010.0, highs=(40_030.0,))  # 40,030 < 40,040.02: X4 does not pay one slice
+    assert plan(position(n=1), m) == [(1, ("X5",), 44_550.0, 1_000.0, label(1))]
+
+
+def test_with_no_wall_range_ahead_the_last_exit_waits() -> None:
+    p = position(n=2, ranges=[])
+    assert p.x5 is None
+    assert plan(p, market(40_300.0, ema9=40_200.0)) == [(1, ("X1",), 40_200.0, 1_000.0, label(2))]
+
+
+def test_a_partial_fill_keeps_its_rest_at_the_same_exit() -> None:
+    m = market(40_100.0, ema9=40_200.0, sma20=40_400.0)
+    p = position(n=3)
+    [x1, x2, x3] = resting_exits(p, m)
+    part = replace(p, slices=(*p.slices[:2], replace(p.slices[2], size=600.0)))
+    d = on_exit_fill(part, 1, x1.levels, x1.price, 400.0, T0, allocations=((label(3), 400.0),))
+    assert d.position.closing == ((label(3), 1, ("X1",)),)
+    assert len(d.stop_moves) == 3  # the first fill takes exit 1: every open stop moves
+    again = plan(d.position, m)
+    assert again[0] == (1, ("X1",), 40_200.0, 600.0, label(3))
+    assert [(o[0], o[1], o[4]) for o in again[1:]] == [
+        (2, ("X2",), label(2)),
+        (3, ("X5",), label(1)),
+    ]
+    assert (x2.step, x3.step) == (2, 3)
+
+
+# --- X5: the one 30-second exception --------------------------------------------------------
+
+
+def test_x5_needs_the_30_second_signal_inside_the_range() -> None:
+    p = position(n=2)
+    assert on_close_5m(p, market(44_000.0)).steps == ()  # a 5-minute close inside is not X5
+    calm = [c30(0, 44_000.0), c30(1, 44_050.0, low=44_040.0), c30(2, 44_060.0, low=44_045.0)]
+    assert on_close_30s(p, calm, CALL_RANGES).steps == ()
+    assert on_close_30s(p, sell_signal(43_000.0), CALL_RANGES).steps == ()
+
+
+def test_x5_reached_early_closes_every_slice_but_the_runner() -> None:
+    d = on_close_30s(position(n=3), sell_signal(), CALL_RANGES)
     [step] = d.steps
-    assert (step.step, step.levels, step.price, step.size) == (4, ("X5",), 44_040.0, 1_000.0)
-    assert d.position.size == 1_250.0  # 25 % of 5,000
-    assert d.position.runner_target == (45_450.0, 46_550.0)
+    assert (step.step, step.size) == (3, 3_000.0) and "exits 1-3" in step.reason
+    assert d.position.size == 0.0
+    five = on_close_30s(position(n=5), sell_signal(), CALL_RANGES)
+    [step] = five.steps
+    assert (step.step, step.size) == (4, 4_000.0)
+    assert [s.label for s in five.position.open_slices] == [label(1)]
+    assert stops(five.position) == {label(1): BE_LONG}
 
-    candles, atrs = trend(impulsive_at=None)
-    quiet = on_close_5m(d.position, runner_market(candles, atrs))
-    assert quiet.stop_moves == () and "no impulsive candle" in " ".join(quiet.notes)
 
-    candles, atrs = trend(impulsive_at=24)
-    trailed = on_close_5m(d.position, runner_market(candles, atrs))
-    impulsive = candles[24]
-    assert {m.new for m in trailed.stop_moves} == {impulsive.open}
-    assert set(stops(trailed.position).values()) == {impulsive.open}
+def test_x5_is_the_next_range_price_has_not_passed() -> None:
+    assert x5_range(CALL_RANGES, "long", 44_000.0) == (43_450.0, 44_550.0)
+    assert x5_range(CALL_RANGES, "long", 45_000.0) == (45_450.0, 46_550.0)
+    assert x5_range(CALL_RANGES, "long", 47_000.0) is None
+    assert x5_range(PUT_RANGES, "short", 36_000.0) == (35_455.0, 36_545.0)
+    assert x5_range(PUT_RANGES, "short", 38_000.0) == (37_450.0, 38_550.0)
 
-    done = on_close_5m(trailed.position, market(45_500.0))
-    [last] = done.steps
-    assert (last.step, last.size) == (5, 1_250.0) and done.position.size == 0.0
+
+def test_aim_sets_x5_beyond_the_trades_own_range() -> None:
+    p = aim(position(n=2, ranges=[]), CALL_RANGES, (43_450.0, 44_550.0), 44_000.0)
+    assert (p.x5, p.beyond_x5) == ((45_450.0, 46_550.0), None)
+    assert aim(p, [], None, 44_000.0).x5 is None
+
+
+def test_wall_ranges_come_from_the_ranked_walls_on_the_trades_side() -> None:
+    row = WallRow(
+        time=T0,
+        asset="BTC",
+        spot=41_000.0,
+        expiry=None,
+        call_wall=44_000.0,
+        put_wall=38_000.0,
+        call_low=43_450.0,
+        call_high=44_550.0,
+        put_low=37_450.0,
+        put_high=38_550.0,
+        flip=None,
+        regime="positive",
+        score=None,
+        call_walls=[
+            RankedWall(1, 46_000.0, 45_450.0, 46_550.0),
+            RankedWall(2, 44_000.0, 43_450.0, 44_550.0),
+        ],
+    )
+    assert wall_ranges(row, "long") == CALL_RANGES  # by price, not by rank
+    assert wall_ranges(row, "short") == [(37_450.0, 38_550.0)]  # the main range: no ranked puts
 
 
 # --- the runner's trail: impulsive candles only -------------------------------------------------
@@ -254,6 +531,15 @@ def runner_market(candles: tuple[Candle, ...], atrs: tuple[float | None, ...]) -
     return replace(market(44_300.0, candles=candles, atrs=atrs), time=candles[-1].end)
 
 
+def runner(stop: float, side: Side = "long", target: tuple[float, float] | None = None) -> Position:
+    """A 5-slice trade after X5: the runner is all that is left."""
+    price = 40_000.0 if side == "long" else 45_000.0
+    slices = tuple(
+        Slice(label(i), price, 1_000.0, 1_000.0 if i == 1 else 0.0, stop) for i in range(1, 6)
+    )
+    return Position(side, slices, steps_taken=4, used=frozenset({X5}), runner_target=target)
+
+
 def test_the_runner_trails_only_at_impulsive_candles() -> None:
     small_body, _ = trend(impulsive_at=24, body=50.0)  # 50 < 0.75 x ATR 100
     low_volume, _ = trend(impulsive_at=24, volume=12.0)  # 12 < 1.5 x 10
@@ -266,234 +552,48 @@ def test_the_runner_trails_only_at_impulsive_candles() -> None:
     assert is_impulsive(against, atrs, 24, "short")
     early, atrs = trend(impulsive_at=10)  # 10 candles before it: too few to judge its volume
     assert not is_impulsive(early, atrs, 10, "long")
-
-    runner = Position("long", (Slice(label(1), 40_000.0, 1_000.0, 250.0, 40_000.0),), steps_taken=4)
     for candles in (small_body, low_volume, against):
-        assert on_close_5m(runner, runner_market(candles, atrs)).stop_moves == ()
+        assert on_close_5m(runner(40_060.5), runner_market(candles, atrs)).stop_moves == ()
+    trailed = on_close_5m(runner(40_060.5), runner_market(good, atrs))
+    assert {m.new for m in trailed.stop_moves} == {good[24].open}
 
 
 def test_the_runners_trail_never_moves_its_stop_back() -> None:
     candles, atrs = trend(impulsive_at=24)
-    higher = Position("long", (Slice(label(1), 40_000.0, 1_000.0, 250.0, 44_100.0),), steps_taken=4)
-    assert on_close_5m(higher, runner_market(candles, atrs)).stop_moves == ()
+    assert on_close_5m(runner(44_100.0), runner_market(candles, atrs)).stop_moves == ()
 
 
-# --- shorts mirrored -----------------------------------------------------------------------------
-
-
-def test_short_exit_1_cuts_the_risk() -> None:
-    d = touch(position(side="short"), market(43_700.0, ema9=43_800.0, rsi=67.0))
-    [step] = d.steps
-    assert (step.step, step.levels, step.size) == (1, ("X1",), 750.0)
-    assert [(m.label, m.new) for m in d.stop_moves] == [(label(1), 44_000.0), (label(2), 44_000.0)]
-    # no RSI filter on exits (#130): RSI 33 is X1 for a short too
-    [same] = touch(position(side="short"), market(43_700.0, ema9=43_800.0, rsi=33.0)).steps
-    assert (same.step, same.levels, same.size) == (1, ("X1",), 750.0)
-
-
-def test_short_after_exit_2_the_trade_cannot_lose() -> None:
-    p = touch(position(side="short"), market(43_700.0, ema9=43_800.0, rsi=67.0)).position
-    d = touch(p, market(42_900.0, sma20=43_000.0, rsi=50.0))
-    assert [s.step for s in d.steps] == [2]
-    assert all(stop <= d.position.break_even for stop in stops(d.position).values())
-
-
-def test_short_x5_and_the_runner() -> None:
-    # after steps 1-3: 2,250 of 5,000 USD open
-    p = replace(
-        position(side="short", size=450.0, price=45_000.0),
-        steps_taken=3,
-        base=5_000.0,
-        exited=2_750.0,
-    )
-    d = on_close_30s(p, buy_signal(), PUT_RANGES)
-    [step] = d.steps
-    assert (step.step, step.price, step.size) == (4, 35_960.0, 1_000.0)
-    assert d.position.runner_target == (33_455.0, 34_545.0)
+def test_short_runner_and_its_target() -> None:
+    p = runner(44_900.0, side="short", target=(33_455.0, 34_545.0))
     candles, atrs = trend(impulsive_at=24, side="short")
-    trailed = on_close_5m(d.position, replace(runner_market(candles, atrs), close=43_700.0))
+    trailed = on_close_5m(p, replace(runner_market(candles, atrs), close=43_700.0))
     assert {m.new for m in trailed.stop_moves} == {44_000.0}  # the red candle's open
     done = on_close_5m(trailed.position, market(34_500.0))
     assert [s.step for s in done.steps] == [5] and done.position.size == 0
 
 
-def test_short_break_even_rounds_down_to_the_tick() -> None:
-    p = Position("short", (Slice("a", 44_000.3, 10.0, 10.0, 44_200.0),))
-    assert p.break_even == 44_000.0
-    long = Position("long", (Slice("a", 40_000.3, 10.0, 10.0, 39_800.0),))
-    assert long.break_even == 40_000.5
-
-
-# --- sizes: shares of the position held, rounded to the contract -----------------------------
-
-
-def take_all_steps(p: Position) -> list[float]:
-    """Steps 1-3 on 5-minute closes, step 4 at X5, step 5 at the runner's target."""
-    out = []
-    for m in (
-        market(40_300.0, ema9=40_200.0, rsi=33.0),
-        market(41_100.0, sma20=41_000.0, rsi=50.0),
-        market(42_100.0, highs=(42_000.0,)),
-    ):
-        d = touch(p, m)
-        out += [s.size for s in d.steps]
-        p = d.position
-    d30 = on_close_30s(p, sell_signal(), CALL_RANGES)
-    out += [s.size for s in d30.steps]
-    d = on_close_5m(d30.position, market(45_500.0))
-    out += [s.size for s in d.steps]
-    assert d.position.size == 0
-    return out
-
-
-def test_a_3_slice_trade_has_all_5_steps() -> None:
-    assert take_all_steps(position(n=3)) == [450.0, 600.0, 600.0, 600.0, 750.0]
-
-
-def test_steps_round_to_the_contract_and_add_up_to_the_position() -> None:
-    """990 USD in 10 USD contracts: 148.5 → 150, then 346.5 → 350 (200), 544.5 → 540 (190),
-    742.5 → 740 (200), and the runner the 250 left."""
-    sizes_ = take_all_steps(position(n=3, size=330.0))
-    assert sizes_ == [150.0, 200.0, 190.0, 200.0, 250.0]
-    assert sum(sizes_) == 990.0 and all(s % 10 == 0 for s in sizes_)
-
-
-def test_a_tiny_trade_still_takes_its_5_steps_and_keeps_a_runner() -> None:
-    sizes_ = take_all_steps(position(n=3, size=10.0))
-    assert sizes_ == [0.0, 10.0, 10.0, 0.0, 10.0]  # 4.5 rounds to no contract, but step 1 is taken
-
-
-def test_steps_1_to_4_always_leave_a_contract_for_the_runner() -> None:
-    p = replace(position(n=1, size=20.0), base=20.0, steps_taken=3, exited=0.0)
-    assert step_size(p, 4, 4) == 10.0
-    one = replace(position(n=1, size=10.0), base=10.0)
-    assert step_size(one, 1, 4) == 0.0
-    assert step_size(one, 5, 5) == 10.0
-
-
-def test_a_linear_instrument_averages_arithmetically() -> None:
-    linear = Instrument(name="BTC_USDC-PERPETUAL", contract_size=0.001, tick_size=1, inverse=False)
-    slices = (Slice("a", 40_000.0, 1.0, 1.0, 39_000.0), Slice("b", 42_000.0, 1.0, 1.0, 39_000.0))
-    assert Position("long", slices, linear).average_entry == 41_000.0
-    harmonic = Position("long", slices).average_entry
-    assert harmonic == pytest.approx(2 / (1 / 40_000 + 1 / 42_000))
-
-
-# --- levels and targets ----------------------------------------------------------------------
-
-
-def test_a_level_behind_the_entry_is_not_a_target() -> None:
-    d = touch(position(), market(40_100.0, ema9=39_900.0, vwap=39_950.0, rsi=33.0))
-    assert d.steps == ()
-
-
-def test_no_exit_on_a_close_against_the_trade() -> None:
-    m = market(39_900.0, ema9=39_850.0, rsi=33.0)
-    assert resting_exits(position(), m) == ()  # EMA 9 is behind the entry: nothing rests
-    assert touch(position(), m).steps == ()
-
-
-def test_x1_and_x2_rest_whatever_the_rsi() -> None:
-    """#130, the owner's correction: the RSI filters do not apply to exits at all."""
-    for rsi in (None, 20.0, 33.0, 50.0, 64.3, 80.0):
-        [x1] = touch(position(), market(40_300.0, ema9=40_200.0, rsi=rsi)).steps
-        [x2] = touch(position(), market(40_300.0, sma20=40_200.0, rsi=rsi)).steps
-        assert (x1.levels, x2.levels) == (("X1",), ("X2",))
-
-
-def test_without_an_atr_nothing_merges() -> None:
-    d = touch(position(), market(40_300.0, ema9=40_200.0, sma20=40_210.0, vwap=40_250.0, atr=None))
-    assert [s.levels for s in d.steps] == [("X1",), ("X2",), ("X3",)]
-
-
-def test_x4_is_the_latest_swing_beyond_the_entry() -> None:
-    d = touch(position(), market(41_000.0, highs=(39_500.0, 40_800.0, 41_500.0)))
-    [s] = d.steps
-    assert (s.levels, s.price) == (("X4",), 40_800.0)
-
-
-def test_a_close_past_several_levels_takes_several_steps_but_never_step_4() -> None:
-    d = touch(
-        position(),
-        market(42_500.0, ema9=40_200.0, sma20=41_000.0, vwap=41_500.0, rsi=33.0, highs=(42_000.0,)),
-    )
-    # nearest first: X1, X2 and X3 take steps 1-3; the swing (X4) waits for step 4, X5's
-    assert [(s.step, s.levels) for s in d.steps] == [(1, ("X1",)), (2, ("X2",)), (3, ("X3",))]
-    assert d.position.steps_taken == 3
-    later = touch(d.position, market(42_600.0, highs=(42_000.0,)))
-    assert later.steps == ()  # X4 is reached now, but step 4 is X5's
-
-
-# --- X5: the one 30-second exception --------------------------------------------------------
-
-
-def test_x5_needs_the_30_second_signal_inside_the_range() -> None:
-    p = replace(position(), steps_taken=3, base=5_000.0)
-    # a 5-minute close inside the call range is not X5
-    assert on_close_5m(p, market(44_000.0)).steps == ()
-    # no signal: a close higher, but nothing traded below its low
-    calm = [c30(0, 44_000.0), c30(1, 44_050.0, low=44_040.0), c30(2, 44_060.0, low=44_045.0)]
-    assert on_close_30s(p, calm, CALL_RANGES).steps == ()
-    # the same signal below the range is not X5
-    assert on_close_30s(p, sell_signal(43_000.0), CALL_RANGES).steps == ()
-
-
-def test_x5_reached_early_takes_every_step_up_to_4() -> None:
-    d = on_close_30s(position(), sell_signal(), CALL_RANGES)
-    [step] = d.steps
-    assert (step.step, step.size) == (4, 3_750.0) and "steps 1-4 (75%)" in step.reason
-    assert all(stop == 40_000.0 for stop in stops(d.position).values())  # exit 2 is in it
-
-
-def test_x5_is_the_next_range_price_has_not_passed() -> None:
-    assert x5_range(CALL_RANGES, "long", 44_000.0) == (43_450.0, 44_550.0)
-    assert x5_range(CALL_RANGES, "long", 45_000.0) == (45_450.0, 46_550.0)
-    assert x5_range(CALL_RANGES, "long", 47_000.0) is None
-    assert x5_range(PUT_RANGES, "short", 36_000.0) == (35_455.0, 36_545.0)
-    assert x5_range(PUT_RANGES, "short", 38_000.0) == (37_450.0, 38_550.0)
-
-
-def test_wall_ranges_come_from_the_ranked_walls_on_the_trades_side() -> None:
-    row = WallRow(
-        time=T0,
-        asset="BTC",
-        spot=41_000.0,
-        expiry=None,
-        call_wall=44_000.0,
-        put_wall=38_000.0,
-        call_low=43_450.0,
-        call_high=44_550.0,
-        put_low=37_450.0,
-        put_high=38_550.0,
-        flip=None,
-        regime="positive",
-        score=None,
-        call_walls=[
-            RankedWall(1, 46_000.0, 45_450.0, 46_550.0),
-            RankedWall(2, 44_000.0, 43_450.0, 44_550.0),
-        ],
-    )
-    assert wall_ranges(row, "long") == CALL_RANGES  # by price, not by rank
-    assert wall_ranges(row, "short") == [(37_450.0, 38_550.0)]  # the main range: no ranked puts
+def test_no_runner_below_5_slices() -> None:
+    """A 4-slice trade has 4 exits, the last at X5; nothing is left to run."""
+    m = market(40_100.0, ema9=40_250.0, sma20=40_500.0, vwap=41_000.0)
+    assert [o[1] for o in plan(position(n=4), m)] == [("X1",), ("X2",), ("X3",), ("X5",)]
 
 
 # --- stops are never moved against the trade ------------------------------------------------
 
 
 def test_a_stop_is_never_moved_against_the_trade() -> None:
-    better = position(stop=40_100.0)  # already above break-even
-    d = touch(better, market(41_100.0, sma20=41_000.0))
-    assert d.stop_moves == ()
+    better = position(n=2, stop=40_100.0)  # already above the break-even that pays
+    d = touch(better, market(40_300.0, sma20=40_200.0))
+    assert [s.step for s in d.steps] == [1] and d.stop_moves == ()
     assert set(stops(d.position).values()) == {40_100.0}
 
 
 def test_a_stop_is_not_moved_through_the_close() -> None:
-    p = Position("long", (Slice("a", 40_000.0, 1_000.0, 1_000.0, 39_800.0),))
-    trailing = replace(p, steps_taken=4)
-    candles, atrs = trend(impulsive_at=24)
-    below = replace(runner_market(candles, atrs), close=43_900.0)  # the open 44,000 is above
-    d = on_close_5m(trailing, below)
+    p = Position("long", (Slice("a", 40_000.0, 1_000.0, 1_000.0, 39_800.0),), steps_taken=1)
+    d = on_close_5m(p, market(40_050.0))  # the break-even that pays, 40,060.5, is above
     assert d.stop_moves == () and "not on the safe side" in " ".join(d.notes)
+    later = on_close_5m(p, market(40_200.0))  # the price allows it now: the catch-up
+    assert [m.new for m in later.stop_moves] == [BE_LONG]
 
 
 # --- reading the market ---------------------------------------------------------------------
@@ -514,19 +614,32 @@ def test_market_5m_reads_only_closed_candles() -> None:
         market_5m(ind, T0)
 
 
+def test_a_linear_instrument_averages_arithmetically() -> None:
+    linear = Instrument(name="BTC_USDC-PERPETUAL", contract_size=0.001, tick_size=1, inverse=False)
+    slices = (Slice("a", 40_000.0, 1.0, 1.0, 39_000.0), Slice("b", 42_000.0, 1.0, 1.0, 39_000.0))
+    assert Position("long", slices, linear).average_entry == 41_000.0
+    harmonic = Position("long", slices).average_entry
+    assert harmonic == pytest.approx(2 / (1 / 40_000 + 1 / 42_000))
+
+
+def test_break_even_rounds_on_the_trades_side() -> None:
+    assert Position("short", (Slice("a", 44_000.3, 10.0, 10.0, 44_200.0),)).break_even == 44_000.0
+    assert Position("long", (Slice("a", 40_000.3, 10.0, 10.0, 39_800.0),)).break_even == 40_000.5
+
+
 # --- the journal ----------------------------------------------------------------------------
 
 
 def test_every_exit_and_stop_move_is_journaled(tmp_path: Path) -> None:
-    d = touch(position(), market(40_300.0, ema9=40_200.0, rsi=33.0))
+    d = touch(position(n=3), market(40_300.0, ema9=40_200.0))
     path = tmp_path / "journal" / "exits.jsonl"
     journal.append_exits(path, d, asset="BTC")
     journal.append_exits(path, ExitDecision(T0, "long", (), (), d.position))  # nothing to write
     lines = [json.loads(line) for line in path.read_text().splitlines()]
     assert [line["event"] for line in lines] == ["exit", "stop", "stop"]
-    assert lines[0]["step"] == 1 and lines[0]["size"] == 750.0 and lines[0]["remaining"] == 4_250
+    assert lines[0]["step"] == 1 and lines[0]["size"] == 1_000.0 and lines[0]["remaining"] == 2_000
     assert lines[0]["time"] == (T0 + FIVE).isoformat() and lines[0]["asset"] == "BTC"
-    assert "15%" in lines[0]["reason"] and lines[1]["new"] == 40_000.0
+    assert "exit 1" in lines[0]["reason"] and lines[1]["new"] == BE_LONG
     assert len(journal_lines(d)) == 3
 
 
@@ -546,19 +659,12 @@ class FakeClient:
 
 
 def test_the_adapter_sends_the_exit_then_moves_the_stops() -> None:
-    """X5 (and the runner) still exit at market: the reduce first, then the stop moves."""
-    d = on_close_30s(position(), sell_signal(), CALL_RANGES)  # X5 reached early: steps 1-4
+    """X5's signal (and the runner) exit at market: the reduce first, then the stop moves."""
+    d = on_close_30s(position(n=5), sell_signal(), CALL_RANGES)  # all but the runner
     assert calls(d) == [
-        Reduce(4, {label(5): 1_000.0, label(4): 1_000.0, label(3): 1_000.0, label(2): 750.0}),
-        MoveStop(label(1), 40_000.0),
-        MoveStop(label(2), 40_000.0),
+        Reduce(4, {label(5): 1_000.0, label(4): 1_000.0, label(3): 1_000.0, label(2): 1_000.0}),
+        MoveStop(label(1), BE_LONG),
     ]
     client = FakeClient()
     assert asyncio.run(execute(client, d)) == ["close-1"]
-    assert [kind for kind, _ in client.sent] == ["reduce", "move", "move"]
-
-
-def test_the_adapter_sends_nothing_for_a_step_that_rounded_to_no_contract() -> None:
-    d = touch(position(n=3, size=10.0), market(40_300.0, ema9=40_200.0, rsi=33.0))
-    assert [s.size for s in d.steps] == [0.0]
-    assert not [c for c in calls(d) if isinstance(c, Reduce)]
+    assert [kind for kind, _ in client.sent] == ["reduce", "move"]

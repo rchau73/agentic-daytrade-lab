@@ -94,8 +94,14 @@ from agentic_daytrade_lab.trading import continuation, entries, exit_orders, exi
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
+    Intent,
+    Leg,
+    Order,
+    Refused,
+    check_order,
     close_all_due,
     drawdown_room,
+    worst_case_loss,
 )
 from agentic_daytrade_lab.trading.entries import Build, Context, Direction, EntrySettings
 from agentic_daytrade_lab.trading.entry_orders import EntryOrders
@@ -150,6 +156,10 @@ class ExitMeta:
     used: frozenset[str] = frozenset()
     runner_target: tuple[float, float] | None = None
     current: tuple[str, ...] = ()
+    closing: tuple[tuple[str, int, tuple[str, ...]], ...] = ()
+    """Slices an exit filled in part: their remainder rests at that exit (#210)."""
+    added: bool = False
+    """The breakout add was placed (#210: once per trade)."""
 
     @classmethod
     def of(cls, position: exits.Position) -> "ExitMeta":
@@ -160,6 +170,8 @@ class ExitMeta:
             position.used,
             position.runner_target,
             position.current,
+            position.closing,
+            position.added,
         )
 
     @classmethod
@@ -174,6 +186,11 @@ class ExitMeta:
             used=frozenset(record.get("used") or ()),
             runner_target=None if target is None else (float(target[0]), float(target[1])),
             current=tuple(record.get("current") or ()),
+            closing=tuple(
+                (str(c[0]), int(c[1]), tuple(str(n) for n in c[2]))
+                for c in record.get("closing") or ()
+            ),
+            added=bool(record.get("added")),
         )
 
 
@@ -192,6 +209,9 @@ class OpenTrade:
     marked: set[str] = field(default_factory=set)  # exit orders and stop seconds marked
     last_stops: list[dict[str, float]] = field(default_factory=list)
     card: dict[str, Any] | None = None
+    x5: tuple[float, float] | None = None  # the next wall range now: the last exit's target
+    beyond_x5: tuple[float, float] | None = None  # the range after it: the runner's
+    add_label: str | None = None  # the breakout add's entry while it works (#210)
 
     @property
     def side(self) -> exits.Side:
@@ -274,6 +294,8 @@ class Bot:
         if journaled is not None:
             await self._restore(journaled, now)
             self.market = self._market(now)
+            if self.trade is not None and last is not None:
+                self._aim(self.trade, last.close, now)
             await self._rest_exits(now)  # the resting exits match by label: none placed twice
             await self._reconcile_on_start(journaled, now)
         self.journal.write(
@@ -489,14 +511,19 @@ class Bot:
         trade = self.trade
         if trade is not None:
             await self._take_exit_fills(trade, now)  # an exit touched first ends the build
+            await self._settle_add(trade, now)
         if trade is not None and trade.build.ended is None and candle.end > trade.build.decided_at:
             await self._entries(trade, candle, now)
+        if trade is not None:
+            self._aim(trade, candle.close, now)
         position = self.position()
         walls = self.stores.walls_at(now)
         if trade is not None and position is not None and position.size > EPSILON and walls:
             recent = self.stores.closed(THIRTY_S, candle.end - 3 * THIRTY_S, candle.end)
             if len(recent) >= 3:
                 await self._x5(trade, recent, walls, now)
+        if trade is not None and trade is self.trade and candle.end > trade.build.decided_at:
+            await self._breakout_add(trade, candle, now)
         if candle.end == bucket_start(candle.end, FIVE_MIN):
             found = self.stores.closed(FIVE_MIN, candle.end - FIVE_MIN, candle.end)
             if found and found[-1].end == candle.end:
@@ -564,7 +591,7 @@ class Bot:
         self.levels_5m = evidence.levels_5m(ind, now)
         if self.trade is not None and position is not None and position.size > EPSILON:
             assert self.market is not None
-            closed = exits.on_close_5m(position, self.market, self.exit_settings)
+            closed = exits.on_close_5m(position, self.market, self.exit_rules)
             await self._apply_exits(closed, now)
         walls = self.stores.walls_at(now)
         levels = playbook.higher_timeframe_levels(by_timeframe(history, fractal), now)
@@ -718,7 +745,30 @@ class Bot:
             exited=meta.exited,
             used=meta.used,
             runner_target=meta.runner_target,
+            current=meta.current,
+            closing=meta.closing,
+            x5=trade.x5,
+            beyond_x5=trade.beyond_x5,
+            added=meta.added,
         )
+
+    @property
+    def exit_rules(self) -> exits.ExitSettings:
+        """The exits' settings with the exchange's quoted taker fee, when it was read (#210)."""
+        if self.taker_fee is None:
+            return self.exit_settings
+        return replace(self.exit_settings, taker_fee=self.taker_fee)
+
+    def _aim(self, trade: OpenTrade, price: float, now: datetime) -> None:
+        """X5 and the range after it at `price`, from the walls known now (#210): the last
+        exit rests at X5's far edge."""
+        walls = self.stores.walls_at(now)
+        position = self.position()
+        if walls is None or position is None or position.size <= EPSILON:
+            return
+        own = (trade.build.range_low, trade.build.range_high)
+        aimed = exits.aim(position, exits.wall_ranges(walls, trade.side), own, price)
+        trade.x5, trade.beyond_x5 = aimed.x5, aimed.beyond_x5
 
     def _market(self, now: datetime) -> exits.Market5m | None:
         """The last 5-minute close's levels from the stores (a restart), or None."""
@@ -740,7 +790,7 @@ class Bot:
         own = (trade.build.range_low, trade.build.range_high)  # the range it was decided on
         position = self.position()
         assert position is not None
-        decision = exits.on_close_30s(position, recent, ranges, self.exit_settings, own)
+        decision = exits.on_close_30s(position, recent, ranges, self.exit_rules, own)
         if not decision.steps:
             return
         if self._my_resting_exits(trade):
@@ -752,8 +802,129 @@ class Bot:
             position = self.position()
             if position is None or position.size <= EPSILON:
                 return
-            decision = exits.on_close_30s(position, recent, ranges, self.exit_settings, own)
+            decision = exits.on_close_30s(position, recent, ranges, self.exit_rules, own)
         await self._apply_exits(decision, now)
+
+    # --- the breakout add (#210) ------------------------------------------------------------
+
+    async def _breakout_add(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+        """§6: a 1-slice trade's 30 s close outside its range in its favour adds one slice, a
+        stop entry at that close with its own stop at the candle's extreme; once per trade.
+
+        The build ends first (its working entry cancelled). The add passes `check_order` and
+        the drawdown cap (C2: the open slice at its stop and the add at its own); refused, it is
+        spent all the same. It works until the next 30 s close (`_settle_add`)."""
+        position = self.position()
+        if position is None or self.mode is not None or trade.add_label is not None:
+            return
+        low, high = trade.build.range_low, trade.build.range_high
+        if exits.breakout_add(position, candle, low, high) is None:
+            return
+        if trade.build.ended is None:
+            await self._end_build("breakout add: the build ends", now)
+            position = self.position()
+            if position is None:
+                return
+        add = exits.breakout_add(position, candle, low, high)
+        if add is None:
+            return
+        trade.meta = replace(trade.meta, added=True)
+        self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
+        number = trade.build.orders + 1
+        trade.build = replace(trade.build, orders=number)
+        settings = self.entry_settings
+        offset = settings.limit_offset_ticks * settings.tick
+        limit = add.trigger + offset if trade.direction == "buy" else add.trigger - offset
+        context = self._context(now)
+        amount, refused = self._add_amount(position, add, context, now)
+        if refused is not None:
+            self._entry_event(trade, now, entries.REFUSED, f"{add.reason}; {refused}", number,
+                              rule="breakout add", detail=refused)  # fmt: skip
+            return
+        self._entry_event(trade, now, entries.SLICE, add.reason, number, amount=amount,
+                          trigger=add.trigger, limit=limit, stop=add.stop,
+                          breakout_add=True)  # fmt: skip
+        request = EntryRequest(
+            trade=trade.trade,
+            slice=number,
+            direction=trade.direction,
+            amount=amount,
+            price=limit,
+            stop_price=add.stop,
+            trigger_price=add.trigger,
+        )
+        try:
+            entry = await self.client.place_entry(request)
+        except ERRORS as error:
+            self._entry_event(trade, now, entries.REFUSED,
+                              f"breakout add not sent: the order client refused ({error})",
+                              number, rule="order client", detail=str(error))  # fmt: skip
+            return
+        self.entry_orders.labels[(trade.trade, number)] = entry.label
+        trade.add_label = entry.label
+
+    def _add_amount(
+        self,
+        position: exits.Position,
+        add: exits.BreakoutAdd,
+        context: Context,
+        now: datetime,
+    ) -> tuple[float, str | None]:
+        """One slice of B / 5 for the add, after `check_order` and C2's drawdown cap: the open
+        slice stopped at its stop and the add at its own, fees and a tick included."""
+        size = context.size.amount
+        verdict = check_order(
+            context.account,
+            Order(Intent.ENTRY, slices=1, amount=size, has_stop=True),
+            now,
+            self.config,
+        )
+        if isinstance(verdict, Refused):
+            return 0.0, f"refused by {verdict.rule}: {verdict.detail}"
+        fee = self.taker_fee
+        room = drawdown_room(context.account, self.config)
+        base = sum(
+            worst_case_loss([Leg(s.size, s.fill_price)], None, s.stop, self.config, fee)
+            for s in position.open_slices
+        )
+        per_usd = worst_case_loss([], Leg(1.0, add.trigger), add.stop, self.config, fee)
+        step = self.config.contract_usd
+        fits = (room - base) / per_usd if per_usd > 0 else 0.0
+        amount = min(size, math.floor(max(fits, 0.0) / step + EPSILON) * step)
+        if amount < step:
+            return 0.0, (
+                f"refused by C2: capped by the drawdown left: room {room:.8f} BTC, the open "
+                f"slice needs {base:.8f} BTC"
+            )
+        return amount, None
+
+    async def _settle_add(self, trade: OpenTrade, now: datetime) -> None:
+        """The breakout add works one 30 s candle: at the next close what did not fill is
+        cancelled (a part fill is the slice)."""
+        label = trade.add_label
+        if label is None:
+            return
+        trade.add_label = None
+        entry = self.client.state.entries.get(label)
+        if entry is None or entry.state not in OPEN_STATES:
+            return
+        with contextlib.suppress(*ERRORS):
+            await self.client.cancel_entry(label)
+        if entry.filled <= EPSILON:
+            number = int(label.rsplit("-", 1)[-1])
+            self._entry_event(trade, now, entries.CANCELLED,
+                              "breakout add not filled within its 30 s candle: cancelled",
+                              number)  # fmt: skip
+
+    def _entry_event(
+        self, trade: OpenTrade, now: datetime, kind: str, reason: str, number: int, **data: Any
+    ) -> None:
+        event = entries.Event(now, trade.trade, trade.direction, kind, reason, number, data)
+        self.journal.write_line(now, entries.journal_line(event))
+
+    def _exit_slices(self, fill: Fill) -> tuple[str, ...]:
+        """The slices a resting exit's fill closed, as its plan names them (#210: one)."""
+        return tuple(str(name) for name, _ in self.client.state.exit_plans.get(fill.label) or [])
 
     def _my_resting_exits(self, trade: OpenTrade) -> dict[str, exit_orders.Resting]:
         prefix = self.client.state.exit_label(trade.trade, 0)[:-1]
@@ -772,7 +943,7 @@ class Bot:
         position = self.position()
         plan: tuple[exits.RestingExit, ...] = ()
         if position is not None and position.size > EPSILON and self.market is not None:
-            plan = exits.resting_exits(position, self.market, self.exit_settings)
+            plan = exits.resting_exits(position, self.market, self.exit_rules)
         state = self.client.state
         calls = exit_orders.rest_calls(
             plan, self._my_resting_exits(trade), lambda step: state.exit_label(trade.trade, step)
@@ -837,7 +1008,8 @@ class Bot:
                 fill.price,
                 fill.amount,
                 at,
-                self.exit_settings,
+                self.exit_rules,
+                slices=self._exit_slices(fill),
             )
             await self._apply_exits(decision, now)
             taken = True

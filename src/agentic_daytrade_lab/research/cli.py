@@ -11,6 +11,7 @@
     adl-research open-ranges --report docs/research/open-pct-ranges.md        # #194
     adl-research walls-rebuild                                 # #198: walls from the chains
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
+    adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md  # #210
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
@@ -28,6 +29,7 @@ from agentic_daytrade_lab.data.deribit import DeribitPublic
 from agentic_daytrade_lab.research import (
     defended_levels,
     exit_merge,
+    exits_per_slice,
     maker_orders,
     open_ranges,
     playbook_study,
@@ -118,6 +120,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not read the monitor's journal (GET http://127.0.0.1:8000/api/journal)",
     )
+    pr.add_argument(
+        "--exits-per-slice",
+        action="store_true",
+        help="#210: only the comparison of one exit per slice with today's exits (4 replays)",
+    )
     return p
 
 
@@ -154,6 +161,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and args.exits_per_slice:
+        return exits_per_slice.run(store, args.report)
     if args.command == "playbook-replay":
         return playbook_study.run(store, args.report, fetch=not args.no_journal)
     if args.command == "open-ranges":

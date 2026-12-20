@@ -314,8 +314,9 @@ def test_the_stop_does_not_move_while_building() -> None:
     assert "at or beyond the trade's stop 45462" in under.events[-1].reason
 
 
-def test_break_even_after_exits_1_and_2_still_works() -> None:
-    """The exits move the swing stop to break-even (§4): 2 slices after exit 1, all after 2."""
+def test_break_even_after_the_first_exit_still_works() -> None:
+    """The exits move the swing stop to break-even (§4, #210): every open stop after the first
+    exit, to the break-even that pays its fees, of what is still open."""
     fills = (45_626.5, 45_610.0, 45_590.0)
     position = exits.Position(
         side="long",
@@ -324,12 +325,21 @@ def test_break_even_after_exits_1_and_2_still_works() -> None:
         ),
     )
     now = brt("17:30")
-    one = exits.on_exit_fill(position, 1, ("vwap",), 45_700.0, 15.0, now)
-    be = position.break_even
+    closed = position.slices[2]
+    after_1 = replace(position, slices=(*position.slices[:2], replace(closed, size=0.0)))
+    one = exits.on_exit_fill(after_1, 1, ("X3",), 45_700.0, AMOUNT, now, slices=(closed.label,))
+    be = exits.break_even_stop(one.position)
+    assert be > one.position.open_average > position.break_even
     assert [(m.old, m.new) for m in one.stop_moves] == [(45_462.0, be), (45_462.0, be)]
-    two = exits.on_exit_fill(one.position, 2, ("sma20",), 45_720.0, 20.0, now)
-    assert [(m.old, m.new) for m in two.stop_moves] == [(45_462.0, be)]
-    assert {s.stop for s in two.position.slices} == {be}
+    closed = one.position.slices[1]
+    after_2 = replace(
+        one.position,
+        slices=(one.position.slices[0], replace(closed, size=0.0), *one.position.slices[2:]),
+    )
+    two = exits.on_exit_fill(after_2, 2, ("X2",), 45_720.0, AMOUNT, now, slices=(closed.label,))
+    # the open slice is now 45,626.5 alone: its break-even that pays rises with it
+    [left] = [s for s in two.position.slices if s.size > 0]
+    assert left.stop == exits.break_even_stop(two.position) > be
 
 
 def test_a_higher_30s_close_leaves_the_working_order_alone() -> None:

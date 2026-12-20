@@ -3,6 +3,11 @@ the issue's numbers, then the rest the issue asks for: longs mirrored, X2, merge
 order, a partial fill, a level that stops being a target, the runner, X5, and reconciliation by
 label. The order client talks to `FakeDeribit` (no network); the credentials are made up.
 
+Since #210 each exit is one whole slice (1,000 USD here) and the first exit moves every open stop
+to the break-even that pays its fees: a short averaging 45,112 has it at 45,044.0 (45,112 x
+0.9995 / 1.001, down to the tick). No wall range is given here, so X5 has no order: a 5-slice
+short rests its ladder exits only, its 5th slice being the runner.
+
 The owner's correction of 2026-12-18 holds: the RSI filters do not apply to exits at all.
 Prices rest on the instrument's 0.5 USD tick, rounded toward the touch: a short's buy at EMA 9
 44,584.7 rests at 44,584.5, the first tick that has reached the level.
@@ -151,7 +156,8 @@ def stop_triggers(fake: FakeDeribit) -> list[tuple[float, float]]:
 def test_an_exit_on_touch() -> None:
     """Given a short averaging 45,112 with EMA 9 at 44,584.7, when a trade prints at 44,584.5
     inside the 5-minute candle, then exit 1 fills at the resting limit (EMA 9 on the tick)
-    without waiting for the close, and two slices' stops move to break-even."""
+    without waiting for the close: one slice; every other stop moves to the break-even that
+    pays its fees and covers exactly what is open."""
 
     async def scenario() -> None:
         fake = FakeDeribit(market_price=44_900.0)
@@ -168,12 +174,12 @@ def test_an_exit_on_touch() -> None:
             ("X1",),
             44_584.7,
             44_584.5,
-            750.0,  # 15 % of 5,000
+            1_000.0,  # one whole slice
         )
         await execute_rests(client, rest_calls(plan, resting(client), label_of(client)))
         [sent] = exit_limits(fake)
         assert sent["label"] == f"adl-{RUN}-1-x1" and sent["price"] == 44_584.5
-        assert sent["amount"] == 750.0 and sent["reduce_only"] and not sent["post_only"]
+        assert sent["amount"] == 1_000.0 and sent["reduce_only"] and not sent["post_only"]
 
         # inside the candle: a print above the level fills nothing, one at it fills exit 1
         assert fake.touch(44_585.0) == []
@@ -182,21 +188,17 @@ def test_an_exit_on_touch() -> None:
         await until(lambda: any(f.kind == "close" for f in client.state.fills))
         [fill] = [f for f in client.state.fills if f.kind == "close"]
         decision = on_exit_fill(
-            position_of(client, "short"), 1, ("X1",), fill.price, fill.amount, T0
-        )
+            position_of(client, "short"), 1, ("X1",), fill.price, fill.amount, T0,
+            slices=(x1.allocations[0][0],),
+        )  # fmt: skip
         [step] = decision.steps
-        assert (step.step, step.price, step.size) == (1, 44_584.5, 750.0)
-        assert [m.new for m in decision.stop_moves] == [45_112.0, 45_112.0]
+        assert (step.step, step.price, step.size) == (1, 44_584.5, 1_000.0)
+        assert [m.new for m in decision.stop_moves] == [45_044.0] * 4
         await execute(client, decision)  # the moves only: the fill already happened
         assert not [p for p in fake.called("private/buy") if p["type"] == "market"]
-        assert stop_triggers(fake) == [
-            (45_112.0, 1_000.0),
-            (45_112.0, 1_000.0),
-            (45_312.0, 250.0),  # the latest slice paid exit 1: its stop covers what is open
-            (45_312.0, 1_000.0),
-            (45_312.0, 1_000.0),
-        ]
-        assert fake.position == -4_250.0 == client.state.position
+        # the latest slice paid exit 1: its stop is cancelled; the others cover what is open
+        assert stop_triggers(fake) == [(45_044.0, 1_000.0)] * 4
+        assert fake.position == -4_000.0 == client.state.position
         await client.close()
 
     run(scenario)
@@ -232,7 +234,7 @@ def test_the_level_moves_at_the_5_minute_close() -> None:
         assert isinstance(calls[0], Rest) and calls[0].action == "move"
         await execute_rests(client, calls)
         [edit] = fake.called("private/edit")
-        assert edit["price"] == 44_362.0 and edit["amount"] == 750.0
+        assert edit["price"] == 44_362.0 and edit["amount"] == 1_000.0
         assert len(exit_limits(fake)) == 1, "moved, not placed again"
         [order] = [o for o in fake.open.values() if o["label"] == placed["label"]]
         assert order["price"] == 44_362.0
@@ -285,15 +287,15 @@ def test_a_restart_keeps_one_order_per_level() -> None:
 
 def test_a_long_mirrors_the_short() -> None:
     """A long averaging 40,000 with EMA 9 at 40,415.3: the sell rests at 40,415.5 (up, toward
-    the touch), fills on a print there, and two stops go to break-even 40,000."""
+    the touch), fills on a print there, and the other four stops go to 40,060.5."""
     p = long()
     [x1] = resting_exits(p, market(40_100.0, ema9=40_415.3))
-    assert (x1.price, x1.size) == (40_415.5, 750.0)
+    assert (x1.price, x1.size) == (40_415.5, 1_000.0)
     assert on_touch(p, market(40_100.0, ema9=40_415.3), 40_415.0, T0).steps == ()
     d = on_touch(p, market(40_100.0, ema9=40_415.3), 40_415.5, T0)
     [step] = d.steps
-    assert (step.step, step.price, step.size) == (1, 40_415.5, 750.0)
-    assert [m.new for m in d.stop_moves] == [40_000.0, 40_000.0]
+    assert (step.step, step.price, step.size) == (1, 40_415.5, 1_000.0)
+    assert [m.new for m in d.stop_moves] == [40_060.5] * 4
     assert limit_price("long", 40_415.3, 0.5) == 40_415.5
     assert limit_price("short", 40_415.3, 0.5) == 40_415.0
     assert limit_price("long", 40_415.0, 0.5) == 40_415.0  # on the tick already
@@ -306,10 +308,11 @@ def test_x2_rests_at_sma_20_with_no_rsi_band() -> None:
 
 
 def test_steps_go_to_the_nearest_level_first() -> None:
-    """Step 1 is the first level price reaches: for a short, the highest level below the entry."""
+    """Exit 1 is the first level price reaches: for a short, the highest level below the entry
+    (that pays the fees); one slice each."""
     plan = resting_exits(short(), market(44_900.0, ema9=44_584.7, sma20=44_800.0, vwap=44_350.0))
     assert [(o.step, o.levels, o.size) for o in plan] == [
-        (1, ("X2",), 750.0),
+        (1, ("X2",), 1_000.0),
         (2, ("X1",), 1_000.0),
         (3, ("X3",), 1_000.0),
     ]
@@ -329,8 +332,9 @@ def test_merged_levels_rest_as_one_order() -> None:
 
 
 def test_a_partial_fill_of_a_resting_exit() -> None:
-    """Part of exit 1 fills: its step is taken (two stops to break-even) at the first fill,
-    the rest keeps resting at the level, and the second part moves nothing more."""
+    """Part of exit 1 fills: the exit is taken (every stop to the break-even that pays) at the
+    first fill, the rest of its slice keeps resting at the level, the second part moves nothing
+    more."""
 
     async def scenario() -> None:
         fake = FakeDeribit(market_price=44_900.0)
@@ -342,8 +346,14 @@ def test_a_partial_fill_of_a_resting_exit() -> None:
 
         fake.touch(44_584.5, amount=300.0)
         await until(lambda: any(f.kind == "close" for f in client.state.fills))
-        d1 = on_exit_fill(position_of(client, "short"), 1, ("X1",), 44_584.5, 300.0, T0)
-        assert len(d1.stop_moves) == 2 and d1.position.steps_taken == 1
+        [x1] = plan
+        [(sliced, _)] = x1.allocations
+        d1 = on_exit_fill(
+            position_of(client, "short"), 1, ("X1",), 44_584.5, 300.0, T0,
+            slices=(sliced,),
+        )  # fmt: skip
+        assert len(d1.stop_moves) == 5 and d1.position.steps_taken == 1
+        assert d1.position.closing == ((sliced, 1, ("X1",)),)
         await execute(client, d1)
         p1 = position_of(
             client,
@@ -353,20 +363,25 @@ def test_a_partial_fill_of_a_resting_exit() -> None:
             exited=300.0,
             used=d1.position.used,
             current=("X1",),
+            closing=d1.position.closing,
         )
         assert p1.base == 5_000.0
-        # the remainder (450) still rests at EMA 9: the plan sends nothing
+        # the remainder (700) still rests at EMA 9: the plan sends nothing
         [rest] = resting_exits(p1, m)
-        assert (rest.step, rest.levels, rest.price, rest.size) == (1, ("X1",), 44_584.5, 450.0)
-        assert resting(client) == {f"adl-{RUN}-1-x1": Resting(44_584.5, 450.0)}
+        assert (rest.step, rest.levels, rest.price, rest.size) == (1, ("X1",), 44_584.5, 700.0)
+        assert resting(client) == {f"adl-{RUN}-1-x1": Resting(44_584.5, 700.0)}
         assert rest_calls([rest], resting(client), label_of(client)) == []
 
         fake.touch(44_584.0)
         await until(lambda: len([f for f in client.state.fills if f.kind == "close"]) == 2)
-        d2 = on_exit_fill(position_of(client, "short", **_meta(p1)), 1, ("X1",), 44_584.5, 450, T0)
-        assert d2.stop_moves == () and d2.position.exited == 750.0
-        assert d2.position.steps_taken == 1 and fake.position == -4_250.0
-        assert resting_exits(d2.position, m) == ()  # step 1 done; no other level
+        d2 = on_exit_fill(
+            position_of(client, "short", **_meta(p1)), 1, ("X1",), 44_584.5, 700, T0,
+            slices=(sliced,),
+        )  # fmt: skip
+        assert d2.stop_moves == () and d2.position.exited == 1_000.0
+        assert d2.position.steps_taken == 1 and fake.position == -4_000.0
+        assert d2.position.closing == ()
+        assert resting_exits(d2.position, m) == ()  # exit 1 done; no other level, no X5
         await client.close()
 
     run(scenario)
@@ -379,6 +394,7 @@ def _meta(p: Position) -> dict[str, Any]:
         "exited": p.exited,
         "used": p.used,
         "current": p.current,
+        "closing": p.closing,
     }
 
 
@@ -408,9 +424,10 @@ def test_a_level_that_is_no_longer_a_target_is_cancelled() -> None:
 
 
 def test_the_runner_still_trails_at_the_close_and_never_rests() -> None:
-    runner = Position(
-        "long", (Slice("l1", 40_000.0, 1_000.0, 250.0, 40_000.0),), steps_taken=4, base=1_000.0
+    slices = tuple(
+        Slice(f"l{i}", 40_000.0, 1_000.0, 1_000.0 if i == 1 else 0.0, 40_060.5) for i in range(1, 6)
     )
+    runner = Position("long", slices, steps_taken=4, base=5_000.0, used=frozenset({"X5"}))
     m = market(43_000.0, ema9=42_900.0, sma20=42_800.0, vwap=42_700.0, highs=(42_950.0,))
     assert resting_exits(runner, m) == ()
     assert rest_calls((), {"x2": Resting(41_000.0, 200.0)}, str) == [Cancel("x2")]
@@ -418,12 +435,12 @@ def test_the_runner_still_trails_at_the_close_and_never_rests() -> None:
 
 
 def test_x5_is_unchanged_a_30_second_signal_at_market() -> None:
-    """X5 still exits at market from its 30-second signal, taking the steps left up to 4; after
+    """X5 still exits at market from its 30-second signal, every slice but the runner; after
     it nothing rests (the bot cancels the resting exits before it sends X5)."""
     candles = _sell_signal_at(44_000.0)
     d = on_close_30s(long(), candles, [(43_450.0, 44_550.0), (45_450.0, 46_550.0)])
     [step] = d.steps
-    assert (step.step, step.levels, step.size) == (4, ("X5",), 3_750.0)
+    assert (step.step, step.levels, step.size) == (4, ("X5",), 4_000.0)
     assert step.allocations  # a market reduce, as before
     assert resting_exits(d.position, market(44_000.0, ema9=43_900.0)) == ()
 
@@ -438,14 +455,14 @@ def _sell_signal_at(at: float) -> list[Any]:
     return [c(0, at, at - 5), c(1, at + 50, at + 40), c(2, at + 20, at + 30)]
 
 
-def test_a_small_step_that_cannot_rest_is_taken_at_the_close() -> None:
+def test_every_exit_is_a_whole_slice_however_small() -> None:
+    """#210: no share of the position rounds to nothing any more; a 30 USD slice rests whole,
+    and the 5-minute close takes no exit itself."""
     tiny = Position("long", (Slice("l1", 40_000.0, 30.0, 30.0, 39_800.0),))
-    m = market(40_300.0, ema9=40_200.0)
-    [x1] = resting_exits(tiny, m)
-    assert x1.size == 0.0  # 15 % of 30 USD rounds to no contract
-    d = on_close_5m(tiny, m)
-    assert [(s.step, s.size) for s in d.steps] == [(1, 0.0)]
-    assert on_close_5m(tiny, market(40_100.0, ema9=40_200.0)).steps == ()  # not reached
+    m = market(40_300.0, highs=(40_200.0,))
+    [x4] = resting_exits(tiny, m)
+    assert (x4.levels, x4.size) == (("X4",), 30.0)
+    assert on_close_5m(tiny, m).steps == ()
 
 
 def test_a_restart_refuses_a_resting_exit_the_journal_does_not_name() -> None:
@@ -453,7 +470,9 @@ def test_a_restart_refuses_a_resting_exit_the_journal_does_not_name() -> None:
         fake = FakeDeribit(market_price=44_900.0)
         first = make_client(fake)
         await open_short(fake, first, n=1)
-        plan = resting_exits(position_of(first, "short"), market(44_900.0, ema9=44_584.7))
+        m = market(44_900.0, ema9=44_584.7, lows=(44_100.0,))
+        plan = resting_exits(position_of(first, "short"), m)  # one slice: X4
+        assert [o.levels for o in plan] == [("X4",)]
         await execute_rests(first, rest_calls(plan, resting(first), label_of(first)))
         await first.close()
         adoption = Adoption(

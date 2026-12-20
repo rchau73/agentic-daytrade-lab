@@ -1,0 +1,195 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/playbook-replay.md",
+  "study": "playbook-replay-exits-per-slice",
+  "title": "One exit per slice and the breakout add vs today's exits (#210)",
+  "status": "no edge",
+  "summary": "One exit per slice (v3.24) vs today's exits: out of sample -6.7 bp a trade (n 302) vs -6.8 bp (n 321); with C3-C5 the account averages -0.216 % of B a day vs -0.242.",
+  "findings": [
+    {
+      "name": "E [bp], today, in sample",
+      "value": -7.4773,
+      "unit": "bp",
+      "n": 727,
+      "low": -9.1108,
+      "high": -5.8439,
+      "note": null
+    },
+    {
+      "name": "E [R], today, in sample",
+      "value": -0.3457,
+      "unit": "R",
+      "n": 727,
+      "low": -0.3927,
+      "high": -0.2987,
+      "note": null
+    },
+    {
+      "name": "E [bp], per slice, in sample",
+      "value": -7.7991,
+      "unit": "bp",
+      "n": 566,
+      "low": -10.1526,
+      "high": -5.4456,
+      "note": null
+    },
+    {
+      "name": "E [R], per slice, in sample",
+      "value": -0.3169,
+      "unit": "R",
+      "n": 566,
+      "low": -0.3821,
+      "high": -0.2517,
+      "note": null
+    },
+    {
+      "name": "E [bp], today, out of sample",
+      "value": -6.8309,
+      "unit": "bp",
+      "n": 321,
+      "low": -10.4979,
+      "high": -3.1639,
+      "note": null
+    },
+    {
+      "name": "E [R], today, out of sample",
+      "value": -0.2349,
+      "unit": "R",
+      "n": 321,
+      "low": -0.3328,
+      "high": -0.1371,
+      "note": null
+    },
+    {
+      "name": "E [bp], per slice, out of sample",
+      "value": -6.6741,
+      "unit": "bp",
+      "n": 302,
+      "low": -10.9257,
+      "high": -2.4225,
+      "note": null
+    },
+    {
+      "name": "E [R], per slice, out of sample",
+      "value": -0.2318,
+      "unit": "R",
+      "n": 302,
+      "low": -0.3277,
+      "high": -0.1358,
+      "note": null
+    },
+    {
+      "name": "mean day P&L with C3-C5, today",
+      "value": -0.2424,
+      "unit": "% of B",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "mean day P&L with C3-C5, per slice",
+      "value": -0.2162,
+      "unit": "% of B",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    }
+  ],
+  "exits": {
+    "today": {
+      "trades": 1048,
+      "by_exit": {
+        "step 1": 697,
+        "step 2": 360,
+        "step 4": 140,
+        "step 3": 147,
+        "step 5": 10
+      },
+      "by_level": {
+        "stopped (any slice)": 1000,
+        "X4": 304,
+        "X1": 414,
+        "X2": 244,
+        "X5 (30 s signal)": 140,
+        "X1+X2": 94,
+        "closed (C3, the data's end, a continuation)": 44,
+        "X2+X3": 12,
+        "X3": 111,
+        "X1+X2+X3": 11,
+        "X1+X3": 14,
+        "runner": 10
+      },
+      "stopped_after_an_exit": 684,
+      "stopped_after_an_exit_net_win": 75
+    },
+    "per slice": {
+      "trades": 868,
+      "by_exit": {
+        "step 1": 320,
+        "step 2": 72,
+        "step 4": 32,
+        "step 3": 20,
+        "step 5": 1
+      },
+      "by_level": {
+        "stopped (any slice)": 712,
+        "X5 (30 s signal)": 139,
+        "X2": 22,
+        "closed (C3, the data's end, a continuation)": 46,
+        "X4": 186,
+        "X5 (resting limit)": 15,
+        "X3": 18,
+        "X1": 53,
+        "runner": 1,
+        "X1+X2+X3": 1,
+        "X1+X2": 2
+      },
+      "stopped_after_an_exit": 116,
+      "stopped_after_an_exit_net_win": 99
+    }
+  },
+  "breakout_add": {
+    "no_limits": {
+      "fired": 404,
+      "stopped": 323,
+      "unfilled": 51,
+      "filled": 30,
+      "trades_with_the_add_r": -0.12501796575089258,
+      "trades_with_the_add_bp": -5.253873030125615,
+      "n_with_the_add": 353
+    },
+    "with_limits": {
+      "fired": 245,
+      "stopped": 175,
+      "refused": 21,
+      "unfilled": 26,
+      "filled": 23,
+      "trades_with_the_add_r": -0.11687354781859276,
+      "trades_with_the_add_bp": -5.559556261147121,
+      "n_with_the_add": 198
+    }
+  },
+  "days": {
+    "today": {
+      "days": 74,
+      "mean_pct_b": -0.2424432097382753,
+      "days_up": 5,
+      "at_c3": 34,
+      "c4": 1,
+      "c5": 20,
+      "total_btc": -0.18349386196246134
+    },
+    "per_slice": {
+      "days": 74,
+      "mean_pct_b": -0.2162408476625643,
+      "days_up": 8,
+      "at_c3": 27,
+      "c4": 0,
+      "c5": 19,
+      "total_btc": -0.16747605175218766
+    }
+  },
+  "note": "The perpetual's 30 s bars grew from 32 to 90 days after #198's run: in sample now runs on perp bars (today's exits: 727 trades, -0.35 R, -7.5 bp vs #198's 634, -0.29 R, -6.6 bp); out of sample reproduces #198 exactly. breakout_add counts are final states: 'filled' = filled and kept, 'stopped' = filled then stopped."
+}

@@ -33,6 +33,7 @@ from agentic_daytrade_lab.execution.client import DeribitOrderClient, StartupRef
 from agentic_daytrade_lab.monitor.books import BooksStore, DayBook, week_start
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.trades import TradeJournal
+from agentic_daytrade_lab.trading import exits
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc, day_limits
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 
@@ -378,13 +379,15 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         exits = [p for p in sells if p["type"] != "stop_market"]
         # exits on touch (#130): reduce-only limits resting at the levels, labelled -x<step>
         assert exits and all(p["type"] == "limit" and not p["post_only"] for p in exits)
-        assert {p["label"] for p in exits} <= {f"adl-{RUN}-{trade.trade}-x{n}" for n in (1, 2, 3)}
-        assert trade.meta.steps_taken >= 2
-        # after exit 2 every stop is at break-even (the average entry, rounded up)
-        average = 2 * SLICE / (SLICE / 43_551.0 + SLICE / 43_501.0)
-        be = math.ceil(average * 2) / 2
+        # one exit per slice (#210): 2 slices, 2 exits, the last at X5 (the call range's top)
+        assert {p["label"] for p in exits} == {f"adl-{RUN}-{trade.trade}-x{n}" for n in (1, 2)}
+        assert {p["amount"] for p in exits} == {SLICE}
+        assert [(o["price"], o["amount"]) for o in x_orders(world)] == [(CALLS[0][1], SLICE)]
+        assert trade.meta.steps_taken == 1
+        # after exit 1 the open slice's stop pays its fees: slice 1's fill + 0.10 % + 0.05 %
+        be = math.ceil(43_551.0 * 1.0005 / 0.999 * 2) / 2
         assert {s["trigger_price"] for s in world.fake.stops()} == {be}
-        assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position
+        assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position == SLICE
         # the market comes back: the break-even stops close the rest; the trade is flat
         await world.fire_stops(be)
         await world.close(43_700.0)
@@ -801,8 +804,9 @@ def x_orders(world: World) -> list[dict[str, Any]]:
 
 
 def test_a_resting_exit_fills_between_closes(tmp_path: Path) -> None:
-    """The trade's exits rest as reduce-only limits; a print at the nearest one fills it inside
-    the candle, and the next tick takes exit 1 (two stops to break-even) with no close."""
+    """The trade's exits rest as reduce-only limits, one slice each (#210); a print at the
+    nearest one fills it inside the candle, and the next tick takes exit 1 (the other stop to
+    the break-even that pays its fees) with no close."""
 
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
@@ -811,7 +815,8 @@ def test_a_resting_exit_fills_between_closes(tmp_path: Path) -> None:
         assert trade is not None and world.client is not None
         resting = x_orders(world)
         assert resting and resting[0]["label"] == f"adl-{RUN}-{trade.trade}-x1"
-        assert resting[0]["amount"] == 60.0  # 15 % of 400 USD
+        assert [o["amount"] for o in resting] == [SLICE, SLICE]  # one whole slice each
+        assert resting[-1]["price"] == CALLS[0][1]  # the last at X5
         placed = [x for x in world.events("exit order") if x["action"] == "place"]
         assert {x["label"] for x in placed} == {o["label"] for o in resting}
         level = resting[0]["price"]
@@ -820,13 +825,12 @@ def test_a_resting_exit_fills_between_closes(tmp_path: Path) -> None:
         [fill] = await world.touch(level)
         await world.tick(world.candles[-1].end + timedelta(seconds=7))  # mid-candle: no close
         assert bot.last_30s == last
-        assert trade.meta.steps_taken == 1 and trade.meta.exited == 60.0
-        average = 2 * SLICE / (SLICE / 43_551.0 + SLICE / 43_501.0)
-        be = math.ceil(average * 2) / 2
-        assert sorted(s["trigger_price"] for s in world.fake.stops()) == [be, be]
-        assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position == 340.0
+        assert trade.meta.steps_taken == 1 and trade.meta.exited == SLICE
+        be = math.ceil(43_551.0 * 1.0005 / 0.999 * 2) / 2
+        assert sorted(s["trigger_price"] for s in world.fake.stops()) == [be]
+        assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position == SLICE
         fills = [x for x in world.events("fill") if x["kind"] == "close"]
-        assert [(x["price"], x["amount"]) for x in fills] == [(level, 60.0)]
+        assert [(x["price"], x["amount"]) for x in fills] == [(level, SLICE)]
         exit_ = [x for x in world.events("exit")]
         assert exit_[-1]["step"] == 1 and exit_[-1]["price"] == level
         mark = [x for x in world.events("mark") if x["kind"] == "exit"][-1]
@@ -869,6 +873,87 @@ def test_a_restart_keeps_one_resting_exit_per_level(tmp_path: Path) -> None:
         labels = [o["label"] for o in x_orders(world)]
         assert len(labels) == len(set(labels)) and set(labels) <= set(before)
         assert after.trade is not None
+        await world.client.close()
+
+    run(scenario)
+
+
+# --- one exit per slice and the breakout add (#210) ---------------------------------------------
+
+
+def with_swing_high(candles: list[Candle], top: datetime) -> list[Candle]:
+    """A bump of up to 150 USD around `top`: a 5-minute swing high the trade's X4 can be."""
+    out = []
+    for c in candles:
+        minutes = abs((c.start - top) / timedelta(minutes=1))
+        if minutes < 10:
+            up = 15 * (10 - minutes)
+            c = replace(c, open=c.open + up, high=c.high + up, low=c.low + up, close=c.close + up)
+        out.append(c)
+    return out
+
+
+def test_one_slice_the_breakout_add_stopped_and_back_to_x4(tmp_path: Path) -> None:
+    """Given 1 slice, one exit rests at X4; a 30 s close above the put range adds a second
+    slice, a buy-stop at that close with its stop at the candle's low; filled, the exits are
+    [the first fee-paying level, X5]; stopped, the trade is back to 1 slice and X4, and the
+    stops cover exactly what is open."""
+
+    async def scenario() -> None:
+        world = World(tmp_path)
+        world.candles = with_swing_high(history(NOON), NOON - timedelta(hours=1))
+        world.write(NOON)
+        for day in {NOON.date(), (NOON - timedelta(days=1)).date()}:
+            BooksStore(tmp_path).write(book(day))
+        bot = await world.start(NOON - timedelta(seconds=10))
+        await world.tick(NOON + timedelta(milliseconds=200))
+        assert bot.market is not None
+        [swing, *_] = bot.market.swing_highs
+        await world.close(43_550.0, low=43_540.0)
+        await world.fill_entry(1, 43_551.0)
+        await world.close(43_650.0)  # above the fill: no DCA slice; one slice, one exit at X4
+        trade = bot.trade
+        assert trade is not None and world.client is not None
+        x1 = f"adl-{RUN}-{trade.trade}-x1"
+        assert [(o["label"], o["price"], o["amount"]) for o in x_orders(world)] == [
+            (x1, swing, SLICE)
+        ]
+
+        await world.close(43_760.0)  # above the range top 43,700: the breakout add
+        assert trade.build.ended == "breakout add: the build ends"
+        add = world.entry_calls()[-1]
+        assert add["label"] == f"adl-{RUN}-{trade.trade}-2"
+        assert (add["type"], add["amount"], add["trigger_price"]) == ("stop_limit", SLICE, 43_760.0)
+        [line] = [x for x in world.events("slice") if x.get("breakout_add")]
+        assert line["stop"] == 43_645.0  # the breakout candle's low
+        assert trade.meta.added and world.events("exit state")[-1]["added"] is True
+
+        await world.fill_entry(2, 43_761.0)
+        position = bot.position()
+        assert position is not None and len(position.open_slices) == 2
+        plan = exits.resting_exits(position, bot.market, bot.exit_rules)
+        assert [(o.step, o.allocations[0][0]) for o in plan] == [
+            (1, f"adl-{RUN}-{trade.trade}-1"),  # E1 has the most risk: it pays the fees first
+            (2, f"adl-{RUN}-{trade.trade}-2"),
+        ]
+        assert plan[0].levels[0] in ("X1", "X2", "X3", "X4")  # the ladder, not X5
+        assert (plan[1].levels, plan[1].price) == (("X5",), CALLS[0][1])
+        assert exits.pays_fees(position, position.slices[0], plan[0].level, bot.exit_rules)
+
+        # the add's stop fires before the next close: back to 1 slice, whose exit is X4 again
+        [stop] = [s for s in world.fake.stops() if s["label"].endswith("-2-stop")]
+        assert stop["trigger_price"] == 43_645.0
+        world.fake.fill(stop["order_id"], stop["amount"], 43_645.0)
+        await world.close(43_690.0)
+        assert [(o["label"], o["price"], o["amount"]) for o in x_orders(world)] == [
+            (x1, swing, SLICE)
+        ]
+        assert [(s["amount"], s["trigger_price"]) for s in world.fake.stops()] == [
+            (SLICE, 43_100.0)
+        ]
+        assert world.fake.position == SLICE
+        await world.close(43_800.0)  # outside the range again: no second add
+        assert len(world.entry_calls()) == 2
         await world.client.close()
 
     run(scenario)
