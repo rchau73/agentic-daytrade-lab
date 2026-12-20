@@ -13,7 +13,11 @@ the initial-margin rate, B and the day's limits, and the day and week P&L; a lat
   collateral / rate (`day_budget`) and the limits in % of B (`day_limits`); all of them are
   written in the day's book, `<root>/books/<ASSET>/<day>.parquet`, so a restart reads back what
   the day was sized with. If `get_margins` fails, the last rate an earlier book recorded is used
-  and the book says so (`im_rate_source`). Monday's book starts the week.
+  and the book says so (`im_rate_source`). Monday's book starts the week. The book also records
+  the day's slice size (#214, PRD v3.25 C2, `trading/quiet_days.py`): `size_factor` 0.5 on a
+  quiet day (a weekend, a holiday in `settings.holidays`, the year-end window
+  `ADL_YEAR_END_WINDOW`, 24 Dec - 1 Jan by default), so a slice is B / 10, with `size_reason`;
+  1 otherwise. A book from before #214 has neither and is read as full size.
 - **A late book** (#123, C8): past the grace with no book for the day (the service restarted
   after 00:00, or could not read the account in time), the book is taken at the first run that
   day, on start and then each minute until it is written: the balance read then, open P&L
@@ -65,7 +69,7 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.config import NYSE_HOLIDAYS, Settings
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.deribit import MAINNET, from_ms, to_ms
 from agentic_daytrade_lab.data.store import AccountStore, EquitySnapshot
@@ -87,6 +91,14 @@ from agentic_daytrade_lab.trading.constitution import (
     day_budget,
     day_limits,
     margin_band,
+)
+from agentic_daytrade_lab.trading.quiet_days import (
+    FULL_SIZE,
+    DaySize,
+    QuietDays,
+    SizeReason,
+    YearEndWindow,
+    day_size,
 )
 
 log = logging.getLogger(__name__)
@@ -157,6 +169,10 @@ class DayBook:
     daily_drawdown_btc: float | None = None  # C3: -0.5 % of B_btc (negative)
     weekly_goal_btc: float | None = None  # C5: +3 % of B_btc
     weekly_drawdown_btc: float | None = None  # C5: -1.5 % of B_btc (negative)
+    # #214: the day's slice size: 1 (B / 5), or 0.5 on a quiet day (B / 10), and why ("weekend",
+    # "holiday", "year-end"; None at full size). None in a book from before #214: full size.
+    size_factor: float | None = None
+    size_reason: SizeReason | None = None
 
     @property
     def limits(self) -> Limits | None:
@@ -267,6 +283,8 @@ BOOK_SCHEMA = pa.schema(
         ("daily_drawdown_btc", pa.float64()),
         ("weekly_goal_btc", pa.float64()),
         ("weekly_drawdown_btc", pa.float64()),
+        ("size_factor", pa.float64()),
+        ("size_reason", pa.string()),
     ]
 )
 TRANSFER_SCHEMA = pa.schema(
@@ -404,6 +422,7 @@ def open_book(
     rate: Rate | None,
     config: ConstitutionConfig,
     late: bool = False,
+    size: DaySize | None = None,
 ) -> DayBook | str:
     """The day's book from the balance read now, the DVOL closes and the initial-margin rate,
     or why there is none.
@@ -413,7 +432,8 @@ def open_book(
     same as at 00:00: today's candle is still forming), and B and the limits are computed as at
     00:00 (#152): B = band x collateral / rate, the limits in % of B. B is fixed in BTC at the
     index read with the balance (#168; else the balance's own USD / coin price), and the limits
-    are written in BTC, what the constitution compares, and in USD, the reference."""
+    are written in BTC, what the constitution compares, and in USD, the reference. `size` is the
+    day's slice size (#214: half on a quiet day); None: full size."""
     if reading.balance_usd is None:
         return "no USD margin balance in the account reading"
     if not closes:
@@ -457,6 +477,8 @@ def open_book(
         daily_drawdown_btc=limits_btc.daily_drawdown,
         weekly_goal_btc=limits_btc.weekly_goal,
         weekly_drawdown_btc=limits_btc.weekly_drawdown,
+        size_factor=(size or DaySize()).factor,
+        size_reason=(size or DaySize()).reason,
     )
 
 
@@ -624,7 +646,14 @@ def books_state(
         flags=tuple(flags),
         book_late=book is not None and book.late,
         book_taken_at=None if book is None else book.taken_at,
+        size_factor=size_factor(book) if sized and book is not None else None,
+        size_reason=book.size_reason if sized and book is not None else None,
     )
+
+
+def size_factor(book: DayBook) -> float:
+    """The book's slice size factor (#214); a book from before #214 is full size."""
+    return FULL_SIZE if book.size_factor is None else book.size_factor
 
 
 def books_inputs(store: BooksStore, asset: str) -> Inputs:
@@ -672,6 +701,7 @@ class BooksRecorder:
         grace: timedelta = BOOKS_GRACE,
         poll_every: float = POLL_EVERY,
         snapshots: AccountStore | None = None,
+        quiet: QuietDays | None = None,
     ) -> None:
         self.store = store
         self.snapshots = snapshots
@@ -682,6 +712,7 @@ class BooksRecorder:
         self.config = config or ConstitutionConfig()
         self.grace = grace
         self.poll_every = poll_every
+        self.quiet = quiet or QuietDays(NYSE_HOLIDAYS)
         self._settled: date | None = None  # the day whose book is written
         self._last: AccountReading | None = None
 
@@ -733,7 +764,8 @@ class BooksRecorder:
             log.warning("books %s %s: DVOL read failed (%s); retrying", self.asset, day, error)
             return
         rate = await self._rate(day)
-        book = open_book(self.asset, now, reading, closes, rate, self.config, late=late)
+        size = day_size(day, self.quiet, self.config.quiet_day_size)
+        book = open_book(self.asset, now, reading, closes, rate, self.config, late=late, size=size)
         if isinstance(book, str):
             log.warning("books %s %s: no book yet: %s; retrying", self.asset, day, book)
             return
@@ -741,7 +773,7 @@ class BooksRecorder:
         self._settled = day
         log.info(
             "books %s %s: collateral %.2f USD, DVOL %.2f, band %.0f %%, rate %.4f (%s), "
-            "B %.0f USD (%.8f BTC at %.2f)%s%s",
+            "B %.0f USD (%.8f BTC at %.2f), size x%g%s%s%s",
             self.asset,
             day,
             book.day_start_balance,
@@ -752,6 +784,8 @@ class BooksRecorder:
             book.b_usd or 0.0,
             book.b_btc or 0.0,
             book.index_usd or 0.0,
+            size.factor,
+            f" ({size.reason})" if size.reason else "",
             " (late)" if late else "",
             "; the week starts" if book.week_start == day else "",
         )
@@ -797,6 +831,11 @@ class BooksRecorder:
             await asyncio.sleep(self.poll_every - now % self.poll_every)
 
 
+def quiet_days(settings: Settings) -> QuietDays:
+    """The quiet days from the settings (#214): the holidays and `ADL_YEAR_END_WINDOW`."""
+    return QuietDays(settings.holidays, YearEndWindow.parse(settings.year_end_window))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="adl-books",
@@ -817,7 +856,12 @@ def main(argv: list[str] | None = None) -> int:
         log.error("books: %s; nothing is recorded", reader)
     root = Path(args.root)
     recorder = BooksRecorder(
-        BooksStore(root), asset, reader, deribit_dvol(http, asset), snapshots=AccountStore(root)
+        BooksStore(root),
+        asset,
+        reader,
+        deribit_dvol(http, asset),
+        snapshots=AccountStore(root),
+        quiet=quiet_days(settings),
     )
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(recorder.run())

@@ -69,6 +69,12 @@ function Balance({ store }: { store: AccountStore }) {
       {view.coin && <div className="text-[12px] text-muted">{view.coin}</div>}
       <div className="text-[12px]" data-testid="budget" title={view.bNote ?? undefined}>
         {view.b} <span className="text-muted">· {view.band}</span>
+        {view.size && (
+          <span className="text-warn" data-testid="budget-size" title={view.size.note}>
+            {" "}
+            · {view.size.text}
+          </span>
+        )}
       </div>
       {view.late && (
         <div className="text-[11px] text-warn" data-testid="book-late" title={view.late.note}>

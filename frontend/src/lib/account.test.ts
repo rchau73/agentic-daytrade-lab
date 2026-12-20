@@ -70,6 +70,8 @@ function account(over: Partial<AccountData> = {}): AccountData {
     to_day_limit_btc: 0.00813632,
     to_week_goal_btc: 0.04881794,
     to_week_limit_btc: 0.02440897,
+    size_factor: 1,
+    size_reason: null,
     ...over,
   };
 }
@@ -332,6 +334,25 @@ describe("the balance card", () => {
   it("a book from before #123 (no taken_at) reads as on time", () => {
     expect(balanceView(account({ book_late: false, book_taken_at: null })).late).toBeNull();
   });
+
+  it("half size on a quiet day (#214): ½ size · weekend next to B, a slice of B ÷ 10", () => {
+    const view = balanceView(account({ size_factor: 0.5, size_reason: "weekend" }));
+    expect(view.size?.text).toBe("½ size · weekend");
+    expect(view.size?.note).toBe(
+      "Today is a weekend (UTC): each slice is B ÷ 10 instead of B ÷ 5. The daily and weekly limits stay on the full B.",
+    );
+    expect(view.bNote).toContain("a slice is B ÷ 10 today (half size on a quiet day).");
+    expect(balanceView(account({ size_factor: 0.5, size_reason: "year-end" })).size?.note).toContain(
+      "the year-end window (24 Dec – 1 Jan)",
+    );
+    expect(balanceView(account({ size_factor: 0.5, size_reason: "holiday" })).size?.text).toBe("½ size · holiday");
+  });
+
+  it("full size, or no B: nothing next to B", () => {
+    expect(balanceView(account()).size).toBeNull();
+    expect(balanceView(account({ size_factor: null, size_reason: null })).size).toBeNull();
+    expect(balanceView(null).size).toBeNull();
+  });
 });
 
 describe("Scenario: the gamma regime", () => {
@@ -382,6 +403,8 @@ describe("parseAccountMessage", () => {
     expect(parseAccountMessage(wrap("account", { ...account(), day_limit: 0 }))).toMatchObject({ ok: false, reason: "malformed" });
     expect(parseAccountMessage(wrap("account", { ...account(), to_day_limit: "92.95" }))).toMatchObject({ ok: false, reason: "malformed" });
     expect(parseAccountMessage(wrap("account", { ...account(), day_pnl_btc: "0" }))).toMatchObject({ ok: false, reason: "malformed" });
+    expect(parseAccountMessage(wrap("account", { ...account(), size_reason: "sunday" }))).toMatchObject({ ok: false, reason: "malformed" });
+    expect(parseAccountMessage(wrap("account", { ...account(), size_factor: 0.5, size_reason: "year-end" })).ok).toBe(true);
     expect(parseAccountMessage(wrap("regime", { ...regime(), regime: "sideways" }))).toMatchObject({ ok: false });
     expect(parseAccountMessage(wrap("orders", {}))).toMatchObject({ ok: false, reason: "unknown-type" });
     expect(parseAccountMessage(wrap("day_range", {}))).toMatchObject({ ok: false, reason: "unknown-type" });

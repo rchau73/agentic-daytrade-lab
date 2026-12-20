@@ -120,6 +120,7 @@ from agentic_daytrade_lab.trading.constitution import (
     check_order,
 )
 from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
+from agentic_daytrade_lab.trading.quiet_days import SizeReason
 
 THIRTY_SECONDS = timedelta(seconds=30)
 EPSILON = 1e-9
@@ -387,9 +388,17 @@ def start_build(decision: Decision, trade: int, *, swings: Sequence[Swing]) -> B
 
 @dataclass(frozen=True)
 class SliceSize:
-    """One slice: B ÷ 5 of notional (#109, #152), before the drawdown cap."""
+    """One slice: B ÷ 5 of notional (#109, #152), B ÷ 10 on a quiet day (#214), before the
+    drawdown cap. `factor` and `reason` are the day's size (`quiet_days.DaySize`), journaled
+    with each slice."""
 
     amount: float  # USD contracts (Deribit's inverse perpetual: multiples of 10)
+    factor: float = 1.0  # 1: B ÷ 5; 0.5: B ÷ 10 on a quiet day
+    reason: SizeReason | None = None  # "weekend", "holiday", "year-end"; None at full size
+
+    def journal(self) -> dict[str, Any]:
+        """The size's fields on a slice's journal line."""
+        return {"size_factor": self.factor, "size_reason": self.reason}
 
 
 @dataclass(frozen=True)
@@ -688,6 +697,7 @@ class _Steps:
             room=round(cap.room, 8),
             needs=round(cap.needs, 8),
             capped=cap.capped,
+            **context.size.journal(),
             **_gate_data(gate),
         )
 

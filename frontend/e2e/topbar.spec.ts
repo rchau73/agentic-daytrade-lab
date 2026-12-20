@@ -133,6 +133,16 @@ test("an on-time book shows no late mark", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("budget")).toContainText("B 74.4K");
   await expect(page.getByTestId("book-late")).toHaveCount(0);
+  await expect(page.getByTestId("budget-size")).toHaveCount(0);
+});
+
+test("half size on a quiet day (#214): ½ size · weekend next to B", async ({ page }) => {
+  await fakeServer(page, [], LEVELS, undefined, {
+    welcome: [account({ ...DAY, size_factor: 0.5, size_reason: "weekend" }), regime(NEGATIVE)],
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("budget")).toHaveText("B 74.4K · 10 % band · ½ size · weekend");
+  await expect(page.getByTestId("budget-size")).toHaveAttribute("title", /each slice is B ÷ 10/);
 });
 
 test("Scenario: no key", async ({ page }) => {

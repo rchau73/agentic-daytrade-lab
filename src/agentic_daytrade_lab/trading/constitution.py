@@ -18,6 +18,9 @@ counted in BTC since #168, `docs/product/decisions/2026-12-19-targets-in-btc.md`
 - **B in BTC** (#168): the goal is to accumulate BTC, so the books count in BTC. B is fixed in
   BTC at the book: B_btc = B / the index at the 00:00 book (`b_in_btc`). USD is a reference.
 - **A slice** (C2) is B / 5 of notional, rounded down to the 10 USD contract (`slice_amount`).
+  **On a quiet day** (#214, PRD v3.25: Saturday, Sunday, an NYSE holiday, 24 Dec - 1 Jan) it is
+  B / 10: the day's book holds the size factor (`quiet_days.day_size`, `quiet_day_size` 0.5) and
+  `AccountState.size_factor` carries it. C3-C5 and the drawdown cap stay on the full B.
 - **The limits** (C3-C5, `day_limits`) are in % of that day's B_btc, in BTC: daily target
   +1 %, daily drawdown -0.5 %, weekly goal +3 % (reported only), weekly drawdown -1.5 %. The
   day's and the week's P&L they are compared with are in BTC too (`AccountState`): the equity
@@ -41,6 +44,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
+from agentic_daytrade_lab.trading.quiet_days import SizeReason
+
 EPSILON = 1e-9
 C3_DRAWDOWN = "C3: daily drawdown"
 """`close_all_due`'s reason when the day's drawdown is reached: flat until 00:00 UTC."""
@@ -55,7 +60,7 @@ class Intent(StrEnum):
 class ConstitutionConfig(BaseModel, frozen=True):
     """Tier 1 values. Changed only by the owner, through a pull request (PRD §2)."""
 
-    version: str = "2026-12-19"
+    version: str = "2026-12-20"
     # C1 (2026-12-19): B is the full trade's notional whose initial margin is the DVOL band's
     # share of the collateral: DVOL <= 45 -> 5 %, (45, 70] -> 10 %, > 70 -> 15 %.
     dvol_mid_above: float = Field(default=45.0, gt=0)  # a DVOL close above this: the mid band
@@ -67,6 +72,9 @@ class ConstitutionConfig(BaseModel, frozen=True):
     im_reference_usd: float = Field(default=10_000.0, gt=0)
     """The amount `private/get_margins` is asked about to quote the initial-margin rate."""
     slices_per_trade: int = Field(default=5, ge=1)  # C2: slices of B / 5
+    # C2 (2026-12-20, #214): on a quiet day (weekend, NYSE holiday, 24 Dec - 1 Jan) a slice is
+    # this share of B / 5, i.e. B / 10. The limits C3-C5 stay on the full B.
+    quiet_day_size: float = Field(default=0.5, gt=0, le=1)
     contract_usd: float = Field(default=10.0, gt=0)  # BTC-PERPETUAL's contract: the size step
     # C3-C5 (2026-12-19), in fractions of B, counted in BTC (#168): of B_btc.
     daily_target_pct: float = Field(default=0.01, gt=0)  # C4: +1 % of B
@@ -137,6 +145,11 @@ class AccountState:
     limits: Limits | None = None
     """The day's limits in BTC as the book recorded them; None: `day_limits(b_btc)` under the
     config."""
+    size_factor: float = 1.0
+    """The day's slice size factor from its book (#214): 1, or 0.5 on a quiet day (B / 10). It
+    sizes the new slices only; the limits stay on the full B."""
+    size_reason: SizeReason | None = None
+    """Why the size factor is below 1 ("weekend", "holiday", "year-end"); journaled only."""
 
 
 @dataclass(frozen=True)
@@ -220,12 +233,13 @@ def limits_of(state: AccountState, config: ConstitutionConfig) -> Limits:
     return state.limits if state.limits is not None else day_limits(state.b_btc, config)
 
 
-def slice_amount(b: float, config: ConstitutionConfig) -> float:
-    """C2: one slice, B / 5 of notional, rounded down to the contract (0: below one contract)."""
-    if b <= 0:
+def slice_amount(b: float, config: ConstitutionConfig, size_factor: float = 1.0) -> float:
+    """C2: one slice, B / 5 of notional x the day's size factor (#214: 0.5 on a quiet day, B /
+    10), rounded down to the contract (0: below one contract)."""
+    if b <= 0 or size_factor <= 0:
         return 0.0
     step = config.contract_usd
-    return math.floor(b / config.slices_per_trade / step + EPSILON) * step
+    return math.floor(b * size_factor / config.slices_per_trade / step + EPSILON) * step
 
 
 # --- C2: the drawdown cap on every slice ---------------------------------------------------------
@@ -348,13 +362,15 @@ def check_order(
         return Refused("C1", "no B in BTC: the day's book has no index to fix B in BTC")
     limits = limits_of(state, config)
 
-    # C2: at most 5 slices of B/5 open; a re-entry only replaces a realised slice.
+    # C2: at most 5 slices of B/5 open (B/10 on a quiet day, #214); a re-entry only replaces a
+    # realised slice.
     if state.open_slices + order.slices > config.slices_per_trade:
         return Refused(
             "C2",
             f"{state.open_slices} slices open + {order.slices} > {config.slices_per_trade}",
         )
-    slice_limit = b / config.slices_per_trade * order.slices * (1 + config.slice_tolerance)
+    per_slice = b * state.size_factor / config.slices_per_trade
+    slice_limit = per_slice * order.slices * (1 + config.slice_tolerance)
     if order.amount > slice_limit:
         return Refused(
             "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
