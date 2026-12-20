@@ -28,7 +28,7 @@ export type CaseField = "tf" | "candle" | "side" | "entry" | "stop" | "target" |
 export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
-export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time";
+export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4";
 export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
 export type ShadowDirection = "up" | "down";
 
@@ -961,12 +961,31 @@ export interface ShadowSign {
   points: number;
 }
 
-/** A defended level (E4 §8) found on a 30 s close: shadow mode, never an order. */
+/** A sweep reclaim's evidence (#204): what it swept and how it came back. */
+export interface ShadowSweep {
+  types: ("day extreme" | "open %" | "sigma" | "wall edge" | "previous day")[];
+  sweep_start: string;
+  sweep_high: number;
+  sweep_low: number;
+  after: number;
+  beyond_bp: number;
+  close_fraction: number;
+  ours: number;
+  theirs: number;
+  flow: "seconds" | "candle";
+  day_pct: number | null;
+  day_sigma: number | null;
+  beyond_one_sigma: boolean | null;
+}
+
+/** A shadow signal found on a 30 s close: shadow mode, never an order. */
 export interface ShadowSignalData {
   id: string;
   time: string;
   status: ShadowSignalStatus;
   why: string | null;
+  setup: "defended level" | "sweep reclaim";
+  sweep: ShadowSweep | null;
   side: TradeSide;
   kind: LevelKind;
   level: number;
@@ -998,9 +1017,10 @@ export interface ShadowExitData {
   note: string | null;
 }
 
-/** A hypothetical trade of a defended level, never in the books (shadow mode). */
+/** A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode). */
 export interface ShadowTradeData {
   id: string;
+  setup: "defended level" | "sweep reclaim";
   side: TradeSide;
   status: TradeStatus;
   signal_time: string;

@@ -18,8 +18,9 @@ by the side. **R** is that result over the risk to the initial stop, Σ amount x
 A **stop** is a protective stop's fill; once step 4 has filled, a stop fill is the **runner's**
 trailing stop, and so is a step 5 fill.
 
-**Shadow trades** (#178: the defended-level setup in shadow mode, never an order) are lines with
-`"shadow": true` or an event starting with "shadow". The contract the analyst reads:
+**Shadow trades** (#178: the defended-level setup in shadow mode, never an order; #204: the
+sweep reclaim, `setup` "sweep reclaim") are lines with `"shadow": true` or an event starting with
+"shadow". The contract the analyst reads:
 
     {"event": "shadow signal", "shadow": true, "trade": "D-0193", "setup": "defended level",
      "side": "buy", "score": 72, "reason": "...", "regime": "positive", "time": "..."}
@@ -27,6 +28,12 @@ trailing stop, and so is a step 5 fill.
      "price": 45210.5, "stop": 45180.0, "time": "..."}
     {"event": "shadow exit", "shadow": true, "trade": "D-0193", "exit": "partial", "price": ...,
      "r": 1.0, "pnl_btc": 0.00004, "final": false, "mae_r": 0.3, "mfe_r": 2.1, "time": "..."}
+
+A sweep reclaim's lines carry `"setup": "sweep reclaim"` on every line; its signal adds a `sweep`
+object (the extremes swept, how far beyond in bp, the reclaim's close and aggression, the day's %
+and sigma at the sweep) and its exits are the E4 §6 ladder's: `exit 1`...`exit 4`, `break-even
+stop`, `stop`, `no breakout`, and the runner's (`runner trail stop`, `runner target`, `runner max
+time`). Its ids start with "W-" (a defended level's with "S-").
 
 A shadow trade's result is the sum of its exits' `r` and `pnl_btc` (`btc` is read too); it
 is closed at an exit with `final` (or `closed`) true, or `remaining` 0, or, when its exits say

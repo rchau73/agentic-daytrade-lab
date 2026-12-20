@@ -1469,8 +1469,24 @@ close beyond its entry stop in time; invalidated: a close beyond its stop first.
 LevelKind = Literal["support", "resistance"]
 ShadowSignName = Literal["absorption", "dom refill", "delta turning"]
 ShadowExitLabel = Literal[
-    "stop", "break-even", "trail", "partial", "no breakout", "target", "time stop", "max time"
+    "stop",
+    "break-even",
+    "trail",
+    "partial",
+    "no breakout",
+    "target",
+    "time stop",
+    "max time",
+    "exit 1",
+    "exit 2",
+    "exit 3",
+    "exit 4",
 ]
+"""A defended level's exits, then the sweep reclaim's ladder steps 1-4 (#204, E4 §6)."""
+ShadowSetup = Literal["defended level", "sweep reclaim"]
+"""Which shadow hypothesis made the signal: a defended level (#178) or a sweep reclaim (#204)."""
+ShadowExtremeType = Literal["day extreme", "open %", "sigma", "wall edge", "previous day"]
+"""The extremes a sweep may take (#204, `shadow/sweep.py`)."""
 
 
 class ShadowSign(_Model):
@@ -1481,8 +1497,40 @@ class ShadowSign(_Model):
     points: float
 
 
+class ShadowSweep(_Model):
+    """A sweep reclaim's evidence (#204): what it swept and how it came back.
+
+    `types` the kinds of extreme swept; `sweep_*` the sweep candle (its start, high, low);
+    `after` how many candles after it the reclaim closed (0: the same candle); `beyond_bp` how far
+    beyond the level the sweep's extreme went; `close_fraction` where the reclaim candle closed in
+    its range, from our side (1: at the high for a long); `ours` and `theirs` the aggression in its
+    seconds (`flow` "seconds"), else in the candle (`flow` "candle"), USD; `day_pct` and
+    `day_sigma` the sweep's extreme from the open (null: no sigma known); `beyond_one_sigma`
+    whether that was beyond ±1 sigma.
+    """
+
+    types: list[ShadowExtremeType]
+    sweep_start: UtcTime
+    sweep_high: float
+    sweep_low: float
+    after: int
+    beyond_bp: float
+    close_fraction: float
+    ours: float
+    theirs: float
+    flow: Literal["seconds", "candle"]
+    day_pct: float | None
+    day_sigma: float | None
+    beyond_one_sigma: bool | None
+
+
 class ShadowSignalData(_Model):
-    """A defended level (E4 §8) found on a 30 s close: shadow mode, never an order.
+    """A shadow signal found on a 30 s close: shadow mode, never an order.
+
+    `setup` says which: a defended level (E4 §8, #178) or a sweep reclaim (#204), whose `sweep`
+    carries its evidence (null for a defended level). For a sweep, `level` is the swept level,
+    `kind` support for a sweep below it (a long), `tests` 1 and `test_times` the sweep candle's
+    start, `extreme` the sweep's extreme and `rejection_*` the reclaim candle.
 
     `time` is the rejection candle's end; `test_times` the start of each rejected test;
     `extreme` the defended extreme (the tests' lowest low, a resistance's highest high);
@@ -1495,6 +1543,8 @@ class ShadowSignalData(_Model):
     time: UtcTime
     status: ShadowSignalStatus
     why: str | None
+    setup: ShadowSetup
+    sweep: ShadowSweep | None
     side: TradeSide
     kind: LevelKind
     level: float
@@ -1528,7 +1578,7 @@ class ShadowExitData(_Model):
 
 
 class ShadowTradeData(_Model):
-    """A hypothetical trade of a defended level, never in the books (shadow mode).
+    """A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode).
 
     `risk` is R in USD (entry to the initial stop); `stop` the stop now (break-even, trailed).
     `amount_usd` is the size it would have had (0: no B that day), `size_note` why. The result,
@@ -1537,6 +1587,7 @@ class ShadowTradeData(_Model):
     """
 
     id: str
+    setup: ShadowSetup
     side: TradeSide
     status: TradeStatus
     signal_time: UtcTime
@@ -1580,6 +1631,7 @@ class ShadowDay(_Model):
 
 SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (
     ShadowSign,
+    ShadowSweep,
     ShadowSignalData,
     ShadowExitData,
     ShadowTradeData,

@@ -44,8 +44,21 @@ from agentic_daytrade_lab.shadow.settings import DefendedSettings
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, slice_amount
 
 ExitLabel = Literal[
-    "stop", "break-even", "trail", "partial", "no breakout", "target", "time stop", "max time"
+    "stop",
+    "break-even",
+    "trail",
+    "partial",
+    "no breakout",
+    "target",
+    "time stop",
+    "max time",
+    "exit 1",
+    "exit 2",
+    "exit 3",
+    "exit 4",
 ]
+"""The defended level's exits, then the sweep reclaim's ladder steps 1-4 (`ladder.py`, #204)."""
+DEFENDED = "defended level"
 FIVE_MIN = timedelta(minutes=5)
 EPSILON = 1e-9
 
@@ -66,6 +79,8 @@ class Pending:
     against_gamma: bool
     target: float | None
     seen: int = 0
+    setup: str = DEFENDED
+    """The setup that made it: "defended level", or "sweep reclaim" (#204)."""
 
     @property
     def sign(self) -> float:
@@ -123,6 +138,7 @@ class ShadowTrade:
     closed: bool = False
     fee: float = 0.0
     """The taker fee rate counted in R (`fees_in_r`); 0: R is gross of fees."""
+    setup: str = DEFENDED
 
     @property
     def sign(self) -> float:
@@ -276,6 +292,7 @@ def enter(
         against_gamma=p.against_gamma,
         target=p.target,
         fee=fee,
+        setup=p.setup,
     )
 
 
