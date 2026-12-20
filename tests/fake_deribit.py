@@ -88,6 +88,12 @@ class FakeDeribit:
     index_price: float = 44_000.0
     market_price: float = 44_000.0
     """Where a market order fills."""
+    last_price: float | None = None
+    """`public/ticker`'s last price (#216). Set, a stop-limit whose trigger it has reached or
+    passed is refused as Deribit does (`trigger_price_too_high`, code 10034, for a sell stop);
+    None, the ticker has no last price and every trigger is taken."""
+    ticker_last: float | None = None
+    """When set, what `public/ticker` says instead of `last_price` (a stale read)."""
     _ids: Any = field(default_factory=lambda: count(1000))
 
     async def connect(self, url: str) -> FakeConnection:
@@ -136,6 +142,9 @@ class FakeDeribit:
             }
         if method == "public/get_index_price":
             return {"index_price": self.index_price}
+        if method == "public/ticker":
+            seen = self.ticker_last if self.ticker_last is not None else self.last_price
+            return {"instrument_name": INSTRUMENT, "last_price": seen, "mark_price": seen}
         if method == "private/subscribe":
             return params["channels"]
         if method == "private/get_position":
@@ -156,6 +165,9 @@ class FakeDeribit:
             return self._place(method.removeprefix("private/"), params)
         if method == "private/edit":
             order = self.open[params["order_id"]]
+            passed = self._passed(order["direction"], params.get("trigger_price"))
+            if order["order_type"] == "stop_limit" and passed is not None:
+                return passed
             order.update(
                 {k: params[k] for k in ("amount", "price", "trigger_price") if k in params}
             )
@@ -176,6 +188,9 @@ class FakeDeribit:
 
     def _place(self, direction: str, params: dict[str, Any]) -> Any:
         kind = params.get("type", "limit")
+        passed = self._passed(direction, params.get("trigger_price"))
+        if kind == "stop_limit" and passed is not None:
+            return passed
         prefix = {"stop_limit": "SLT", "stop_market": "SSL"}.get(kind, "")
         order_id = (
             f"{prefix}{'B' if direction == 'buy' else 'S'}-{next(self._ids)}"
@@ -205,6 +220,17 @@ class FakeDeribit:
         self.open[order_id] = order
         trades = self._cross(order, self.market_price)
         return {"order": dict(order), "trades": trades}
+
+    def _passed(self, direction: str, trigger: float | None) -> Error | None:
+        """Deribit's refusal of a stop entry whose trigger the last price has passed."""
+        last = self.last_price
+        if last is None or trigger is None:
+            return None
+        if direction == "sell" and trigger >= last:
+            return Error("trigger_price_too_high", 10034)
+        if direction == "buy" and trigger <= last:
+            return Error("trigger_price_too_low")
+        return None
 
     def _cross(self, order: dict[str, Any], price: float) -> list[dict[str, Any]]:
         """A reduce-only limit placed or moved past the market fills at once at the market

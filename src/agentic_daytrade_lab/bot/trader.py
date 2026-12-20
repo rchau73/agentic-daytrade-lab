@@ -123,6 +123,8 @@ CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
 RECONCILED = "closed on the exchange, reconciled"
 """`trade closed`'s reason when the exchange, not the bot's own state, showed it flat (#175)."""
+LATE_ENTRY = "late entry"
+"""A stop entry sent as a limit: the price had passed its trigger, within its slip (#216)."""
 RECONCILE_EVERY = timedelta(seconds=10)
 """How often a trade that should be flat, but is not by the order client's state, asks the
 exchange (#175): only in that state, so a normal tick makes no call."""
@@ -246,6 +248,8 @@ class Bot:
         self.continuation: continuation.Watch | None = None
         """A confirmed trend continuation waiting for its pullback (#143)."""
         self.entry_orders = EntryOrders(client, journal.path(datetime.now(UTC)))
+        self.late_journaled: set[str] = set()
+        """The entries sent as a limit after a passed trigger whose line is written (#216)."""
         self.trade: OpenTrade | None = None
         self.mode: Mode | None = None
         self.reading: AccountReading | None = None
@@ -576,6 +580,21 @@ class Bot:
         except ERRORS as error:
             trade.build = step.build
             self.journal.write(now, bj.ERROR, trade=trade.trade, reason=f"entries: {error}")
+        self._journal_late(trade, now)
+
+    def _journal_late(self, trade: OpenTrade, now: datetime) -> None:
+        """One line per slice the order client sent as a limit because the price had already
+        passed its trigger, within the allowed slip (#216)."""
+        for (number_trade, number), label in self.entry_orders.labels.items():
+            entry = self.client.state.entries.get(label)
+            if number_trade != trade.trade or entry is None or entry.late is None:
+                continue
+            if label in self.late_journaled:
+                continue
+            self.late_journaled.add(label)
+            self._entry_event(trade, now, LATE_ENTRY, f"slice order {number}: {entry.late}",
+                              number, label=label, limit=entry.request.price,
+                              amount=entry.request.amount)  # fmt: skip
 
     async def _end_build(self, reason: str, now: datetime) -> None:
         trade = self.trade
@@ -862,6 +881,7 @@ class Bot:
             return
         self.entry_orders.labels[(trade.trade, number)] = entry.label
         trade.add_label = entry.label
+        self._journal_late(trade, now)
 
     def _add_amount(
         self,

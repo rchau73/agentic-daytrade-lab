@@ -237,6 +237,9 @@ class Entry:
     stop: Stop | None = None
     exited: float = 0.0
     """USD of this slice closed by the bot's exits (#108): its stop protects only the rest."""
+    late: str | None = None
+    """Why a stop-limit went out as a plain limit (#216): the price had already passed its
+    trigger, within the slice's allowed slip. None: sent as asked."""
 
     @property
     def filled(self) -> float:
@@ -556,6 +559,13 @@ class ExecutionState:
         if entry is not None and entry.stop is not None and not entry.stop.resting:
             entry.stop.refused = True
         self.halt(f"protective stop {label} failed: {reason}")
+
+    def forget_refused(self, label: str) -> None:
+        """Drop an entry the exchange refused, nothing sent nor filled, so the same slice may
+        go out again in another form (#216: a limit after a passed trigger)."""
+        entry = self.entries.get(label)
+        if entry is not None and entry.refused and not entry.order_ids:
+            del self.entries[label]
 
     def entry_failed(self, label: str, reason: str) -> None:
         """The exchange refused the entry itself: nothing filled, nothing to protect."""

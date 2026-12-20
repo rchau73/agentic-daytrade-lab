@@ -15,6 +15,15 @@ stops live in the pure `ExecutionState`; this module only talks to Deribit:
 - **Exits on touch** (#130) rest as reduce-only limits (`post_only` false), one per exit step,
   labelled `adl-<run>-<trade>-x<step>`: `rest_exit` places one or moves it (`private/edit`),
   `cancel_exit` cancels it. No new method: the same allow-list.
+- **A stop entry the price has already passed** (#216). Before a stop-limit entry is sent or
+  moved, its trigger is checked against Deribit's last price (`public/ticker`, the trigger's
+  own price): Deribit refuses a sell stop at or above it (`trigger_price_too_high`, code 10034)
+  and a buy stop at or below it (`trigger_price_too_low`). A passed trigger with the last price
+  still within the slice's allowed slip (not past its limit, the trigger plus or minus
+  `limit_offset_ticks`) goes out as a plain limit at that limit: what the stop-limit would have
+  become had it triggered. Past the limit, the slice is skipped (`TriggerPassed`, journaled by
+  the caller as refused), never retried unchanged. A move to a passed trigger is skipped: the
+  working stop stays where it is. A refusal for a passed trigger leads to the same rule, once.
 - **Reconciliation.** At startup: `private/get_position` and
   `private/get_open_orders_by_instrument`; anything there was not opened by this run, so the
   client refuses to trade and says why. A restart with an open trade (#109) starts with `resume`
@@ -32,6 +41,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import count
 from typing import Any, Protocol, cast
@@ -87,12 +97,18 @@ ALLOWED_METHODS = ORDER_METHODS | frozenset(
         "private/get_user_trades_by_instrument",
         "private/get_account_summary",  # the bot's balance for the day's P&L (#109), read only
         "public/get_index_price",  # to value a coin balance in USD
+        "public/ticker",  # the last price, before a stop entry is sent or moved (#216)
     }
 )
 """Every Deribit method this client may call. No withdrawal, no transfer, nothing else."""
 
 NO_KEY = "no trading key: set DERIBIT_CLIENT_ID and DERIBIT_CLIENT_SECRET (the bot's sub-account)"
 NOT_TESTNET = "DERIBIT_ENV is not testnet: the order client trades on Deribit testnet only"
+
+TRIGGER_PASSED_CODE = 10034
+"""Deribit's `trigger_price_too_high`: a sell stop at or above the last price (#216)."""
+TRIGGER_PASSED_MESSAGES = ("trigger_price_too_high", "trigger_price_too_low")
+"""Deribit's refusals of a trigger the price has already passed (a sell stop; a buy stop)."""
 
 REAUTH_BEFORE = 60.0  # seconds before the token expires
 REPLAY_MARGIN_MS = 10_000  # trades replayed from this long before a connection was lost
@@ -125,6 +141,44 @@ class DeribitError(Exception):
         super().__init__(f"{method}: {message}" + ("" if code is None else f" (code {code})"))
         self.method = method
         self.code = code
+
+
+class TriggerPassed(DeribitError):
+    """The price had already passed a stop entry's trigger (#216): the slice is skipped this
+    time (or its move), not sent unchanged again. The text says why, for the journal."""
+
+    def __init__(self, message: str) -> None:
+        Exception.__init__(self, message)
+        self.method = "entry"
+        self.code = None
+
+
+def trigger_refusal(error: DeribitError) -> bool:
+    """Deribit refused an order because the price had passed its trigger."""
+    text = str(error)
+    return error.code == TRIGGER_PASSED_CODE or any(m in text for m in TRIGGER_PASSED_MESSAGES)
+
+
+def trigger_passed(request: EntryRequest, last: float | None) -> bool:
+    """A stop entry whose trigger the last price has reached or passed: Deribit refuses it."""
+    trigger = request.trigger_price
+    if trigger is None or last is None:
+        return False
+    return trigger <= last if request.direction == "buy" else trigger >= last
+
+
+def late_entry(request: EntryRequest, last: float) -> EntryRequest:
+    """The rule for a stop entry whose trigger the price has passed (#216): within the slice's
+    allowed slip (the last price not past its limit) a plain limit at that limit, what the
+    stop-limit would have become on its trigger; past it, `TriggerPassed` (skip the slice)."""
+    trigger, limit = request.trigger_price, request.price
+    within = last <= limit if request.direction == "buy" else last >= limit
+    if not within:
+        raise TriggerPassed(
+            f"slice skipped: price passed the trigger {trigger:g} (last {last:g}), beyond the "
+            f"allowed slip to {limit:g}"
+        )
+    return replace(request, trigger_price=None)
 
 
 class Connection(Protocol):
@@ -627,6 +681,17 @@ class DeribitOrderClient:
         )
         return float(result["index_price"])
 
+    async def last_price(self) -> float | None:
+        """Deribit's last trade price on the instrument, the stop entries' trigger (`TRIGGER`).
+        None when it cannot be read: the exchange's own check then decides."""
+        try:
+            result = await self._call("public/ticker", {"instrument_name": self.instrument})
+        except (DeribitError, TimeoutError) as error:
+            log.warning("last price not read: %s", error)
+            return None
+        value = result.get("last_price") if isinstance(result, dict) else None
+        return float(value) if isinstance(value, int | float) else None
+
     def _require_trading(self) -> None:
         if self.halted:
             raise TradingHalted(self.halted)
@@ -634,14 +699,54 @@ class DeribitOrderClient:
             raise TradingHalted("not connected and reconciled")
 
     async def place_entry(self, request: EntryRequest) -> Entry:
-        """A stop-limit or limit entry, after checking the position matches the bot's fills."""
+        """A stop-limit or limit entry, after checking the position matches the bot's fills.
+
+        A stop-limit whose trigger the price has already passed follows #216 (`late_entry`):
+        a limit within the allowed slip, else `TriggerPassed`. Deribit refusing the trigger
+        leads to the same rule, once: the refused order is never sent again unchanged."""
         self._require_trading()
         mismatch = self.state.check_position(await self.exchange_position())
         if mismatch is not None:
             self.state.halt(f"before an entry, {mismatch}")
             log.error("trading halted: %s", self.halted)
             raise TradingHalted(self.state.halted or mismatch)
+        if request.trigger_price is None:
+            return await self._send_entry(request, None)
+        asked = request
+        last = await self.last_price()
+        if trigger_passed(asked, last):
+            assert last is not None
+            return await self._send_entry(late_entry(asked, last), self._late(asked, last))
+        try:
+            return await self._send_entry(asked, None)
+        except DeribitError as error:
+            if not trigger_refusal(error):
+                raise
+            refusal = error
+        last = await self.last_price()
+        if not trigger_passed(asked, last):
+            seen = "unknown" if last is None else f"{last:g}"
+            raise TriggerPassed(
+                f"slice skipped: Deribit refused the trigger {asked.trigger_price:g} "
+                f"({refusal}), and the last price ({seen}) does not say how far it passed"
+            ) from refusal
+        assert last is not None
+        late = late_entry(asked, last)
+        self.state.forget_refused(self.state.entry_label(asked))
+        return await self._send_entry(late, self._late(asked, last))
+
+    @staticmethod
+    def _late(request: EntryRequest, last: float) -> str:
+        return (
+            f"price passed the trigger {request.trigger_price:g} (last {last:g}), within the "
+            f"allowed slip: sent as a limit at {request.price:g}"
+        )
+
+    async def _send_entry(self, request: EntryRequest, late: str | None) -> Entry:
         entry = self.state.register_entry(request)
+        entry.late = late
+        if late is not None:
+            log.warning("entry %s: %s", entry.label, late)
         params: dict[str, Any] = {
             "instrument_name": self.instrument,
             "amount": request.amount,
@@ -694,7 +799,15 @@ class DeribitOrderClient:
         order_id = self.state.movable_entry(label, trigger_price, stop_price)
         if order_id is None:
             return False
-        amount = self.state.entries[label].request.amount
+        working = self.state.entries[label].request
+        moved_to = replace(working, trigger_price=trigger_price, price=price)
+        last = await self.last_price()
+        if trigger_passed(moved_to, last):
+            raise TriggerPassed(
+                f"slice move skipped: price passed the trigger {trigger_price:g} (last {last:g}); "
+                f"the working stop stays at {working.trigger_price:g}"
+            )
+        amount = working.amount
         try:
             result = await self._call(
                 "private/edit",
@@ -707,6 +820,11 @@ class DeribitOrderClient:
             )
         except DeribitError as error:
             log.warning("entry %s not moved: %s", label, error)
+            if trigger_refusal(error):
+                raise TriggerPassed(
+                    f"slice move skipped: Deribit refused the trigger {trigger_price:g} "
+                    f"({error}); the working stop stays at {working.trigger_price:g}"
+                ) from error
             raise
         self.state.entry_moved(label, trigger_price, price)
         await self._run(self.state.move_stop(label, stop_price) + self._take_answer(result))
