@@ -10,6 +10,9 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
   (absorption, the DOM refilling, delta turning), a score 0-100 and a reason that names them.
 - `simulator.py`: the pure hypothetical trade: entry, stop, time stop, break-even, partial,
   the runner on a confirmed breakout, the result in R and in BTC (inverse, taker fees).
+- `live.py` (#197): the marks every second, beside the 30 s path and read by nothing in it:
+  an iceberg's refills, absorption anywhere, the levels being tested (from the first rejected
+  test), the breakout area. The monitor streams them (`monitor/shadow_live.py`); never journaled.
 - `runner.py`: reads the recorders' stores and writes `shadow signal`, `shadow entry` and
   `shadow exit` lines (`shadow: true`) into the bot's journal. It is built from the stores and
   the journal only: it holds no order client, and nothing it imports can reach one.

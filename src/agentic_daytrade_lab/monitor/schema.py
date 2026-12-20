@@ -8,7 +8,7 @@ Adding a field is not a version bump; removing or renaming one is.
 
 #27 has `candle`, `indicator` and `freshness`; #28 adds `walls` and `sigma`; #29 adds `trade` and
 `book` (`WS /ws/flow`); #30 adds the others; #109 adds `trade_event` and `open_trade`, read from the
-bot's journal.
+bot's journal; #197 adds `shadow` on `WS /ws/flow` (the shadow detector's marks every second).
 """
 
 from datetime import UTC, date, datetime
@@ -400,7 +400,76 @@ class DayDeltaMessage(_Envelope):
     data: DayDeltaData
 
 
-FlowMessage = Annotated[TradeMessage | BookMessage | DayDeltaMessage, Field(discriminator="type")]
+ShadowLiveKind = Literal["iceberg", "absorption", "breakout area", "level test"]
+"""The shadow's per-second marks (#197); defined in `shadow/live.py`."""
+ShadowDirection = Literal["up", "down"]
+
+
+class ShadowLiveMark(_Model):
+    """One mark the shadow detector sees, every second (#197): shadow mode, never an order.
+
+    `mark` says what it is; `kind` its side as a defended level's (support: the bids, a long
+    would bounce; resistance: the asks). `time` is the start of the second it last describes (a
+    level test: its rejection candle's end, as `ShadowSignalData.time`), `since` its first; `id`
+    stays the same while the mark goes on, so a page updates it in place. `price` USD; `low` and
+    `high` its zone (the tolerance of a level or an absorption, the breakout area; an iceberg's
+    price itself). The numbers, null when they do not apply:
+    - iceberg: `refills`, the count; `sizes` the resting USD before each hit, at it, after the
+      refill ("◇ iceberg? asks x3");
+    - absorption: `volume`, the aggressive USD into the price in the window; `absorbed`, the USD
+      the DOM absorbed; `ratio`, `volume` over the average of as many seconds before;
+    - level test: `tests`, the rejected tests so far ("S? 46,344 · 1 test"); `level_names`;
+    - breakout area: `direction`; `volume` and `ratio`, the forming 30 s candle's volume so far
+      and its ratio to the average ("⇡ breakout area 46,450-46,470").
+    `text` is the detector's short reason with its numbers, as `ShadowSign.text`.
+    """
+
+    id: str
+    mark: ShadowLiveKind
+    time: UtcTime
+    since: UtcTime
+    kind: Literal["support", "resistance"]
+    price: float
+    low: float
+    high: float
+    direction: ShadowDirection | None
+    refills: int | None
+    tests: int | None
+    sizes: list[float]
+    volume: float | None
+    absorbed: float | None
+    ratio: float | None
+    level_names: list[str]
+    text: str
+
+
+class ShadowLiveData(_Model):
+    """The shadow's marks now (#197), sent about once a second on `/ws/flow`: a whole snapshot.
+
+    `checked_at` is the heartbeat, when the monitor last evaluated ("last checked 2 s ago");
+    `second` the start of the newest flow second it read (null: none yet) and `flow_age` how old
+    that reading is in seconds. `enabled` false: the detector or its per-second marks are off in
+    the settings (`marks` then empty). `marks` are the events of the last `live_mark_seconds`
+    (15 s), the levels being tested and the breakout area, by time: a page draws this list and
+    drops what is no longer in it. Nothing here is journaled; signals, entries and exits stay
+    on `GET /api/shadow`.
+    """
+
+    checked_at: UtcTime
+    second: UtcTime | None
+    flow_age: float | None
+    enabled: bool
+    marks: list[ShadowLiveMark]
+
+
+class ShadowLiveMessage(_Envelope):
+    type: Literal["shadow"] = "shadow"
+    data: ShadowLiveData
+
+
+FlowMessage = Annotated[
+    TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage, Field(discriminator="type")
+]
 """What `WS /ws/flow` sends."""
 
 FLOW_EXPORTED: tuple[type[BaseModel], ...] = (
@@ -411,6 +480,9 @@ FLOW_EXPORTED: tuple[type[BaseModel], ...] = (
     TradeMessage,
     BookMessage,
     DayDeltaMessage,
+    ShadowLiveMark,
+    ShadowLiveData,
+    ShadowLiveMessage,
 )
 """The flow stream's models, declared after `EXPORTED`."""
 

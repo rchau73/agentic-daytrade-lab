@@ -17,7 +17,9 @@ without one it says "account not connected" and the rest of the page works. B, t
 the day and week P&L come from the books `adl-books` writes under `--root` (#106). The gamma card
 reads the walls recorder's latest row under `--root`. The bot's trades (#109) and the Detail
 page's day (#154, `GET /api/journal`) come from its journal under `--journal-root` (default
-`--root`), read only: the monitor never gets its key. The Performance page (#155,
+`--root`), read only: the monitor never gets its key. The shadow detector's marks (#197) are
+read every second from the flow recorder's seconds, the candles and the journal, and go out on
+`/ws/flow`. The Performance page (#155,
 `GET /api/performance`) reads the books, the equity snapshots the books service stores every
 minute under `--root` (`account/<ASSET>/`) and the journal, all read only.
 The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' widths, in
@@ -34,6 +36,8 @@ from typing import Any
 
 import httpx
 
+from agentic_daytrade_lab.bot.journal import BotJournal
+from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Trade
@@ -49,6 +53,7 @@ from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.flow_feed import FlowSource, mainnet_key
 from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
+from agentic_daytrade_lab.shadow.settings import RuntimeDefended
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
+    from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
 
     settings = Settings()
@@ -116,8 +122,12 @@ def main(argv: list[str] | None = None) -> int:
     def flow_feed() -> AsyncGenerator[tuple[str, Any], None]:
         return source.messages()
 
-    flow = FlowService(Flow(asset), flow_feed, kind=lambda: source.kind)
     journal_root = Path(args.journal_root) if args.journal_root else root
+    # The shadow detector's marks every second (#197): read only, the stores and the journal.
+    shadow_live = ShadowLive(
+        Stores(root, asset, instrument), BotJournal(journal_root, asset), RuntimeDefended(root)
+    )
+    flow = FlowService(Flow(asset), flow_feed, kind=lambda: source.kind, shadow=shadow_live)
     service = MarketService(
         market,
         feed,

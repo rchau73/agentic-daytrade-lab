@@ -27,6 +27,8 @@ export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "in
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
 export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time";
+export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
+export type ShadowDirection = "up" | "down";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -283,6 +285,44 @@ export interface DayDeltaMessage {
   ts: string;
   type: "day_delta";
   data: DayDeltaData;
+}
+
+/** One mark the shadow detector sees, every second (#197): shadow mode, never an order. */
+export interface ShadowLiveMark {
+  id: string;
+  mark: ShadowLiveKind;
+  time: string;
+  since: string;
+  kind: LevelKind;
+  price: number;
+  low: number;
+  high: number;
+  direction: ShadowDirection | null;
+  refills: number | null;
+  tests: number | null;
+  sizes: number[];
+  volume: number | null;
+  absorbed: number | null;
+  ratio: number | null;
+  level_names: string[];
+  text: string;
+}
+
+/** The shadow's marks now (#197), sent about once a second on `/ws/flow`: a whole snapshot. */
+export interface ShadowLiveData {
+  checked_at: string;
+  second: string | null;
+  flow_age: number | null;
+  enabled: boolean;
+  marks: ShadowLiveMark[];
+}
+
+export interface ShadowLiveMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "shadow";
+  data: ShadowLiveData;
 }
 
 /** The money, as the constitution computes it (`trading/constitution.py`), every 5 s. */
@@ -845,5 +885,5 @@ export interface ShadowDay {
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;
-export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage;
+export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

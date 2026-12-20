@@ -81,7 +81,8 @@ export class FlowStore {
     this.serverNow = Math.max(this.serverNow, Date.parse(message.ts));
     if (message.type === "trade") this.addTrades(message.data);
     else if (message.type === "book") this.applyBook(message.data);
-    else this.loadDay(message.data);
+    else if (message.type === "day_delta") this.loadDay(message.data);
+    // "shadow" (#197): the shadow lane draws it (a follow-up of #182); parseFlowMessage skips it.
     this.changed();
   }
 

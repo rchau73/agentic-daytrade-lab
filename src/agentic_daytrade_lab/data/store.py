@@ -409,16 +409,20 @@ class FlowStore:
                 )
         return db
 
+    def recent_path(self, instrument: str) -> Path:
+        """`recent.parquet`: a reader can watch its modification time for a new second."""
+        return self._dir(instrument, "features", None) / "recent.parquet"
+
     def write_recent(self, instrument: str, rows: Sequence[FlowRow]) -> None:
         """Replace the recent rows (written whole, then renamed: a reader never sees half)."""
-        path = self._dir(instrument, "features", None) / "recent.parquet"
+        path = self.recent_path(instrument)
         atomic.write_parquet(
             path, pa.Table.from_pylist([row_to_dict(r) for r in rows], FLOW_SCHEMA)
         )
 
     def read_recent(self, instrument: str) -> list[FlowRow]:
         """The rows of the last couple of minutes, oldest first; empty when none were written."""
-        path = self._dir(instrument, "features", None) / "recent.parquet"
+        path = self.recent_path(instrument)
         if not path.exists():
             return []
         out = []
