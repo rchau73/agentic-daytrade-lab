@@ -20,6 +20,7 @@ dependencies = [
     "websockets>=14",
     "pyarrow>=18",
     "duckdb>=1.1",
+    "numpy>=2",  # the analyst's case study (#203) and the research harness it replays with
 ]
 
 [project.optional-dependencies]
@@ -28,7 +29,6 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pandas>=2.2",  # tests only: the reference the indicators are checked against
-    "numpy>=2",  # the research studies (research/store.py, harness.py); comes with pandas
 ]
 # The NautilusTrader spike (#12, ADR 0007) only: never a runtime dependency of the package.
 # CI does not install it; its tests skip without it.
