@@ -28,6 +28,7 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pandas>=2.2",  # tests only: the reference the indicators are checked against
+    "numpy>=2",  # the research studies (research/store.py, harness.py); comes with pandas
 ]
 # The NautilusTrader spike (#12, ADR 0007) only: never a runtime dependency of the package.
 # CI does not install it; its tests skip without it.
@@ -77,6 +78,7 @@ adl-books = "agentic_daytrade_lab.monitor.books:main"
 adl-bot = "agentic_daytrade_lab.bot.cli:main"
 adl-guard = "agentic_daytrade_lab.guard:main"
 adl-analyst = "agentic_daytrade_lab.analyst.cli:main"
+adl-research = "agentic_daytrade_lab.research.cli:main"
 
 [build-system]
 requires = ["hatchling"]

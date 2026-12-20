@@ -1,0 +1,226 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/defended-levels.md",
+  "study": "defended-levels",
+  "title": "Defended levels: a short stop behind a price the market keeps defending",
+  "status": "rejected",
+  "summary": "No edge after Deribit taker costs, in or out of sample: every in-sample cell loses, the chosen cell loses about 0.2 R (8 bp) a trade out of sample; the gross edge (~2 bp) is mostly the stop entry's own momentum, smaller than the ~10 bp round trip.",
+  "findings": [
+    {
+      "name": "chosen cell, in sample: expectancy",
+      "value": -0.2144,
+      "unit": "R",
+      "n": 1442,
+      "low": -0.2467,
+      "high": -0.1822,
+      "note": "the grid chose it; 95 % CI"
+    },
+    {
+      "name": "chosen cell, in sample: expectancy",
+      "value": -8.5774,
+      "unit": "bp",
+      "n": 1442,
+      "low": null,
+      "high": null,
+      "note": "the grid chose it"
+    },
+    {
+      "name": "chosen cell, in sample: expectancy before costs",
+      "value": 0.0355,
+      "unit": "R",
+      "n": 1442,
+      "low": null,
+      "high": null,
+      "note": "the grid chose it"
+    },
+    {
+      "name": "chosen cell, out of sample: expectancy",
+      "value": -0.1857,
+      "unit": "R",
+      "n": 469,
+      "low": -0.2864,
+      "high": -0.0851,
+      "note": "run once; 95 % CI"
+    },
+    {
+      "name": "chosen cell, out of sample: expectancy",
+      "value": -7.5201,
+      "unit": "bp",
+      "n": 469,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "chosen cell, out of sample: expectancy before costs",
+      "value": 0.0638,
+      "unit": "R",
+      "n": 469,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "(a) fixed 2R, out of sample: expectancy",
+      "value": -0.2588,
+      "unit": "R",
+      "n": 303,
+      "low": -0.4173,
+      "high": -0.1003,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "(a) fixed 2R, out of sample: expectancy",
+      "value": -10.3617,
+      "unit": "bp",
+      "n": 303,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "(a) fixed 2R, out of sample: expectancy before costs",
+      "value": -0.0096,
+      "unit": "R",
+      "n": 303,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "(b) random market entries, out of sample: expectancy",
+      "value": -0.2512,
+      "unit": "R",
+      "n": 2345,
+      "low": -0.2885,
+      "high": -0.2139,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "(b) random market entries, out of sample: expectancy",
+      "value": -9.9698,
+      "unit": "bp",
+      "n": 2345,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "(b) random market entries, out of sample: expectancy before costs",
+      "value": -0.002,
+      "unit": "R",
+      "n": 2345,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "(c) random stop entries, out of sample: expectancy",
+      "value": -0.2188,
+      "unit": "R",
+      "n": 1713,
+      "low": -0.2641,
+      "high": -0.1734,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "(c) random stop entries, out of sample: expectancy",
+      "value": -8.761,
+      "unit": "bp",
+      "n": 1713,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "(c) random stop entries, out of sample: expectancy before costs",
+      "value": 0.0304,
+      "unit": "R",
+      "n": 1713,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "no time stop, out of sample: expectancy",
+      "value": -0.0664,
+      "unit": "R",
+      "n": 280,
+      "low": -0.2688,
+      "high": 0.1361,
+      "note": "diagnostic; 95 % CI"
+    },
+    {
+      "name": "no time stop, out of sample: expectancy",
+      "value": -2.8067,
+      "unit": "bp",
+      "n": 280,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "no time stop, out of sample: expectancy before costs",
+      "value": 0.1828,
+      "unit": "R",
+      "n": 280,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "structure stop (~8 bp), in sample: expectancy",
+      "value": -1.153,
+      "unit": "R",
+      "n": 1368,
+      "low": -1.3068,
+      "high": -0.9993,
+      "note": "diagnostic; 95 % CI"
+    },
+    {
+      "name": "structure stop (~8 bp), in sample: expectancy",
+      "value": -7.8657,
+      "unit": "bp",
+      "n": 1368,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "structure stop (~8 bp), in sample: expectancy before costs",
+      "value": 0.3919,
+      "unit": "R",
+      "n": 1368,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "structure stop (~8 bp), out of sample: expectancy",
+      "value": -0.8497,
+      "unit": "R",
+      "n": 485,
+      "low": -1.1385,
+      "high": -0.5608,
+      "note": "diagnostic; 95 % CI"
+    },
+    {
+      "name": "structure stop (~8 bp), out of sample: expectancy",
+      "value": -6.2269,
+      "unit": "bp",
+      "n": 485,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "structure stop (~8 bp), out of sample: expectancy before costs",
+      "value": 0.3841,
+      "unit": "R",
+      "n": 485,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    }
+  ]
+}

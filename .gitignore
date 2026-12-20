@@ -11,6 +11,8 @@ __pycache__/
 
 # Market data (Parquet), never committed
 /data/
+# The research store (adl-research): long histories for studies, never committed
+/research-data/
 
 # Aider's own history and cache (the free dev agents)
 .aider*
