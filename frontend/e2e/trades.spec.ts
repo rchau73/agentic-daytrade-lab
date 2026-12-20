@@ -41,6 +41,7 @@ function card(over: object = {}) {
     open: 400,
     stops: [{ price: 98_500, amount: 400 }],
     exits: [],
+    exit_steps: [],
     as_of: iso(T + 100),
     ...over,
   });
@@ -77,7 +78,9 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   expect(first.stops[0]?.[0]).toEqual({ time: T, price: 98_500 });
   const tradeCard = page.getByTestId("open-trade");
   await expect(tradeCard.getByTestId("open-trade-side")).toContainText("Long");
-  await expect(tradeCard.getByTestId("open-trade-slices")).toHaveText("2 of 5 · 400 USD filled, 400 USD open");
+  // #191: what is open now first, apart from what was built
+  await expect(tradeCard.getByTestId("open-trade-open")).toHaveText("400 USD · 100 % of 400 (2 slices)");
+  await expect(tradeCard.getByTestId("open-trade-built")).toHaveText("2 of 5 slices · average 98,560.0");
   await expect(tradeCard.getByTestId("open-trade-stops")).toHaveText("98,500.0 (400 USD)");
 
   // When exit 1 is taken, two slices' stops move to break-even: two separate stops are shown
@@ -88,6 +91,10 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
       status: "open",
       open: 340,
       exits: [1],
+      exit_steps: [
+        { step: 1, taken: 60, taken_price: 98_640, resting: 0, resting_price: null },
+        { step: 2, taken: 0, taken_price: null, resting: 80, resting_price: 98_700 },
+      ],
       stops: [
         { price: 98_500, amount: 140 },
         { price: BREAK_EVEN, amount: 200 },
@@ -104,8 +111,9 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
     tooltip: "X1 · sell 200 USD (0.0020 BTC) at 98,640.0",
   });
   expect(drawn.stops[1]?.[0]).toEqual({ time: T + 1800, price: BREAK_EVEN });
-  await expect(tradeCard.getByTestId("open-trade-stops")).toHaveText("98,500.0 (140 USD) · 98,620.0 (200 USD)");
-  await expect(tradeCard.getByTestId("open-trade-exits")).toHaveText("X1");
+  await expect(tradeCard.getByTestId("open-trade-stops")).toHaveText("98,500.0 (140 USD)98,620.0 (200 USD)");
+  await expect(tradeCard.getByTestId("open-trade-open")).toHaveText("340 USD · 85 % of 400 (≈1.7 slices)");
+  await expect(tradeCard.getByTestId("open-trade-exits")).toHaveText("X1 ✓ 15 % at 98,640.0X2 resting 20 % at 98,700.0");
 
   // When exit 2 moves every stop to break-even, the lines join at break-even
   ws.send(stops(T + 2400, [BREAK_EVEN]));

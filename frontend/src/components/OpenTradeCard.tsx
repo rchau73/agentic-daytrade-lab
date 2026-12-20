@@ -1,15 +1,18 @@
 import { useSyncExternalStore } from "react";
 import { formatPrice } from "../chart/chartData";
 import type { MarketStore } from "../lib/market";
+import { builtLabel, builtLine, exitParts, openLine, stopParts } from "../lib/openTrade";
 import { dayTime, utcExact } from "../lib/time";
 
-const usd = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 0 });
 const STATUS = { watching: "watching", building: "building", open: "exits" } as const;
 
-/** The open trade, under the day's range (handoff "Flow column": side, average entry, slices,
- * stop, exits taken), from the bot's journal (#109: `open_trade` on /ws/market). */
+/** The open trade, under the day's range (handoff "Flow column"), from the bot's journal (#109:
+ * `open_trade` on /ws/market). What is open now comes first, apart from what was built (#191):
+ * exits are a % of the trade, not whole slices. */
 export function OpenTradeCard({ store }: { store: MarketStore }) {
   const trade = useSyncExternalStore(store.subscribe, () => store.trades.open);
+  const exits = trade ? exitParts(trade) : [];
+  const stops = trade ? stopParts(trade) : [];
   return (
     <section
       className="rounded-[var(--radius-card)] border border-line bg-surface p-3"
@@ -28,7 +31,33 @@ export function OpenTradeCard({ store }: { store: MarketStore }) {
       {trade === undefined && <p className="text-muted">Waiting for the bot&apos;s journal…</p>}
       {trade === null && <p className="font-semibold">No open trade</p>}
       {trade && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 tabular-nums">
+          <dt className="text-[14px] font-semibold">Open</dt>
+          <dd data-testid="open-trade-open" className="text-[14px] font-semibold">
+            {openLine(trade)}
+          </dd>
+          <dt className="text-muted">{builtLabel(trade)}</dt>
+          <dd data-testid="open-trade-built">{builtLine(trade)}</dd>
+          <dt className="text-muted">Exits</dt>
+          <dd data-testid="open-trade-exits">
+            {exits.length === 0
+              ? "none yet"
+              : exits.map((e) => (
+                  <span key={e} className="block">
+                    {e}
+                  </span>
+                ))}
+          </dd>
+          <dt className="text-muted">Stop</dt>
+          <dd data-testid="open-trade-stops">
+            {stops.length === 0
+              ? "–"
+              : stops.map((s) => (
+                  <span key={s} className="block">
+                    {s}
+                  </span>
+                ))}
+          </dd>
           <dt className="text-muted">Side</dt>
           <dd data-testid="open-trade-side" className={trade.side === "buy" ? "text-up-text" : "text-down-text"}>
             {trade.side === "buy" ? "Long" : "Short"}{" "}
@@ -39,24 +68,6 @@ export function OpenTradeCard({ store }: { store: MarketStore }) {
           <dt className="text-muted">Range</dt>
           <dd>
             {formatPrice(trade.range_low)}–{formatPrice(trade.range_high)}
-          </dd>
-          <dt className="text-muted">Average entry</dt>
-          <dd data-testid="open-trade-entry">
-            {trade.average_entry === null ? "–" : formatPrice(trade.average_entry)}
-          </dd>
-          <dt className="text-muted">Slices</dt>
-          <dd data-testid="open-trade-slices">
-            {trade.slices} of {trade.max_slices} · {usd(trade.filled)} USD filled, {usd(trade.open)} USD open
-          </dd>
-          <dt className="text-muted">Stop</dt>
-          <dd data-testid="open-trade-stops">
-            {trade.stops.length === 0
-              ? "–"
-              : trade.stops.map((s) => `${formatPrice(s.price)} (${usd(s.amount)} USD)`).join(" · ")}
-          </dd>
-          <dt className="text-muted">Exits</dt>
-          <dd data-testid="open-trade-exits">
-            {trade.exits.length === 0 ? "none yet" : trade.exits.map((n) => `X${n}`).join(", ")}
           </dd>
         </dl>
       )}
