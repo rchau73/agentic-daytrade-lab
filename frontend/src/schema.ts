@@ -8,6 +8,7 @@ export type StreamState = "live" | "reconnecting" | "closed";
 export type SwingKind = "high" | "low";
 export type TradeSide = "buy" | "sell";
 export type Regime = "positive" | "negative" | "neutral";
+export type SizeReason = "weekend" | "holiday" | "year-end";
 export type FlowFeed = "raw" | "100ms";
 export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
@@ -378,6 +379,8 @@ export interface AccountData {
   to_day_limit_btc: number | null;
   to_week_goal_btc: number | null;
   to_week_limit_btc: number | null;
+  size_factor: number | null;
+  size_reason: SizeReason | null;
 }
 
 /** The gamma regime of the latest 0DTE wall row (the walls recorder's, each minute). */

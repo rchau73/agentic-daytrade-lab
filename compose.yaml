@@ -23,6 +23,8 @@ x-recorder: &recorder
     - ADL_WALL_HALF_WIDTH_PCT_NORMAL
     - ADL_WALL_HALF_WIDTH_PCT_HIGH
     - ADL_HOLIDAYS
+    # Half size on quiet days (#214): the yearly window, MM-DD..MM-DD; default 12-24..01-01.
+    - ADL_YEAR_END_WINDOW
     # Where the wall ranges' widths live (#166): the `settings` volume, mounted by walls and the
     # monitor (and read only by the bot, for the defended levels' shadow thresholds, #178). A file `adl-walls ranges set` wrote before #166 under /app/data/settings is
     # moved there when the walls recorder starts.

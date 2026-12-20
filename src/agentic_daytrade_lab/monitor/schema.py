@@ -23,6 +23,7 @@ StreamState = Literal["live", "reconnecting", "closed"]
 SwingKind = Literal["high", "low"]
 TradeSide = Literal["buy", "sell"]
 Regime = Literal["positive", "negative", "neutral"]
+SizeReason = Literal["weekend", "holiday", "year-end"]
 FlowFeed = Literal["raw", "100ms"]
 """Which Deribit channels feed `/ws/flow` (#102): raw (every change, a mainnet key) or 100 ms."""
 TradeEventKind = Literal["signal", "entry", "exit", "stop"]
@@ -545,6 +546,11 @@ class AccountData(_Model):
     book's limits in BTC, and `to_*_btc` the distances to them: these are what the constitution
     compares, and every `*_pct` is of B_btc. The USD figures (`day_pnl`, `week_pnl`, `*_usd`,
     `to_day_target`...) are only a reference: the BTC figure x `index_usd`, the index now.
+
+    **Half size on quiet days (#214, PRD v3.25 C2).** `size_factor` is the day's slice size from
+    its book: 1 (a slice is B / 5) or 0.5 on a quiet day (B / 10), with `size_reason` "weekend",
+    "holiday" or "year-end" (null at full size). The limits stay on the full B. Both null with no
+    B; a book from before #214 is full size.
     """
 
     connected: bool
@@ -596,6 +602,8 @@ class AccountData(_Model):
     to_day_limit_btc: float | None = None
     to_week_goal_btc: float | None = None
     to_week_limit_btc: float | None = None
+    size_factor: float | None = None
+    size_reason: SizeReason | None = None
 
 
 class RegimeData(_Model):

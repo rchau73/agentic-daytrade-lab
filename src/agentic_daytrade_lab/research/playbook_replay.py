@@ -21,7 +21,8 @@ way `bot/trader.py` calls it, bar by bar:
 - **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
   `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
   breakout add), for the comparison;
-- the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2), the day's and the
+- the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
+  day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
   carries over), `close_all_due` at each 30 s close (C3).
 
@@ -56,6 +57,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from agentic_daytrade_lab.config import NYSE_HOLIDAYS
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
@@ -83,6 +85,7 @@ from agentic_daytrade_lab.trading.constitution import (
 )
 from agentic_daytrade_lab.trading.entries import Build, Direction, SliceSize
 from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
+from agentic_daytrade_lab.trading.quiet_days import DaySize, QuietDays, SizeReason, day_size
 
 DAY = 86400
 WEEK_ANCHOR = 4  # 1970-01-01 was a Thursday: (day + 3) % 7 == 0 is a Monday
@@ -91,6 +94,13 @@ FIVE = timedelta(minutes=5)
 HISTORY_5M = 576  # the bot's 2 days of 5-minute candles
 EPS = 1e-9
 SECOND = timedelta(seconds=1)
+QUIET_DAYS = QuietDays(NYSE_HOLIDAYS)
+"""The live defaults (#214): the NYSE holidays and the year-end window 24 Dec - 1 Jan."""
+
+
+def day_of(day: int) -> date:
+    """The UTC date of a day index since 1970."""
+    return datetime.fromtimestamp(day * DAY, tz=UTC).date()
 
 
 # --------------------------------------------------------------------------- inputs
@@ -119,6 +129,9 @@ class ReplayConfig:
     exits: Literal["per_slice", "steps_v3_23"] = "per_slice"
     """The exits: one per slice with the breakout add (PRD v3.24, #210), or today's rules
     before it, frozen in `exits_v3_23` (the steps of a share of the position)."""
+    quiet_size: bool = True
+    """Half size on quiet days (PRD v3.25 C2, #214): a slice is B / 10 on a weekend, an NYSE
+    holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
 
 
 @dataclass(frozen=True)
@@ -427,10 +440,13 @@ class DayBook:
     """The day's lowest P&L at a 30 s close, % of B."""
     trades: int = 0
     aggressor: bool = False
+    size_factor: float = 1.0
+    """The day's slice size (#214): 0.5 on a quiet day (B / 10), else 1."""
+    size_reason: SizeReason | None = None
 
     @property
     def date(self) -> date:
-        return datetime.fromtimestamp(self.day * DAY, tz=UTC).date()
+        return day_of(self.day)
 
     @property
     def pnl_btc(self) -> float:
@@ -559,7 +575,13 @@ class Replay:
         dv = dvol_at_midnight(self.dvol_t, self.dvol, day)
         band = margin_band(dv, self.const) if dv is not None else 0.0
         b = day_budget(band, self.cfg.collateral_usd, self.cfg.im_rate)
-        self.book = DayBook(day, b, b_in_btc(b, price), dv, eq, aggressor=self.agg[k])
+        size = (
+            day_size(day_of(day), QUIET_DAYS, self.const.quiet_day_size)
+            if self.cfg.quiet_size
+            else DaySize()
+        )
+        self.book = DayBook(day, b, b_in_btc(b, price), dv, eq, aggressor=self.agg[k],
+                            size_factor=size.factor, size_reason=size.reason)  # fmt: skip
         week = (day + 3) // 7  # weeks starting on Monday
         if week != self.week:
             self.week = week
@@ -585,6 +607,8 @@ class Replay:
             building_trade=op is not None
             and op.build.ended is None
             and (op.position is None or op.position.steps_taken == 0),
+            size_factor=book.size_factor,
+            size_reason=book.size_reason,
         )
 
     def _walls_age(self, row: WallRow | None, now: datetime) -> timedelta:
@@ -595,7 +619,8 @@ class Replay:
 
     def context(self, now: datetime, price: float, row: WallRow | None) -> entries.Context:
         state = self.account(now, price, self._walls_age(row, now))
-        size = SliceSize(slice_amount(state.b, self.const) if state.b > 0 else 0.0)
+        amount = slice_amount(state.b, self.const, state.size_factor) if state.b > 0 else 0.0
+        size = SliceSize(amount, state.size_factor, state.size_reason)
         return entries.Context(state, size, self.entry_settings, self.const, None)
 
     def flow(self, k: int, direction: Direction) -> list[FlowRow]:

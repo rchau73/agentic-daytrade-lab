@@ -9,6 +9,7 @@ import {
   type AccountData,
   type AccountStreamMessage,
   type RegimeData,
+  type SizeReason,
 } from "../schema";
 import type { ParsedAs } from "./connection";
 import { bothZones, BOOKS_RESET, dayTime, hhmm, utcExact, WEEK_RESET, ZONE_LABEL } from "./time";
@@ -312,6 +313,28 @@ export interface BalanceView {
   status: string | null;
   /** A late book (#123): "B · late, 11:39 BRT", with why in `note` (the tooltip). Null on time. */
   late: { text: string; note: string } | null;
+  /** Half size on a quiet day (#214): "½ size · weekend", why in `note`. Null at full size. */
+  size: { text: string; note: string } | null;
+}
+
+const SIZE_REASONS: Record<SizeReason, string> = {
+  weekend: "a weekend",
+  holiday: "an NYSE holiday",
+  "year-end": "the year-end window (24 Dec – 1 Jan)",
+};
+
+/** The day's slice size (#214, PRD v3.25 C2): shown next to B on a quiet day, null at full size. */
+export function sizeView(account: AccountData | null): { text: string; note: string } | null {
+  if (account === null || account.size_factor === null || account.size_factor >= 1) return null;
+  const share = account.size_factor === 0.5 ? "½" : `×${account.size_factor}`;
+  const divisor = Math.round(5 / account.size_factor);
+  const why = account.size_reason === null ? "a quiet day" : SIZE_REASONS[account.size_reason];
+  return {
+    text: account.size_reason === null ? `${share} size` : `${share} size · ${account.size_reason}`,
+    note:
+      `Today is ${why} (UTC): each slice is B ÷ ${divisor} instead of B ÷ 5. ` +
+      "The daily and weekly limits stay on the full B.",
+  };
 }
 
 /** A late book (#123): the books service missed 00:00 UTC and took the day's book later. */
@@ -338,6 +361,7 @@ export function balanceView(account: AccountData | null): BalanceView {
       bNote: null,
       status: "Waiting for the account…",
       late: null,
+      size: null,
     };
   }
   const balance =
@@ -362,12 +386,15 @@ export function balanceView(account: AccountData | null): BalanceView {
           (account.margin_band_pct === null ? "the DVOL band's share" : `${Math.round(account.margin_band_pct * 100)} %`) +
           " of the collateral" +
           (account.im_rate === null ? "" : ` at the exchange's ${(account.im_rate * 100).toFixed(2)} % rate`) +
-          "; a slice is B ÷ 5." +
+          (account.size_factor !== null && account.size_factor < 1
+            ? `; a slice is B ÷ ${Math.round(5 / account.size_factor)} today (half size on a quiet day).`
+            : "; a slice is B ÷ 5.") +
           (account.b_btc === null
             ? ""
             : ` Fixed at ${account.b_btc.toFixed(8)} BTC at the 00:00 book: the targets and drawdowns are in % of it, in BTC.`),
     status: account.status,
     late: lateBook(account),
+    size: sizeView(account),
   };
 }
 
@@ -518,7 +545,9 @@ function isAccount(d: Record<string, unknown>): boolean {
       "to_day_limit_btc",
       "to_week_goal_btc",
       "to_week_limit_btc",
+      "size_factor",
     ].every((k) => numOrNull(d[k])) &&
+    [null, "weekend", "holiday", "year-end"].includes(d.size_reason as string | null) &&
     ["day_limit", "day_target", "week_limit", "week_goal"].every((k) => num(d[k]) && (d[k] as number) > 0) &&
     (d.day_limit_reached === null || typeof d.day_limit_reached === "boolean") &&
     typeof d.book_late === "boolean" &&

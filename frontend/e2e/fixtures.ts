@@ -268,6 +268,8 @@ export function account(over: Partial<AccountData> = {}): string {
     to_day_limit_btc: null,
     to_week_goal_btc: null,
     to_week_limit_btc: null,
+    size_factor: null,
+    size_reason: null,
     ...over,
   };
   return envelope("account", data);

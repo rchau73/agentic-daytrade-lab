@@ -29,12 +29,14 @@ recorder has written the second that ended with it (or 2 s later): the gate and 
 second. Nothing is read ahead of `now` (`stores.py`).
 
 **Before every order** the rules call `check_order` (entries), and the constitution's
-`close_all_due` runs every tick. A slice is B ÷ 5 of notional (`sizing.py`), B and the day's
+`close_all_due` runs every tick. A slice is B ÷ 5 of notional (`sizing.py`; B ÷ 10 on a quiet
+day, #214: the factor read from the day's book), B and the day's
 limits read back from the day's book (#152; the limits and the day's and week's P&L in BTC,
 #168), and the drawdown cap (`constitution.cap_slice`, in BTC) may make it smaller each time it
 is placed or moved; the taker fee is the exchange's quote from the account summary, else the
 constitution's. 00:00 UTC changes the books, the journal file and
-B for the next slices, never the trade: it carries over with its stops (C8).
+B and the size factor for the next slices, never the trade: it carries over with its stops and
+its filled slices (C8).
 
 **One trade at a time.** A look-to decision opens a trade only when none is open and the owner
 has not stopped the bot. Its build ends at the next 5-minute close that is not the same look-to
@@ -485,6 +487,8 @@ class Bot:
             and trade.meta.steps_taken == 0,
             connection_ok=self.client.ready.is_set() and self.client.halted is None and fresh,
             kill_switch=self.mode is not None,
+            size_factor=1.0 if inputs.size_factor is None else inputs.size_factor,
+            size_reason=inputs.size_reason,
         )
 
     def _index(self) -> float | None:
@@ -532,7 +536,8 @@ class Bot:
 
     def _context(self, now: datetime) -> Context:
         state = self.account_state(now)
-        size = slice_size(state.b if state.b > 0 else None, self.config)
+        b = state.b if state.b > 0 else None
+        size = slice_size(b, self.config, state.size_factor, state.size_reason)
         return Context(state, size, self.entry_settings, self.config, self.taker_fee)
 
     async def _entries(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
@@ -843,7 +848,7 @@ class Bot:
             return
         self._entry_event(trade, now, entries.SLICE, add.reason, number, amount=amount,
                           trigger=add.trigger, limit=limit, stop=add.stop,
-                          breakout_add=True)  # fmt: skip
+                          breakout_add=True, **context.size.journal())  # fmt: skip
         request = EntryRequest(
             trade=trade.trade,
             slice=number,
@@ -1289,9 +1294,11 @@ class Bot:
             out.update(
                 evidence.money(
                     b,
-                    slice_size(b, self.config).amount,
+                    slice_size(b, self.config, state.size_factor).amount,
                     drawdown_room(state, self.config) if b is not None else None,
                     self._index(),
+                    size_factor=state.size_factor,
+                    size_reason=state.size_reason,
                 )
             )
         except Exception as error:  # recorded only, as above

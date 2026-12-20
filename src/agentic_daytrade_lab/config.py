@@ -4,8 +4,10 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from agentic_daytrade_lab.trading.quiet_days import YearEndWindow
 
 Provider = Literal["ollama", "groq", "gemini"]
 Embedder = Literal["model", "hashing"]
@@ -142,6 +144,14 @@ class Settings(BaseSettings):
     wall_half_width_pct_high: float = Field(default=DEFAULT_WALL_HALF_WIDTH_PCT_HIGH, gt=0)
     # The quiet days besides weekends, as JSON: ADL_HOLIDAYS='["2026-12-25", "2027-01-01"]'.
     holidays: list[date] = Field(default_factory=lambda: list(NYSE_HOLIDAYS))
+    # Half size on quiet days (#214, PRD v3.25 C2): weekends, the holidays above and this yearly
+    # window of UTC days, inclusive, MM-DD..MM-DD (it may wrap the new year).
+    year_end_window: str = "12-24..01-01"
+
+    @field_validator("year_end_window")
+    @classmethod
+    def _valid_window(cls, value: str) -> str:
+        return str(YearEndWindow.parse(value))
 
     # RAG corpus (E6, #22). "model" is the local sentence-transformers model below; "hashing" is
     # the dependency-free bag of words the tests use, for a machine without PyTorch.

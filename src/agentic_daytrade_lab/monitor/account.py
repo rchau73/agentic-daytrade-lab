@@ -54,6 +54,7 @@ from agentic_daytrade_lab.trading.constitution import (
     im_rate,
     limits_of,
 )
+from agentic_daytrade_lab.trading.quiet_days import SizeReason
 
 log = logging.getLogger(__name__)
 
@@ -337,6 +338,8 @@ class AccountInputs:
     flags: tuple[str, ...] = ()
     book_late: bool = False
     book_taken_at: datetime | None = None
+    size_factor: float | None = None  # the day's slice size (#214): 1, or 0.5 on a quiet day
+    size_reason: SizeReason | None = None  # "weekend", "holiday", "year-end"; None at full size
 
 
 def no_inputs(now: datetime, reading: AccountReading | None) -> AccountInputs:
@@ -487,6 +490,8 @@ def account_data(
         book_late=inputs.book_late,
         book_taken_at=inputs.book_taken_at,
         as_of=None if reading is None else reading.as_of,
+        size_factor=inputs.size_factor if b is not None else None,
+        size_reason=inputs.size_reason if b is not None else None,
     )
 
 

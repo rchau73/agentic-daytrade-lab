@@ -27,6 +27,7 @@ ALIASES: dict[str, Any] = {
     "SwingKind": schema.SwingKind,
     "TradeSide": schema.TradeSide,
     "Regime": schema.Regime,
+    "SizeReason": schema.SizeReason,
     "FlowFeed": schema.FlowFeed,
     "TradeEventKind": schema.TradeEventKind,
     "OpenTradeStatus": schema.OpenTradeStatus,
