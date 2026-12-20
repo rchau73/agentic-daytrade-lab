@@ -6,6 +6,8 @@ import { ChartController } from "./controller";
 import { formatPrice } from "./chartData";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
 import { lateIv, lateNote } from "../lib/dayRange";
+import { selectionText, type StripEntry } from "../lib/shadowMarks";
+import { levelPrice } from "../lib/shadow";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -30,10 +32,12 @@ interface Props {
   className: string;
   /** The panel's move handle (#156), at the end of the header. */
   grip?: ReactNode;
+  /** The detection selected in the DOM's event strip (#182): the 30 s chart draws it. */
+  selected?: StripEntry | null;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
-export function PriceChart({ store, tf, switches, shadow, panes, signals, className, grip }: Props) {
+export function PriceChart({ store, tf, switches, shadow, panes, signals, className, grip, selected = null }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -67,6 +71,13 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
 
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals]);
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
+  useEffect(
+    () =>
+      controller.current?.selectShadow(
+        selected ? { price: selected.price, time: Date.parse(selected.time) / 1000, text: selectionText(selected) } : null,
+      ),
+    [selected, tf, panes, signals],
+  );
 
   const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
   const hasFlip = levels.walls.some((w) => w.flip !== null);
@@ -131,6 +142,11 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
             <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>
             <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>
             <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
+          </span>
+        )}
+        {selected && (
+          <span className="text-shadow" data-testid={`selected-${tf}`}>
+            Selected: {selected.title} {levelPrice(selected.price)} · Esc clears
           </span>
         )}
         {grip && <span className="ml-auto self-start">{grip}</span>}

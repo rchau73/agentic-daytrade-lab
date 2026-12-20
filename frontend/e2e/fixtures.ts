@@ -326,7 +326,7 @@ export async function fakeServer(
   // #179: no defended level unless a test routes its own day (a later route wins)
   await page.route("**/api/shadow?*", (route) =>
     route.fulfill({
-      json: { asset: "BTC", day: iso(NOW).slice(0, 10), journal_found: true, signals: [], trades: [], as_of: iso(NOW) },
+      json: { asset: "BTC", day: iso(NOW).slice(0, 10), journal_found: true, signals: [], trades: [], as_of: iso(NOW), touch_pct: 0.03, delta_turn_seconds: 10 },
     }),
   );
   await page.route("**/api/candles?*", (route) => {

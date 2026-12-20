@@ -45,7 +45,8 @@ test("Scenario: the big-player tape", async ({ page }) => {
   const big = page.getByTestId("tape-big").locator("tbody tr");
   await expect(big).toHaveCount(1);
   await expect(big.first()).toContainText("7.50");
-  const one = page.getByTestId("tape-small").locator("tbody tr td:nth-child(3)");
+  // the BTC column, after the S column (#182) and Time and Price
+  const one = page.getByTestId("tape-small").locator("tbody tr td:nth-child(4)");
   await expect(one).toHaveText(["7.50", "2.00"]);
 });
 
@@ -58,10 +59,11 @@ test("Scenario: liquidity pulled is visible", async ({ page }) => {
   flow.at(-1)!.send(
     envelope("book", { ...book(0), snapshot: false, asks: [[MID, 0]], pulled: [[MID, 50]] }),
   );
-  // Then that level flashes as pulled, and the flag goes after a second
+  // Then that level flashes as pulled (#182: in the Shadow lane, 3 s, then a 2 s fade), and the
+  // flag goes after 5 s of the server's clock
   await expect(best.getByTestId("book-flag")).toHaveText("⚑ pulled");
   flow.at(-1)!.send(
-    JSON.stringify({ ...JSON.parse(envelope("book", { ...book(0), snapshot: false })), ts: "2026-12-18T14:00:02.000Z" }),
+    JSON.stringify({ ...JSON.parse(envelope("book", { ...book(0), snapshot: false })), ts: "2026-12-18T14:00:05.000Z" }),
   );
   await expect(best.getByTestId("book-flag")).toHaveCount(0);
   await expect(best.getByTestId("ladder-ask")).toHaveText("");
@@ -142,7 +144,7 @@ test("Scenario: the owner lowers the big-player filter", async ({ page }) => {
   await page.getByTestId("tape-big-filter").selectOption("2");
   // Then trades of 2 BTC or more show, the title reads "Big players ≥ 2 BTC"
   await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 2 BTC");
-  await expect(big.locator("tbody tr td:nth-child(3)")).toHaveText(["7.50", "2.00"]);
+  await expect(big.locator("tbody tr td:nth-child(4)")).toHaveText(["7.50", "2.00"]);
   await expect(page.getByTestId("tape-big-summary")).toContainText("Last 5 min ≥ 2 BTC: 2 prints");
   // the aggression meter follows the lower threshold (0.1 BTC, the other tape)
   await expect(page.getByTestId("aggression")).toContainText("Aggression ≥ 0.1 BTC");
@@ -250,7 +252,7 @@ test("Scenario: one sweep is one print, and aggregation can be turned off", asyn
   // Then the tape shows one buy row of 0.3 BTC, 44,250.0→44,253.5, ×7
   const top = page.getByTestId("tape-small").locator("tbody tr").first();
   await expect(top).toContainText("44,250.0→44,253.5");
-  await expect(top.locator("td").nth(2)).toHaveText("0.30");
+  await expect(top.locator("td").nth(3)).toHaveText("0.30"); // BTC, after the S column (#182)
   await expect(top).toContainText("▲ Buy×7");
   await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "true");
   // With aggregation off, each fill is a row, filtered by its own size (>= 0.1 BTC: none)

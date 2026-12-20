@@ -2,6 +2,8 @@
 // hollow arrows and their dashed stops, over the candles (the "top" layer, as the bot's markers).
 // They never widen the price scale. `hitTest` names the level or mark under the pointer, so the
 // chart's crosshair handler shows its tooltip (the detector's reason, the hypothetical order).
+// #182: a detection selected in the DOM's event strip is a 10 px band at its price and a dotted
+// line at its time, with its words over the band (the 30 s chart).
 import type {
   IPrimitivePaneRenderer,
   IPrimitivePaneView,
@@ -25,6 +27,16 @@ const FONT = "11px Inter, ui-sans-serif, system-ui, sans-serif";
 const MIN_LEVEL_PX = 48;
 const ARROW_W = 10;
 const ARROW_H = 9;
+/** The selected detection's band (#182): 10 px tall, `shadow` at 22 %. */
+const BAND_PX = 10;
+const BAND_ALPHA = 0.22;
+
+/** A detection selected in the event strip (#182): its price, its time (UTC seconds), its words. */
+export interface ShadowSelection {
+  price: number;
+  time: number;
+  text: string;
+}
 
 interface Hit {
   id: string;
@@ -39,6 +51,7 @@ export class ShadowPrimitive implements ISeriesPrimitive<Time> {
   private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdate: (() => void) | null = null;
   private model: ShadowModel = EMPTY_SHADOW;
+  private selection: ShadowSelection | null = null;
   /** What the last frame drew, to find what the pointer is on. */
   private hits: Hit[] = [];
   private readonly views: IPrimitivePaneView[];
@@ -64,6 +77,15 @@ export class ShadowPrimitive implements ISeriesPrimitive<Time> {
 
   drawn(): ShadowModel {
     return this.model;
+  }
+
+  setSelection(selection: ShadowSelection | null): void {
+    this.selection = selection;
+    this.requestUpdate?.();
+  }
+
+  selected(): ShadowSelection | null {
+    return this.selection;
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
@@ -98,6 +120,35 @@ export class ShadowPrimitive implements ISeriesPrimitive<Time> {
       };
       ctx.font = FONT;
       ctx.textBaseline = "middle";
+
+      const chosen = this.selection;
+      if (chosen) {
+        const at = y(chosen.price);
+        const x = this.xOf(chosen.time);
+        if (at !== null) {
+          ctx.fillStyle = withAlpha(tokens.shadow, BAND_ALPHA);
+          ctx.fillRect(0, at - BAND_PX / 2, width, BAND_PX);
+        }
+        if (x !== null && x >= 0 && x <= width) {
+          ctx.setLineDash(DASH.dotted);
+          ctx.strokeStyle = tokens.shadow;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(x) + 0.5, 0);
+          ctx.lineTo(Math.round(x) + 0.5, mediaSize.height);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (at !== null) {
+          const w = ctx.measureText(chosen.text).width + 8;
+          const tx = Math.max(0, Math.min((x ?? 0) + 4, width - w - 2));
+          const ty = at - BAND_PX / 2 - 9;
+          ctx.fillStyle = withAlpha(tokens.chart, 0.85);
+          ctx.fillRect(tx, ty - 7, w, 14);
+          ctx.fillStyle = tokens.shadow;
+          ctx.fillText(chosen.text, tx + 4, ty);
+        }
+      }
 
       for (const stop of this.model.stops) {
         const at = y(stop.price);

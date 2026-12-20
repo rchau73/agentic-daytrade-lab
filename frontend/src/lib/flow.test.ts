@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BookData, FlowMessage, TapeTrade } from "../schema";
-import { FLAG_MS, FlowStore, parseFlowMessage } from "./flow";
+import { FLAG_KEEP_MS, FLAG_MS, FlowStore, parseFlowMessage } from "./flow";
+import { LANE_FLAG_MS } from "./shadowMarks";
 
 const T = Date.parse("2026-12-18T14:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -83,6 +84,18 @@ describe("the flow store", () => {
     expect(store.activeFlags()).toHaveLength(1);
     store.apply(bookMessage({}, T + 100 + FLAG_MS));
     expect(store.activeFlags()).toEqual([]);
+  });
+
+  it("keeps a flag 5 seconds for the Shadow lane (#182), 1 second in the price cell", () => {
+    expect(FLAG_KEEP_MS).toBe(LANE_FLAG_MS);
+    const store = new FlowStore();
+    store.apply(bookMessage({ snapshot: true, bids: [[99_999.5, 3]], asks: [[100_000, 50], [100_000.5, 1]] }));
+    store.apply(bookMessage({ asks: [[100_000, 0]], pulled: [[100_000, 50]] }, T + 100));
+    store.apply(bookMessage({}, T + 100 + 4_999));
+    expect(store.activeFlags()).toEqual([]);
+    expect(store.activeFlags(FLAG_KEEP_MS)).toHaveLength(1);
+    store.apply(bookMessage({}, T + 100 + 5_000));
+    expect(store.activeFlags(FLAG_KEEP_MS)).toEqual([]);
   });
 
   it("reads only the flow messages of its schema version", () => {

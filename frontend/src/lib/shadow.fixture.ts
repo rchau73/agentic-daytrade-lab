@@ -84,4 +84,6 @@ export const SHADOW_DAY: ShadowDay = {
   ],
   trades: [shadowTrade()],
   as_of: at("14:00"),
+  touch_pct: 0.03,
+  delta_turn_seconds: 10,
 };

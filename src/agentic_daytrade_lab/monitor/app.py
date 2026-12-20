@@ -59,7 +59,7 @@ from agentic_daytrade_lab.monitor.schema import (
     Timeframe,
     WallsHistory,
 )
-from agentic_daytrade_lab.monitor.shadow import ShadowReader
+from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 
 log = logging.getLogger(__name__)
@@ -336,6 +336,7 @@ def create_app(
                 signals=[],
                 trades=[],
                 as_of=now,
+                **settings_fields(),
             )
         return shadow.day(day, now)
 

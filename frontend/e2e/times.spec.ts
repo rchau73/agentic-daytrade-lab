@@ -27,8 +27,9 @@ test("Scenario: a trade in BRT", async ({ page }) => {
   // Given a trade at 13:59:30 UTC (the fake server's welcome)
   const tape = page.getByTestId("tape-big");
   // Then the tape shows it in BRT under "Time BRT", the exact UTC time in its tooltip
-  await expect(tape.locator("thead th").first()).toHaveText("Time BRT");
-  const cell = tape.locator("tbody tr td").first();
+  // (#182: after the Shadow marks' S column)
+  await expect(tape.locator("thead th").nth(1)).toHaveText("Time BRT");
+  const cell = tape.locator("tbody tr td").nth(1);
   await expect(cell).toHaveText(/^10:59:30\.\d{3}$/);
   await expect(cell).toHaveAttribute("title", /^2026-12-18 13:59:30\.\d{3} UTC$/);
 });

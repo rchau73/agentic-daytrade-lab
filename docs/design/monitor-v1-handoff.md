@@ -438,7 +438,7 @@ Scenario: move and resize from the keyboard (#156)
 
 Out of scope: building the page (#27–#30). The journal view of past trades is the Detail page (#154, above); the results by period are the Performance page (#155, above).
 
-# Design handoff: what the shadow sees on the DOM and the tape (#182) (prototype https://claude.ai/artifact/Sht7ynPqcwsf9xi54TcTCZ, waiting for the owner's approval)
+# Design handoff: what the shadow sees on the DOM and the tape (#182) (prototype https://claude.ai/artifact/Sht7ynPqcwsf9xi54TcTCZ, approved 2026-12-20, direction B; built in #182)
 
 **Task and goal.** The owner watches the DOM and the tape, and the action is too fast to read. He wants to **see what the shadow detector sees** (a defended level, a refill, absorption, a delta turn, the shadow trade's prices, a breakout) in the place where it happened, with a legend, marks that stay long enough to read, a short history he can click, and a pause.
 Measured by: with the DOM moving, the owner can answer within 5 s, without opening Detail:
@@ -604,5 +604,7 @@ Scenario: quiet
   Given no shadow signal today
   Then the lane is empty and the strip says "Nothing seen today." with the last read time
 ```
+
+**As built (#182):** only the marks the detector supplies today. `ShadowDay` carries `touch_pct` and `delta_turn_seconds` (the detector's active settings). The legend states absorption without its ratio (`absorption_volume_ratio` is not in `ShadowDay`), the strip has no "Shadow stop to break-even" entry (the journal has no time for the move), and the "detector off" state is not shown (`ShadowDay` has no `enabled`).
 
 **Out of scope / later:** everything under "Needs detector work"; the heat-strip (direction C) once the detector reports per second; marks on the 5 min, 15 min and 1 h charts (they have #179's lines).
