@@ -161,10 +161,53 @@ class DefendedSettings(BaseModel):
     """An event mark stays in the stream this long after its last second (the #182 lane shows
     it 10 s and fades it over 5 s)."""
 
+    # --- the sweep reclaim (#204, `shadow/sweep.py` and `shadow/ladder.py`) ----------------------
+    # Starting values, not calibrated: `docs/research/sweep-reclaim.md` reports what they did.
+    sweep_enabled: bool = True
+    """False: the shadow runner looks for no sweep (the defended levels go on)."""
+    sweep_extreme_sigma: float = Field(default=1.5, gt=0, le=5)
+    """The day is at an extreme once its low (high) so far is this many sigma from the open ..."""
+    sweep_extreme_pct: float = Field(default=1.5, gt=0, le=10)
+    """... or this % from it: the day's low (high) is then a level a sweep may take. The issue
+    named 2 %; the owner's case of 2026-12-20 swept a day low at -1.85 % (open 47,049.5, the
+    -2 % level 46,108.5 was never reached), so the default is the next % level, 1.5 %."""
+    sweep_level_min_pct: float = Field(default=1.0, ge=0, le=10)
+    """The open's % levels at least this far from it are levels (by default ±1, ±1.5, ±2 %)."""
+    sweep_min_bp: float = Field(default=3.0, ge=0, le=200)
+    """A sweep: a 30 s candle trades beyond the level by at least this many basis points ..."""
+    sweep_max_bp: float = Field(default=60.0, gt=0, le=500)
+    """... and at most this many (deeper is a breakdown, not a sweep)."""
+    sweep_reclaim_candles: int = Field(default=2, ge=0, le=10)
+    """The reclaim: a 30 s close back inside, on the sweep candle itself or one of the next this
+    many; no reclaim by then, no signal."""
+    sweep_close_fraction: float = Field(default=0.6, ge=0, le=1)
+    """The reclaim candle closes in the upper part of its range (a long): (close - low) / (high -
+    low) at least this (a short mirrors it)."""
+    sweep_aggression_ratio: float = Field(default=1.1, ge=0)
+    """In the reclaim candle's seconds (its buy/sell volume when there are none), the aggression
+    on our side is at least this many times the other side's."""
+    sweep_stop_ticks: int = Field(default=2, ge=0)
+    """The stop: this many ticks beyond the sweep's extreme ..."""
+    sweep_min_stop_bp: float = Field(default=25.0, ge=0, le=500)
+    """... and at least this many basis points from the entry trigger (widened, never narrowed)."""
+    sweep_fees_in_r: bool = True
+    """R includes the round trip's taker fees (as `fees_in_r`)."""
+    sweep_steps: tuple[float, float, float, float, float] = (0.15, 0.20, 0.20, 0.20, 0.25)
+    """The E4 §6 exit steps, a share of the initial size each: steps 1-4 on the ladder's levels
+    (X1 EMA 9, X2 SMA 20, X3 VWAP, X4 the 5 m swing, X5 the next wall range), step 5 the runner."""
+    sweep_merge_atr: float = Field(default=0.25, ge=0, le=5)
+    """Ladder levels closer than this x the 5-minute ATR 14 are one target (E4 §5)."""
+    sweep_max_minutes: int = Field(default=24 * 60, ge=1)
+    """A sweep trade still open this long exits at the close (no clock time stop before)."""
+
     @model_validator(mode="after")
     def _in_order(self) -> "DefendedSettings":
         if not self.breakeven_r <= self.partial_r:
             raise ValueError("breakeven_r must not be above partial_r")
+        if not self.sweep_min_bp < self.sweep_max_bp:
+            raise ValueError("sweep_min_bp must be below sweep_max_bp")
+        if any(s < 0 for s in self.sweep_steps) or abs(sum(self.sweep_steps) - 1) > 1e-6:
+            raise ValueError("sweep_steps must be 5 shares adding up to 1")
         return self
 
 

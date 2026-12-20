@@ -11,6 +11,8 @@ export function shadowSignal(over: Partial<ShadowSignalData> = {}): ShadowSignal
     time: at("13:20"),
     status: "entered",
     why: null,
+    setup: "defended level",
+    sweep: null,
     side: "buy",
     kind: "support",
     level: 98_560,
@@ -37,6 +39,7 @@ export function shadowSignal(over: Partial<ShadowSignalData> = {}): ShadowSignal
 export function shadowTrade(over: Partial<ShadowTradeData> = {}): ShadowTradeData {
   return {
     id: "s-1",
+    setup: "defended level",
     side: "buy",
     status: "closed",
     signal_time: at("13:20"),
@@ -88,3 +91,43 @@ export const SHADOW_DAY: ShadowDay = {
   delta_turn_seconds: 10,
   absorption_volume_ratio: 1.5,
 };
+
+/** A sweep reclaim (#204): the day's low 98,540 swept to 98,520 at 13:40 and reclaimed by the
+ * same candle, entered. */
+export function sweepSignal(over: Partial<ShadowSignalData> = {}): ShadowSignalData {
+  return shadowSignal({
+    id: "W-1",
+    time: at("13:41"),
+    setup: "sweep reclaim",
+    sweep: {
+      types: ["day extreme", "open %"],
+      sweep_start: "2026-12-18T13:40:30.000Z",
+      sweep_high: 98_552,
+      sweep_low: 98_520,
+      after: 0,
+      beyond_bp: 2.0,
+      close_fraction: 0.94,
+      ours: 1_860_000,
+      theirs: 1_490_000,
+      flow: "candle",
+      day_pct: -1.96,
+      day_sigma: -0.75,
+      beyond_one_sigma: false,
+    },
+    level: 98_540,
+    level_names: ["day low -1.85 %", "open -1.5 %"],
+    tests: 1,
+    test_times: ["2026-12-18T13:40:30.000Z"],
+    extreme: 98_520,
+    score: 60,
+    reason: "sweep below 98,540.0 (day low -1.85 % + open -1.5 %) by 2.0 bp at 13:40:30; reclaimed by the same candle; buys 1.86M vs sells 1.49M USD (the candle); score 60",
+    signs: [],
+    rejection_start: "2026-12-18T13:40:30.000Z",
+    rejection_high: 98_552,
+    rejection_low: 98_520,
+    trigger: 98_552.5,
+    stop: 98_306,
+    target: null,
+    ...over,
+  });
+}

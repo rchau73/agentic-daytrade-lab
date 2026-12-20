@@ -4,9 +4,9 @@ import { levelBadge, levelTooltip, resultText } from "../lib/shadow";
 /** How many of the day's levels the strip lists, newest first. */
 export const STRIP_LEVELS = 6;
 
-/** The day's latest defended levels as chips under the switches (#179): the same badge as on
- * the charts, and the detector's reason on hover or keyboard focus (the canvas cannot take
- * focus). Shadow mode: nothing here is an order. */
+/** The day's latest defended levels (and sweep reclaims, #204: "⤴ sweep …") as chips under the
+ * switches (#179): the same badge as on the charts, and the detector's reason on hover or
+ * keyboard focus (the canvas cannot take focus). Shadow mode: nothing here is an order. */
 export function ShadowLevels({ day }: { day: ShadowDay | null }) {
   if (!day || (day.signals.length === 0 && day.trades.length === 0)) return null;
   const latest = day.signals.slice(-STRIP_LEVELS).reverse();

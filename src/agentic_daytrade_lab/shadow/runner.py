@@ -10,7 +10,12 @@ or 2 s later, as the bot waits), in this order:
 1. the open shadow trade takes the candle (`simulator.on_close`): its exits and stop moves;
 2. a waiting signal takes it (`simulator.on_close_pending`): entered, expired or invalidated;
 3. the detector reads the window (`defended.detect`); a signal waits for its entry when no
-   shadow trade is open or waiting, else it is journaled as skipped.
+   shadow trade is open or waiting, else it is journaled as skipped;
+4. then the same for the **sweep reclaim** (#204, `sweep.py` and `ladder.py`), with its own open
+   trade and waiting signal: its trade takes the candle (`ladder.on_close`; at a 5-minute close
+   its ladder is re-read and the runner's stop trailed), its signal waits for its entry, and
+   `sweep.detect` reads the window. A sweep signal is skipped only while a sweep trade is open
+   or waiting: the two setups are measured apart.
 
 Everything a close reads is read **as of that close** (the candles, the walls row, the day's
 sigma and book, the flow seconds, the settings), and every line is stamped with the close's
@@ -19,7 +24,8 @@ time, so a replay of a recorded day writes the same lines as the live run (`repl
 **Journal lines** (`shadow: true`; `id` and `trade` are the shadow id, a string such as
 `S-1797595290-440000`, never the int number of a live trade, so the books, the Detail page and
 the restart never count them). They follow the analyst's contract (#180, `analyst/trades.py`):
-a signal carries `setup` "defended level", `side`, `score`, `reason` and `regime`; an entry its
+a signal carries `setup` ("defended level", or "sweep reclaim" with its `sweep` evidence), `side`,
+`score`, `reason` and `regime`; an entry its
 `price` and `stop`; each exit its `exit` word ("partial", "stop", "break-even stop", "runner
 trail stop"...), `price`, `r` and `pnl_btc` (after fees), the last one `final` with `mae_r` and
 `mfe_r`:
@@ -48,15 +54,20 @@ from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import Swing, known_swings, swings
 from agentic_daytrade_lab.data.store import SigmaStore
-from agentic_daytrade_lab.shadow import defended, simulator
+from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.shadow import defended, ladder, simulator, sweep
 from agentic_daytrade_lab.shadow.defended import Level, Signal
+from agentic_daytrade_lab.shadow.ladder import LadderTrade
 from agentic_daytrade_lab.shadow.settings import DefendedSettings
-from agentic_daytrade_lab.shadow.simulator import Pending, ShadowTrade
+from agentic_daytrade_lab.shadow.simulator import Leg, Pending, ShadowTrade
+from agentic_daytrade_lab.shadow.sweep import DayContext, SweepSignal
 
 log = logging.getLogger(__name__)
 
-SETUP = "defended level"
+SETUP = simulator.DEFENDED
 """The setup's name as the analyst (#180, `analyst/trades.py`) reads it."""
+SWEEP = sweep.SETUP
+"""The sweep reclaim's (#204)."""
 SIGNAL = "shadow signal"
 ENTRY = "shadow entry"
 UPDATE = "shadow update"
@@ -97,9 +108,16 @@ class ShadowRunner:
         self.window: list[Candle] = []
         self.trade: ShadowTrade | None = None
         self.pending: Pending | None = None
+        self.sweep_trade: LadderTrade | None = None
+        self.sweep_pending: Pending | None = None
+        self._resumed: dict[str, datetime] = {}
+        """Per setup, the time of the open state's last line a restart read back: the closes up
+        to it were already journaled for that setup."""
         self._levels_at: datetime | None = None
         self._structural: list[tuple[float, str]] = []
         self._swings: list[Swing] = []
+        self._candles_5m: list[Candle] = []
+        self._day: DayContext | None = None
 
     # --- the clock --------------------------------------------------------------------------
 
@@ -153,6 +171,23 @@ class ShadowRunner:
             return rows_cache[0]
 
         self._read_levels(candle.end, settings)
+        if not self._done(SETUP, candle):
+            self._defended(candle, before, rows, settings)
+        if settings.sweep_enabled and not self._done(SWEEP, candle):
+            self._sweep(candle, before, rows, settings)
+
+    def _done(self, setup: str, candle: Candle) -> bool:
+        """A restart's close that this setup had already journaled."""
+        at = self._resumed.get(setup)
+        return at is not None and candle.end <= at
+
+    def _defended(
+        self,
+        candle: Candle,
+        before: Sequence[Candle],
+        rows: Callable[[], list[FlowRow]],
+        settings: DefendedSettings,
+    ) -> None:
         if self.trade is not None:
             self._step_trade(self.trade, candle, before, rows(), settings)
         elif self.pending is not None:
@@ -191,7 +226,19 @@ class ShadowRunner:
         if self._levels_at == key:
             return
         self._levels_at = key
-        self._structural, self._swings = structural_at(self.stores, self.sigma, now, settings)
+        self._structural, self._swings, self._candles_5m = structural_with_candles(
+            self.stores, self.sigma, now, settings
+        )
+        self._day = (
+            day_context(self._candles_5m, self.sigma_row(now), self.stores.walls_at(now), now)
+            if settings.sweep_enabled
+            else None
+        )
+
+    def sigma_row(self, now: datetime) -> Any:
+        midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        row = self.sigma.read(self.stores.asset, midnight.date())
+        return None if row is None or row.time > now else row
 
     def _stored_flow(self, start: datetime, end: datetime) -> list[FlowRow]:
         """The recent rows the flow recorder rewrites every second, else the day's parts."""
@@ -237,13 +284,7 @@ class ShadowRunner:
             score=signal.score,
             reason=signal.reason,
             signs=[asdict(sign) for sign in signal.signs],
-            rejection={
-                "start": signal.rejection.start,
-                "open": signal.rejection.open,
-                "high": signal.rejection.high,
-                "low": signal.rejection.low,
-                "close": signal.rejection.close,
-            },
+            rejection=_candle(signal.rejection),
             trigger=waiting.trigger if waiting else None,
             stop=waiting.stop if waiting else None,
             target=waiting.target if waiting else None,
@@ -260,17 +301,10 @@ class ShadowRunner:
             return
         self.pending = None
         if outcome != "enter":
-            why = (
-                f"no 30 s close beyond {p.trigger:,.1f} within {s.entry_window_candles} candles"
-                if outcome == "expired"
-                else f"a 30 s close at {candle.close:,.1f} beyond the stop {p.stop:,.1f}"
-            )
+            why = _ended(p, candle, s, outcome)
             self._write(candle.end, SIGNAL, id=p.id, status=outcome, why=why, side=p.side)
             return
-        book = self.stores.books.read(self.stores.asset, candle.end.date())
-        b_usd = book.b_usd if book is not None else None
-        b_btc = book.b_btc if book is not None else None
-        amount, note = simulator.size(p, candle.close, b_usd, b_btc, s)
+        amount, note = self._size(p, candle, s)
         trade = simulator.enter(p, candle, amount, note, s)
         self.trade = trade
         self._write(
@@ -319,6 +353,24 @@ class ShadowRunner:
                 reason=why,
                 state=after.record(),
             )
+        self._write_exits(after, legs, note, candle, s)
+
+    def _size(self, p: Pending, candle: Candle, s: DefendedSettings) -> tuple[float, str]:
+        book = self.stores.books.read(self.stores.asset, candle.end.date())
+        b_usd = book.b_usd if book is not None else None
+        b_btc = book.b_btc if book is not None else None
+        return simulator.size(p, candle.close, b_usd, b_btc, s)
+
+    def _write_exits(
+        self,
+        after: ShadowTrade,
+        legs: Sequence[Leg],
+        note: str | None,
+        candle: Candle,
+        s: DefendedSettings,
+        setup: str | None = None,
+    ) -> None:
+        tag: dict[str, Any] = {"setup": setup} if setup else {}
         for i, leg in enumerate(legs):
             final = after.closed and i == len(legs) - 1
             btc = simulator.leg_btc(after, leg, s)
@@ -336,6 +388,7 @@ class ShadowRunner:
                 candle.end,
                 EXIT,
                 id=after.id,
+                **tag,
                 side=after.side,
                 label=leg.label,
                 exit=exit_word(leg.label, after.runner),
@@ -350,6 +403,150 @@ class ShadowRunner:
                 **extra,
             )
 
+    # --- the sweep reclaim (#204) ---------------------------------------------------------------
+
+    def _sweep(
+        self,
+        candle: Candle,
+        before: Sequence[Candle],
+        rows: Callable[[], list[FlowRow]],
+        s: DefendedSettings,
+    ) -> None:
+        if self.sweep_trade is not None:
+            self._step_sweep_trade(self.sweep_trade, candle, before, rows(), s)
+        elif self.sweep_pending is not None:
+            self._step_sweep_pending(self.sweep_pending, candle, s)
+        if self._day is None:
+            return
+        signal = sweep.detect(self.window, self._day, rows, s)
+        if signal is not None:
+            self._on_sweep(signal, s)
+
+    def _on_sweep(self, signal: SweepSignal, s: DefendedSettings) -> None:
+        status, why = "new", None
+        if self.sweep_trade is not None:
+            status, why = "skipped", f"sweep trade {self.sweep_trade.id} is open"
+        elif self.sweep_pending is not None:
+            status, why = "skipped", f"sweep {self.sweep_pending.id} is waiting for its entry"
+        waiting = sweep.pending(signal, s) if status == "new" else None
+        self.sweep_pending = waiting or self.sweep_pending
+        self._write(
+            signal.time,
+            SIGNAL,
+            id=signal.id,
+            status=status,
+            why=why,
+            setup=SWEEP,
+            side=signal.side,
+            kind=signal.kind,
+            level=signal.level.price,
+            level_names=list(signal.level.names),
+            tests=1,
+            test_times=[signal.sweep.start],
+            extreme=signal.extreme,
+            score=signal.score,
+            reason=signal.reason,
+            signs=[asdict(sign) for sign in signal.signs],
+            rejection=_candle(signal.reclaim),
+            sweep={
+                "types": list(signal.types),
+                "candle": _candle(signal.sweep),
+                "after": signal.after,
+                "beyond_bp": signal.beyond_bp,
+                "close_fraction": signal.close_fraction,
+                "ours": signal.ours,
+                "theirs": signal.theirs,
+                "flow": signal.flow,
+                "day_pct": signal.day_pct,
+                "day_sigma": signal.day_sigma,
+                "beyond_one_sigma": signal.beyond_one_sigma,
+            },
+            trigger=waiting.trigger if waiting else None,
+            stop=waiting.stop if waiting else None,
+            target=None,
+            inside_wall_range=signal.inside_wall_range,
+            against_gamma=signal.against_gamma,
+            regime=signal.regime,
+            pending=waiting.record() if waiting else None,
+        )
+
+    def _step_sweep_pending(self, p: Pending, candle: Candle, s: DefendedSettings) -> None:
+        p, outcome = simulator.on_close_pending(p, candle, s)
+        self.sweep_pending = p
+        if outcome == "wait":
+            return
+        self.sweep_pending = None
+        if outcome != "enter":
+            why = _ended(p, candle, s, outcome)
+            self._write(
+                candle.end, SIGNAL, id=p.id, status=outcome, why=why, side=p.side, setup=SWEEP
+            )
+            return
+        amount, note = self._size(p, candle, s)
+        rungs = ladder.ladder_levels(
+            p.side,
+            candle.close,
+            self._candles_5m,
+            self._swings,
+            self.stores.walls_at(candle.end),
+            s,
+        )
+        trade = ladder.enter(p, candle, amount, note, rungs, s)
+        self.sweep_trade = trade
+        self._write(
+            candle.end,
+            ENTRY,
+            id=trade.id,
+            setup=SWEEP,
+            side=trade.side,
+            price=trade.entry,
+            trigger=p.trigger,
+            stop=trade.stop,
+            risk=trade.risk,
+            amount_usd=trade.amount_usd,
+            amount_btc=trade.amount_usd / trade.entry if trade.amount_usd else None,
+            size_note=trade.size_note,
+            score=trade.score,
+            target=trade.target,
+            reason=(
+                f"a 30 s close at {candle.close:,.1f} beyond the entry stop {p.trigger:,.1f}: "
+                f"entry; stop {trade.stop:,.1f} beyond the sweep's extreme {p.extreme:,.1f}, "
+                f"R {trade.risk:,.1f} USD (fees in R: {s.sweep_fees_in_r}); ladder "
+                + (", ".join(f"{name} {price:,.1f}" for price, name in rungs) or "none yet")
+            ),
+            state=trade.record(),
+        )
+
+    def _step_sweep_trade(
+        self,
+        trade: LadderTrade,
+        candle: Candle,
+        before: Sequence[Candle],
+        rows: Sequence[FlowRow],
+        s: DefendedSettings,
+    ) -> None:
+        five = ladder.is_five_minute_close(candle)
+        trail_to = (
+            ladder.impulse_open(trade.side, self._candles_5m, trade.entry_time, s)
+            if five and trade.runner
+            else None
+        )
+        after, legs, note = ladder.on_close(trade, candle, before, rows, s, trail_to=trail_to)
+        if five and not after.closed:
+            rungs = ladder.ladder_levels(
+                after.side, after.entry, self._candles_5m, self._swings,
+                self.stores.walls_at(candle.end), s,
+            )  # fmt: skip
+            after = ladder.refresh(after, rungs)
+        self.sweep_trade = None if after.closed else after
+        if after.stop != trade.stop and not after.closed:
+            moved_to_entry = after.breakeven and not trade.breakeven
+            why = "break-even after exit 2 (E4 §4)" if moved_to_entry else note
+            self._write(candle.end, UPDATE, id=after.id, setup=SWEEP, side=after.side,
+                        stop=after.stop, old_stop=trade.stop, reason=why,
+                        state=after.record())  # fmt: skip
+        self._write_exits(after, legs, note, candle, s, setup=SWEEP)
+
     # --- the journal --------------------------------------------------------------------------
 
     def _write(self, at: datetime, event: str, **fields: Any) -> None:
@@ -357,29 +554,56 @@ class ShadowRunner:
         self.journal.write(at, event, shadow=True, trade=fields["id"], **fields)
 
     def _restore(self, now: datetime) -> datetime | None:
-        """The open shadow trade, or the waiting signal, the journal left; the time of its last
-        line (where the runner goes on), or None."""
-        found = open_shadow(self.journal, now)
-        if found is None:
-            return None
-        state, at = found
-        if isinstance(state, Pending):
-            self.pending = state
-        else:
-            self.trade = state
-        return at
+        """The open shadow trades, or the waiting signals, the journal left (one per setup); the
+        time of the oldest one's last line (where the runner goes on), or None."""
+        times: list[datetime] = []
+        for setup in (SETUP, SWEEP):
+            found = open_shadow(self.journal, now, setup)
+            if found is None:
+                continue
+            state, at = found
+            times.append(at)
+            self._resumed[setup] = at
+            if setup == SWEEP:
+                if isinstance(state, Pending):
+                    self.sweep_pending = state
+                elif isinstance(state, LadderTrade):
+                    self.sweep_trade = state
+            elif isinstance(state, Pending):
+                self.pending = state
+            else:
+                self.trade = state
+        return min(times) if times else None
+
+
+def setup_of(record: dict[str, Any]) -> str:
+    """The setup of a shadow line: its own `setup`, else its state's or its pending's; a line
+    written before #204 is a defended level's."""
+    if record.get("setup"):
+        return str(record["setup"])
+    for key in ("state", "pending"):
+        inner = record.get(key)
+        if isinstance(inner, dict) and inner.get("setup"):
+            return str(inner["setup"])
+    return SETUP
 
 
 def open_shadow(
-    journal: BotJournal, now: datetime
+    journal: BotJournal, now: datetime, setup: str = SETUP
 ) -> tuple[Pending | ShadowTrade, datetime] | None:
-    """The open shadow trade, or the waiting signal, of the journal's last two days, with the
-    time of its last line; None when there is none (or it cannot be read back)."""
+    """The open shadow trade, or the waiting signal, of one setup in the journal's last two days,
+    with the time of its last line; None when there is none (or it cannot be read back)."""
     last: dict[str, dict[str, Any]] = {}
     today = now.astimezone(UTC).date()
+    ids: dict[str, str] = {}
     for day in (today - timedelta(days=1), today):
         for record in shadow_lines(journal, day):
-            last[str(record.get("id"))] = record
+            key = str(record.get("id"))
+            if record.get("event") == SIGNAL and record.get("status") in ("new", "skipped"):
+                ids.setdefault(key, setup_of(record))
+            if ids.get(key, setup_of(record)) != setup:
+                continue
+            last[key] = record
     open_: list[dict[str, Any]] = []
     for record in last.values():
         event, state = record.get("event"), record.get("state")
@@ -392,10 +616,11 @@ def open_shadow(
         return None
     record = max(open_, key=lambda r: str(r.get("time")))
     try:
+        trade_type = LadderTrade if setup == SWEEP else ShadowTrade
         found: Pending | ShadowTrade = (
             Pending.from_record(record["pending"])
             if record.get("event") == SIGNAL
-            else ShadowTrade.from_record(record["state"])
+            else trade_type.from_record(record["state"])
         )
     except (KeyError, TypeError, ValueError):
         log.warning("shadow: could not read back %s", record.get("id"))
@@ -409,6 +634,14 @@ def structural_at(
     """The structural levels and the known 5-minute swings at `now`, from closed data only:
     the 5-minute candles of the previous UTC day (or the swing lookback) and the day's sigma
     row once it was recorded."""
+    structural, known, _ = structural_with_candles(stores, sigma_store, now, settings)
+    return structural, known
+
+
+def structural_with_candles(
+    stores: Stores, sigma_store: SigmaStore, now: datetime, settings: DefendedSettings
+) -> tuple[list[tuple[float, str]], list[Swing], list[Candle]]:
+    """`structural_at`, and the closed 5-minute candles it read (the sweep's day and ladder)."""
     midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     first = min(midnight - timedelta(days=1), now - timedelta(hours=settings.swing_lookback_hours))
     start = first - FIVE_MIN * settings.swing_fractal
@@ -424,7 +657,44 @@ def structural_at(
         sigma_levels=sigma.levels if sigma is not None else None,
     )
     fractal = settings.swing_fractal
-    return structural, known_swings(swings(candles_5m, fractal, fractal), now)
+    return structural, known_swings(swings(candles_5m, fractal, fractal), now), candles_5m
+
+
+def day_context(
+    candles_5m: Sequence[Candle], sigma: Any, walls: WallRow | None, now: datetime
+) -> DayContext:
+    """The sweep detector's day at `now` (#204), from the closed 5-minute candles: the open (the
+    sigma row's, else the day's first 5-minute candle's), its sigma, the previous UTC day's high
+    and low, the day's extremes so far and the walls row."""
+    midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    closed = [c for c in candles_5m if c.end <= now]
+    today = [c for c in closed if c.start >= midnight]
+    yesterday = [c for c in closed if midnight - timedelta(days=1) <= c.start < midnight]
+    day_open = sigma.open if sigma is not None else None
+    if day_open is None and today and today[0].start == midnight:
+        day_open = today[0].open
+    low, high = sweep.day_extremes(today, midnight)
+    return DayContext(
+        day_open=day_open,
+        sd=sigma.sd if sigma is not None and sigma.sd > 0 else None,
+        prev_high=max(c.high for c in yesterday) if yesterday else None,
+        prev_low=min(c.low for c in yesterday) if yesterday else None,
+        low=low,
+        high=high,
+        until=today[-1].end if today else None,
+        walls=walls,
+    )
+
+
+def _candle(c: Candle) -> dict[str, Any]:
+    return {"start": c.start, "open": c.open, "high": c.high, "low": c.low, "close": c.close}
+
+
+def _ended(p: Pending, candle: Candle, s: DefendedSettings, outcome: str) -> str:
+    """Why a waiting signal ended: expired, or invalidated."""
+    if outcome == "expired":
+        return f"no 30 s close beyond {p.trigger:,.1f} within {s.entry_window_candles} candles"
+    return f"a 30 s close at {candle.close:,.1f} beyond the stop {p.stop:,.1f}"
 
 
 RUNNER_WORDS = {

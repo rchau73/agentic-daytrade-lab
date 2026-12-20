@@ -14,7 +14,8 @@ export function ShadowLegend({ day, open }: { day: ShadowDay | null; open: boole
   return (
     <details open={open} className="mt-2 text-[12px]" data-testid="shadow-legend">
       <summary className="cursor-pointer text-muted">
-        <span className="text-shadow">┃S</span> defended · <span className="text-shadow">▣</span> absorbed ·{" "}
+        <span className="text-shadow">┃S</span> defended · <span className="text-shadow">⤴</span> sweep ·{" "}
+        <span className="text-shadow">▣</span> absorbed ·{" "}
         <span className="text-shadow">◆</span> refill · <span className="text-shadow">↺</span> delta turned ·{" "}
         <span className="text-shadow">▲</span> entry trigger · <span className="text-shadow">✕</span> stop ·{" "}
         <span className="text-shadow">◎</span> target · <span className="text-shadow">◇</span> iceberg? ·{" "}
@@ -26,6 +27,12 @@ export function ShadowLegend({ day, open }: { day: ShadowDay | null; open: boole
           <span className="text-shadow">┃S ┃R</span> <b className="text-text">Defended level.</b> A level tested at least
           twice, rejected each time, with a flow sign. The bracket covers its tolerance ({touch}). E.g. "S 46,344 · 2
           tests · 80 · new".
+        </li>
+        <li>
+          <span className="text-shadow">⤴ ⤵</span> <b className="text-text">Sweep reclaimed.</b> Price swept beyond an
+          extreme (the day's low or high far from the open, a % or sigma level, a wall's edge, the previous day's) and a
+          30 s candle closed back inside at once, near its high, buyers ahead (⤵ mirrors it above). E.g. "⤴ sweep 46,179
+          · 10.7 bp · 50 · entered".
         </li>
         <li>
           <span className="text-shadow">▣</span> <b className="text-text">Absorbed.</b> Sells hit the bids hard ({ratio}{" "}
