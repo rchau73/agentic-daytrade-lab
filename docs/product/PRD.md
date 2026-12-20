@@ -236,7 +236,7 @@ Win rate is reported for context only.
 - **Middle exits:** the following levels in order.
 - **Last exit:** the final target, the next wall range (X5).
 - **The runner** (step 5 above) exists only when all 5 slices were entered.
-- **One slice targets X4.** If its price leaves the wall range in the trade's favour, the bot adds a second slice with a tiny stop at the previous candle's low (high for a short), and the trade's last target becomes X5 (an exception to the DCA rule: it buys strength).
+- **One slice targets X4.** If its price leaves the wall range in the trade's favour, on a 30-second close outside it the bot adds a second slice with a tiny stop at the previous 30-second candle's low (high for a short), and the trade's last target becomes X5 (an exception to the DCA rule: it buys strength).
 - Example: 2 slices → the first fee-paying level, then X5.
 
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)

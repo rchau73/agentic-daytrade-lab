@@ -20,16 +20,17 @@ The owner: "x entry slices = x exits", re-entries "1 = 1", so each exit is worth
    - **The last exit is the final target: the next wall range (X5).**
    - **The runner exists only when all 5 slices were entered:** exits 1–4 as above (the 4th at X5), and the 5th slice is the runner beyond the wall (§6 step 5, trailed at the open of the last impulsive candle).
    - **One slice targets X4** (the previous swing), not X5 (the owner, 2026-12-20).
-   - **The breakout add:** if a 1-slice trade's price leaves the wall range **in the trade's favour** (a long above the range, a short below it), the bot **adds a second slice** with a **tiny stop at the previous candle's low** (high for a short). The bet: the move is strong and runs away; if not, it is a short stop. The trade then has 2 slices: the first fee-paying level, then **X5 as the last target**. If the added slice is stopped, the trade is back to 1 slice targeting X4. This add is an exception to the DCA rule (E2–E5 only below the previous fill): it buys strength, not a pullback.
+   - **The breakout add:** if a 1-slice trade's price leaves the wall range **in the trade's favour** (a long above the range, a short below it), the bot **adds a second slice** with a **tiny stop at the previous 30-second candle's low** (high for a short), on a 30-second close outside the range. The bet: the move is strong and runs away; if not, it is a short stop. The trade then has 2 slices: the first fee-paying level, then **X5 as the last target**. If the added slice is stopped, the trade is back to 1 slice targeting X4. This add is an exception to the DCA rule (E2–E5 only below the previous fill): it buys strength, not a pullback.
    - Examples: 1 slice → X4 (or, after a breakout add, 2 slices). 2 slices → the first fee-paying level, then X5. 3 slices → the first fee-paying level, the next level, then X5. 5 slices → three ladder exits, X5, then the runner.
 3. **Break-even pays the fees and a small profit.** After the first exit, the remaining slices' stops move to the **average entry ± (the round trip's taker fees + a small profit)**, starting at 0.05 %, so a stop-out there nets a small win after fees. The same rule applies to a re-entered slice once the trade's first exit is taken.
 
-## Open points (the owner confirms on the PR)
+## Owner's answers (2026-12-20)
 
-- Answered 2026-12-20: "pays at least the fees" means the fees of **the whole trade** (every slice entered); **1 slice targets X4**, with the breakout add above.
-- **After the first exit, all remaining stops move** (today: 2 after exit 1, all after exit 2). Proposed; to confirm.
-- **The small profit** starts at 0.05 %; E5 calibrates it. Proposed; to confirm.
-- **The breakout add's "previous candle":** read as the previous **30-second** candle (the entry timing timeframe), and the add needs a 30-second close outside the range. The 5-minute candle could be chosen instead.
+- "Pays at least the fees" means the fees of **the whole trade** (every slice entered).
+- **1 slice targets X4**, with the breakout add above.
+- The breakout add's "previous candle" is the previous **30-second** candle, and the add needs a 30-second close outside the range.
+- **After the first exit, all remaining stops move** to break-even that pays its fees.
+- **The small profit starts at 0.05 %**; E5 calibrates it.
 
 ## Evidence still to collect
 
