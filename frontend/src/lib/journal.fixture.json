@@ -277,7 +277,8 @@
       "gross_pnl_btc": -0.00094715,
       "fees_usd": 14.67,
       "fees_btc": 0.00032221,
-      "fees_source": "estimated"
+      "fees_source": "estimated",
+      "mode": "counted"
     }
   ],
   "events": [
@@ -328,5 +329,6 @@
     }
   ],
   "last_line": "2026-12-18T20:45:00.000Z",
-  "as_of": "2026-12-18T21:00:00.000Z"
+  "as_of": "2026-12-18T21:00:00.000Z",
+  "test_trades": []
 }

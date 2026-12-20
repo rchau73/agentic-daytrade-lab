@@ -28,6 +28,8 @@ ALIASES: dict[str, Any] = {
     "TradeSide": schema.TradeSide,
     "Regime": schema.Regime,
     "SizeReason": schema.SizeReason,
+    "TradingMode": schema.TradingMode,
+    "ModeSource": schema.ModeSource,
     "FlowFeed": schema.FlowFeed,
     "TradeEventKind": schema.TradeEventKind,
     "OpenTradeStatus": schema.OpenTradeStatus,

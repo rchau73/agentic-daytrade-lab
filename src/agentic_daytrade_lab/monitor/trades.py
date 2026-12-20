@@ -13,6 +13,8 @@ yesterday's file and today's: an open trade carries over 00:00 UTC (C8).
 The card's exit steps (#191) come from the bot's `exit order` lines (a step's label, and for a
 resting limit its price and amount as placed, moved or cancelled) and its `fill` lines (what
 each exit order filled, at what price), so each step reads as taken (✓) or resting.
+
+A test trade's marks and card carry `mode: "test"` (#227): the chart draws its own marker.
 """
 
 import json
@@ -24,6 +26,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from agentic_daytrade_lab.bot.journal import TEST_MODE
 from agentic_daytrade_lab.monitor.schema import (
     OpenTradeData,
     OpenTradeMessage,
@@ -31,6 +34,7 @@ from agentic_daytrade_lab.monitor.schema import (
     TradeEventMessage,
     TradeExitStepData,
     TradeStopData,
+    TradingMode,
 )
 
 log = logging.getLogger(__name__)
@@ -178,6 +182,11 @@ class TradeJournal:
         return out
 
 
+def _mode(record: dict[str, Any]) -> TradingMode:
+    """A test trade's line says `mode: "test"` (#227); any other line is a counted trade's."""
+    return "test" if record.get("mode") == TEST_MODE else "counted"
+
+
 def _stops(raw: Any) -> list[TradeStopData]:
     return [TradeStopData(price=float(s["price"]), amount=float(s["amount"])) for s in raw or []]
 
@@ -198,6 +207,7 @@ def trade_event(record: dict[str, Any]) -> TradeEventData | None:
             amount=None if amount is None else float(amount),
             stops=_stops(record.get("stops")),
             reason=record.get("reason"),
+            mode=_mode(record),
         )
     except (KeyError, TypeError, ValueError, ValidationError):
         log.warning("skipped a journal mark it cannot read")
@@ -255,6 +265,7 @@ def open_trade(
             exits=[int(s) for s in record.get("exits") or []],
             exit_steps=steps or [],
             as_of=datetime.fromisoformat(record["time"]),
+            mode=_mode(record),
         )
     except (KeyError, TypeError, ValueError, ValidationError):
         log.warning("skipped an open-trade line it cannot read")

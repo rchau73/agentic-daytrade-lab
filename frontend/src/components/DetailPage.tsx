@@ -304,6 +304,26 @@ function JournalTable({ data }: { data: JournalDay }) {
           onEvidence={toggle}
         />
       ))}
+      {data.test_trades.length > 0 && (
+        <tbody data-testid="journal-test-heading">
+          <tr className="border-t-2 border-dashed border-test/70">
+            <th scope="colgroup" colSpan={COLUMNS} className="px-2 py-1.5 text-[12px] font-semibold">
+              <span className="mr-2 rounded-sm bg-test px-1.5 text-[11px] tracking-wide text-bg">TEST</span>
+              Test trades · real testnet orders, in no metric (#227)
+            </th>
+          </tr>
+        </tbody>
+      )}
+      {data.test_trades.map((trade) => (
+        <TradeGroup
+          key={`test-${trade.trade_id}`}
+          trade={trade}
+          expanded={open.has(trade.trade_id)}
+          onToggle={() => toggle(trade.trade_id)}
+          open={open}
+          onEvidence={toggle}
+        />
+      ))}
       {data.events.length > 0 && (
         <tbody data-testid="journal-loose">
           <tr className="border-t border-line">
@@ -350,6 +370,11 @@ function TradeGroup({
             <span aria-hidden="true" className="w-3 text-muted">
               {expanded ? "▾" : "▸"}
             </span>
+            {trade.mode === "test" && (
+              <span className="rounded-sm bg-test px-1.5 text-[11px] font-semibold tracking-wide text-bg" data-testid="trade-test">
+                TEST
+              </span>
+            )}
             <span className="font-semibold">{view.title}</span>
             <span className={trade.side === "buy" ? "text-up-text" : "text-down-text"}>{view.side}</span>
             <span className="text-muted" title={view.decidedTitle}>

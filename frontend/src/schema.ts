@@ -9,6 +9,8 @@ export type SwingKind = "high" | "low";
 export type TradeSide = "buy" | "sell";
 export type Regime = "positive" | "negative" | "neutral";
 export type SizeReason = "weekend" | "holiday" | "year-end";
+export type TradingMode = "counted" | "test";
+export type ModeSource = "file" | "default";
 export type FlowFeed = "raw" | "100ms";
 export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
@@ -127,6 +129,7 @@ export interface TradeEventData {
   amount: number | null;
   stops: TradeStopData[];
   reason: string | null;
+  mode: TradingMode;
 }
 
 /** One exit step of the open trade (#191), from the bot's `exit order` and `fill` lines. */
@@ -155,6 +158,7 @@ export interface OpenTradeData {
   exits: number[];
   exit_steps: TradeExitStepData[];
   as_of: string;
+  mode: TradingMode;
 }
 
 export interface CandleMessage {
@@ -385,6 +389,13 @@ export interface AccountData {
   to_week_limit_btc: number | null;
   size_factor: number | null;
   size_reason: SizeReason | null;
+  trading_mode: TradingMode | null;
+  account_day_pnl_btc: number | null;
+  account_day_pnl: number | null;
+  test_day_pnl_btc: number | null;
+  test_day_pnl: number | null;
+  test_week_pnl_btc: number | null;
+  test_week_pnl: number | null;
 }
 
 /** The gamma regime of the latest 0DTE wall row (the walls recorder's, each minute). */
@@ -494,6 +505,7 @@ export interface JournalTradeData {
   fees_usd: number | null;
   fees_btc: number | null;
   fees_source: FeeSource | null;
+  mode: TradingMode;
 }
 
 /** `GET /api/journal?date=YYYY-MM-DD`: the bot's journal of one UTC day, read only (#154). */
@@ -506,6 +518,7 @@ export interface JournalDay {
   events: JournalEventData[];
   last_line: string | null;
   as_of: string;
+  test_trades: JournalTradeData[];
 }
 
 /** One point of the accumulated P&L line: the last equity reading of its bucket, at its own */
@@ -589,6 +602,30 @@ export interface PerformanceTiles {
   fees_today: FeesToday | null;
 }
 
+/** The Test panel (#227, PRD C12): the test trades, apart from every counted figure. */
+export interface PerformanceTest {
+  mode: TradingMode | null;
+  trades: PerformanceTrade[];
+  wins: number;
+  losses: number;
+  pnl_btc: number | null;
+  pnl_usd: number | null;
+  fees_btc: number | null;
+  fees_usd: number | null;
+  today_btc: number | null;
+  today_usd: number | null;
+  week_btc: number | null;
+  week_usd: number | null;
+  daily_limit_pct: number;
+  weekly_limit_pct: number;
+  daily_limit_btc: number | null;
+  weekly_limit_btc: number | null;
+  of_daily_pct: number | null;
+  of_weekly_pct: number | null;
+  daily_reached: boolean | null;
+  weekly_reached: boolean | null;
+}
+
 /** `GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and */
 export interface PerformanceData {
   asset: string;
@@ -609,6 +646,22 @@ export interface PerformanceData {
   stale: boolean;
   stale_after_s: number;
   missing: string[];
+  test: PerformanceTest | null;
+}
+
+/** `GET` and `POST /api/settings/trading-mode` (#227, PRD C12): the owner's switch. */
+export interface TradingModeView {
+  mode: TradingMode;
+  source: ModeSource;
+  changed_at: string | null;
+  by: string | null;
+  problem: string | null;
+  writable: boolean;
+}
+
+/** The body of `POST /api/settings/trading-mode`: the mode to switch to. */
+export interface TradingModeChange {
+  mode: TradingMode;
 }
 
 /** One side's half-widths in percent, by day type (quiet, normal, high). */

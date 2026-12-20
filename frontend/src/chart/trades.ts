@@ -18,6 +18,10 @@
 //   its own line ("slot", by price order) and the lines join again when the stops unify. A
 //   `stop` event with no stops ends every line (the trade is flat).
 //
+// A test trade's events (#227, `mode` "test": real testnet orders that count in no metric) have
+// their own marker: the test colour and a "T·" before the label ("T·E1"), so it never rests on
+// colour alone; their tooltips start "Test trade ·".
+//
 // An event without a price (an older journal) falls back to under or over the bar.
 import type {
   LineData,
@@ -55,12 +59,14 @@ export function tradeMarkers(
     const time = barTime(e.time, step, lastBar);
     const buy = orderSide(e) === "buy";
     const at = place(buy, e.price);
+    const test = e.mode === "test";
+    const text = test ? `${TEST_PREFIX}${e.label}` : e.label;
     if (e.kind === "signal") {
-      out.push({ ...at, id: signalId(index), time, shape: "square", color: tokens.entry, text: e.label });
+      out.push({ ...at, id: signalId(index), time, shape: "square", color: test ? tokens.test : tokens.entry, text });
     } else {
-      const color = e.kind === "entry" ? tokens.entry : e.label === "Stop" ? tokens.stop : tokens.exit;
+      const color = test ? tokens.test : e.kind === "entry" ? tokens.entry : e.label === "Stop" ? tokens.stop : tokens.exit;
       const shape = buy ? "arrowUp" : "arrowDown";
-      out.push({ ...at, id: tradeId(index), time, shape, color, text: e.label });
+      out.push({ ...at, id: tradeId(index), time, shape, color, text });
     }
   });
   return out;
@@ -81,6 +87,9 @@ export function orderSide(e: TradeEventData): "buy" | "sell" {
   if (e.kind !== "exit") return e.side;
   return e.side === "buy" ? "sell" : "buy";
 }
+
+/** Before a test trade's marker label (#227): "T·E1". */
+export const TEST_PREFIX = "T·";
 
 const signalId = (index: number) => `signal-${index}`;
 const tradeId = (index: number) => `trade-${index}`;
@@ -107,10 +116,11 @@ export function markerTooltips(
 ): Map<string, string> {
   const out = new Map<string, string>();
   events.forEach((e, index) => {
+    const test = e.mode === "test" ? "Test trade · " : "";
     if (e.kind === "signal") {
-      if (show.signals && e.reason) out.set(signalId(index), `${e.label}: ${e.reason}`);
+      if (show.signals && e.reason) out.set(signalId(index), `${test}${e.label}: ${e.reason}`);
     } else if (e.kind !== "stop" && show.trades) {
-      out.set(tradeId(index), orderText(e));
+      out.set(tradeId(index), `${test}${orderText(e)}`);
     }
   });
   return out;

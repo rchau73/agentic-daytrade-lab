@@ -24,6 +24,8 @@ SwingKind = Literal["high", "low"]
 TradeSide = Literal["buy", "sell"]
 Regime = Literal["positive", "negative", "neutral"]
 SizeReason = Literal["weekend", "holiday", "year-end"]
+TradingMode = Literal["counted", "test"]
+"""The owner's switch (#227, C12): a trade opened in `test` counts in no metric."""
 FlowFeed = Literal["raw", "100ms"]
 """Which Deribit channels feed `/ws/flow` (#102): raw (every change, a mainnet key) or 100 ms."""
 TradeEventKind = Literal["signal", "entry", "exit", "stop"]
@@ -172,7 +174,8 @@ class TradeEventData(_Model):
     orange ▼ `X1`-`X5` by step, "Close" for a close-all, "Stop" when protective stops fire) and
     `stop` (the resting stops changed: `stops` lists every price and the USD it covers, empty
     once the trade is flat; `price` is the one covering the most). `side` is the trade's ("buy":
-    long). `trade_id` is null for a signal that opened no trade.
+    long). `trade_id` is null for a signal that opened no trade. `mode` "test": a test trade's
+    (#227, C12), drawn with its own marker; it counts in no metric.
     """
 
     kind: TradeEventKind
@@ -184,6 +187,7 @@ class TradeEventData(_Model):
     amount: float | None
     stops: list[TradeStopData]
     reason: str | None
+    mode: TradingMode = "counted"
 
 
 class TradeExitStepData(_Model):
@@ -207,7 +211,7 @@ class OpenTradeData(_Model):
     Money in USD. `average_entry` is the trade's (USD-weighted harmonic, as Deribit's inverse
     perpetual), null before the first fill; `slices` filled of `max_slices`; `filled` what was
     bought (sold) and `open` what is still open; `exits` the exit steps sent (1-5);
-    `exit_steps` each step taken or resting, by step (#191).
+    `exit_steps` each step taken or resting, by step (#191). `mode` "test": a test trade (#227).
     """
 
     trade_id: str
@@ -225,6 +229,7 @@ class OpenTradeData(_Model):
     exits: list[int]
     exit_steps: list[TradeExitStepData]
     as_of: UtcTime
+    mode: TradingMode = "counted"
 
 
 class _Envelope(_Model):
@@ -551,6 +556,12 @@ class AccountData(_Model):
     its book: 1 (a slice is B / 5) or 0.5 on a quiet day (B / 10), with `size_reason` "weekend",
     "holiday" or "year-end" (null at full size). The limits stay on the full B. Both null with no
     B; a book from before #214 is full size.
+
+    **Test mode (#227, PRD C12).** `trading_mode` is the owner's switch ("counted" or "test"; null
+    when the monitor did not read it). Every P&L above is **counted only**: the account's change
+    (`account_day_pnl_btc`) less the test trades' net P&L, fees included (`test_day_pnl_btc`,
+    `test_week_pnl_btc`); the open P&L is the counted trade's (0 while a test trade is open).
+    USD references at the index now (`account_day_pnl`, `test_day_pnl`, `test_week_pnl`).
     """
 
     connected: bool
@@ -604,6 +615,13 @@ class AccountData(_Model):
     to_week_limit_btc: float | None = None
     size_factor: float | None = None
     size_reason: SizeReason | None = None
+    trading_mode: TradingMode | None = None
+    account_day_pnl_btc: float | None = None
+    account_day_pnl: float | None = None
+    test_day_pnl_btc: float | None = None
+    test_day_pnl: float | None = None
+    test_week_pnl_btc: float | None = None
+    test_week_pnl: float | None = None
 
 
 class RegimeData(_Model):
@@ -742,7 +760,8 @@ class JournalTradeData(_Model):
     is every fill's fee, entries and exits (the exchange's, or estimated: `fees_source`, #215),
     `fees_usd` each at its fill's price. `pnl_btc` and `pnl_usd` are **net**: gross less fees;
     `pnl_b_pct` is the net P&L in % of the trade's B. `duration_s` from the first entry fill to
-    the last fill (null while open). Null figures: not known (no fill, no B journaled).
+    the last fill (null while open). Null figures: not known (no fill, no B journaled). `mode`
+    "test": a test trade (#227, C12), in no metric.
     """
 
     trade_id: str
@@ -772,6 +791,7 @@ class JournalTradeData(_Model):
     fees_usd: float | None = None
     fees_btc: float | None = None
     fees_source: FeeSource | None = None
+    mode: TradingMode = "counted"
 
 
 class JournalDay(_Model):
@@ -781,6 +801,8 @@ class JournalDay(_Model):
     bot never ran); `day_found` is false when that day has no file. `trades` are the trades with
     a line that day, by decision time; `events` the rows outside any trade (a signal that opened
     none). `last_line` is the time of the day's last line; `as_of` when the server read it.
+    `trades` are the counted trades only; `test_trades` the test trades (#227, C12), apart: they
+    count in no metric.
     """
 
     asset: str
@@ -791,6 +813,7 @@ class JournalDay(_Model):
     events: list[JournalEventData]
     last_line: UtcTime | None
     as_of: UtcTime
+    test_trades: list[JournalTradeData] = Field(default_factory=list)
 
 
 JOURNAL_EXPORTED: tuple[type[BaseModel], ...] = (
@@ -917,6 +940,39 @@ class PerformanceTiles(_Model):
     fees_today: FeesToday | None = None
 
 
+class PerformanceTest(_Model):
+    """The Test panel (#227, PRD C12): the test trades, apart from every counted figure.
+
+    `mode` is the owner's switch now (null: not read). `trades` are the test trades closed in the
+    period (net of fees), with `wins`, `losses`, the period's net `pnl_*` and `fees_*`. `today_*`
+    and `week_*` are the test trades' P&L since the day's and Monday's book (the open test
+    trade's included): what the test limits compare. `daily_limit_btc` and `weekly_limit_btc`
+    are those limits (negative: -0.5 % and -1.5 % of B, `*_limit_pct`); `of_daily_pct` and
+    `of_weekly_pct` the share used by a loss (null otherwise); `*_reached` true: no test entry
+    until 00:00 UTC (Monday 00:00 UTC). Null: not known (no book, no balance)."""
+
+    mode: TradingMode | None
+    trades: list[PerformanceTrade]
+    wins: int
+    losses: int
+    pnl_btc: float | None
+    pnl_usd: float | None
+    fees_btc: float | None
+    fees_usd: float | None
+    today_btc: float | None
+    today_usd: float | None
+    week_btc: float | None
+    week_usd: float | None
+    daily_limit_pct: float
+    weekly_limit_pct: float
+    daily_limit_btc: float | None
+    weekly_limit_btc: float | None
+    of_daily_pct: float | None
+    of_weekly_pct: float | None
+    daily_reached: bool | None
+    weekly_reached: bool | None
+
+
 class PerformanceData(_Model):
     """`GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and
     the closed trades of a period, bucketed on the server (ADR 0008).
@@ -927,6 +983,10 @@ class PerformanceData(_Model):
     say how old the newest snapshot is; `stale` is true past `stale_after_s`. `books_found` and
     `snapshots_found` tell an empty history from an empty period; `missing` says what is not
     known and why.
+
+    **Counted only (#227, C12):** the line, the trades and every tile leave the test trades out
+    (the line: their net P&L and the open test trade's floating P&L taken off each point); the
+    test trades are in `test`, the Test panel.
     """
 
     asset: str
@@ -947,6 +1007,7 @@ class PerformanceData(_Model):
     stale: bool
     stale_after_s: float
     missing: list[str]
+    test: PerformanceTest | None = None
 
 
 PERFORMANCE_EXPORTED: tuple[type[BaseModel], ...] = (
@@ -955,6 +1016,7 @@ PERFORMANCE_EXPORTED: tuple[type[BaseModel], ...] = (
     LimitProgress,
     FeesToday,
     PerformanceTiles,
+    PerformanceTest,
     PerformanceData,
 )
 """The Performance page's models (#155), declared after `JOURNAL_EXPORTED`."""
@@ -1065,7 +1127,36 @@ class RangeRefusal(_Model):
     problems: list[RangeProblem]
 
 
+ModeSource = Literal["file", "default"]
+"""Where the trading mode came from: the settings file, or the default (no file, or a bad one)."""
+
+
+class TradingModeView(_Model):
+    """`GET` and `POST /api/settings/trading-mode` (#227, PRD C12): the owner's switch.
+
+    `mode` "counted" or "test"; `source` "default" when there is no file or it is bad (`problem`
+    says why): then the mode is "counted". `changed_at` and `by`: the last change, from the file.
+    `writable` false: the settings folder is read only here, the switch cannot be changed. The bot
+    rereads the file every minute: a change applies to the next trade, never to the open one.
+    """
+
+    mode: TradingMode
+    source: ModeSource
+    changed_at: UtcTime | None
+    by: str | None
+    problem: str | None
+    writable: bool
+
+
+class TradingModeChange(_Model):
+    """The body of `POST /api/settings/trading-mode`: the mode to switch to."""
+
+    mode: TradingMode
+
+
 SETTINGS_EXPORTED: tuple[type[BaseModel], ...] = (
+    TradingModeView,
+    TradingModeChange,
     RangeWidthsData,
     SideRangeWidths,
     RangeProblem,

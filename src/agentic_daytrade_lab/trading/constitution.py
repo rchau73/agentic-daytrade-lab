@@ -1,4 +1,4 @@
-"""The constitution: rules no order may break (PRD §9 E3, C1-C11).
+"""The constitution: rules no order may break (PRD §9 E3, C1-C12).
 
 Every order the bot wants to send goes through `check_order` first. The functions are
 pure: the caller passes the account state and `now`, so a backtest replays them exactly.
@@ -32,6 +32,16 @@ counted in BTC since #168, `docs/product/decisions/2026-12-19-targets-in-btc.md`
   the day's and the week's drawdown left in BTC; else the slice shrinks to what fits, at least
   one contract, or is not placed.
 
+**Test mode** (C12, #227, `docs/product/decisions/2026-12-20-test-mode.md`): a trade opened while
+the owner's switch says `test` is a test trade until it closes. C3-C5 compare the **counted** P&L
+only: the account's change less the test trades' net P&L, fees included (`AccountState.day_pnl_btc`
+is already that). A test trade's orders (`AccountState.test`) are held instead to the test limits,
+from the test trades' P&L only (`test_day_pnl_btc`, `test_week_pnl_btc`): -0.5 % of B a day, -1.5 %
+of B a week (`test_limits`). Reached: no test entry until 00:00 UTC (Monday 00:00 UTC), and the
+open test trade is closed at the daily one, as C3 closes a counted one. The drawdown cap of a test
+trade is the test limits' room. Every other rule (C1, C2, C7, C9-C11, the quiet days) applies
+unchanged.
+
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
 
@@ -49,6 +59,8 @@ from agentic_daytrade_lab.trading.quiet_days import SizeReason
 EPSILON = 1e-9
 C3_DRAWDOWN = "C3: daily drawdown"
 """`close_all_due`'s reason when the day's drawdown is reached: flat until 00:00 UTC."""
+TEST_DRAWDOWN = "C12: test daily drawdown"
+"""`close_all_due`'s reason when a test trade is open and the test trades' day reached theirs."""
 
 
 class Intent(StrEnum):
@@ -81,6 +93,9 @@ class ConstitutionConfig(BaseModel, frozen=True):
     daily_drawdown_pct: float = Field(default=0.005, gt=0)  # C3: -0.5 % of B
     weekly_goal_pct: float = Field(default=0.03, gt=0)  # C5: +3 % of B, a goal, not a limit
     weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # C5: -1.5 % of B
+    # C12 (2026-12-20, #227): the test trades' own drawdowns, of the same B_btc, test P&L only.
+    test_daily_drawdown_pct: float = Field(default=0.005, gt=0)  # -0.5 % of B a day
+    test_weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # -1.5 % of B a week
     # C2's drawdown cap: the costs of a stop.
     taker_fee: float = Field(default=0.0005, ge=0, lt=0.01)
     """The taker fee when the exchange's own quote was not read (BTC-PERPETUAL: 0.05 %)."""
@@ -150,6 +165,14 @@ class AccountState:
     sizes the new slices only; the limits stay on the full B."""
     size_reason: SizeReason | None = None
     """Why the size factor is below 1 ("weekend", "holiday", "year-end"); journaled only."""
+    test: bool = False
+    """C12 (#227): the orders are a test trade's (the open trade's mode, else the switch's for a
+    new trade): the test limits apply instead of C3-C5."""
+    test_day_pnl_btc: float = 0.0
+    """The test trades' net P&L since 00:00 UTC (fees in, the open test trade's included); it is
+    NOT in `day_pnl_btc`, which is the counted P&L."""
+    test_week_pnl_btc: float = 0.0
+    """The same since Monday 00:00 UTC."""
 
 
 @dataclass(frozen=True)
@@ -233,6 +256,39 @@ def limits_of(state: AccountState, config: ConstitutionConfig) -> Limits:
     return state.limits if state.limits is not None else day_limits(state.b_btc, config)
 
 
+@dataclass(frozen=True)
+class C12Limits:
+    """C12 (#227): the test trades' drawdowns in BTC, negative, from the day's B_btc."""
+
+    daily_drawdown: float
+    weekly_drawdown: float
+
+
+def c12_limits(b_btc: float, config: ConstitutionConfig) -> C12Limits:
+    """The test drawdowns from B_btc, to the satoshi: -0.5 % and -1.5 % of B by default."""
+    return C12Limits(
+        daily_drawdown=-round(config.test_daily_drawdown_pct * b_btc, BTC_PLACES),
+        weekly_drawdown=-round(config.test_weekly_drawdown_pct * b_btc, BTC_PLACES),
+    )
+
+
+def _drawdowns(
+    state: AccountState, config: ConstitutionConfig
+) -> tuple[float, float, float, float]:
+    """(day P&L, week P&L, daily drawdown, weekly drawdown) the state's orders answer to: the
+    counted ones (C3, C5), or a test trade's own (C12)."""
+    if state.test:
+        test = c12_limits(state.b_btc, config)
+        return (
+            state.test_day_pnl_btc,
+            state.test_week_pnl_btc,
+            test.daily_drawdown,
+            test.weekly_drawdown,
+        )
+    limits = limits_of(state, config)
+    return state.day_pnl_btc, state.week_pnl_btc, limits.daily_drawdown, limits.weekly_drawdown
+
+
 def slice_amount(b: float, config: ConstitutionConfig, size_factor: float = 1.0) -> float:
     """C2: one slice, B / 5 of notional x the day's size factor (#214: 0.5 on a quiet day, B /
     10), rounded down to the contract (0: below one contract)."""
@@ -272,10 +328,9 @@ class Cap:
 
 def drawdown_room(state: AccountState, config: ConstitutionConfig) -> float:
     """What a trade may still lose (BTC, #168): the smaller of the day's and the week's drawdown
-    left, the P&L realized and open."""
-    limits = limits_of(state, config)
-    day = state.day_pnl_btc - limits.daily_drawdown
-    return round(min(day, state.week_pnl_btc - limits.weekly_drawdown), BTC_PLACES)
+    left, the P&L realized and open; a test trade's from the test limits (C12)."""
+    day, week, daily, weekly = _drawdowns(state, config)
+    return round(min(day - daily, week - weekly), BTC_PLACES)
 
 
 def _loss_per_usd(price: float, stop: float, entry_fee: bool, fee: float, tick: float) -> float:
@@ -344,39 +399,10 @@ def _in_blackout(event: MacroEvent, now: datetime, config: ConstitutionConfig) -
     return event.at - config.blackout_before <= now <= event.at + config.blackout_after
 
 
-def check_order(
-    state: AccountState, order: Order, now: datetime, config: ConstitutionConfig
-) -> Decision:
-    """Allowed, or Refused by the first rule the order breaks."""
-    _require_aware(now)
-    if order.intent is Intent.EXIT:
-        return Allowed()
-    if state.kill_switch:
-        return Refused("C11", "kill switch on: exits only")
-
-    # C1: the budget comes from the day's book, in USD (the slices) and in BTC (the limits).
-    b = state.b
-    if b <= 0:
-        return Refused("C1", "no B: the day's book has no budget from the margin band")
-    if state.b_btc <= 0:
-        return Refused("C1", "no B in BTC: the day's book has no index to fix B in BTC")
+def _limit_refusal(state: AccountState, order: Order, config: ConstitutionConfig) -> Refused | None:
+    """C3, C4, C5: the day's and the week's limits, in % of B, in BTC (#168): the book's
+    figures, against the counted P&L."""
     limits = limits_of(state, config)
-
-    # C2: at most 5 slices of B/5 open (B/10 on a quiet day, #214); a re-entry only replaces a
-    # realised slice.
-    if state.open_slices + order.slices > config.slices_per_trade:
-        return Refused(
-            "C2",
-            f"{state.open_slices} slices open + {order.slices} > {config.slices_per_trade}",
-        )
-    per_slice = b * state.size_factor / config.slices_per_trade
-    slice_limit = per_slice * order.slices * (1 + config.slice_tolerance)
-    if order.amount > slice_limit:
-        return Refused(
-            "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
-        )
-
-    # C3, C4, C5: the day's and the week's limits, in % of B, in BTC (#168): the book's figures.
     day, week = state.day_pnl_btc, state.week_pnl_btc
     if day <= limits.daily_drawdown:
         return Refused(
@@ -400,6 +426,66 @@ def check_order(
             f"weekly drawdown {week:+.8f} reached {limits.weekly_drawdown:+.8f} BTC: "
             "no entries until Monday 00:00 UTC",
         )
+    return None
+
+
+def _test_refusal(state: AccountState, config: ConstitutionConfig) -> Refused | None:
+    """C12: the test trades' day or week reached its drawdown: no test entry until 00:00 UTC
+    (Monday 00:00 UTC)."""
+    test = c12_limits(state.b_btc, config)
+    day, week = state.test_day_pnl_btc, state.test_week_pnl_btc
+    if day <= test.daily_drawdown:
+        return Refused(
+            "C12",
+            f"test daily drawdown {day:+.8f} reached {test.daily_drawdown:+.8f} BTC "
+            f"(-{config.test_daily_drawdown_pct:.1%} of B {state.b_btc:.8f} BTC): "
+            "no test entries until 00:00 UTC",
+        )
+    if week <= test.weekly_drawdown:
+        return Refused(
+            "C12",
+            f"test weekly drawdown {week:+.8f} reached {test.weekly_drawdown:+.8f} BTC: "
+            "no test entries until Monday 00:00 UTC",
+        )
+    return None
+
+
+def check_order(
+    state: AccountState, order: Order, now: datetime, config: ConstitutionConfig
+) -> Decision:
+    """Allowed, or Refused by the first rule the order breaks."""
+    _require_aware(now)
+    if order.intent is Intent.EXIT:
+        return Allowed()
+    if state.kill_switch:
+        return Refused("C11", "kill switch on: exits only")
+
+    # C1: the budget comes from the day's book, in USD (the slices) and in BTC (the limits).
+    b = state.b
+    if b <= 0:
+        return Refused("C1", "no B: the day's book has no budget from the margin band")
+    if state.b_btc <= 0:
+        return Refused("C1", "no B in BTC: the day's book has no index to fix B in BTC")
+
+    # C2: at most 5 slices of B/5 open (B/10 on a quiet day, #214); a re-entry only replaces a
+    # realised slice.
+    if state.open_slices + order.slices > config.slices_per_trade:
+        return Refused(
+            "C2",
+            f"{state.open_slices} slices open + {order.slices} > {config.slices_per_trade}",
+        )
+    per_slice = b * state.size_factor / config.slices_per_trade
+    slice_limit = per_slice * order.slices * (1 + config.slice_tolerance)
+    if order.amount > slice_limit:
+        return Refused(
+            "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
+        )
+
+    # C3, C4, C5 on the counted P&L (C12: the test trades' is not in it); a test trade's orders
+    # answer to the test limits instead.
+    limited = _test_refusal(state, config) if state.test else _limit_refusal(state, order, config)
+    if limited is not None:
+        return limited
 
     # C7: every slice is protected on the exchange from the moment it fills.
     if not order.has_stop:
@@ -430,8 +516,10 @@ def close_all_due(state: AccountState, now: datetime, config: ConstitutionConfig
     _require_aware(now)
     if state.kill_switch:
         return "C11: kill switch"
-    if state.b_btc > 0 and state.day_pnl_btc <= limits_of(state, config).daily_drawdown:
-        return C3_DRAWDOWN
+    if state.b_btc > 0:
+        day, _, daily, _ = _drawdowns(state, config)
+        if day <= daily:
+            return TEST_DRAWDOWN if state.test else C3_DRAWDOWN
     for event in state.events:
         if event.high_impact and event.at - config.blackout_before <= now < event.at:
             return f"C9: close before {event.name} at {event.at:%H:%M} UTC"

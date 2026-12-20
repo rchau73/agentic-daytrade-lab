@@ -3,6 +3,7 @@
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
+`/api/settings/trading-mode` (#227: the test-mode switch, `mode_settings.py`),
 `GET /api/shadow`
 (#178: the defended-level signals and shadow trades, `shadow.py`),
 `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
@@ -46,6 +47,7 @@ from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
+from agentic_daytrade_lab.monitor.mode_settings import trading_mode_routes
 from agentic_daytrade_lab.monitor.performance import Performance
 from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage, range_settings_routes
 from agentic_daytrade_lab.monitor.schema import (
@@ -239,6 +241,7 @@ def create_app(
     shadow: ShadowReader | None = None,
     cases: CasesPage | None = None,
     markets: CrossAssetStore | None = None,
+    settings_root: Path | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -246,7 +249,8 @@ def create_app(
     serves the Settings page (#166); `reports` the analyst's reports for the Research page
     (#180), none without it. `shadow` reads the shadow lines of the same journal (#178).
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
-    BTC and the traditional markets' summary (#217), none without it."""
+    BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
+    whose settings folder holds the test-mode switch (#227), none without it."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -408,6 +412,8 @@ def create_app(
 
     if ranges is not None:
         range_settings_routes(app, ranges, service.clock)
+    if settings_root is not None:
+        trading_mode_routes(app, settings_root, service.clock)
     if cases is not None:
         cases_routes(app, cases, service.clock)
     if flow is not None:

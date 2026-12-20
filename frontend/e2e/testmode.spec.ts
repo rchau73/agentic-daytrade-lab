@@ -1,0 +1,33 @@
+import { expect, test } from "@playwright/test";
+import { fakeServer } from "./fixtures";
+
+// #227 (PRD C12): the owner switches the bot to test mode from the top bar; the page asks first,
+// saying what changes, and then shows TEST MODE in words on every page.
+test("switching to test asks first, states the consequence, then shows the TEST MODE banner", async ({ page }) => {
+  await fakeServer(page);
+  const posted: unknown[] = [];
+  await page.route("**/api/settings/trading-mode", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      posted.push(request.postDataJSON());
+      return route.fulfill({
+        json: { mode: "test", source: "file", changed_at: "2026-12-18T14:00:00+00:00", by: "monitor top bar", problem: null, writable: true },
+      });
+    }
+    return route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("trading-mode-label")).toHaveText("Counted mode");
+  await expect(page.getByTestId("test-mode-banner")).toHaveCount(0);
+  await expect(page.getByTestId("day-pnl")).toHaveAttribute("aria-label", "Day P&L · counted only");
+
+  await page.getByTestId("trading-mode-toggle").click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("New trades will not count in your metrics; the open trade keeps its mode.");
+  expect(posted).toEqual([]); // nothing written before the owner confirms
+  await page.getByTestId("trading-mode-yes").click();
+
+  await expect(page.getByTestId("trading-mode-label")).toHaveText("TEST mode");
+  await expect(page.getByTestId("test-mode-banner")).toContainText("TEST MODE");
+  expect(posted).toEqual([{ mode: "test" }]);
+});

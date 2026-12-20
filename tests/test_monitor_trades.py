@@ -82,6 +82,7 @@ def test_a_trade_event_reaches_the_page_within_1_s(tmp_path: Path) -> None:
             "amount": 200.0,
             "stops": [],
             "reason": None,
+            "mode": "counted",
         }
         opened = receive_until(ws, lambda m: m["type"] == "open_trade")[-1]["data"]
         assert opened["status"] == "building" and opened["slices"] == 1

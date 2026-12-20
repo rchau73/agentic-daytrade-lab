@@ -270,6 +270,13 @@ export function account(over: Partial<AccountData> = {}): string {
     to_week_limit_btc: null,
     size_factor: null,
     size_reason: null,
+    trading_mode: null,
+    account_day_pnl_btc: null,
+    account_day_pnl: null,
+    test_day_pnl_btc: null,
+    test_day_pnl: null,
+    test_week_pnl_btc: null,
+    test_week_pnl: null,
     ...over,
   };
   return envelope("account", data);
@@ -338,6 +345,10 @@ export async function fakeServer(
   // #203: no case unless a test routes its own (a later route wins)
   await page.route("**/api/cases", (route) =>
     route.fulfill({ json: { asset: "BTC", cases: [], writable: true, problem: null } }),
+  );
+  // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
+  await page.route("**/api/settings/trading-mode", (route) =>
+    route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),
   );
   await page.route("**/api/candles?*", (route) => {
     const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;
