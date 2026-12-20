@@ -223,6 +223,7 @@ def detect(bars: Bars, ctx: Context, p: Params, book: LevelBook | None = None) -
                     stop=extreme - side * buffer,
                     expires=p.expires,
                     tag=level.kind,
+                    level=lv,
                 )
                 rank = (len(hist), -abs(touch - lv))
                 if best is None or rank > (best[0], best[1]):

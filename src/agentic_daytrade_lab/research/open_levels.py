@@ -43,11 +43,14 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
+import numpy as np
+
 from agentic_daytrade_lab.data.candles import Candle, aggregate
 from agentic_daytrade_lab.data.sigma import SigmaRow, open_pct_levels
 from agentic_daytrade_lab.data.store import CandleStore, SigmaStore, WallStore
 from agentic_daytrade_lab.data.wall_range import DEFAULT_RANGE_RULE, half_width_pct
 from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.research.store import Bars
 
 FIVE_MIN = timedelta(minutes=5)
 THIRTY_S = timedelta(seconds=30)
@@ -111,6 +114,35 @@ def day_levels(open_price: float, rng: random.Random, controls: int) -> list[Lev
             offset = rng.uniform(CONTROL_MIN_PCT, CONTROL_MAX_PCT) * rng.choice((-1.0, 1.0))
             c_pct = pct + sign * offset
             out.append(Level(c_pct, open_price * (1 + c_pct / 100), pct, control=True))
+    return out
+
+
+def days_from_bars(five: Bars) -> list[DayData]:
+    """The research store's 5-minute bars (#189-#194: the owner's 2-year export) as `DayData`:
+    complete UTC days only, the open of the 00:00 bar, no walls and no sigma rows (the reversal
+    then uses the half-width given to `touches`)."""
+    out: list[DayData] = []
+    day = five.t // 86400
+    for d in np.unique(day):
+        idx = np.flatnonzero(day == d)
+        if len(idx) != 288:
+            continue
+        candles = [
+            Candle(
+                start=datetime.fromtimestamp(int(five.t[k]), tz=UTC),
+                interval=FIVE_MIN,
+                open=float(five.o[k]),
+                high=float(five.h[k]),
+                low=float(five.low[k]),
+                close=float(five.c[k]),
+                buy_volume=float(five.v[k]),
+                sell_volume=0.0,
+                trades=1,
+            )
+            for k in idx
+        ]
+        start = candles[0].start
+        out.append(DayData(start.date(), candles, [], None, candles[0].open))
     return out
 
 

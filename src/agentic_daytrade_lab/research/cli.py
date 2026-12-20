@@ -5,6 +5,10 @@
     adl-research trades --days 90                              # Deribit perp 30 s from trades
     adl-research volatility --report docs/research/volatility-and-sigma.md
     adl-research defended-levels --report docs/research/defended-levels.md
+    adl-research maker-orders --report docs/research/maker-orders.md          # #189
+    adl-research weekend-sigma --report docs/research/weekend-sigma.md        # #190
+    adl-research exit-merge --report docs/research/exit-merge-rule.md         # #193
+    adl-research open-ranges --report docs/research/open-pct-ranges.md        # #194
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -18,7 +22,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from agentic_daytrade_lab.data.deribit import DeribitPublic
-from agentic_daytrade_lab.research import defended_levels, volatility
+from agentic_daytrade_lab.research import (
+    defended_levels,
+    exit_merge,
+    maker_orders,
+    open_ranges,
+    volatility,
+    weekend_sigma,
+)
 from agentic_daytrade_lab.research.downloads import fetch_dvol, http_get, rebuild_trades
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
@@ -69,6 +80,21 @@ def _parser() -> argparse.ArgumentParser:
     dl = sub.add_parser("defended-levels", help="Study A: defended levels")
     dl.add_argument("--report", type=Path)
     dl.add_argument("--source", default=BINANCE_SPOT)
+
+    for name, text in (
+        ("maker-orders", "#189: maker (limit) entries and exits vs taker"),
+        ("weekend-sigma", "#190: a weekend sigma factor for wall-range widths"),
+        ("exit-merge", "#193: the exit merge rule vs separate steps"),
+        ("open-ranges", "#194: the open's % levels as tradable ranges"),
+    ):
+        sp = sub.add_parser(name, help=text)
+        sp.add_argument("--report", type=Path)
+        if name == "open-ranges":
+            sp.add_argument(
+                "--no-case-fetch",
+                action="store_true",
+                help="do not fetch the named case's public trades (2026-12-20) from Deribit",
+            )
     return p
 
 
@@ -94,6 +120,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return volatility.run(store, args.report)
     if args.command == "defended-levels":
         return defended_levels.run(store, args.report, args.source)
+    if args.command == "maker-orders":
+        return maker_orders.run(store, args.report)
+    if args.command == "weekend-sigma":
+        return weekend_sigma.run(store, args.report)
+    if args.command == "exit-merge":
+        return exit_merge.run(store, args.report)
+    if args.command == "open-ranges":
+        return open_ranges.run(store, args.report, fetch_case=not args.no_case_fetch)
     return 2
 
 

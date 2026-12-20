@@ -1,0 +1,82 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/maker-orders.md",
+  "study": "maker-orders",
+  "title": "Maker (limit) entries and exits vs taker",
+  "status": "rejected",
+  "summary": "Maker orders cut the fee but fill on the bars that go against the trade: no order type turns the defended levels or the proxy wall ranges positive after costs.",
+  "findings": [
+    {
+      "name": "defended levels, taker / taker (the study's), out of sample: expectancy",
+      "value": -0.1857,
+      "unit": "R",
+      "n": 469,
+      "low": -0.2864,
+      "high": -0.0851,
+      "note": null
+    },
+    {
+      "name": "defended levels, maker entry at the level / maker target, queue 0 bp, OUT OF SAMPLE: expectancy",
+      "value": -0.1509,
+      "unit": "R",
+      "n": 303,
+      "low": -0.2502,
+      "high": -0.0516,
+      "note": null
+    },
+    {
+      "name": "defended levels, maker entry at the level / maker target, queue 1 bp, OUT OF SAMPLE: expectancy",
+      "value": -0.193,
+      "unit": "R",
+      "n": 262,
+      "low": -0.2973,
+      "high": -0.0887,
+      "note": null
+    },
+    {
+      "name": "defended levels, maker entry at the level / maker target, queue 3 bp, OUT OF SAMPLE: expectancy",
+      "value": -0.2194,
+      "unit": "R",
+      "n": 202,
+      "low": -0.3486,
+      "high": -0.0903,
+      "note": null
+    },
+    {
+      "name": "wall ranges, taker / taker, out of sample: expectancy",
+      "value": -10.4761,
+      "unit": "bp",
+      "n": 523,
+      "low": -14.2346,
+      "high": -6.7176,
+      "note": null
+    },
+    {
+      "name": "wall ranges, maker entry / maker steps 1-3, queue 0 bp, OUT OF SAMPLE: expectancy",
+      "value": -6.4662,
+      "unit": "bp",
+      "n": 531,
+      "low": -10.1216,
+      "high": -2.8109,
+      "note": null
+    },
+    {
+      "name": "wall ranges, maker entry / maker steps 1-3, queue 1 bp, OUT OF SAMPLE: expectancy",
+      "value": -7.3964,
+      "unit": "bp",
+      "n": 548,
+      "low": -11.0527,
+      "high": -3.74,
+      "note": null
+    },
+    {
+      "name": "wall ranges, maker entry / maker steps 1-3, queue 3 bp, OUT OF SAMPLE: expectancy",
+      "value": -9.7065,
+      "unit": "bp",
+      "n": 533,
+      "low": -13.3051,
+      "high": -6.1079,
+      "note": null
+    }
+  ]
+}
