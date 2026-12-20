@@ -1,0 +1,424 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/sweep-reclaim.md",
+  "study": "sweep-reclaim",
+  "title": "Sweep beyond an extreme and a fast reclaim (#204)",
+  "status": "rejected",
+  "summary": "Out of sample (Binance, the defaults): -0.28 R (-13.5 bp) over 637 trades; Deribit with aggression: -0.25 R (-12.9 bp) over 350 trades. Status: rejected.",
+  "findings": [
+    {
+      "name": "chosen cell, in sample: expectancy",
+      "value": -0.2227,
+      "unit": "R",
+      "n": 181,
+      "low": -0.3335,
+      "high": -0.1119,
+      "note": "the grid chose it; 95 % CI"
+    },
+    {
+      "name": "chosen cell, in sample: expectancy",
+      "value": -9.1443,
+      "unit": "bp",
+      "n": 181,
+      "low": null,
+      "high": null,
+      "note": "the grid chose it"
+    },
+    {
+      "name": "chosen cell, in sample: win rate",
+      "value": 0.3425,
+      "unit": "rate",
+      "n": 181,
+      "low": null,
+      "high": null,
+      "note": "the grid chose it"
+    },
+    {
+      "name": "random stop entries (same stop, same ladder), in sample: expectancy",
+      "value": -0.3883,
+      "unit": "R",
+      "n": 289,
+      "low": -0.4455,
+      "high": -0.331,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "random stop entries (same stop, same ladder), in sample: expectancy",
+      "value": -18.4442,
+      "unit": "bp",
+      "n": 289,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "random stop entries (same stop, same ladder), in sample: win rate",
+      "value": 0.1557,
+      "unit": "rate",
+      "n": 289,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "defaults, in sample: expectancy",
+      "value": -0.2933,
+      "unit": "R",
+      "n": 619,
+      "low": -0.3452,
+      "high": -0.2413,
+      "note": "the shadow's settings; 95 % CI"
+    },
+    {
+      "name": "defaults, in sample: expectancy",
+      "value": -11.6806,
+      "unit": "bp",
+      "n": 619,
+      "low": null,
+      "high": null,
+      "note": "the shadow's settings"
+    },
+    {
+      "name": "defaults, in sample: win rate",
+      "value": 0.3069,
+      "unit": "rate",
+      "n": 619,
+      "low": null,
+      "high": null,
+      "note": "the shadow's settings"
+    },
+    {
+      "name": "chosen cell, OUT OF SAMPLE: expectancy",
+      "value": -0.243,
+      "unit": "R",
+      "n": 229,
+      "low": -0.3502,
+      "high": -0.1358,
+      "note": "run once; 95 % CI"
+    },
+    {
+      "name": "chosen cell, OUT OF SAMPLE: expectancy",
+      "value": -13.3942,
+      "unit": "bp",
+      "n": 229,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "chosen cell, OUT OF SAMPLE: win rate",
+      "value": 0.3537,
+      "unit": "rate",
+      "n": 229,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "random stop entries, out of sample: expectancy",
+      "value": -0.3106,
+      "unit": "R",
+      "n": 360,
+      "low": -0.3738,
+      "high": -0.2475,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "random stop entries, out of sample: expectancy",
+      "value": -16.1136,
+      "unit": "bp",
+      "n": 360,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "random stop entries, out of sample: win rate",
+      "value": 0.2861,
+      "unit": "rate",
+      "n": 360,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "defaults, OUT OF SAMPLE: expectancy",
+      "value": -0.2841,
+      "unit": "R",
+      "n": 637,
+      "low": -0.3462,
+      "high": -0.222,
+      "note": "run once; 95 % CI"
+    },
+    {
+      "name": "defaults, OUT OF SAMPLE: expectancy",
+      "value": -13.5387,
+      "unit": "bp",
+      "n": 637,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "defaults, OUT OF SAMPLE: win rate",
+      "value": 0.314,
+      "unit": "rate",
+      "n": 637,
+      "low": null,
+      "high": null,
+      "note": "run once"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression ≥1.1x (the full definition): expectancy",
+      "value": -0.3081,
+      "unit": "R",
+      "n": 123,
+      "low": -0.4532,
+      "high": -0.1631,
+      "note": "second look; 95 % CI"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression ≥1.1x (the full definition): expectancy",
+      "value": -16.1528,
+      "unit": "bp",
+      "n": 123,
+      "low": null,
+      "high": null,
+      "note": "second look"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression ≥1.1x (the full definition): win rate",
+      "value": 0.3171,
+      "unit": "rate",
+      "n": 123,
+      "low": null,
+      "high": null,
+      "note": "second look"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression not read: expectancy",
+      "value": -0.3071,
+      "unit": "R",
+      "n": 224,
+      "low": -0.4088,
+      "high": -0.2055,
+      "note": "diagnostic; 95 % CI"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression not read: expectancy",
+      "value": -16.3944,
+      "unit": "bp",
+      "n": 224,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "Deribit, chosen cell, aggression not read: win rate",
+      "value": 0.3393,
+      "unit": "rate",
+      "n": 224,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "Deribit, defaults, aggression ≥1.1x (the full definition): expectancy",
+      "value": -0.2503,
+      "unit": "R",
+      "n": 350,
+      "low": -0.3446,
+      "high": -0.1561,
+      "note": "second look; 95 % CI"
+    },
+    {
+      "name": "Deribit, defaults, aggression ≥1.1x (the full definition): expectancy",
+      "value": -12.8753,
+      "unit": "bp",
+      "n": 350,
+      "low": null,
+      "high": null,
+      "note": "second look"
+    },
+    {
+      "name": "Deribit, defaults, aggression ≥1.1x (the full definition): win rate",
+      "value": 0.3171,
+      "unit": "rate",
+      "n": 350,
+      "low": null,
+      "high": null,
+      "note": "second look"
+    },
+    {
+      "name": "Deribit, defaults, aggression not read: expectancy",
+      "value": -0.2813,
+      "unit": "R",
+      "n": 560,
+      "low": -0.3453,
+      "high": -0.2174,
+      "note": "diagnostic; 95 % CI"
+    },
+    {
+      "name": "Deribit, defaults, aggression not read: expectancy",
+      "value": -14.1277,
+      "unit": "bp",
+      "n": 560,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "Deribit, defaults, aggression not read: win rate",
+      "value": 0.3196,
+      "unit": "rate",
+      "n": 560,
+      "low": null,
+      "high": null,
+      "note": "diagnostic"
+    },
+    {
+      "name": "Deribit, random stop entries vs the defaults: expectancy",
+      "value": -0.2875,
+      "unit": "R",
+      "n": 524,
+      "low": -0.3463,
+      "high": -0.2288,
+      "note": "baseline; 95 % CI"
+    },
+    {
+      "name": "Deribit, random stop entries vs the defaults: expectancy",
+      "value": -13.6409,
+      "unit": "bp",
+      "n": 524,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "Deribit, random stop entries vs the defaults: win rate",
+      "value": 0.2653,
+      "unit": "rate",
+      "n": 524,
+      "low": null,
+      "high": null,
+      "note": "baseline"
+    },
+    {
+      "name": "the named case 2026-12-20 03:08:30 UTC, shadow replay",
+      "value": 0.1826,
+      "unit": "R",
+      "n": 1,
+      "low": null,
+      "high": null,
+      "note": "the owner's case, replayed by the shadow runner"
+    },
+    {
+      "name": "Binance, defaults: signals sweeping a day extreme",
+      "value": 1091.0,
+      "unit": "count",
+      "n": 1091,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Binance, defaults: signals sweeping a open %",
+      "value": 1531.0,
+      "unit": "count",
+      "n": 1531,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Binance, defaults: signals sweeping a sigma",
+      "value": 424.0,
+      "unit": "count",
+      "n": 424,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Binance, defaults: signals sweeping a wall edge",
+      "value": 559.0,
+      "unit": "count",
+      "n": 559,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Binance, defaults: signals sweeping a previous day",
+      "value": 523.0,
+      "unit": "count",
+      "n": 523,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Deribit, defaults with aggression: signals sweeping a day extreme",
+      "value": 170.0,
+      "unit": "count",
+      "n": 170,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Deribit, defaults with aggression: signals sweeping a open %",
+      "value": 307.0,
+      "unit": "count",
+      "n": 307,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Deribit, defaults with aggression: signals sweeping a sigma",
+      "value": 87.0,
+      "unit": "count",
+      "n": 87,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Deribit, defaults with aggression: signals sweeping a wall edge",
+      "value": 186.0,
+      "unit": "count",
+      "n": 186,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "Deribit, defaults with aggression: signals sweeping a previous day",
+      "value": 86.0,
+      "unit": "count",
+      "n": 86,
+      "low": null,
+      "high": null,
+      "note": "all months, traded or not"
+    },
+    {
+      "name": "defaults, out of sample, day beyond ±1 sigma: expectancy",
+      "value": -0.275,
+      "unit": "R",
+      "n": 186,
+      "low": -0.4122,
+      "high": -0.1378,
+      "note": "95 % CI"
+    },
+    {
+      "name": "Deribit defaults, day beyond ±1 sigma: expectancy",
+      "value": -0.2505,
+      "unit": "R",
+      "n": 102,
+      "low": -0.4453,
+      "high": -0.0557,
+      "note": "95 % CI"
+    }
+  ]
+}

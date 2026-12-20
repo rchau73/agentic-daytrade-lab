@@ -11,6 +11,7 @@
     adl-research open-ranges --report docs/research/open-pct-ranges.md        # #194
     adl-research walls-rebuild                                 # #198: walls from the chains
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
+    adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -30,6 +31,7 @@ from agentic_daytrade_lab.research import (
     maker_orders,
     open_ranges,
     playbook_study,
+    sweep_reclaim,
     volatility,
     walls_history,
     weekend_sigma,
@@ -81,6 +83,15 @@ def _parser() -> argparse.ArgumentParser:
     vol = sub.add_parser("volatility", help="Study B: DVOL sigma vs realised")
     vol.add_argument("--report", type=Path)
 
+    sw = sub.add_parser("sweep-reclaim", help="#204: a sweep beyond an extreme, fast reclaim")
+    sw.add_argument("--report", type=Path)
+    sw.add_argument(
+        "--case-dir",
+        type=Path,
+        default=Path("tests/fixtures"),
+        help="the monitor's recording of 2026-12-20 (the named case), replayed by the shadow",
+    )
+
     dl = sub.add_parser("defended-levels", help="Study A: defended levels")
     dl.add_argument("--report", type=Path)
     dl.add_argument("--source", default=BINANCE_SPOT)
@@ -130,6 +141,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "volatility":
         return volatility.run(store, args.report)
+    if args.command == "sweep-reclaim":
+        return sweep_reclaim.run(store, args.report, args.case_dir)
     if args.command == "defended-levels":
         return defended_levels.run(store, args.report, args.source)
     if args.command == "maker-orders":
