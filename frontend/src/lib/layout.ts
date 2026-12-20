@@ -35,7 +35,8 @@ export const PANELS: readonly PanelDef[] = [
   { id: "aggression", name: "Aggression", minW: 3, minH: 3 },
   { id: "big", name: "Big players", minW: 3, minH: 6 },
   { id: "small", name: "Times & Trades", minW: 3, minH: 6 },
-  { id: "dom", name: "DOM", minW: 3, minH: 8 },
+  // #182: the Shadow lane takes 40 % of the ladder, so the DOM needs 5 columns.
+  { id: "dom", name: "DOM", minW: 5, minH: 8 },
 ];
 
 const BY_ID = new Map(PANELS.map((p) => [p.id, p]));

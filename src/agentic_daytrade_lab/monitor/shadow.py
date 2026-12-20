@@ -4,6 +4,9 @@ Read only from the bot's journal: the `shadow signal`, `shadow entry`, `shadow u
 `shadow exit` lines `shadow/runner.py` writes (`shadow: true`). The figures are the runner's, as
 journaled (ADR 0008: no trading arithmetic in the browser). The day before is read too, so a
 shadow trade entered before 00:00 UTC shows whole on the day it ends.
+
+The day also carries two of the detector's active settings (#182: the DOM's Shadow lane), read
+from the same settings file the runner reads: the touch tolerance and the delta turn's seconds.
 """
 
 import logging
@@ -22,6 +25,7 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowTradeData,
 )
 from agentic_daytrade_lab.shadow.runner import ENTRY, EXIT, SIGNAL, UPDATE, shadow_lines
+from agentic_daytrade_lab.shadow.settings import DEFAULT_SETTINGS, DefendedSettings, active
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +36,7 @@ class ShadowReader:
     def __init__(self, root: Path, asset: str) -> None:
         self.journal = BotJournal(root, asset)
         self.asset = asset
+        self.root = root
 
     def day(self, day: date, now: datetime) -> ShadowDay:
         records = [
@@ -56,7 +61,17 @@ class ShadowReader:
             signals=sorted(signals.values(), key=lambda s: s.time),
             trades=sorted(shown, key=lambda t: t.entry_time),
             as_of=now,
+            **settings_fields(active(self.root).settings),
         )
+
+
+def settings_fields(settings: DefendedSettings = DEFAULT_SETTINGS) -> dict[str, Any]:
+    """The detector's settings the DOM's Shadow lane needs (#182): the tolerance of a level and
+    the seconds a delta turn is read in."""
+    return {
+        "touch_pct": settings.touch_pct,
+        "delta_turn_seconds": settings.delta_turn_seconds,
+    }
 
 
 def _read(

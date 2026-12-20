@@ -840,6 +840,8 @@ export interface ShadowDay {
   signals: ShadowSignalData[];
   trades: ShadowTradeData[];
   as_of: string;
+  touch_pct: number;
+  delta_turn_seconds: number;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

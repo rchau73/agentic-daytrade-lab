@@ -12,7 +12,9 @@ import { BookColumn } from "./components/BookColumn";
 import { LevelsBanner } from "./components/LevelsBanner";
 import { PanelGrid } from "./components/PanelGrid";
 import { PhoneSwitch } from "./components/PhoneSwitch";
+import { ShadowLegend } from "./components/ShadowLegend";
 import { ShadowLevels } from "./components/ShadowLevels";
+import { ShadowStrip } from "./components/ShadowStrip";
 import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TopBar } from "./components/TopBar";
@@ -34,7 +36,9 @@ import {
 } from "./lib/tapeFilters";
 import { useAccount } from "./lib/useAccount";
 import { useFlow } from "./lib/useFlow";
-import { useShadow } from "./lib/useShadow";
+import { useSeen, useShadow } from "./lib/useShadow";
+import { queuedWhilePaused, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
+import { clock, ZONE_LABEL } from "./lib/time";
 import type { CandleHistory, Timeframe, WallsHistory } from "./schema";
 
 const HISTORY_RETRY_MS = 3000;
@@ -198,9 +202,49 @@ function Overview({
       return next;
     });
   }, []);
-  const shadow = useShadow(switches.shadow);
+  const { day: shadow, failedAt: shadowFailedAt } = useShadow(switches.shadow);
   const phone = breakpoint === null;
   const stale = view.state === "lost" || view.state === "closed";
+
+  // #182: what the shadow sees on the DOM and the tapes, the event strip, its selection, the pause
+  const seen = useSeen(shadow);
+  const entries = useMemo(() => stripEntries(shadow), [shadow]);
+  const tape = useMemo(() => (switches.shadow ? tapeShadow(shadow) : null), [shadow, switches.shadow]);
+  const [selected, setSelected] = useState<StripEntry | null>(null);
+  const chosen = switches.shadow ? selected : null;
+  const onSelect = useCallback((entry: StripEntry) => setSelected((cur) => (cur?.id === entry.id ? null : entry)), []);
+  useEffect(() => {
+    if (!chosen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chosen]);
+  const [pause, setPause] = useState<{ server: number; local: number; known: Set<string> } | null>(null);
+  const onPause = () =>
+    setPause((current) =>
+      current
+        ? null
+        : { server: flowStore.serverNow || Date.now(), local: performance.now(), known: new Set(entries.map((e) => e.id)) },
+    );
+  const queued = useMemo(() => queuedWhilePaused(entries, pause?.known ?? null), [entries, pause]);
+  const shadowFooter = (compact: boolean) =>
+    switches.shadow ? (
+      <>
+        <ShadowLegend day={shadow} open={!compact} />
+        <ShadowStrip
+          day={shadow}
+          entries={entries}
+          selectedId={chosen?.id ?? null}
+          onSelect={onSelect}
+          queued={queued}
+          paused={pause !== null}
+          failedAt={shadowFailedAt}
+          flowLost={stale}
+        />
+      </>
+    ) : null;
 
   // On the grid a chart fills its panel; on the phone it keeps the handoff's heights.
   const chart = (tf: Timeframe, panes: boolean, height: string, grip?: ReactNode) => (
@@ -213,6 +257,7 @@ function Overview({
       signals={SIGNAL_TIMEFRAMES.includes(tf)}
       className={height}
       grip={grip}
+      selected={tf === "30s" ? chosen : null}
     />
   );
   const aggression = (grip?: ReactNode) => (
@@ -236,6 +281,8 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
       grip={grip}
+      shadow={tape}
+      paused={pause !== null}
     />
   );
   const oneTape = (grip?: ReactNode) => (
@@ -248,6 +295,8 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("small", btc)}
       grip={grip}
+      shadow={tape}
+      paused={pause !== null}
     />
   );
   const ladder = (depth: number, className?: string, grip?: ReactNode) => (
@@ -258,6 +307,12 @@ function Overview({
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
       className={className}
       grip={grip}
+      lane={switches.shadow ? { day: shadow, seen } : null}
+      compact={phone}
+      paused={pause !== null}
+      onPause={onPause}
+      selected={chosen}
+      footer={shadowFooter(phone)}
     />
   );
   const FILL = "min-h-0 flex-1";
@@ -297,6 +352,29 @@ function Overview({
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         <IndicatorSwitches switches={switches} onToggle={onToggle} />
         <ShadowLevels day={shadow} />
+        {pause && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-warn/60 bg-warn/10 px-3 py-1.5 text-[12px]"
+            data-testid="paused-banner"
+          >
+            <span>
+              <b>
+                DOM and tape paused at {clock(new Date(pause.server))} {ZONE_LABEL}
+              </b>{" "}
+              ({Math.max(0, Math.round((now - pause.local) / 1000))} s ago). Nothing moves or fades until you resume; new
+              detections queue in the strip: <b data-testid="paused-queued">{queued.size} new</b>.
+            </span>
+            <button
+              type="button"
+              onClick={onPause}
+              className="rounded-full border border-warn/70 px-2 py-0.5 text-text"
+              data-testid="paused-resume"
+            >
+              ▶ Resume
+            </button>
+          </div>
+        )}
         {phone || !layout ? (
           <>
             {chart("5m", true, "h-[420px]")}

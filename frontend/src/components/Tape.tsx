@@ -17,6 +17,7 @@ import {
   tapeRows,
 } from "../lib/tape";
 import { sinceLabel, utcExact } from "../lib/time";
+import { isAbsorbed, withTurns, type TapeShadow } from "../lib/shadowMarks";
 import {
   formatThreshold,
   MAX_BTC,
@@ -267,11 +268,17 @@ const TapeRow = memo(function TapeRow({
   print,
   minBtc,
   flash,
+  lane,
+  absorbed,
 }: {
   print: Print;
   minBtc: number;
   /** The flash class when the row is new (#113), "" otherwise or under reduced motion. */
   flash: string;
+  /** The S column (#182: the "Shadow" switch on). */
+  lane: boolean;
+  /** ▣: the print is part of an absorption the shadow saw at a defended level. */
+  absorbed: boolean;
 }) {
   // Kept from the row's first render: a row flashes once, when it arrives.
   const [arrived] = useState(flash);
@@ -285,6 +292,15 @@ const TapeRow = memo(function TapeRow({
       className={`border-t border-line whitespace-nowrap text-text ${print.btc >= LARGE_BTC ? "font-bold" : ""} ${arrived}`}
       style={{ backgroundColor: rowBackground(print.side, print.btc, minBtc), height: ROW_PX }}
     >
+      {lane && (
+        <td className="text-center text-shadow" data-testid="tape-s" data-absorbed={absorbed || undefined}>
+          {absorbed && (
+            <span role="img" aria-label="Absorbed at a defended level (shadow)" title="Absorbed at a defended level (shadow)">
+              ▣
+            </span>
+          )}
+        </td>
+      )}
       <td className="pl-1" title={utcExact(print.time)}>{formatTime(print.time)}</td>
       <td className="text-right">{formatRange(print.first, print.last)}</td>
       <td className="text-right">{formatBtc(print.btc)}</td>
@@ -310,6 +326,8 @@ export function TapeTable({
   aggregate,
   onChange,
   grip,
+  shadow = null,
+  paused = false,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -320,11 +338,15 @@ export function TapeTable({
   aggregate: boolean;
   onChange: (btc: number) => void;
   grip?: ReactNode;
+  /** What the shadow saw on the tape (#182): null with the "Shadow" switch off (no S column). */
+  shadow?: TapeShadow | null;
+  /** The DOM's pause (#182): the tape stays as it was until Resume. */
+  paused?: boolean;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   // Once per frame at most (the store's schedule), and only when something came.
-  const shown = useMemo(
+  const live = useMemo(
     () => ({
       rows: tapeRows(store.prints, minBtc, aggregate, DRAWN_ROWS),
       summary: summarize(store.prints, minBtc, store.serverNow, aggregate),
@@ -332,6 +354,15 @@ export function TapeTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
     [store, revision, minBtc, aggregate],
   );
+  // The pause keeps the rows as they were when it was pressed.
+  const [frozen, setFrozen] = useState<typeof live | null>(null);
+  const [wasPaused, setWasPaused] = useState(paused);
+  if (paused !== wasPaused) {
+    setWasPaused(paused);
+    setFrozen(paused ? live : null);
+  }
+  const shown = paused && frozen ? frozen : live;
+  const items = useMemo(() => (shadow ? withTurns(shown.rows, shadow) : null), [shown, shadow]);
   const title = `${name} ≥ ${formatThreshold(minBtc)} BTC`;
   return (
     <Card
@@ -353,6 +384,11 @@ export function TapeTable({
           <caption className="sr-only">{title}, newest first</caption>
           <thead className="sticky top-0 bg-surface text-muted">
             <tr style={{ height: ROW_PX }}>
+              {shadow && (
+                <th scope="col" className="w-6 text-center font-normal text-shadow" title="Shadow marks">
+                  S
+                </th>
+              )}
               <th scope="col" className="text-left font-normal">Time BRT</th>
               <th scope="col" className="text-right font-normal">Price</th>
               <th scope="col" className="text-right font-normal">BTC</th>
@@ -361,14 +397,35 @@ export function TapeTable({
             </tr>
           </thead>
           <tbody>
-            {shown.rows.map((p) => (
-              <TapeRow
-                key={p.id}
-                print={p}
-                minBtc={minBtc}
-                flash={flashClass(reduced, isFresh(p.at, store.serverNow))}
-              />
-            ))}
+            {items
+              ? items.map((item) =>
+                  item.kind === "turn" ? (
+                    <tr key={item.id} className="border-t border-shadow/60" data-testid="tape-turn">
+                      <td colSpan={6} className="truncate py-0.5 pl-1 text-shadow" title={item.text}>
+                        {item.text}
+                      </td>
+                    </tr>
+                  ) : (
+                    <TapeRow
+                      key={item.print.id}
+                      print={item.print}
+                      minBtc={minBtc}
+                      flash={paused ? "" : flashClass(reduced, isFresh(item.print.at, store.serverNow))}
+                      lane
+                      absorbed={shadow !== null && isAbsorbed(item.print, shadow)}
+                    />
+                  ),
+                )
+              : shown.rows.map((p) => (
+                  <TapeRow
+                    key={p.id}
+                    print={p}
+                    minBtc={minBtc}
+                    flash={paused ? "" : flashClass(reduced, isFresh(p.at, store.serverNow))}
+                    lane={false}
+                    absorbed={false}
+                  />
+                ))}
           </tbody>
         </table>
         {shown.rows.length === 0 && (

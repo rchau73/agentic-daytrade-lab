@@ -82,3 +82,22 @@ body {
     animation: none;
   }
 }
+
+/* #182: a new detection in the Shadow strip flashes `shadow` at 35 % once (1.2 s); not under
+   reduced motion. */
+@keyframes strip-flash {
+  from {
+    background-color: rgb(244 114 182 / 0.35);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.strip-flash {
+  animation: strip-flash 1200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .strip-flash {
+    animation: none;
+  }
+}

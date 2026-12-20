@@ -20,8 +20,11 @@ import { byTimeAndSeq, joinFill, printKey, type Print } from "./prints";
 export const KEEP_PRINTS = 20_000;
 /** A fill joins a print at most this long after the newest print (the same millisecond). */
 const OPEN_MS = 2000;
-/** How long an added or pulled flag shows (handoff: 1 s), by the server's clock. */
+/** How long an added or pulled flag shows in the price cell (handoff: 1 s), by the server's clock. */
 export const FLAG_MS = 1000;
+/** How long the store keeps a flag: the DOM's Shadow lane shows it 3 s, then fades it over 2 s
+ * (#182, `shadowMarks.ts`'s `LANE_FLAG_MS`). */
+export const FLAG_KEEP_MS = 5000;
 
 export type FlagKind = "added" | "pulled";
 
@@ -107,9 +110,10 @@ export class FlowStore {
     this.changed();
   }
 
-  /** ⟳ Center: on the last traded price (the mid before any trade). */
-  centerLadder(): void {
-    const price = this.lastFill?.price ?? this.mid();
+  /** ⟳ Center: on the last traded price (the mid before any trade), or on `at` (#182: a
+   * selected detection off the ladder). */
+  centerLadder(at?: number): void {
+    const price = at ?? this.lastFill?.price ?? this.mid();
     if (price !== null) this.ladder.recenter(price);
     this.changed();
   }
@@ -120,9 +124,10 @@ export class FlowStore {
     if (price !== null) this.ladder.recenter(price);
   }
 
-  /** The flags still showing, by the server's clock. */
-  activeFlags(): Flag[] {
-    return this.flags.filter((f) => this.serverNow - f.at < FLAG_MS);
+  /** The flags still showing, by the server's clock: `ms` after they came (the price cell's 1 s,
+   * or the Shadow lane's 5 s). */
+  activeFlags(ms: number = FLAG_MS): Flag[] {
+    return this.flags.filter((f) => this.serverNow - f.at < ms);
   }
 
   levels(side: BookSide): Level[] {
@@ -223,7 +228,7 @@ export class FlowStore {
       const mid = before.mid ?? this.mid();
       return mid !== null && price < mid ? "bid" : "ask";
     };
-    const flags = this.activeFlags();
+    const flags = this.activeFlags(FLAG_KEEP_MS);
     for (const [kind, levels] of [
       ["added", data.added],
       ["pulled", data.pulled],

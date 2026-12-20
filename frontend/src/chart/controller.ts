@@ -39,7 +39,7 @@ import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./c
 import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
-import { ShadowPrimitive } from "./shadowPrimitive";
+import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 
 export interface ChartSetup {
@@ -91,6 +91,8 @@ export interface ChartProbe {
   };
   /** The defended levels and shadow trades as drawn (#179); empty with the "Shadow" switch off. */
   shadow(): ShadowModel;
+  /** The detection selected in the DOM's event strip (#182), as drawn: a band and a time line. */
+  shadowSelection(): ShadowSelection | null;
   /** The tooltip hovering an object of the chart shows (a marker, a level), by its id. */
   tooltip(id: string): string | null;
 }
@@ -306,6 +308,7 @@ export class ChartController {
         stops: this.drawnStops,
       }),
       shadow: () => this.shadow.drawn(),
+      shadowSelection: () => this.shadow.selected(),
       tooltip: (id) => this.tooltipOf(id) ?? null,
     };
   }
@@ -416,6 +419,12 @@ export class ChartController {
     if (day === this.shadowData) return;
     this.shadowData = day;
     this.drawShadow();
+  }
+
+  /** The detection selected in the DOM's event strip (#182): a band at its price and a dotted
+   * line at its time; null clears them. */
+  selectShadow(selection: ShadowSelection | null): void {
+    this.shadow.setSelection(selection);
   }
 
   private drawShadow(): void {

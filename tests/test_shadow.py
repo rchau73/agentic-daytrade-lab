@@ -582,6 +582,37 @@ def test_the_monitor_serves_the_day_s_shadow_signals_and_trades(tmp_path: Path) 
     assert empty["signals"] == [] and empty["trades"] == []
 
 
+def test_the_shadow_day_carries_the_detector_s_tolerance_and_delta_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#182: the DOM's Shadow lane draws a level's tolerance (`touch_pct`) and the tape's delta
+    turn line (`delta_turn_seconds`) from the detector's active settings, as the runner reads
+    them; the defaults without a file, and the defaults when the monitor has no journal."""
+    folder = tmp_path / "settings-volume"
+    monkeypatch.setenv("ADL_SETTINGS_DIR", str(folder))
+    now = T0 + timedelta(hours=2)
+    service = MarketService(
+        Market("BTC", candles(20, end=now), started=now), quiet, clock=Clock(now),
+        trades=TradeJournal(tmp_path, "BTC"),
+    )  # fmt: skip
+    client = TestClient(create_app(service))
+    body = client.get("/api/shadow", params={"date": DAY.isoformat()}).json()
+    assert body["touch_pct"] == DEFAULT_SETTINGS.touch_pct == 0.03
+    assert body["delta_turn_seconds"] == DEFAULT_SETTINGS.delta_turn_seconds == 10
+    folder.mkdir()
+    settings_path(tmp_path).write_text(json.dumps({"touch_pct": 0.05, "delta_turn_seconds": 8}))
+    body = client.get("/api/shadow", params={"date": DAY.isoformat()}).json()
+    assert body["touch_pct"] == 0.05 and body["delta_turn_seconds"] == 8
+    schema.ShadowDay.model_validate(body)
+    no_journal = MarketService(
+        Market("BTC", candles(20, end=now), started=now), quiet, clock=Clock(now)
+    )
+    empty = TestClient(create_app(no_journal)).get("/api/shadow", params={"date": DAY.isoformat()})
+    assert empty.json()["journal_found"] is False
+    assert empty.json()["touch_pct"] == DEFAULT_SETTINGS.touch_pct
+    assert empty.json()["delta_turn_seconds"] == DEFAULT_SETTINGS.delta_turn_seconds
+
+
 def test_the_schema_names_match_the_simulator_s() -> None:
     assert get_args(schema.ShadowExitLabel) == get_args(simulator.ExitLabel)
     assert get_args(schema.ShadowSignName) == get_args(defended.SignName)
