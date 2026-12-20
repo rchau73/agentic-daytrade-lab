@@ -185,12 +185,28 @@ class TradeEventData(_Model):
     reason: str | None
 
 
+class TradeExitStepData(_Model):
+    """One exit step of the open trade (#191), from the bot's `exit order` and `fill` lines.
+
+    Money in USD. `taken` is what the step's orders filled, at `taken_price` (their
+    USD-weighted harmonic average; null before a fill); `resting` is what its reduce-only limit
+    still has on the book, at `resting_price` (0 and null when none rests).
+    """
+
+    step: int
+    taken: float
+    taken_price: float | None
+    resting: float
+    resting_price: float | None
+
+
 class OpenTradeData(_Model):
     """The open-trade card (#109): the bot's open trade, from its journal's latest line.
 
     Money in USD. `average_entry` is the trade's (USD-weighted harmonic, as Deribit's inverse
     perpetual), null before the first fill; `slices` filled of `max_slices`; `filled` what was
-    bought (sold) and `open` what is still open; `exits` the exit steps sent (1-5).
+    bought (sold) and `open` what is still open; `exits` the exit steps sent (1-5);
+    `exit_steps` each step taken or resting, by step (#191).
     """
 
     trade_id: str
@@ -206,6 +222,7 @@ class OpenTradeData(_Model):
     open: float
     stops: list[TradeStopData]
     exits: list[int]
+    exit_steps: list[TradeExitStepData]
     as_of: UtcTime
 
 
@@ -408,6 +425,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     SigmaData,
     TradeStopData,
     TradeEventData,
+    TradeExitStepData,
     OpenTradeData,
     CandleMessage,
     IndicatorMessage,

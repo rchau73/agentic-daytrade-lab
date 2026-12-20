@@ -120,6 +120,15 @@ export interface TradeEventData {
   reason: string | null;
 }
 
+/** One exit step of the open trade (#191), from the bot's `exit order` and `fill` lines. */
+export interface TradeExitStepData {
+  step: number;
+  taken: number;
+  taken_price: number | null;
+  resting: number;
+  resting_price: number | null;
+}
+
 /** The open-trade card (#109): the bot's open trade, from its journal's latest line. */
 export interface OpenTradeData {
   trade_id: string;
@@ -135,6 +144,7 @@ export interface OpenTradeData {
   open: number;
   stops: TradeStopData[];
   exits: number[];
+  exit_steps: TradeExitStepData[];
   as_of: string;
 }
 

@@ -151,6 +151,7 @@ export function openTrade(over: Partial<OpenTradeData> = {}): OpenTradeData {
     open: 400,
     stops: [{ price: 99_700, amount: 400 }],
     exits: [],
+    exit_steps: [],
     as_of: T0,
     ...over,
   };

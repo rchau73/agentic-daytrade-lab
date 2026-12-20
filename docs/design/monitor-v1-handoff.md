@@ -135,7 +135,12 @@ The balance card adds "Books reset 21:00 BRT (00:00 UTC)" and the gamma card "0D
 
 The middle column also opens with **the day's range and the open trade**:
 - 1σ in USD, the 68 % and 95 % ranges, and where the price is now in σ;
-- side, average entry, slices filled, what is left, the stop, and the exits taken.
+- **the open trade (#191): what is open now, apart from what was built.** Exits are a % of the trade (15/20/20/20/25), not whole slices, so "2 of 5" never stands for what is open. Rows, in this order (tabular figures; every % is of what was filled):
+  - **Open** (first, 14 px semibold): "25,720 USD · 85 % of 30,260 (≈1.7 slices)": the USD still open, its % of the USD filled, and the slices it is worth to one decimal with "≈". With no exit taken it equals Built: "30,260 USD · 100 % of 30,260 (2 slices)". Before the first fill: "nothing filled yet".
+  - **Built** ("Building" while the build is on): "2 of 5 slices · average 46,455.5".
+  - **Exits:** one line per step, each step taken with ✓, its % and its average fill price ("X1 ✓ 15 % at 46,424.0"), then each resting reduce-only limit with its % and limit price ("X2 resting 20 % at 46,129.5"); once it fills it reads ✓. "none yet" before any. From `open_trade.exit_steps` (the bot's `exit order` and `fill` lines).
+  - **Stop:** one line per resting stop price with the USD it covers, "· break-even" when it sits less than 1 USD from the average entry: "46,455.0 · break-even (25,720 USD)".
+  - **Side** ("Long since 17:15", the exact UTC time in its tooltip) and the **Range** it was decided on.
 
 ## Times
 

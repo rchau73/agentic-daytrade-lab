@@ -151,3 +151,42 @@ def test_a_line_it_cannot_read_is_skipped(tmp_path: Path) -> None:
     mark(journal, T0, "exit", "X1", price=44_000.0)
     events = [m for m in TradeJournal(tmp_path, "BTC").refresh(T0)]
     assert [m.data.label for m in events if isinstance(m, TradeEventMessage)] == ["X1"]
+
+
+def test_the_card_shows_each_exit_step_taken_or_resting(tmp_path: Path) -> None:
+    """#191: X1 taken at market (two fills) reads as taken at their average price; X2 rests
+    with its limit price and amount, moves, and once filled is taken, nothing resting."""
+    journal = BotJournal(tmp_path, "BTC")
+    reader = TradeJournal(tmp_path, "BTC")
+    card(journal, T0, status="open")
+    assert reader.snapshot(T0)[-1].data is not None
+    assert reader.open_trade is not None and reader.open_trade.exit_steps == []
+
+    x1, x2 = "adl-1218115950-close-1", "adl-1218115950-5991984-x2"
+    journal.write(T0, "exit order", trade=TRADE, step=1, label=x1, allocations=[["a", 30.0]])
+    journal.write(T0, "fill", trade=TRADE, label=x1, kind="close", amount=20.0, price=44_000.0)
+    journal.write(T0, "fill", trade=TRADE, label=x1, kind="close", amount=10.0, price=44_100.0)
+    journal.write(T0, "exit order", trade=TRADE, step=2, label=x2, action="place",
+                  price=44_200.0, amount=40.0, levels=["sma20"], allocations=[])  # fmt: skip
+    journal.write(T0, "exit order", trade=TRADE, step=2, label=x2, action="move",
+                  price=44_150.0, amount=40.0, levels=["sma20"], allocations=[])  # fmt: skip
+    journal.write(T0, "fill", trade=TRADE, label="someone else's", kind="close", amount=5.0,
+                  price=1.0)  # fmt: skip
+    [message] = reader.refresh(T0)
+    assert isinstance(message, OpenTradeMessage) and message.data is not None
+    taken, resting = message.data.exit_steps
+    assert (taken.step, taken.taken, taken.resting, taken.resting_price) == (1, 30.0, 0.0, None)
+    assert taken.taken_price == pytest.approx(30.0 / (20.0 / 44_000.0 + 10.0 / 44_100.0))
+    assert (resting.step, resting.taken, resting.taken_price) == (2, 0.0, None)
+    assert (resting.resting, resting.resting_price) == (40.0, 44_150.0)
+
+    journal.write(T0, "fill", trade=TRADE, label=x2, kind="close", amount=40.0, price=44_150.0)
+    [message] = reader.refresh(T0)
+    assert message.data is not None
+    filled = message.data.exit_steps[1]
+    assert (filled.taken, filled.taken_price, filled.resting) == (40.0, 44_150.0, 0.0)
+
+    journal.write(T0, "exit order", trade=TRADE, step=3, label="x3", action="place",
+                  price=44_300.0, amount=40.0)  # fmt: skip
+    journal.write(T0, "exit order", trade=TRADE, step=3, label="x3", action="cancel")
+    assert reader.refresh(T0) == []  # placed then cancelled, never filled: not on the card
