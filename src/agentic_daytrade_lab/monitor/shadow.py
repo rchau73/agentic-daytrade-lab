@@ -1,7 +1,11 @@
 """`GET /api/shadow?date=YYYY-MM-DD` (#178): the shadow signals and trades of a day.
 
 Two setups (#204): the defended levels and the sweep reclaim; each signal and trade says which
-(`setup`, read from the line, its state or its pending, a defended level's when none says).
+(`setup`, read from the line, its state or its pending, a defended level's when none says). The
+pullback slices in shadow mode (#222, `trading/pullback.py`) are shown as trades too, `setup`
+"pullback slice": a hypothetical slice added to the live trade (`shadow pullback slice` lines
+with `status` entry or update, then its `shadow pullback exit`); their signals are journalled
+but not listed here.
 
 Read only from the bot's journal: the `shadow signal`, `shadow entry`, `shadow update` and
 `shadow exit` lines `shadow/runner.py` writes (`shadow: true`). The figures are the runner's, as
@@ -39,6 +43,7 @@ from agentic_daytrade_lab.shadow.runner import (
     shadow_lines,
 )
 from agentic_daytrade_lab.shadow.settings import DEFAULT_SETTINGS, DefendedSettings, active
+from agentic_daytrade_lab.trading import pullback
 
 log = logging.getLogger(__name__)
 
@@ -53,8 +58,11 @@ class ShadowReader:
 
     def day(self, day: date, now: datetime) -> ShadowDay:
         records = [
-            (d, r) for d in (day - timedelta(days=1), day) for r in shadow_lines(self.journal, d)
+            (d, r)
+            for d in (day - timedelta(days=1), day)
+            for r in [*shadow_lines(self.journal, d), *pullback_lines(self.journal, d)]
         ]
+        records.sort(key=lambda dr: (dr[0], str(dr[1].get("time", ""))))
         signals: dict[str, ShadowSignalData] = {}
         trades: dict[str, dict[str, Any]] = {}
         for on, record in records:
@@ -76,6 +84,24 @@ class ShadowReader:
             as_of=now,
             **settings_fields(active(self.root).settings),
         )
+
+
+PULLBACK_AS = {"entry": ENTRY, "update": UPDATE}
+
+
+def pullback_lines(journal: BotJournal, day: date) -> list[dict[str, Any]]:
+    """The day's shadow pullback slices (#222) as the trade lines `_read` takes: the slice's
+    hypothetical fill as an entry, its stop move as an update, its exit as an exit."""
+    out = []
+    for record in journal.lines(day):
+        if record.get("shadow") is not True:
+            continue
+        event = record.get("event")
+        if event == pullback.SLICE_EVENT and record.get("status") in PULLBACK_AS:
+            out.append({**record, "event": PULLBACK_AS[str(record["status"])]})
+        elif event == pullback.EXIT_EVENT:
+            out.append({**record, "event": EXIT})
+    return out
 
 
 def settings_fields(settings: DefendedSettings = DEFAULT_SETTINGS) -> dict[str, Any]:
@@ -202,4 +228,7 @@ def _sweep(raw: Any) -> ShadowSweep | None:
 
 
 def _setup(record: dict[str, Any]) -> ShadowSetup:
-    return "sweep reclaim" if setup_of(record) == SWEEP else "defended level"
+    setup = setup_of(record)
+    if setup == pullback.SETUP:
+        return "pullback slice"
+    return "sweep reclaim" if setup == SWEEP else "defended level"

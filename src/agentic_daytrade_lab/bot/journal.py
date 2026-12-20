@@ -28,6 +28,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
+| `shadow pullback slice` / `shadow pullback exit` | pullback slices in shadow mode (#222,  |
+|                | `trading/pullback.py`): the signal, the hypothetical fill, its stop move or |
+|                | expiry, then its exit; `shadow: true`, `trade` "P-<trade>-<n>", the live |
+|                | trade in `live_trade`. Live mode: `pullback` (signal, ended), and the    |
+|                | slice's own `slice`/`moved`/`cancelled` lines with `pullback: true`      |
 
 **Test mode** (#227, PRD C12): every line of a test trade (any line whose int `trade` is one)
 carries `mode: "test"`, the `trade` line first. `BotJournal.test_trades` names them: the bot adds
@@ -199,6 +204,9 @@ class JournaledSlice:
     stop: float
     amount: float
     placed_at: datetime
+    extra: bool = False
+    """A slice placed outside the build, with its own stop: a breakout add (#210) or a pullback
+    slice (#222). A restart never makes it the build's working stop."""
 
 
 @dataclass
@@ -286,6 +294,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             float(record["stop"]),
             float(record["amount"]),
             parse_time(record["time"]),
+            bool(record.get("pullback") or record.get("breakout_add")),
         )
         trade.stops[trade.label(n)] = float(record["stop"])
     elif event == "moved" and record.get("slice") in trade.slices:  # the working stop (#129)

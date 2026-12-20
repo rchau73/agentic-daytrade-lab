@@ -1165,7 +1165,7 @@ export interface ShadowSignalData {
   time: string;
   status: ShadowSignalStatus;
   why: string | null;
-  setup: "defended level" | "sweep reclaim";
+  setup: "defended level" | "sweep reclaim" | "pullback slice";
   sweep: ShadowSweep | null;
   side: TradeSide;
   kind: LevelKind;
@@ -1201,7 +1201,7 @@ export interface ShadowExitData {
 /** A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode). */
 export interface ShadowTradeData {
   id: string;
-  setup: "defended level" | "sweep reclaim";
+  setup: "defended level" | "sweep reclaim" | "pullback slice";
   side: TradeSide;
   status: TradeStatus;
   signal_time: string;

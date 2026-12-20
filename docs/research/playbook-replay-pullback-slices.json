@@ -1,0 +1,215 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/playbook-replay.md",
+  "study": "playbook-replay-pullback-slices",
+  "title": "Pullback slices vs today's rules (#222)",
+  "status": "no edge",
+  "summary": "Pullback slices (v3.25) vs today's rules: out of sample -8.4 bp a trade (n 292) vs -6.7 bp (n 302); 169 pullback slices filled in 828 trades; with C3-C5 the account averages -0.201 % of B a day vs -0.196.",
+  "findings": [
+    {
+      "name": "E [bp], today, in sample",
+      "value": -7.8,
+      "unit": "bp",
+      "n": 566,
+      "low": -10.1536,
+      "high": -5.4465,
+      "note": null
+    },
+    {
+      "name": "E [R], today, in sample",
+      "value": -0.3169,
+      "unit": "R",
+      "n": 566,
+      "low": -0.3821,
+      "high": -0.2517,
+      "note": null
+    },
+    {
+      "name": "E [bp], with pullbacks, in sample",
+      "value": -8.2496,
+      "unit": "bp",
+      "n": 536,
+      "low": -10.6206,
+      "high": -5.8787,
+      "note": null
+    },
+    {
+      "name": "E [R], with pullbacks, in sample",
+      "value": -0.3269,
+      "unit": "R",
+      "n": 536,
+      "low": -0.392,
+      "high": -0.2618,
+      "note": null
+    },
+    {
+      "name": "E [bp], today, out of sample",
+      "value": -6.674,
+      "unit": "bp",
+      "n": 302,
+      "low": -10.9256,
+      "high": -2.4224,
+      "note": null
+    },
+    {
+      "name": "E [R], today, out of sample",
+      "value": -0.2318,
+      "unit": "R",
+      "n": 302,
+      "low": -0.3277,
+      "high": -0.1358,
+      "note": null
+    },
+    {
+      "name": "E [bp], with pullbacks, out of sample",
+      "value": -8.3715,
+      "unit": "bp",
+      "n": 292,
+      "low": -12.376,
+      "high": -4.367,
+      "note": null
+    },
+    {
+      "name": "E [R], with pullbacks, out of sample",
+      "value": -0.2751,
+      "unit": "R",
+      "n": 292,
+      "low": -0.3641,
+      "high": -0.1861,
+      "note": null
+    },
+    {
+      "name": "pullback slice's own E [R], in sample",
+      "value": -0.246,
+      "unit": "R",
+      "n": 107,
+      "low": -0.4728,
+      "high": -0.0192,
+      "note": null
+    },
+    {
+      "name": "pullback slice's own E [R], out of sample",
+      "value": -0.2495,
+      "unit": "R",
+      "n": 62,
+      "low": -0.5316,
+      "high": 0.0326,
+      "note": null
+    },
+    {
+      "name": "mean day P&L with C3-C5, today",
+      "value": -0.1955,
+      "unit": "% of B",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "mean day P&L with C3-C5, with pullbacks",
+      "value": -0.2009,
+      "unit": "% of B",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    }
+  ],
+  "frequency": {
+    "no_limits": {
+      "trades": 828,
+      "signals": 181,
+      "trades_with_a_signal": 119,
+      "filled": 169,
+      "trades_with_a_pullback_slice": 114,
+      "refused": 7,
+      "unfilled_by_the_next_5m_close": 1,
+      "setups_ended_by_sma20": 149
+    },
+    "with_limits": {
+      "trades": 468,
+      "signals": 117,
+      "trades_with_a_signal": 78,
+      "filled": 99,
+      "trades_with_a_pullback_slice": 69,
+      "refused": 14,
+      "unfilled_by_the_next_5m_close": 0,
+      "setups_ended_by_sma20": 81
+    }
+  },
+  "own_result": {
+    "n": 169,
+    "in_sample_n": 107,
+    "out_of_sample_n": 62,
+    "stopped": 128,
+    "pnl_btc": -0.03182426815859397
+  },
+  "exits": {
+    "today": {
+      "trades": 868,
+      "by_exit": {
+        "step 1": 320,
+        "step 2": 72,
+        "step 4": 32,
+        "step 3": 20,
+        "step 5": 1
+      },
+      "by_level": {
+        "stopped (any slice)": 712,
+        "X5 (30 s signal)": 139,
+        "X2": 22,
+        "closed (C3, the data's end, a continuation)": 46,
+        "X4": 186,
+        "X5 (resting limit)": 15,
+        "X3": 18,
+        "X1": 53,
+        "runner": 1,
+        "X1+X2+X3": 1,
+        "X1+X2": 2
+      }
+    },
+    "with pullbacks": {
+      "trades": 828,
+      "by_exit": {
+        "step 4": 31,
+        "step 2": 74,
+        "step 1": 293,
+        "step 3": 27,
+        "step 5": 1
+      },
+      "by_level": {
+        "stopped (any slice)": 693,
+        "X5 (30 s signal)": 133,
+        "X2": 24,
+        "closed (C3, the data's end, a continuation)": 46,
+        "X4": 159,
+        "X5 (resting limit)": 15,
+        "X3": 22,
+        "X1": 55,
+        "runner": 1,
+        "X1+X2+X3": 1,
+        "X1+X2": 2
+      }
+    }
+  },
+  "days": {
+    "today": {
+      "days": 74,
+      "mean_pct_b": -0.19552922326209085,
+      "days_up": 10,
+      "at_c3": 26,
+      "c4": 0,
+      "c5": 17,
+      "total_btc": -0.1449093002697805
+    },
+    "with_pullbacks": {
+      "days": 74,
+      "mean_pct_b": -0.2008529375168711,
+      "days_up": 11,
+      "at_c3": 29,
+      "c4": 1,
+      "c5": 17,
+      "total_btc": -0.14907036342736207
+    }
+  }
+}

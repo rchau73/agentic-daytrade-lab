@@ -285,6 +285,30 @@ def confirm(
     return next((c for c in checks if c.confirmed), checks[0] if checks else None)
 
 
+def trend_test(
+    ind: IndicatorSet, i: int, direction: Direction, body_candles: int, min_gap_bodies: float
+) -> tuple[float | None, float | None, bool]:
+    """The trend at candle `i` (§2, also the pullback slices', #222): gap = EMA 9 - SMA 20, body
+    = the mean |close - open| of the last `body_candles` closed candles, this one included; a
+    buy's trend holds when gap > 0 and gap >= `min_gap_bodies` x body (a sell mirrors it)."""
+    sign = 1 if direction == "buy" else -1
+    ema9, sma20 = ind.ema9[i], ind.sma20[i]
+    gap = None if ema9 is None or sma20 is None else ema9 - sma20
+    first = i - body_candles + 1
+    body = (
+        None
+        if first < 0
+        else sum(abs(c.close - c.open) for c in ind.candles[first : i + 1]) / body_candles
+    )
+    trend = (
+        gap is not None
+        and body is not None
+        and sign * gap > 0
+        and sign * gap >= min_gap_bodies * body - EPSILON
+    )
+    return gap, body, trend
+
+
 def _check(
     ind: IndicatorSet,
     i: int,
@@ -301,19 +325,7 @@ def _check(
     sign = 1 if buy else -1
 
     ema9, sma20, rsi = ind.ema9[i], ind.sma20[i], ind.rsi14[i]
-    gap = None if ema9 is None or sma20 is None else ema9 - sma20
-    first = i - settings.body_candles + 1
-    body = (
-        None
-        if first < 0
-        else sum(abs(c.close - c.open) for c in ind.candles[first : i + 1]) / settings.body_candles
-    )
-    trend = (
-        gap is not None
-        and body is not None
-        and sign * gap > 0
-        and sign * gap >= settings.min_gap_bodies * body - EPSILON
-    )
+    gap, body, trend = trend_test(ind, i, direction, settings.body_candles, settings.min_gap_bodies)
     low, high = settings.buy_rsi if buy else settings.sell_rsi
     rsi_ok = rsi is not None and low <= rsi <= high
 
