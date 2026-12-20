@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.23 (draft) · 2026-12-20 · owner: PM · status: approved on merge
+Version 3.24 (draft) · 2026-12-20 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -201,8 +201,7 @@ Win rate is reported for context only.
 
 **4. Stops**
 - **Initial:** at the **previous 5-minute swing low** (the last confirmed one when the trade is decided), **one stop shared by every slice**, not moved while the trade builds. If the swing low lies beyond the range's edge, the stop goes at the edge. Sells mirror it with the previous swing high. If it is stopped, the cycle starts again (decided 2026-12-18, replaces the lowest-30-second-candle rule).
-- After **exit 1**: 2 stops move to break-even.
-- After **exit 2**: all stops move to break-even; the trade can no longer lose.
+- After the **first exit**: all remaining stops move to **break-even that pays its fees**: the average entry ± (the round trip's taker fees + a small profit, starting at 0.05 %), so a stop-out there nets a small win (decided 2026-12-20, `decisions/2026-12-20-one-exit-per-slice.md`; replaces "2 stops after exit 1, all after exit 2").
 - **Recovery:** if price stops out the break-even tranches and a new entry appears, re-enter only **below the last average price** (above it for sells), with flow confirmation.
 - **Flow against:** if the flow turns strongly against the trade after a stop level has been hit, close the remaining tranches.
 
@@ -232,7 +231,12 @@ Win rate is reported for context only.
 | 4 | X5 | 20 % |
 | 5 | **The surprise:** the market is strong in our favour and passed the last wall target. Target the next wall, trail the stop at the **open of the last impulsive candle** (its volume confirms), never at a small candle. | 25 % |
 
-Each step is a share of the position held, whatever number of slices built it: a trade of 3 slices still has all 5 steps and its runner (decided 2026-12-17). These sizes are the starting values (decided 2026-12-17). They are monitored and optimised in E5/E6.
+**One exit per slice** (decided 2026-12-20, `decisions/2026-12-20-one-exit-per-slice.md`; replaces the shares above and "every trade has all 5 steps", 2026-12-17): **x slices entered = x exits**, each closing one whole slice; a re-entered slice adds one exit back (1 = 1).
+- **First exit:** the first ladder level (§5, merge rule included) that pays at least the fees.
+- **Middle exits:** the following levels in order.
+- **Last exit:** the final target, the next wall range (X5).
+- **The runner** (step 5 above) exists only when all 5 slices were entered.
+- Example: 2 slices → the first fee-paying level, then X5.
 
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
