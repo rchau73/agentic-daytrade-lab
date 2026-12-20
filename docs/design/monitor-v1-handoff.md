@@ -198,7 +198,7 @@ The owner reads the screen in Brasília time; the bot's rules stay in UTC (#114,
 | Error | "Could not read the journal: GET /api/journal: 500." and "Retrying in 30 s. Retry now" (`role="alert"`). |
 | Stale | Today's journal is read again every 30 s. When a read fails with rows shown, the rows stay at 45 % opacity under an amber banner: "Could not refresh the journal at 18:01:05 BRT (…). Showing it as read at 18:00:35 BRT, greyed; retrying in 30 s. Retry now". An earlier day is read once (again only after a failure). |
 
-**Server** (ADR 0008: the browser does no trading arithmetic): `GET /api/journal?date=YYYY-MM-DD` (`JournalDay`, `monitor/journal_day.py`) reads the journal read only and returns the rows with their evidence, and per trade the average entry (harmonic, inverse), the P&L in USD, BTC and % of B (before fees), the duration (first entry fill to the last fill) and the stop's basis. A bad date is a 422; a day with no file is an empty day. The bot adds the evidence to its signal, entry and exit `mark` lines (`bot/evidence.py`) and the zone and edge to its `trade` line.
+**Server** (ADR 0008: the browser does no trading arithmetic): `GET /api/journal?date=YYYY-MM-DD` (`JournalDay`, `monitor/journal_day.py`) reads the journal read only and returns the rows with their evidence, and per trade the average entry (harmonic, inverse), the P&L in USD, BTC and % of B (net of fees since #215: the exchange's fee per fill when journaled, else estimated at the taker rate; the gross and the fees ride along), the duration (first entry fill to the last fill) and the stop's basis. A bad date is a 422; a day with no file is an empty day. The bot adds the evidence to its signal, entry and exit `mark` lines (`bot/evidence.py`) and the zone and edge to its `trade` line.
 
 ```gherkin
 Scenario: the decision's evidence
@@ -231,7 +231,7 @@ Scenario: navigation
    - **Balance:** `info`, dotted 1 px, on the left scale (8 decimals), drawn under the P&L.
    - **Trades:** one marker per closed trade on the line: a gain ▲ above it, a loss ▼ below it, the signed USD as its text ("−43.06"), so colour is never the only signal. Hovering a marker's time shows a tooltip: "Trade 5992083 · ▲ Long · closed 18/12 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)".
    - Time axis and crosshair in BRT (time.ts), as the other charts.
-4. **Closed trades** (a real `<table>`, `scope="col"`): Trade · Closed, side and P&L (before fees) · Detail, with the link "Open 2026-12-18 in Detail" (`/detail?date=…`). The table is the markers' keyboard and screen-reader way in.
+4. **Closed trades** (a real `<table>`, `scope="col"`): Trade · Closed, side and P&L (net of fees, #215: the gross and the fees in the row's tooltip) · Detail, with the link "Open 2026-12-18 in Detail" (`/detail?date=…`). The table is the markers' keyboard and screen-reader way in.
 5. **Not known** (when there is): the server's reasons, e.g. "No equity snapshots yet: the books service stores one a minute; until then the line is the daily books (00:00 UTC)".
 6. A footer: "Read at 18:00:05 BRT · last snapshot 18:00:00 BRT · books since 2026-12-18 (UTC)".
 

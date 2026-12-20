@@ -9,9 +9,11 @@ import {
   lineStart,
   lineWindow,
   PERIOD_GROUPS,
+  feesTile,
   periodTiles,
   progress,
   staleState,
+  tradeFees,
   tradeLine,
   UNITS,
   type Progress,
@@ -89,6 +91,7 @@ export function PerformancePage({ search }: { search: string }) {
     navigate(choiceUrl(next.period ?? period, next.unit ?? unit), true);
   const data = load.state === "ready" || load.state === "failed" ? load.data : previous;
   const empty = data === null ? null : emptyState(data);
+  const fees = data === null ? null : feesTile(data.tiles.fees_today);
   const stale = data === null ? null : staleState(data);
   const greyed = load.state !== "ready" || stale !== null;
 
@@ -189,10 +192,11 @@ export function PerformancePage({ search }: { search: string }) {
               Loading the new period…
             </p>
           )}
-          <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5" aria-label="Summary" data-testid="performance-tiles">
+          <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6" aria-label="Summary" data-testid="performance-tiles">
             {periodTiles(data).map((tile) => (
               <TileCard key={tile.label} tile={tile} />
             ))}
+            {fees && <TileCard tile={fees} testId="tile-fees-today" />}
             <ProgressCard p={progress(data.tiles.today, "day")} testId="tile-today" />
             <ProgressCard p={progress(data.tiles.week, "week")} testId="tile-week" />
           </section>
@@ -252,9 +256,9 @@ export function PerformancePage({ search }: { search: string }) {
   );
 }
 
-function TileCard({ tile }: { tile: Tile }) {
+function TileCard({ tile, testId }: { tile: Tile; testId?: string }) {
   return (
-    <div className={`${CARD} px-3 py-2`} title={tile.title}>
+    <div className={`${CARD} px-3 py-2`} title={tile.title} data-testid={testId}>
       <h2 className="text-[11px] text-muted">{tile.label}</h2>
       <p className={`text-[20px] font-semibold ${TONE[tile.tone]}`}>{tile.value}</p>
       <p className="text-[12px] text-muted">{tile.detail}</p>
@@ -293,7 +297,7 @@ function TradesTable({ data }: { data: PerformanceData }) {
               Trade
             </th>
             <th scope="col" className="px-3 py-1 font-normal">
-              Closed, side and P&amp;L (before fees)
+              Closed, side and P&amp;L (net of fees)
             </th>
             <th scope="col" className="px-3 py-1 font-normal">
               Detail
@@ -302,7 +306,7 @@ function TradesTable({ data }: { data: PerformanceData }) {
         </thead>
         <tbody>
           {data.trades.map((t) => (
-            <tr key={t.trade_id} className="border-t border-line/60" title={utcExact(t.closed_at)}>
+            <tr key={t.trade_id} className="border-t border-line/60" title={`${utcExact(t.closed_at)} · ${tradeFees(t)}`}>
               <td className="whitespace-nowrap px-3 py-1">{t.trade_id}</td>
               <td className={`px-3 py-1 ${t.pnl_usd === null ? "" : t.pnl_usd < 0 ? "text-down-text" : t.pnl_usd > 0 ? "text-up-text" : ""}`}>
                 {tradeLine(t, data.asset).replace(`Trade ${t.trade_id} · `, "")}

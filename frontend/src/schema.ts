@@ -13,6 +13,7 @@ export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
 export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed";
 export type TradeStatus = "open" | "closed";
+export type FeeSource = "exchange" | "estimated" | "mixed";
 export type PerformancePeriod = "1h" | "4h" | "8h" | "12h" | "1d" | "2d" | "3d" | "1w" | "1M" | "all";
 export type PerformanceUnit = "btc" | "usd";
 export type PointSource = "book" | "snapshot";
@@ -482,6 +483,11 @@ export interface JournalTradeData {
   last_fill: string | null;
   duration_s: number | null;
   events: JournalEventData[];
+  gross_pnl_usd: number | null;
+  gross_pnl_btc: number | null;
+  fees_usd: number | null;
+  fees_btc: number | null;
+  fees_source: FeeSource | null;
 }
 
 /** `GET /api/journal?date=YYYY-MM-DD`: the bot's journal of one UTC day, read only (#154). */
@@ -514,6 +520,11 @@ export interface PerformanceTrade {
   pnl_usd: number | null;
   pnl_btc: number | null;
   pnl_b_pct: number | null;
+  gross_pnl_usd: number | null;
+  gross_pnl_btc: number | null;
+  fees_usd: number | null;
+  fees_btc: number | null;
+  fees_source: FeeSource | null;
 }
 
 /** The day's or the week's P&L against the books' target and drawdown (C3-C5), as the top */
@@ -536,6 +547,22 @@ export interface LimitProgress {
   to_drawdown_btc: number | null;
 }
 
+/** Today (since 00:00 UTC) in the trades and in the account (#215). `trades` closed today; */
+export interface FeesToday {
+  trades: number;
+  gross_usd: number | null;
+  gross_btc: number | null;
+  fees_usd: number | null;
+  fees_btc: number | null;
+  net_usd: number | null;
+  net_btc: number | null;
+  account_usd: number | null;
+  account_btc: number | null;
+  other_usd: number | null;
+  other_btc: number | null;
+  fees_source: FeeSource | null;
+}
+
 /** The summary tiles. The period P&L in the coin, USD and % of today's B (the coin's, of */
 export interface PerformanceTiles {
   pnl_btc: number | null;
@@ -551,6 +578,9 @@ export interface PerformanceTiles {
   today: LimitProgress;
   week: LimitProgress;
   b_btc: number | null;
+  fees_usd: number | null;
+  fees_btc: number | null;
+  fees_today: FeesToday | null;
 }
 
 /** `GET /api/performance?period=…&unit=btc|usd` (#155): the accumulated P&L, the balance and */
@@ -672,6 +702,7 @@ export interface AnalystGroup {
   stops: number;
   runners_btc: number;
   runners: number;
+  fees_btc: number;
 }
 
 /** The statistics of one source (live or shadow): all its trades, then by setup, by session */
@@ -709,6 +740,7 @@ export interface AnalystTrade {
   pnl_b_pct: number | null;
   exit: string;
   lines: string[];
+  fees_btc: number;
 }
 
 /** One result a study reports in its JSON summary (`docs/research/<name>.json`). */
@@ -739,6 +771,7 @@ export interface AnalystBooks {
   b_btc: number | null;
   live_pnl_btc: number;
   live_pnl_b_pct: number | null;
+  live_fees_btc: number;
 }
 
 /** The statistics of a period, computed in Python from the journal, the books and the */

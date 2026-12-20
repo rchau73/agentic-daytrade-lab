@@ -2,8 +2,9 @@
 
 Per source (live, shadow), for all the trades and by setup, session, gamma regime and weekday
 or weekend: the count, the wins and losses (a result above or below 0 BTC), the win rate, the
-expectancy (the mean result) in R, BTC and % of the day's B, the totals, the mean win and loss,
-MAE and MFE where journaled, what the stops cost and what the runners earned. Then the same
+expectancy (the mean result, net of fees since #215) in R, BTC and % of the day's B, the totals,
+the mean win and loss, MAE and MFE where journaled, what the stops cost, what the runners earned
+and the fees paid. Then the same
 figures for all the trades against the previous period of the same length, and the books.
 
 Rounding, once, here: R to 3 decimals, BTC to 8, % of B to 3, the win rate to 1. The number
@@ -131,6 +132,7 @@ def group(key: str, trades: list[ClosedTrade], b_pct: dict[int, float | None]) -
         stops=sum(t.stops for t in trades),
         runners_btc=round(sum(t.runner_btc for t in trades), BTC_DIGITS),
         runners=sum(1 for t in trades if t.runner),
+        fees_btc=round(sum(t.fees_btc for t in trades), BTC_DIGITS),
     )
 
 
@@ -207,6 +209,7 @@ def _books(
         b_btc=None if mean_b is None else round(mean_b, BTC_DIGITS),
         live_pnl_btc=pnl,
         live_pnl_b_pct=None if not mean_b else round(pnl / mean_b * 100, PCT_DIGITS),
+        live_fees_btc=round(sum(t.fees_btc for t in trades if t.source == "live"), BTC_DIGITS),
     )
 
 
@@ -226,6 +229,7 @@ def _trade_row(trade: ClosedTrade, b_pct: float | None) -> AnalystTrade:
         pnl_b_pct=b_pct,
         exit=trade.exit,
         lines=trade.lines,
+        fees_btc=round(trade.fees_btc, BTC_DIGITS),
     )
 
 

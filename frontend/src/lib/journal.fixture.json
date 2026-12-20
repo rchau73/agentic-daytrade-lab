@@ -19,9 +19,9 @@
       "filled_btc": 0.32173993,
       "exited_usd": 14670.0,
       "average_entry": 45595.83,
-      "pnl_usd": -43.06,
-      "pnl_btc": -0.00094715,
-      "pnl_b_pct": -0.109,
+      "pnl_usd": -57.73,
+      "pnl_btc": -0.00126936,
+      "pnl_b_pct": -0.146,
       "b": 39550.0,
       "first_fill": "2026-12-18T20:15:30.250Z",
       "last_fill": "2026-12-18T20:40:10.100Z",
@@ -272,7 +272,12 @@
           "reason": "flat",
           "evidence": null
         }
-      ]
+      ],
+      "gross_pnl_usd": -43.06,
+      "gross_pnl_btc": -0.00094715,
+      "fees_usd": 14.67,
+      "fees_btc": 0.00032221,
+      "fees_source": "estimated"
     }
   ],
   "events": [

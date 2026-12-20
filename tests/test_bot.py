@@ -831,6 +831,12 @@ def test_a_resting_exit_fills_between_closes(tmp_path: Path) -> None:
         assert sum(s["amount"] for s in world.fake.stops()) == world.fake.position == SLICE
         fills = [x for x in world.events("fill") if x["kind"] == "close"]
         assert [(x["price"], x["amount"]) for x in fills] == [(level, SLICE)]
+        # #215: the exchange's fee rides on the fill line
+        assert (fills[0]["fee"], fills[0]["fee_currency"], fills[0]["liquidity"]) == (
+            fill["fee"],
+            "BTC",
+            "T",
+        )
         exit_ = [x for x in world.events("exit")]
         assert exit_[-1]["step"] == 1 and exit_[-1]["price"] == level
         mark = [x for x in world.events("mark") if x["kind"] == "exit"][-1]

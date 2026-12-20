@@ -14,7 +14,10 @@
 The setup is the rule: "continuation pullback" or "trend continuation" is **continuation**,
 anything else (close inside, rejection) the **wall range**. The result in BTC is the Detail
 page's (`journal_day.figures`): each closing fill's amount x (1/average entry - 1/price), signed
-by the side. **R** is that result over the risk to the initial stop, Σ amount x |1/entry - 1/stop|.
+by the side, **net of fees** (#215): every fill's fee, entries and exits, the exchange's when the
+`fill` line carries it, else the taker rate (maker on an "M" fill) x amount / price
+(`bot.journal.fill_fee`). **R** is that net result over the risk to the initial stop, Σ amount x
+|1/entry - 1/stop|. A stop's or the runner's share is net of its own fills' fees.
 A **stop** is a protective stop's fill; once step 4 has filled, a stop fill is the **runner's**
 trailing stop, and so is a step 5 fill.
 
@@ -47,7 +50,8 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agentic_daytrade_lab.bot.journal import BotJournal, parse_time
+from agentic_daytrade_lab.bot.journal import BotJournal, fill_fee, parse_time
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +63,8 @@ WALL_RANGE = "wall range"
 CONTINUATION = "continuation"
 DEFENDED_LEVEL = "defended level"
 SESSIONS = ("Asia", "Europe", "US")
+TAKER_FEE = ConstitutionConfig().taker_fee
+"""The rate a fill journaled without the exchange's fee (before #215) is estimated with."""
 MAX_LINES = 8
 """Journal lines kept per trade for the narrative: enough to say why, short enough to send."""
 
@@ -93,8 +99,10 @@ class ClosedTrade:
     closed_at: datetime
     regime: str
     pnl_btc: float
+    """Net of fees (#215): a live trade's gross less its fills' fees; a shadow's as it says."""
     r: float | None
     exit: str
+    fees_btc: float = 0.0
     stops_btc: float = 0.0
     stops: int = 0
     runner_btc: float = 0.0
@@ -119,6 +127,8 @@ class _Fill:
     at: datetime
     label: str
     kind: str
+    fee: float = 0.0
+    """In the coin: the exchange's, or estimated (`fill_fee`)."""
 
 
 @dataclass
@@ -216,7 +226,14 @@ def _fold(
         at = parse_time(record.get("fill_time") or record["time"])
         kind = str(record.get("kind"))
         trade.fills.append(
-            _Fill(float(record["amount"]), float(record["price"]), at, str(record["label"]), kind)
+            _Fill(
+                float(record["amount"]),
+                float(record["price"]),
+                at,
+                str(record["label"]),
+                kind,
+                fill_fee(record, TAKER_FEE).coin,
+            )
         )
     elif event == "slice" and trade.stop is None and record.get("stop") is not None:
         trade.stop = float(record["stop"])  # a line from before the trade's stop was journaled
@@ -284,9 +301,11 @@ def _live_closed(trade: _Live, decisions: dict[datetime, str]) -> ClosedTrade | 
     sign = 1.0 if trade.side == "buy" else -1.0
 
     def pnl(fill: _Fill) -> float:
-        return sign * fill.amount * (1 / average - 1 / fill.price)
+        return sign * fill.amount * (1 / average - 1 / fill.price) - fill.fee
 
-    total = stops_btc = runner_btc = 0.0
+    fees = sum(f.fee for f in trade.fills)
+    total = -sum(f.fee for f in entries)
+    stops_btc = runner_btc = 0.0
     stops = 0
     runner = False
     level_done = False
@@ -328,6 +347,7 @@ def _live_closed(trade: _Live, decisions: dict[datetime, str]) -> ClosedTrade | 
         pnl_btc=total,
         r=r,
         exit=how,
+        fees_btc=fees,
         stops_btc=stops_btc,
         stops=stops,
         runner_btc=runner_btc,
