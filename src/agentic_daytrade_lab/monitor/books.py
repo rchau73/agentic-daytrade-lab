@@ -56,7 +56,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -65,9 +64,9 @@ from typing import Any
 
 import httpx
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.deribit import MAINNET, from_ms, to_ms
 from agentic_daytrade_lab.data.store import AccountStore, EquitySnapshot
 from agentic_daytrade_lab.monitor.account import (
@@ -281,10 +280,7 @@ TRANSFER_SCHEMA = pa.schema(
 
 
 def _write(path: Path, rows: list[dict[str, Any]], schema: pa.Schema) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    pq.write_table(pa.Table.from_pylist(rows, schema=schema), tmp)
-    os.replace(tmp, path)
+    atomic.write_parquet(path, pa.Table.from_pylist(rows, schema=schema))  # #176
 
 
 class BooksStore:
@@ -321,7 +317,7 @@ class BooksStore:
         path = self.path(asset, day)
         if not path.exists():
             return None
-        raw = pq.read_table(path).to_pylist()[0]
+        raw = atomic.read_parquet(path).to_pylist()[0]
         taken_at = raw.get("taken_at")  # books before #123 have neither `late` nor `taken_at`
         known = {f.name for f in fields(DayBook)}
         book = DayBook(
@@ -363,7 +359,7 @@ class BooksStore:
             return []
         return [
             Transfer(**{**raw, "time": raw["time"].astimezone(UTC)})
-            for raw in pq.read_table(path).to_pylist()
+            for raw in atomic.read_parquet(path).to_pylist()
         ]
 
 

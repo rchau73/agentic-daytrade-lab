@@ -4,11 +4,13 @@ Candles, walls, the walls' touch records, the day's sigma, flow and the account'
 snapshots (#155) each have their own store below.
 
 Layout: `<root>/candles/interval=30s/instrument=BTC-PERPETUAL/date=2026-12-17/part.parquet`.
-Writing a day again replaces it, so a backfill can be re-run safely.
+Writing a day again replaces it, so a backfill can be re-run safely. Every write is atomic
+(`atomic.py`, #176): a temporary file beside the target, then `os.replace`, so the bot, the
+monitor and the books, reading while a recorder writes, see the old file or the new one.
 """
 
+import contextlib
 import json
-import os
 import shutil
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -17,8 +19,8 @@ from pathlib import Path
 
 import duckdb
 import pyarrow as pa
-import pyarrow.parquet as pq
 
+from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import (
     FLOW_SCHEMA,
@@ -58,24 +60,40 @@ class CandleStore:
         written = []
         for (day, interval), group in sorted(by_day.items()):
             path = self._dir(instrument, interval, day) / "part.parquet"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            pq.write_table(_table(group), path)
+            atomic.write_parquet(path, _table(group))  # readers never see half a file (#176)
             written.append(path)
         return written
 
     def read(
         self, instrument: str, interval: timedelta, start: datetime, end: datetime
     ) -> list[Candle]:
-        """Candles that start in [start, end), oldest first."""
-        pattern = self._dir(instrument, interval, None) / "date=*" / "*.parquet"
-        if not any(pattern.parent.parent.glob("date=*/*.parquet")):
+        """Candles that start in [start, end), oldest first.
+
+        Only the days that can hold them are read, each through one open file
+        (`atomic.read_parquet`): a recorder replacing today's file mid-read never mixes two
+        versions of it (#176).
+        """
+        tables = []
+        first, last = start.astimezone(UTC).date(), end.astimezone(UTC).date()
+        for folder in sorted(self._dir(instrument, interval, None).glob("date=*")):
+            try:
+                day = date.fromisoformat(folder.name.removeprefix("date="))
+            except ValueError:
+                continue
+            if not first <= day <= last:
+                continue
+            for path in sorted(folder.glob("*.parquet")):
+                with contextlib.suppress(FileNotFoundError):  # retention removed it meanwhile
+                    tables.append(atomic.read_parquet(path, SCHEMA.names).cast(SCHEMA))
+        if not tables:
             return []
+        candles = pa.concat_tables(tables)  # noqa: F841  (the name duckdb's query reads)
         columns = ", ".join(SCHEMA.names)
         with duckdb.connect() as db:
             rows = db.execute(
-                f"SELECT {columns} FROM read_parquet($path, hive_partitioning = false) "
+                f"SELECT {columns} FROM candles "
                 "WHERE start >= $start AND start < $end ORDER BY start",
-                {"path": str(pattern), "start": start, "end": end},
+                {"start": start, "end": end},
             ).fetchall()
         return [
             Candle(s.astimezone(UTC), interval, o, h, low, c, b, sv, n, bv)
@@ -183,10 +201,9 @@ class WallStore:
     ) -> Path:
         """Replace one day's file at one interval with `rows` (written whole, then renamed)."""
         path = self.path(asset, day, interval)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        pq.write_table(pa.Table.from_pylist([asdict(r) for r in rows], schema=WALL_SCHEMA), tmp)
-        os.replace(tmp, path)
+        atomic.write_parquet(
+            path, pa.Table.from_pylist([asdict(r) for r in rows], schema=WALL_SCHEMA)
+        )
         return path
 
     def read(self, asset: str, day: date, interval: timedelta = ONE_MINUTE) -> list[WallRow]:
@@ -197,7 +214,7 @@ class WallStore:
         path = self.path(asset, day, interval)
         if not path.exists():
             return []
-        return [WallRow.from_dict(raw) for raw in pq.read_table(path).to_pylist()]
+        return [WallRow.from_dict(raw) for raw in atomic.read_parquet(path).to_pylist()]
 
     def assets(self) -> list[str]:
         """Every asset with a walls folder, sorted."""
@@ -241,11 +258,8 @@ class TouchStore:
 
     def write(self, asset: str, day: date, touches: Sequence[WallTouch]) -> Path:
         path = self.path(asset, day)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
         table = pa.Table.from_pylist([asdict(t) for t in touches], schema=TOUCH_SCHEMA)
-        pq.write_table(table, tmp)
-        os.replace(tmp, path)
+        atomic.write_parquet(path, table)
         return path
 
     def read(self, asset: str, day: date) -> list[WallTouch] | None:
@@ -253,7 +267,7 @@ class TouchStore:
         path = self.path(asset, day)
         if not path.exists():
             return None
-        return [WallTouch(**raw) for raw in pq.read_table(path).to_pylist()]
+        return [WallTouch(**raw) for raw in atomic.read_parquet(path).to_pylist()]
 
 
 class SigmaStore:
@@ -271,10 +285,7 @@ class SigmaStore:
     def write(self, row: SigmaRow) -> Path:
         """Write the day's row (writing it again replaces it), via a temporary name."""
         path = self.path(row.asset, row.day)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        pq.write_table(pa.Table.from_pylist([asdict(row)], schema=SIGMA_SCHEMA), tmp)
-        os.replace(tmp, path)
+        atomic.write_parquet(path, pa.Table.from_pylist([asdict(row)], schema=SIGMA_SCHEMA))
         return path
 
     def read(self, asset: str, day: date) -> SigmaRow | None:
@@ -282,7 +293,7 @@ class SigmaStore:
         path = self.path(asset, day)
         if not path.exists():
             return None
-        raw = pq.read_table(path).to_pylist()[0]
+        raw = atomic.read_parquet(path).to_pylist()[0]
         iv_at = raw.get("iv_at")  # rows before #119 have neither `late` nor `iv_at`
         return SigmaRow(
             **{
@@ -401,10 +412,9 @@ class FlowStore:
     def write_recent(self, instrument: str, rows: Sequence[FlowRow]) -> None:
         """Replace the recent rows (written whole, then renamed: a reader never sees half)."""
         path = self._dir(instrument, "features", None) / "recent.parquet"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        pq.write_table(pa.Table.from_pylist([row_to_dict(r) for r in rows], FLOW_SCHEMA), tmp)
-        os.replace(tmp, path)
+        atomic.write_parquet(
+            path, pa.Table.from_pylist([row_to_dict(r) for r in rows], FLOW_SCHEMA)
+        )
 
     def read_recent(self, instrument: str) -> list[FlowRow]:
         """The rows of the last couple of minutes, oldest first; empty when none were written."""
@@ -412,17 +422,14 @@ class FlowStore:
         if not path.exists():
             return []
         out = []
-        for raw in pq.read_table(path).to_pylist():
+        for raw in atomic.read_parquet(path).to_pylist():
             raw["time"] = raw["time"].astimezone(UTC)
             out.append(row_from_dict(raw))
         return out
 
     def write_latest(self, instrument: str, last_end: datetime) -> None:
         path = self._dir(instrument, "features", None) / "latest.json"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"end": last_end.isoformat()}))
-        os.replace(tmp, path)
+        atomic.write_text(path, json.dumps({"end": last_end.isoformat()}))
 
     def age(self, instrument: str, now: datetime) -> timedelta | None:
         """The flow's age at `now` (C10), from `latest.json`; None when nothing was recorded."""
@@ -450,11 +457,8 @@ class FlowStore:
     def _write_part(self, instrument: str, kind: str, day: date, table: pa.Table) -> Path:
         first = table.column(0)[0].as_py()
         folder = self._dir(instrument, kind, day)
-        folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"part-{first:%H%M%S%f}.parquet"
-        tmp = path.with_suffix(".tmp")
-        pq.write_table(table, tmp, compression="zstd")
-        os.replace(tmp, path)
+        atomic.write_parquet(path, table, compression="zstd")
         return path
 
     def _dir(self, instrument: str, kind: str, day: date | None) -> Path:
@@ -522,11 +526,8 @@ class AccountStore:
     def write_day(self, asset: str, day: date, snapshots: Sequence[EquitySnapshot]) -> Path:
         """Replace one day's file with `snapshots` (written whole, then renamed)."""
         path = self.path(asset, day)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
         table = pa.Table.from_pylist([asdict(s) for s in snapshots], schema=EQUITY_SCHEMA)
-        pq.write_table(table, tmp)
-        os.replace(tmp, path)
+        atomic.write_parquet(path, table)
         return path
 
     def read_day(self, asset: str, day: date) -> list[EquitySnapshot]:
@@ -536,7 +537,7 @@ class AccountStore:
             return []
         return [
             EquitySnapshot(**{**raw, "time": raw["time"].astimezone(UTC)})
-            for raw in pq.read_table(path).to_pylist()
+            for raw in atomic.read_parquet(path).to_pylist()
         ]
 
     def read(self, asset: str, start: datetime, end: datetime) -> list[EquitySnapshot]:
