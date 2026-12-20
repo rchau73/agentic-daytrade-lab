@@ -1,0 +1,91 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/playbook-replay.md",
+  "study": "playbook-replay",
+  "title": "The real wall-range playbook on 74 days of rebuilt walls",
+  "status": "no edge",
+  "summary": "The bot's own rules on rebuilt walls: 634 trades in sample at -0.29 R (-6.6 bp), 321 out of sample at -0.23 R (-6.8 bp); with its limits the account averages -0.24 % of B a day.",
+  "findings": [
+    {
+      "name": "E [R], in sample",
+      "value": -0.288,
+      "unit": "R",
+      "n": 634,
+      "low": -0.3447,
+      "high": -0.2313,
+      "note": null
+    },
+    {
+      "name": "E [bp], in sample",
+      "value": -6.6134,
+      "unit": "bp",
+      "n": 634,
+      "low": -8.5726,
+      "high": -4.6542,
+      "note": null
+    },
+    {
+      "name": "E [R], out of sample",
+      "value": -0.2349,
+      "unit": "R",
+      "n": 321,
+      "low": -0.3328,
+      "high": -0.1371,
+      "note": null
+    },
+    {
+      "name": "E [bp], out of sample",
+      "value": -6.8309,
+      "unit": "bp",
+      "n": 321,
+      "low": -10.4979,
+      "high": -3.1639,
+      "note": null
+    },
+    {
+      "name": "E [bp], sells only, out of sample",
+      "value": -7.1957,
+      "unit": "bp",
+      "n": 297,
+      "low": -10.9874,
+      "high": -3.4039,
+      "note": "in sample -4.7 bp"
+    },
+    {
+      "name": "mean day P&L, the bot with its limits",
+      "value": -0.2434,
+      "unit": "% of B",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "days at C3 (≤ -0.45 % of B)",
+      "value": 32.0,
+      "unit": "days",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "days up",
+      "value": 3.0,
+      "unit": "days",
+      "n": 74,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "decisions at the same close as the bot's (12-18/19)",
+      "value": 0.7768,
+      "unit": "rate",
+      "n": 112,
+      "low": null,
+      "high": null,
+      "note": "78 on the same side"
+    }
+  ]
+}

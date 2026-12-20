@@ -1,0 +1,1013 @@
+"""The bot's own wall-range playbook replayed on rebuilt walls (#198, E2).
+
+**The bot's rules, not a copy of them.** Every rule is the trading code the bot runs, called the
+way `bot/trader.py` calls it, bar by bar:
+
+- each **30 s close**: `entries.on_close` (the working stop at the close, moved by the next
+  closes, the zone and its edge, the DCA rule E2-E5, the flow gate, `check_order` and the
+  drawdown cap C2), then X5's 30-second exception (`exits.on_close_30s`);
+- each **5-minute close**: `exits.on_close_5m` (the runner's target and its trail), then
+  `playbook.decide` on the walls row known at the close, the trend continuation
+  (`continuation.on_close_5m` and `apply`), and a look-to decision opens a build
+  (`entries.start_build`: the 5/5 swing stop limited by the edge; `continuation.start_build` for
+  a pullback) followed at once by `entries.on_flow`, as the bot's `_on_flow(force=True)`;
+- **between closes**, the exchange: the working stop-limit fills, each slice's stop fires, and
+  the resting exits fill (`exits.on_touch`, which plans them with `exits.resting_exits` and takes
+  each fill with `exits.on_exit_fill`: break-even after exits 1 and 2, the merge rule, the steps
+  15/20/20/20/25 %);
+- the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2), the day's and the
+  week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
+  carries over), `close_all_due` at each 30 s close (C3).
+
+The replay only plays the exchange and the clock. **Its assumptions** (each in the report):
+- *Fills inside a 30 s bar.* The order of the high and the low is unknown, so the worse is
+  assumed: a slice's stop is checked before any resting exit, and a bar that stops a slice fills
+  no exit; a slice that fills in a bar that also reaches its stop is stopped in that bar.
+- *Entry:* the stop-limit fills at its trigger + one tick (at the open + one tick on a gap), never
+  past its limit (4 ticks); a gap past the limit does not fill in that bar. Taker fee.
+- *Resting exits* (reduce-only limits) fill when the price trades one tick through them, at their
+  limit, maker fee (0 %). Stops, X5, the runner's exit and close-alls are market: the bar's close
+  (a stop: its trigger or the gapped open) minus one tick, taker fee 0.05 %.
+- *The flow gate* is read at the 30 s closes only (the bot reads it every second), from the 30 s
+  bar's buy and sell aggression as one flow row (the decay over 15 s half-lives then weighs the
+  bars before at 1/4, 1/16...). Where the bars have no aggressor side (Binance spot) the gate and
+  the continuation cannot be evaluated: the gate is taken as go and the continuation is off.
+- *C10:* the 30 s candles and the flow are fresh by construction; the walls count as fresh up to
+  `walls_max_age` (the live limit is 2 minutes, the rebuilt walls are hourly). No macro calendar
+  (C9), no kill switch, no re-entries (§7: the bot does not do them yet), and `check_order` sees
+  a healthy connection.
+- *Sizing:* B = the DVOL band x a fixed collateral / a fixed initial-margin rate (the PRD's
+  example: 22,979 USD, 3.09 %): 37-112 K USD notional. P&L is measured in BTC; the collateral
+  does not compound.
+"""
+
+import bisect
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+
+import numpy as np
+
+from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.flow import FlowRow
+from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
+from agentic_daytrade_lab.data.walls import WallRow
+from agentic_daytrade_lab.research.store import Bars, aggregate
+from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
+from agentic_daytrade_lab.trading import continuation, entries, exits, playbook
+from agentic_daytrade_lab.trading.constitution import (
+    AccountState,
+    ConstitutionConfig,
+    Leg,
+    b_in_btc,
+    close_all_due,
+    day_budget,
+    day_limits,
+    margin_band,
+    slice_amount,
+    worst_case_loss,
+)
+from agentic_daytrade_lab.trading.entries import Build, Direction, SliceSize
+from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule
+
+DAY = 86400
+WEEK_ANCHOR = 4  # 1970-01-01 was a Thursday: (day + 3) % 7 == 0 is a Monday
+THIRTY = timedelta(seconds=30)
+FIVE = timedelta(minutes=5)
+HISTORY_5M = 576  # the bot's 2 days of 5-minute candles
+EPS = 1e-9
+SECOND = timedelta(seconds=1)
+
+
+# --------------------------------------------------------------------------- inputs
+
+
+@dataclass(frozen=True)
+class ReplayConfig:
+    name: str = "the playbook as the bot runs it"
+    gate: bool = True
+    """The flow gate where the bars have aggression; False: always go (a variant)."""
+    continuation: bool = True
+    """The trend continuation where the bars have aggression (it needs the flow)."""
+    ranks: tuple[int, ...] = (1, 2, 3)
+    """The wall ranks traded (#164: all three). A variant may drop some."""
+    rules: tuple[Rule, ...] = (Rule.CLOSE_INSIDE, Rule.REJECTION, Rule.PULLBACK)
+    sides: tuple[Direction, ...] = ("buy", "sell")
+    collateral_usd: float = 22_979.0
+    im_rate: float = 0.0309
+    walls_max_age: timedelta = timedelta(minutes=90)
+    maker_fee: float = 0.0
+    taker_fee: float = 0.0005
+    tick: float = 0.5
+    optimistic: bool = False
+    """A bound, not the bot: inside a 30 s bar the resting exits fill first and on a touch, and
+    a slice is never stopped in the bar it filled."""
+
+
+@dataclass(frozen=True)
+class Series:
+    """30 s bars with their candles, the 5-minute candles and which bar closes each."""
+
+    bars: Bars
+    aggressor: np.ndarray
+    """Per 30 s bar: the bar has the aggressor side (Deribit's trades), so the flow is known."""
+    c30: list[Candle]
+    c5: list[Candle]
+    five_last: list[int]
+    closing: dict[int, int]
+    c5_start: list[int]  # epoch seconds
+
+    @staticmethod
+    def of(bars: Bars, aggressor: np.ndarray) -> "Series":
+        c30 = candles(bars, THIRTY, aggressor)
+        five, last = aggregate(bars, FIVE)
+        agg5 = np.ones(len(five), dtype=bool)
+        if len(five):
+            # a 5-minute bar has aggression when its last 30 s bar has
+            agg5 = aggressor[np.asarray(last, dtype=np.int64)]
+        c5 = candles(five, FIVE, agg5)
+        last_l = [int(x) for x in last]
+        return Series(
+            bars=bars,
+            aggressor=aggressor,
+            c30=c30,
+            c5=c5,
+            five_last=last_l,
+            closing={k: j for j, k in enumerate(last_l)},
+            c5_start=[int(x) for x in five.t],
+        )
+
+
+def candles(bars: Bars, interval: timedelta, aggressor: np.ndarray) -> list[Candle]:
+    """`Candle`s for the bot's functions. With no aggressor side, the volume is split in half
+    (the VWAP and the impulse rule read the total; the flow reads nothing from it)."""
+    out: list[Candle] = []
+    buy = np.where(aggressor, np.nan_to_num(bars.buy), bars.v / 2)
+    sell = np.where(aggressor, np.nan_to_num(bars.sell), bars.v / 2)
+    for i in range(len(bars)):
+        out.append(
+            Candle(
+                start=datetime.fromtimestamp(int(bars.t[i]), tz=UTC),
+                interval=interval,
+                open=float(bars.o[i]),
+                high=float(bars.h[i]),
+                low=float(bars.low[i]),
+                close=float(bars.c[i]),
+                buy_volume=float(buy[i]),
+                sell_volume=float(sell[i]),
+                trades=1,
+            )
+        )
+    return out
+
+
+def flow_row(end: datetime, buy: float, sell: float) -> FlowRow:
+    """One 30 s bar's aggression as a flow row ending at the bar's close (the gate reads only
+    the volumes and the end)."""
+    return FlowRow(
+        time=end - SECOND,
+        buy_volume=buy,
+        sell_volume=sell,
+        delta=buy - sell,
+        cvd=0.0,
+        trades=0,
+        slope_5s=0.0,
+        slope_15s=0.0,
+        slope_30s=0.0,
+        large_threshold=None,
+        large_prints=0,
+        large_volume=0.0,
+        book_ok=False,
+        best_bid=None,
+        best_ask=None,
+        bid_prices=(),
+        bid_sizes=(),
+        ask_prices=(),
+        ask_sizes=(),
+        bid_added=0.0,
+        bid_pulled=0.0,
+        ask_added=0.0,
+        ask_pulled=0.0,
+        bid_absorption=0.0,
+        ask_absorption=0.0,
+    )
+
+
+def spot_walls(rows: Sequence[WallRow], spot: Bars) -> list[WallRow]:
+    """The rows in Binance spot terms: each moved by the basis measured at its own snapshot
+    (the spot 30 s close known by then - the chain's underlying), never a later price."""
+    out = []
+    ends = spot.t + spot.seconds
+    for row in rows:
+        k = int(np.searchsorted(ends, int(row.time.timestamp()), side="right")) - 1
+        if row.spot is None or k < 0 or int(row.time.timestamp()) - int(ends[k]) > 600:
+            out.append(row)
+            continue
+        out.append(shifted(row, float(spot.c[k]) - row.spot))
+    return out
+
+
+def dvol_at_midnight(dvol_t: np.ndarray, dvol: np.ndarray, day: int) -> float | None:
+    """The DVOL of the hourly candle closed by 00:00 UTC of `day` (C1's daily close)."""
+    if len(dvol_t) == 0:
+        return None
+    k = int(np.searchsorted(dvol_t + 3600, day * DAY, side="right")) - 1
+    if k < 0 or day * DAY - int(dvol_t[k]) > 6 * 3600:
+        return None
+    return float(dvol[k])
+
+
+# --------------------------------------------------------------------------- the walls
+
+
+class HourlyWalls:
+    """The rebuilt hourly rows as they are (moved into spot terms on spot days): the newest row
+    stamped by `now`, fresh while it is at most `max_age` old."""
+
+    name = "hourly rows"
+
+    def __init__(self, rows: Sequence[WallRow], max_age: timedelta) -> None:
+        self.at = WallsAt(rows, max_age)
+
+    def reset(self) -> None:
+        return None
+
+    def row(self, k: int, now: datetime, close: float, five: bool) -> tuple[WallRow | None, bool]:
+        r = self.at.at(now)
+        return r, self.at.fresh(r, now)
+
+
+class RepricedWalls:
+    """The walls recomputed at each 5-minute close from the last snapshot's chain at the price
+    known then (`walls_history.reprice`), in the bars' terms; between closes, the last one."""
+
+    name = "repriced at each 5-minute close"
+
+    def __init__(
+        self,
+        chains: Sequence[Chain],
+        series: "Series",
+        spot_days: set[int],
+        max_age: timedelta,
+    ) -> None:
+        self.chains = sorted(chains, key=lambda c: c.time)
+        self.times = [c.time for c in self.chains]
+        self.ends = series.bars.t + series.bars.seconds
+        self.closes = series.bars.c
+        self.spot_days = spot_days
+        self.max_age = max_age
+        self.current: tuple[WallRow | None, bool] = (None, False)
+        self.at_k = -1
+
+    def reset(self) -> None:
+        self.current = (None, False)
+        self.at_k = -1
+
+    def basis(self, chain: Chain) -> float | None:
+        """The chain's underlying - the bar close known at its snapshot (None: no bar within
+        10 minutes before it)."""
+        ts = int(chain.time.timestamp())
+        j = int(np.searchsorted(self.ends, ts, side="right")) - 1
+        if j < 0 or ts - int(self.ends[j]) > 600:
+            return None
+        return chain.underlying - float(self.closes[j])
+
+    def row(self, k: int, now: datetime, close: float, five: bool) -> tuple[WallRow | None, bool]:
+        if not five and self.at_k >= 0:
+            return self.current
+        self.at_k = k
+        i = bisect.bisect_right(self.times, now) - 1
+        if i < 0:
+            self.current = (None, False)
+            return self.current
+        chain = self.chains[i]
+        basis = self.basis(chain)
+        if basis is None:
+            self.current = (None, False)
+            return self.current
+        row = reprice(chain, now, close + basis)
+        if (int(now.timestamp()) - 1) // DAY in self.spot_days:
+            row = shifted(row, -basis)
+        fresh = row.reason is None and now - chain.time <= self.max_age
+        self.current = (row, fresh)
+        return self.current
+
+
+# --------------------------------------------------------------------------- outputs
+
+
+@dataclass
+class Fill:
+    time: datetime
+    kind: str  # "entry", "stop", "step 1".."step 5", "close"
+    price: float
+    usd: float
+    pnl_btc: float  # net of this fill's fee (an entry: minus its fee)
+    fee_btc: float
+
+
+@dataclass
+class ReplayTrade:
+    number: int
+    direction: Direction
+    decided_at: datetime
+    rule: str
+    reason: str
+    regime: str | None
+    rank: int | None
+    wall: float | None
+    day_type: str | None
+    range_low: float
+    range_high: float
+    stop: float
+    stop_reason: str
+    aggressor: bool
+    walls_time: datetime | None
+    fills: list[Fill] = field(default_factory=list)
+    ended: str = ""
+    closed_at: datetime | None = None
+    slices: int = 0
+
+    @property
+    def side(self) -> int:
+        return 1 if self.direction == "buy" else -1
+
+    @property
+    def entries(self) -> list[Fill]:
+        return [f for f in self.fills if f.kind == "entry"]
+
+    @property
+    def filled_usd(self) -> float:
+        return sum(f.usd for f in self.entries)
+
+    @property
+    def average_entry(self) -> float | None:
+        e = self.entries
+        if not e:
+            return None
+        return sum(f.usd for f in e) / sum(f.usd / f.price for f in e)
+
+    @property
+    def entry_time(self) -> datetime:
+        e = self.entries
+        return e[0].time if e else self.decided_at
+
+    @property
+    def pnl_btc(self) -> float:
+        return sum(f.pnl_btc for f in self.fills)
+
+    @property
+    def gross_btc(self) -> float:
+        return sum(f.pnl_btc + f.fee_btc for f in self.fills)
+
+    @property
+    def fees_btc(self) -> float:
+        return sum(f.fee_btc for f in self.fills)
+
+    def risk_btc(self, config: ConstitutionConfig) -> float:
+        """1 R: the loss in BTC if every slice were stopped at the trade's initial stop, one tick
+        and the taker fees of both sides included (C2's worst case)."""
+        legs = [Leg(f.usd, f.price) for f in self.entries]
+        if not legs:
+            return math.nan
+        fee = config.taker_fee
+        return worst_case_loss(legs, None, self.stop, config) + sum(
+            leg.amount * fee / leg.price for leg in legs
+        )
+
+    def r(self, config: ConstitutionConfig) -> float:
+        risk = self.risk_btc(config)
+        return self.pnl_btc / risk if risk and risk > 0 else math.nan
+
+    @property
+    def bp(self) -> float:
+        notional = sum(f.usd / f.price for f in self.entries)
+        return self.pnl_btc / notional * 1e4 if notional > 0 else math.nan
+
+    @property
+    def steps(self) -> set[int]:
+        return {int(f.kind.split()[1]) for f in self.fills if f.kind.startswith("step")}
+
+
+@dataclass
+class DayBook:
+    day: int
+    b_usd: float
+    b_btc: float
+    dvol: float | None
+    start_equity: float
+    end_equity: float = 0.0
+    c3: bool = False
+    """C3's drawdown was reached (or passed) at a 30 s close."""
+    c4: bool = False
+    """C4's target was reached at a 30 s close."""
+    c5: bool = False
+    """The week's drawdown (C5) stood reached at a 30 s close of this day."""
+    low_pct_b: float = 0.0
+    """The day's lowest P&L at a 30 s close, % of B."""
+    trades: int = 0
+    aggressor: bool = False
+
+    @property
+    def date(self) -> date:
+        return datetime.fromtimestamp(self.day * DAY, tz=UTC).date()
+
+    @property
+    def pnl_btc(self) -> float:
+        return self.end_equity - self.start_equity
+
+    @property
+    def pnl_pct_b(self) -> float:
+        return self.pnl_btc / self.b_btc * 100 if self.b_btc > 0 else math.nan
+
+
+@dataclass
+class DecisionRecord:
+    time: datetime
+    action: str
+    rule: str | None
+    reason: str
+    regime: str | None
+    rank: int | None
+    opened: bool  # it opened a build (no trade was open)
+
+
+@dataclass
+class Run:
+    config: ReplayConfig
+    trades: list[ReplayTrade]
+    days: list[DayBook]
+    decisions: list[DecisionRecord]
+
+    @property
+    def filled(self) -> list[ReplayTrade]:
+        return [t for t in self.trades if t.entries]
+
+
+# --------------------------------------------------------------------------- the replay
+
+
+@dataclass
+class _Open:
+    trade: ReplayTrade
+    build: Build
+    position: exits.Position | None = None
+    pending_filled: float = 0.0
+    pending_price: float | None = None
+    fills_by_label: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def side(self) -> exits.Side:
+        return "long" if self.trade.direction == "buy" else "short"
+
+    @property
+    def size(self) -> float:
+        return 0.0 if self.position is None else self.position.size
+
+
+class Replay:
+    def __init__(
+        self,
+        series: Series,
+        walls: "HourlyWalls | RepricedWalls",
+        dvol_t: np.ndarray,
+        dvol: np.ndarray,
+        config: ReplayConfig | None = None,
+        constitution: ConstitutionConfig | None = None,
+    ) -> None:
+        self.s = series
+        self.walls = walls
+        self.dvol_t = dvol_t
+        self.dvol = dvol
+        self.cfg = config or ReplayConfig()
+        self.const = constitution or ConstitutionConfig()
+        self.entry_settings = entries.DEFAULT_SETTINGS
+        self.exit_settings = exits.DEFAULT_EXIT_SETTINGS
+        self.cont_settings = continuation.DEFAULT_CONTINUATION
+        b = series.bars
+        self.t = [int(x) for x in b.t]
+        self.o = b.o.tolist()
+        self.h = b.h.tolist()
+        self.lo = b.low.tolist()
+        self.c = b.c.tolist()
+        self.buy = np.nan_to_num(b.buy).tolist()
+        self.sell = np.nan_to_num(b.sell).tolist()
+        self.agg = [bool(x) for x in series.aggressor]
+
+    # -- state helpers
+    def _reset(self) -> None:
+        self.open: _Open | None = None
+        self.watch: continuation.Watch | None = None
+        self.market: exits.Market5m | None = None
+        self.realized = 0.0  # BTC, net, cumulative
+        self.book: DayBook | None = None
+        self.week_start = 0.0
+        self.week = -1
+        self.trades: list[ReplayTrade] = []
+        self.days: list[DayBook] = []
+        self.decisions: list[DecisionRecord] = []
+        self.fresh = False
+        self.walls.reset()
+
+    def equity(self, price: float) -> float:
+        return self.realized + self._open_pnl(price)
+
+    def _open_pnl(self, price: float) -> float:
+        op = self.open
+        if op is None or op.position is None:
+            return 0.0
+        sign = 1 if op.side == "long" else -1
+        return sum(
+            sign * s.size * (1 / s.fill_price - 1 / price) for s in op.position.slices if s.size > 0
+        )
+
+    def _new_day(self, k: int) -> None:
+        day = self.t[k] // DAY
+        price = self.o[k]
+        eq = self.equity(price)
+        if self.book is not None:
+            self.book.end_equity = eq
+            self.days.append(self.book)
+        dv = dvol_at_midnight(self.dvol_t, self.dvol, day)
+        band = margin_band(dv, self.const) if dv is not None else 0.0
+        b = day_budget(band, self.cfg.collateral_usd, self.cfg.im_rate)
+        self.book = DayBook(day, b, b_in_btc(b, price), dv, eq, aggressor=self.agg[k])
+        week = (day + 3) // 7  # weeks starting on Monday
+        if week != self.week:
+            self.week = week
+            self.week_start = eq
+
+    def account(self, now: datetime, price: float, walls_age: timedelta) -> AccountState:
+        book = self.book
+        assert book is not None
+        eq = self.equity(price)
+        op = self.open
+        open_slices = (
+            0
+            if op is None or op.position is None
+            else sum(1 for s in op.position.slices if s.size > EPS)
+        )
+        return AccountState(
+            b=book.b_usd,
+            b_btc=book.b_btc,
+            day_pnl_btc=eq - book.start_equity,
+            week_pnl_btc=eq - self.week_start,
+            open_slices=open_slices,
+            data_age={"candles_30s": timedelta(0), "walls": walls_age, "flow": timedelta(0)},
+            building_trade=op is not None
+            and op.build.ended is None
+            and (op.position is None or op.position.steps_taken == 0),
+        )
+
+    def _walls_age(self, row: WallRow | None, now: datetime) -> timedelta:
+        """C10's walls age: 0 when the row counts as fresh, else past the limit."""
+        if row is not None and self.fresh:
+            return timedelta(0)
+        return timedelta(days=1)
+
+    def context(self, now: datetime, price: float, row: WallRow | None) -> entries.Context:
+        state = self.account(now, price, self._walls_age(row, now))
+        size = SliceSize(slice_amount(state.b, self.const) if state.b > 0 else 0.0)
+        return entries.Context(state, size, self.entry_settings, self.const, None)
+
+    def flow(self, k: int, direction: Direction) -> list[FlowRow]:
+        """The flow rows at the close of bar k: the last 6 bars' aggression, or, with no
+        aggressor side or the gate off, a row that makes `direction`'s gate go."""
+        end = datetime.fromtimestamp(self.t[k] + 30, tz=UTC)
+        if not self.cfg.gate or not self.agg[k]:
+            buy = 1.0 if direction == "buy" else 0.0
+            return [flow_row(end, buy, 1.0 - buy)]
+        return self.real_flow(k)
+
+    def real_flow(self, k: int) -> list[FlowRow]:
+        """The last 6 bars' aggression as flow rows (the gate's 10 half-lives are 150 s)."""
+        out = []
+        for j in range(max(0, k - 5), k + 1):
+            out.append(flow_row(datetime.fromtimestamp(self.t[j] + 30, tz=UTC),
+                                self.buy[j], self.sell[j]))  # fmt: skip
+        return out
+
+    # -- fills
+    def _fill(self, op: _Open, when: datetime, kind: str, price: float, usd: float,
+              entry_price: float | None, maker: bool) -> None:  # fmt: skip
+        fee_rate = self.cfg.maker_fee if maker else self.cfg.taker_fee
+        fee = fee_rate * usd / price
+        if entry_price is None:  # an entry
+            pnl = -fee
+        else:
+            sign = 1 if op.side == "long" else -1
+            pnl = sign * usd * (1 / entry_price - 1 / price) - fee
+        self.realized += pnl
+        op.trade.fills.append(Fill(when, kind, price, usd, pnl, fee))
+
+    def _exit_fills(self, op: _Open, d: exits.ExitDecision, when: datetime,
+                    market_price: float | None, maker: bool) -> None:  # fmt: skip
+        """Book an exit decision's steps: at their limit (resting) or at `market_price`."""
+        for step in d.steps:
+            if step.size <= EPS:
+                continue
+            price = step.price if market_price is None else market_price
+            for label, usd in step.allocations:
+                if usd <= EPS:
+                    continue
+                self._fill(op, when, f"step {step.step}", price, usd,
+                           op.fills_by_label[label], maker)  # fmt: skip
+
+    def _close_all(self, op: _Open, when: datetime, price: float, why: str) -> None:
+        pos = op.position
+        if pos is not None:
+            for s in pos.slices:
+                if s.size > EPS:
+                    self._fill(op, when, "close", price, s.size, s.fill_price, False)
+            op.position = replace(pos, slices=tuple(replace(s, size=0.0) for s in pos.slices))
+        self._end_build(op, why, when)
+
+    def _end_build(self, op: _Open, why: str, when: datetime) -> None:
+        if op.build.ended is None:
+            op.build = entries.end_build(op.build, why, when).build
+        if not op.trade.ended:
+            op.trade.ended = why
+
+    # -- the loop
+    def run(self, start: int = 0, end: int | None = None) -> Run:
+        self._reset()
+        stop_at = len(self.c) if end is None else min(end, len(self.c))
+        tick = self.cfg.tick
+        for k in range(start, stop_at):
+            day = self.t[k] // DAY
+            if self.book is None or day != self.book.day:
+                self._new_day(k)
+            now = datetime.fromtimestamp(self.t[k] + 30, tz=UTC)
+            five_close = k in self.s.closing
+            row, self.fresh = self.walls.row(k, now, self.c[k], five_close)
+            op = self.open
+            stopped = stepped = False
+            if op is not None:
+                stopped, stepped = self._intrabar(op, k, now)
+            candle = self.s.c30[k]
+            if op is not None:
+                if stopped:
+                    self._end_build(op, "stopped out: a protective stop fired", now)
+                if stepped:
+                    self._end_build(op, "exit step taken: the build ends", now)
+                if op.build.ended is None and candle.end > op.build.decided_at:
+                    step = entries.on_close(
+                        op.build,
+                        candle,
+                        flow=self.flow(k, op.build.direction),
+                        context=self.context(now, self.c[k], row),
+                        now=now,
+                        pending_filled=op.pending_filled,
+                        pending_price=op.pending_price,
+                    )
+                    op.build = step.build
+                op.pending_filled, op.pending_price = 0.0, None
+                if op.size > EPS and row is not None and k >= 2:
+                    self._x5(op, k, now, row)
+            five = self.s.closing.get(k)
+            if five is not None:
+                self._on_5m(five, k, now, row)
+            op = self.open
+            if self.book is not None and (op is not None or self.book.b_btc > 0):
+                state = self.account(now, self.c[k], self._walls_age(row, now))
+                if op is not None:
+                    why = close_all_due(state, now, self.const)
+                    if why is not None and op.size > EPS:
+                        side = 1 if op.side == "long" else -1
+                        self._close_all(op, now, self.c[k] - side * tick, f"close-all: {why}")
+                        self.book.c3 = True
+                    self._maybe_finish(op, now)
+                self._flags(state)
+        if self.open is not None:
+            k = stop_at - 1
+            now = datetime.fromtimestamp(self.t[k] + 30, tz=UTC)
+            side = 1 if self.open.side == "long" else -1
+            self._close_all(self.open, now, self.c[k] - side * tick, "end of the data")
+            self._maybe_finish(self.open, now)
+        if self.book is not None:
+            self.book.end_equity = self.equity(self.c[stop_at - 1])
+            self.days.append(self.book)
+        return Run(self.cfg, self.trades, self.days, self.decisions)
+
+    def _flags(self, state: AccountState) -> None:
+        book = self.book
+        if book is None or book.b_btc <= 0:
+            return
+        lim = day_limits(book.b_btc, self.const)
+        pnl = state.day_pnl_btc
+        book.c4 = book.c4 or pnl >= lim.daily_target
+        book.c3 = book.c3 or pnl <= lim.daily_drawdown
+        book.c5 = book.c5 or state.week_pnl_btc <= lim.weekly_drawdown
+        book.low_pct_b = min(book.low_pct_b, pnl / book.b_btc * 100)
+
+    def _maybe_finish(self, op: _Open, now: datetime) -> None:
+        if op.build.ended is not None and op.build.pending is None and op.size <= EPS:
+            op.trade.closed_at = now
+            if op.position is not None:
+                op.trade.slices = len(op.position.slices)
+            self.trades.append(op.trade)
+            if self.book is not None and op.trade.entries:
+                self.book.trades += 1
+            self.open = None
+
+    def _intrabar(self, op: _Open, k: int, now: datetime) -> tuple[bool, bool]:
+        """The exchange during bar k: stops, resting exits, the working entry. Returns (a stop
+        fired, an exit step was taken)."""
+        tick = self.cfg.tick
+        side = 1 if op.side == "long" else -1
+        o, h, lo = self.o[k], self.h[k], self.lo[k]
+        adverse = lo if side == 1 else h
+        fav = h if side == 1 else lo
+        stopped = stepped = False
+        pos = op.position
+        if pos is not None and pos.size > EPS:
+            if self.cfg.optimistic:
+                stepped = self._resting(op, pos, fav, now)
+                stopped = self._stops(op, k, now)
+            else:
+                stopped = self._stops(op, k, now)
+                pos = op.position
+                if not stopped and pos is not None and pos.size > EPS:
+                    stepped = self._resting(op, pos, fav, now)
+        pending = op.build.pending
+        if pending is not None and op.build.ended is None:
+            trig, limit = pending.trigger, pending.limit
+            if side * (fav - trig) >= 0:
+                price = (o if side * (o - trig) >= 0 else trig) + side * tick
+                if side * (price - limit) > 0:
+                    price = limit if side * (adverse - limit) <= 0 else math.nan
+                if math.isfinite(price):
+                    label = f"{op.trade.number}-{pending.number}"
+                    usd = pending.amount
+                    new = exits.Slice(label, price, usd, usd, pending.stop)
+                    op.fills_by_label[label] = price
+                    self._fill(op, now, "entry", price, usd, None, False)
+                    if op.position is None:
+                        op.position = exits.Position(side=op.side, slices=(new,))
+                    else:
+                        op.position = replace(op.position, slices=(*op.position.slices, new))
+                    op.pending_filled, op.pending_price = usd, price
+                    # the worse order: a bar that also reaches the stop stops the new slice
+                    if not self.cfg.optimistic and side * (adverse - pending.stop) <= 0:
+                        sp = pending.stop - side * tick
+                        self._fill(op, now, "stop", sp, usd, price, False)
+                        kept = tuple(
+                            replace(s, size=0.0) if s.label == label else s
+                            for s in op.position.slices
+                        )
+                        op.position = replace(op.position, slices=kept)
+                        stopped = True
+        return stopped, stepped
+
+    def _stops(self, op: _Open, k: int, now: datetime) -> bool:
+        """Each open slice's stop on the exchange: filled at its trigger (the open on a gap) less
+        one tick, taker."""
+        pos = op.position
+        if pos is None:
+            return False
+        tick = self.cfg.tick
+        side = 1 if op.side == "long" else -1
+        o = self.o[k]
+        adverse = self.lo[k] if side == 1 else self.h[k]
+        stopped = False
+        slices = list(pos.slices)
+        for i, s in enumerate(slices):
+            if s.size <= EPS or side * (adverse - s.stop) > 0:
+                continue
+            price = (o if side * (o - s.stop) <= 0 else s.stop) - side * tick
+            self._fill(op, now, "stop", price, s.size, s.fill_price, False)
+            slices[i] = replace(s, size=0.0)
+            stopped = True
+        op.position = replace(pos, slices=tuple(slices))
+        return stopped
+
+    def _resting(self, op: _Open, pos: exits.Position, fav: float, now: datetime) -> bool:
+        """The resting exits (`exits.on_touch`): filled when the price trades one tick through
+        them (on a touch with `optimistic`), at their limit, maker."""
+        if self.market is None:
+            return False
+        side = 1 if op.side == "long" else -1
+        through = fav if self.cfg.optimistic else fav - side * self.cfg.tick
+        d = exits.on_touch(pos, self.market, through, now, self.exit_settings)
+        if d.steps:
+            self._exit_fills(op, d, now, None, True)
+        op.position = d.position
+        return bool(d.steps)
+
+    def _x5(self, op: _Open, k: int, now: datetime, row: WallRow) -> None:
+        pos = op.position
+        assert pos is not None
+        recent = self.s.c30[k - 2 : k + 1]
+        if recent[0].end != recent[1].start or recent[1].end != recent[2].start:
+            return
+        ranges = exits.wall_ranges(row, op.side)
+        own = (op.build.range_low, op.build.range_high)
+        d = exits.on_close_30s(pos, recent, ranges, self.exit_settings, own)
+        if not d.steps:
+            return
+        side = 1 if op.side == "long" else -1
+        self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
+        op.position = d.position
+        self._end_build(op, "exit step taken (X5): the build ends", now)
+
+    def _near(self, candle: Candle, row: WallRow | None) -> bool:
+        """The candle reached a range or its edges: only then can a decision or a continuation
+        fire, so the indicators are computed only then (or while a trade or a watch stands)."""
+        if row is None:
+            return False
+        for w in (*playbook.ranked_walls(row, "put"), *playbook.ranked_walls(row, "call")):
+            half = (w.high - w.low) / 2
+            if candle.low <= w.high + half and candle.high >= w.low - half:
+                return True
+        return False
+
+    def _indicators(self, five: int) -> IndicatorSet:
+        end = self.s.c5_start[five] + 300
+        first = bisect.bisect_left(self.s.c5_start, end - 2 * DAY)
+        return indicator_set(self.s.c5[first : five + 1], self.entry_settings.swing_fractal)
+
+    def _on_5m(self, five: int, k: int, now: datetime, row: WallRow | None) -> None:
+        candle5 = self.s.c5[five]
+        op = self.open
+        need = op is not None or self.watch is not None or self._near(candle5, row)
+        ind: IndicatorSet | None = None
+        if need:
+            ind = self._indicators(five)
+            try:
+                self.market = exits.market_5m(ind, now)
+            except ValueError:
+                self.market = None
+        if op is not None and op.size > EPS and self.market is not None:
+            assert op.position is not None
+            d = exits.on_close_5m(op.position, self.market, self.exit_settings)
+            side = 1 if op.side == "long" else -1
+            self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
+            op.position = d.position
+            if d.steps:
+                self._end_build(op, "exit step taken: the build ends", now)
+        decision = playbook.decide(candle5, row, [], now)
+        use_cont = self.cfg.continuation and self.agg[k]
+        if ind is not None and use_cont:
+            step = continuation.on_close_5m(
+                self.watch,
+                ind,
+                row,
+                self.real_flow(k),
+                now,
+                self.cont_settings,
+                self.entry_settings,
+            )
+            self.watch = step.watch
+            decision = continuation.apply(decision, step)
+        elif not use_cont:
+            self.watch = None
+        decision = self._filter(decision)
+        self._on_decision(decision, ind, k, now, row)
+
+    def _filter(self, d: Decision) -> Decision:
+        if d.action is Action.NOTHING or d.rule is Rule.CONTINUATION:
+            return d
+        direction: Direction = "buy" if d.action is Action.LOOK_TO_BUY else "sell"
+        wall = d.snapshot.wall
+        ok = (
+            (d.rule in self.cfg.rules)
+            and direction in self.cfg.sides
+            and (wall is None or wall.rank in self.cfg.ranks)
+        )
+        if ok:
+            return d
+        return replace(d, action=Action.NOTHING, reason=f"variant: not traded ({d.reason})",
+                       rule=None)  # fmt: skip
+
+    def _on_decision(
+        self, decision: Decision, ind: IndicatorSet | None, k: int, now: datetime,
+        row: WallRow | None,
+    ) -> None:  # fmt: skip
+        op = self.open
+        tick = self.cfg.tick
+        if decision.rule is Rule.CONTINUATION:
+            direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+            self._record(decision, False)
+            if op is not None and op.trade.direction != direction:
+                side = 1 if op.side == "long" else -1
+                self._close_all(op, now, self.c[k] - side * tick,
+                                "trend continuation: the other side closes at once")  # fmt: skip
+                self._maybe_finish(op, now)
+            return
+        look = decision.action in (Action.LOOK_TO_BUY, Action.LOOK_TO_SELL)
+        direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+        if (
+            op is not None
+            and op.build.ended is None
+            and (not look or direction != op.trade.direction)
+        ):
+            self._end_build(op, f"5-minute decision: {decision.reason}", now)
+            self._maybe_finish(op, now)
+        if not look:
+            return
+        opened = self.open is None
+        self._record(decision, opened)
+        if not opened:
+            return
+        number = int(decision.time.timestamp()) // 300
+        if decision.rule is Rule.PULLBACK and self.watch is not None:
+            build = continuation.start_build(self.watch, decision, number)
+        else:
+            assert ind is not None
+            build = entries.start_build(decision, number, swings=ind.swings)
+        snap = decision.snapshot
+        wall = snap.wall
+        trade = ReplayTrade(
+            number=number,
+            direction=direction,
+            decided_at=decision.time,
+            rule=decision.rule.value if decision.rule else "",
+            reason=decision.reason,
+            regime=snap.regime,
+            rank=wall.rank if wall else None,
+            wall=wall.strike if wall else None,
+            day_type=row.day_type if row else None,
+            range_low=build.range_low,
+            range_high=build.range_high,
+            stop=build.fixed_stop if build.fixed_stop is not None else build.edge,
+            stop_reason=build.stop_reason,
+            aggressor=self.agg[k],
+            walls_time=snap.walls_time,
+        )
+        op = self.open = _Open(trade, build)
+        step = entries.on_flow(
+            build,
+            flow=self.flow(k, direction),
+            context=self.context(now, self.c[k], row),
+            now=now,
+        )
+        op.build = step.build
+
+    def _record(self, d: Decision, opened: bool) -> None:
+        wall = d.snapshot.wall
+        self.decisions.append(
+            DecisionRecord(
+                d.time,
+                d.action.value,
+                d.rule.value if d.rule else None,
+                d.reason,
+                d.snapshot.regime,
+                wall.rank if wall else None,
+                opened,
+            )
+        )
+
+
+# --------------------------------------------------------------------------- loading
+
+
+def build_series(
+    spot: Bars, perp: Bars | None, days: Sequence[date], prefer_perp: bool = True
+) -> tuple[Series, dict[date, str]]:
+    """One 30 s series over `days`: the Deribit perpetual on the days it covers whole (2,880
+    bars), Binance spot elsewhere. Returns the series and each day's source."""
+    parts: list[Bars] = []
+    flags: list[np.ndarray] = []
+    used: dict[date, str] = {}
+    for day in days:
+        a = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        b = a + timedelta(days=1)
+        p = perp.between(a, b) if perp is not None and prefer_perp else None
+        if p is not None and len(p) == 2880 and p.has_aggressor:
+            parts.append(p)
+            flags.append(np.ones(len(p), dtype=bool))
+            used[day] = "deribit-perp"
+        else:
+            s = spot.between(a, b)
+            if len(s) == 0:
+                continue
+            parts.append(s)
+            flags.append(np.zeros(len(s), dtype=bool))
+            used[day] = "binance-spot"
+    if not parts:
+        raise ValueError("no bars on those days")
+    bars = Bars(
+        interval=THIRTY,
+        t=np.concatenate([x.t for x in parts]),
+        o=np.concatenate([x.o for x in parts]),
+        h=np.concatenate([x.h for x in parts]),
+        low=np.concatenate([x.low for x in parts]),
+        c=np.concatenate([x.c for x in parts]),
+        v=np.concatenate([x.v for x in parts]),
+        buy=np.concatenate([x.buy for x in parts]),
+        sell=np.concatenate([x.sell for x in parts]),
+    )
+    return Series.of(bars, np.concatenate(flags)), used
+
+
+def walls_for(rows: Sequence[WallRow], spot: Bars, sources: dict[date, str]) -> list[WallRow]:
+    """Each row in the terms of the bars it is traded against: as it is on a perpetual day, moved
+    by the basis at its snapshot on a spot day."""
+    on_spot = [r for r in rows if sources.get(r.time.date()) == "binance-spot"]
+    moved = {id(r): m for r, m in zip(on_spot, spot_walls(on_spot, spot), strict=True)}
+    return [moved.get(id(r), r) for r in rows]
+
+
+def first_bar_at(series: Series, when: datetime) -> int:
+    return int(np.searchsorted(series.bars.t, int(when.timestamp())))
