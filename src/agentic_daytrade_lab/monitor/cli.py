@@ -26,7 +26,9 @@ The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' wi
 `ADL_SETTINGS_DIR` (else `--root`/settings); in the stack that folder is writable. The owner's
 "I'd take this" cases (#203, `/api/cases`) go to `cases.json` in `ADL_CASES_DIR` (else
 `--root`/cases): in the stack the `cases` volume, the only other writable mount, which the bot never
-mounts.
+mounts. The Research page's "BTC and markets" (#217, `GET /api/research/markets`) reads the
+summary `adl-research markets` writes in `--markets-root` (`ADL_MARKETS_ROOT`, else
+`research-data`; `<root>/cross_asset/summary.json`), read only.
 """
 
 import argparse
@@ -80,6 +82,11 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("ADL_REPORTS_ROOT") or None,
         help="the analyst's reports (<reports-root>/reports/analyst/, #180); default --root",
     )
+    parser.add_argument(
+        "--markets-root",
+        default=os.environ.get("ADL_MARKETS_ROOT") or "research-data",
+        help="the research store holding cross_asset/summary.json (#217), read only",
+    )
     parser.add_argument("--static", default="frontend/dist", help="the built page")
     parser.add_argument(
         "--backfill-hours",
@@ -103,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
+    from agentic_daytrade_lab.research.cross_asset import CrossAssetStore
 
     settings = Settings()
     asset = settings.asset
@@ -167,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         ranges,
         reports,
         cases=cases,
+        markets=CrossAssetStore(Path(args.markets_root)),  # #217
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

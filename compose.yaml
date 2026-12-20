@@ -97,6 +97,23 @@ services:
       - -c
       - trap 'exit 0' TERM INT; while true; do adl-candles retain; sleep 86400 & wait $$!; done
 
+  # BTC and the traditional markets (#217), twice a day: FRED's closes (S&P 500, Nasdaq-100, the
+  # dollar, VIX, the 10-year yield) and gold, BTC's closes at the US close from the candles, the
+  # rolling correlations and the regime flag. Light: six small HTTP requests and a few thousand
+  # rows. It writes only the research store's `cross_asset/` folder (the rest of the store is
+  # read only: the Binance 5 min candles fill BTC's history); the monitor and the analyst read
+  # the summary, the bot never does. No key: the sources are public. A sleep loop as retention's.
+  markets:
+    <<: *recorder
+    command:
+      - sh
+      - -c
+      - trap 'exit 0' TERM INT; while true; do adl-research --root /app/research-data markets --data-root /app/data; sleep 43200 & wait $$!; done
+    volumes:
+      - ${ADL_DATA_DIR:-data}:/app/data:ro
+      - ${ADL_RESEARCH_DATA_DIR:-./research-data}:/app/research-data:ro
+      - ${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset
+
   # The monitor (E9, #27): the live chart page and its API on http://127.0.0.1:8000. It has no login
   # yet, so the port is published on this machine's loopback only; inside the container it listens
   # on all interfaces so Docker can forward to it. It reads the candle store, the walls and the
@@ -123,6 +140,7 @@ services:
       - ADL_JOURNAL_ROOT=/app/bot
       - ADL_SETTINGS_DIR=/app/settings    # the Settings page's widths (#166)
       - ADL_CASES_DIR=/app/cases          # the owner's "I'd take this" cases (#203)
+      - ADL_MARKETS_ROOT=/app/research-data  # BTC and markets' summary (#217), read only
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
@@ -138,6 +156,8 @@ services:
       - settings:/app/settings            # writable: the wall ranges' widths only (#166)
       - reports:/app/reports:ro           # the analyst's reports, the Research page (#180)
       - cases:/app/cases                  # writable: the owner's cases journal only (#203)
+      # BTC and markets (#217): only the summary's folder of the research store, read only
+      - ${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset:ro
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s

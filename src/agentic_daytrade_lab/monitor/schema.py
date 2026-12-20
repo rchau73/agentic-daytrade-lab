@@ -1448,6 +1448,128 @@ class AnalystCases(_Model):
     missing: list[str]
 
 
+# --- BTC and traditional markets (#217): rolling correlations and a regime flag ---------------
+
+MarketRegime = Literal["coupled", "decoupled", "inverse"]
+"""BTC's 30-day correlation with the Nasdaq-100: >= +0.5 coupled, <= -0.5 inverse, else
+decoupled."""
+MarketFlagKind = Literal["cross", "jump"]
+"""cross: the 30-day correlation with the Nasdaq-100 crossed +0.5 or -0.5; jump: it moved by more
+than 0.3 in 10 US trading days (2 weeks)."""
+MarketReturns = Literal["log", "change"]
+"""How a series' daily move is measured: log return, or the change in points (a yield)."""
+
+
+class MarketPoint(_Model):
+    """One US close: BTC's rolling 30- and 90-day correlations with a series (null while the
+    window is short)."""
+
+    day: str
+    corr_30: float | None
+    corr_90: float | None
+
+
+class MarketSeries(_Model):
+    """One traditional market against BTC: its source, its last close and the correlations of
+    daily moves on US trading days, current (`day`) and over the window (`points`)."""
+
+    id: str
+    label: str
+    source: str
+    returns: MarketReturns
+    last_close_day: str | None
+    last_value: float | None
+    day: str | None
+    """The last US close with a correlation: the series' own last close BTC is known at."""
+    corr_30: float | None
+    corr_90: float | None
+    points: list[MarketPoint]
+
+
+class MarketFlag(_Model):
+    """A regime flag on BTC's 30-day correlation with the Nasdaq-100."""
+
+    day: str
+    kind: MarketFlagKind
+    corr_30: float
+    change: float | None
+    """For a jump: the move over the 10 US trading days before `day`."""
+    text: str
+
+
+class MarketBigMove(_Model):
+    """A US trading day the Nasdaq-100 moved more than 2 % and BTC's move the same day (US close
+    to US close)."""
+
+    day: str
+    nasdaq_pct: float
+    btc_pct: float | None
+
+
+class MarketBigMoves(_Model):
+    """The same-day reaction to large equity moves over the window."""
+
+    threshold_pct: float
+    days: int
+    same_direction: int
+    """Days BTC moved the same way as the Nasdaq-100."""
+    btc_median_down_pct: float | None
+    """BTC's median move on the days the Nasdaq-100 fell more than the threshold."""
+    btc_median_up_pct: float | None
+    moves: list[MarketBigMove]
+
+
+class MarketSummary(_Model):
+    """BTC and traditional markets (#217), written by `adl-research markets` into the research
+    store (`cross_asset/summary.json`): computed in code, read only by the monitor and the
+    analyst, never by the bot."""
+
+    generated_at: UtcTime
+    method: str
+    first_day: str | None
+    as_of: str | None
+    """The last US close with BTC's correlation to the Nasdaq-100."""
+    btc_source: str
+    series: list[MarketSeries]
+    beta_30: float | None
+    beta_90: float | None
+    """BTC's beta to the Nasdaq-100 (daily log returns, 30 and 90 US trading days)."""
+    regime: MarketRegime | None
+    regime_since: str | None
+    flags: list[MarketFlag]
+    big_moves: MarketBigMoves
+    missing: list[str]
+
+
+class MarketData(_Model):
+    """`GET /api/research/markets`: the summary and how old it is. Stale when its last US close
+    is more than 3 US trading days old; `found` false when the job has not written one."""
+
+    found: bool
+    summary: MarketSummary | None
+    trading_days_old: int | None
+    stale: bool
+    problem: str | None
+
+
+class AnalystMarkets(_Model):
+    """The week's "BTC and markets" (#217): the regime now, the flags raised in the week, and
+    the large equity moves of the week. Null in a day's report."""
+
+    as_of: str | None
+    stale: bool
+    regime: MarketRegime | None
+    regime_since: str | None
+    corr_30: float | None
+    corr_90: float | None
+    beta_90: float | None
+    series: list[MarketSeries]
+    """The current values, without the points."""
+    flags: list[MarketFlag]
+    big_moves: list[MarketBigMove]
+    missing: list[str]
+
+
 class AnalystReport(_Model):
     """`GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180).
 
@@ -1462,6 +1584,8 @@ class AnalystReport(_Model):
     narrative: AnalystNarrative
     cases: AnalystCases | None = None
     """The owner's cases studied (#203); null in a report written before, or with no cases."""
+    markets: AnalystMarkets | None = None
+    """BTC and traditional markets (#217), in the week's report; null in a day's."""
 
 
 class AnalystReportSummary(_Model):
@@ -1514,6 +1638,14 @@ ANALYST_EXPORTED: tuple[type[BaseModel], ...] = (
     CaseStudy,
     ShadowHypothesis,
     AnalystCases,
+    MarketPoint,
+    MarketSeries,
+    MarketFlag,
+    MarketBigMove,
+    MarketBigMoves,
+    MarketSummary,
+    MarketData,
+    AnalystMarkets,
     AnalystReport,
     AnalystReportSummary,
     AnalystReportList,

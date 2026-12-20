@@ -1,7 +1,9 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
-only), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`), `GET /api/shadow`
+only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
+research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
+`GET /api/shadow`
 (#178: the defended-level signals and shadow trades, `shadow.py`),
 `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
 routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
@@ -55,6 +57,7 @@ from agentic_daytrade_lab.monitor.schema import (
     FreshnessMessage,
     Health,
     JournalDay,
+    MarketData,
     PerformanceData,
     PerformancePeriod,
     PerformanceUnit,
@@ -67,6 +70,7 @@ from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
 from agentic_daytrade_lab.monitor.shadow_live import POLL as SHADOW_POLL
 from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
 from agentic_daytrade_lab.monitor.trades import TradeJournal
+from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, read_markets
 
 log = logging.getLogger(__name__)
 
@@ -234,13 +238,15 @@ def create_app(
     reports: ReportStore | None = None,
     shadow: ShadowReader | None = None,
     cases: CasesPage | None = None,
+    markets: CrossAssetStore | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
     snapshots and the journal for the Performance page; by default the journal only. `ranges`
     serves the Settings page (#166); `reports` the analyst's reports for the Research page
     (#180), none without it. `shadow` reads the shadow lines of the same journal (#178).
-    `cases` reads and writes the owner's cases journal (#203), none without it."""
+    `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
+    BTC and the traditional markets' summary (#217), none without it."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -378,6 +384,12 @@ def create_app(
         if found is None:
             raise HTTPException(status_code=404, detail=f"no report {report}")
         return found
+
+    @app.get("/api/research/markets")
+    def research_markets() -> MarketData:
+        """BTC and the traditional markets (#217): the correlations, the regime and how old
+        they are (stale past 3 US trading days). Read only; `found` false before the job ran."""
+        return read_markets(markets, service.clock())
 
     @app.websocket("/ws/market")
     async def market(ws: WebSocket) -> None:

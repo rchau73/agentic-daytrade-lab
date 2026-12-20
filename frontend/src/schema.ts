@@ -27,6 +27,9 @@ export type TradeSource = "live" | "shadow";
 export type NarrativeCheck = "passed" | "failed" | "no_llm";
 export type CaseSide = "long" | "short";
 export type CaseField = "tf" | "candle" | "side" | "entry" | "stop" | "target" | "note";
+export type MarketRegime = "coupled" | "decoupled" | "inverse";
+export type MarketFlagKind = "cross" | "jump";
+export type MarketReturns = "log" | "change";
 export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
@@ -957,6 +960,94 @@ export interface AnalystCases {
   missing: string[];
 }
 
+/** One US close: BTC's rolling 30- and 90-day correlations with a series (null while the */
+export interface MarketPoint {
+  day: string;
+  corr_30: number | null;
+  corr_90: number | null;
+}
+
+/** One traditional market against BTC: its source, its last close and the correlations of */
+export interface MarketSeries {
+  id: string;
+  label: string;
+  source: string;
+  returns: MarketReturns;
+  last_close_day: string | null;
+  last_value: number | null;
+  day: string | null;
+  corr_30: number | null;
+  corr_90: number | null;
+  points: MarketPoint[];
+}
+
+/** A regime flag on BTC's 30-day correlation with the Nasdaq-100. */
+export interface MarketFlag {
+  day: string;
+  kind: MarketFlagKind;
+  corr_30: number;
+  change: number | null;
+  text: string;
+}
+
+/** A US trading day the Nasdaq-100 moved more than 2 % and BTC's move the same day (US close */
+export interface MarketBigMove {
+  day: string;
+  nasdaq_pct: number;
+  btc_pct: number | null;
+}
+
+/** The same-day reaction to large equity moves over the window. */
+export interface MarketBigMoves {
+  threshold_pct: number;
+  days: number;
+  same_direction: number;
+  btc_median_down_pct: number | null;
+  btc_median_up_pct: number | null;
+  moves: MarketBigMove[];
+}
+
+/** BTC and traditional markets (#217), written by `adl-research markets` into the research */
+export interface MarketSummary {
+  generated_at: string;
+  method: string;
+  first_day: string | null;
+  as_of: string | null;
+  btc_source: string;
+  series: MarketSeries[];
+  beta_30: number | null;
+  beta_90: number | null;
+  regime: MarketRegime | null;
+  regime_since: string | null;
+  flags: MarketFlag[];
+  big_moves: MarketBigMoves;
+  missing: string[];
+}
+
+/** `GET /api/research/markets`: the summary and how old it is. Stale when its last US close */
+export interface MarketData {
+  found: boolean;
+  summary: MarketSummary | null;
+  trading_days_old: number | null;
+  stale: boolean;
+  problem: string | null;
+}
+
+/** The week's "BTC and markets" (#217): the regime now, the flags raised in the week, and */
+export interface AnalystMarkets {
+  as_of: string | null;
+  stale: boolean;
+  regime: MarketRegime | null;
+  regime_since: string | null;
+  corr_30: number | null;
+  corr_90: number | null;
+  beta_90: number | null;
+  series: MarketSeries[];
+  flags: MarketFlag[];
+  big_moves: MarketBigMove[];
+  missing: string[];
+}
+
 /** `GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180). */
 export interface AnalystReport {
   id: string;
@@ -966,6 +1057,7 @@ export interface AnalystReport {
   statistics: AnalystStatistics;
   narrative: AnalystNarrative;
   cases: AnalystCases | null;
+  markets: AnalystMarkets | null;
 }
 
 /** One row of the Research page's list of reports. */
