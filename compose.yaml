@@ -111,7 +111,7 @@ services:
   # only. Its API takes the six widths and nothing else, never a path.
   monitor:
     <<: *recorder
-    command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot"]
+    command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot", "--reports-root", "/app/reports"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
       - ADL_DATA_ROOT=/app/data           # adl-guard / adl-bot status defaults here (#135)
@@ -130,6 +130,7 @@ services:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot:ro
       - settings:/app/settings            # writable: the wall ranges' widths only (#166)
+      - reports:/app/reports:ro           # the analyst's reports, the Research page (#180)
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s
@@ -183,6 +184,29 @@ services:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot
 
+  # The AI analyst (#180, PRD E6): a report each night on the live and shadow trades, and the
+  # week's on Saturday's night. It sleeps by day and works only from 01:00 to 06:00 BRT, when the
+  # market is quiet, so the local model's load never meets a wall (`adl-analyst schedule`). It
+  # never changes the bot: the journal and the data are mounted read only, and it writes only its
+  # `reports` volume, which the monitor reads (read only) for the Research page. No API key: the
+  # narrative comes from Ollama on the host (free, local; ADR 0004), and without it the report is
+  # the statistics only. The studies' summaries are in the image (docs/research/*.json).
+  analyst:
+    <<: *recorder
+    command: ["adl-analyst", "--root", "/app/data", "--journal-root", "/app/bot", "--reports-root", "/app/reports", "--studies", "/app/docs/research", "schedule"]
+    environment:
+      - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_OLLAMA_BASE_URL=${ADL_ANALYST_OLLAMA_URL:-http://host.docker.internal:11434}
+      - ADL_OLLAMA_MODEL
+      - 'ADL_LIGHT_PROVIDERS=["ollama"]'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Ollama on the host, on Linux too
+    stop_signal: SIGINT
+    volumes:
+      - ${ADL_DATA_DIR:-data}:/app/data:ro
+      - bot:/app/bot:ro
+      - reports:/app/reports
+
   # Later, as it lands (not built yet, so not here):
   # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
   #                will be the one service given env_file: .env
@@ -191,3 +215,4 @@ volumes:
   data:
   bot:          # the bot's journal and its stop switch (#109)
   settings:     # the wall ranges' widths, written by the Settings page and adl-walls (#166)
+  reports:      # the analyst's reports (#180), written by the analyst, read by the monitor

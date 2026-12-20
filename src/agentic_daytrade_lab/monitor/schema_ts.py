@@ -39,6 +39,9 @@ ALIASES: dict[str, Any] = {
     "DayType": schema.DayType,
     "WidthSource": schema.WidthSource,
     "WidthField": schema.WidthField,
+    "AnalystPeriod": schema.AnalystPeriod,
+    "TradeSource": schema.TradeSource,
+    "NarrativeCheck": schema.NarrativeCheck,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -68,6 +71,7 @@ def render() -> str:
         *schema.JOURNAL_EXPORTED,
         *schema.PERFORMANCE_EXPORTED,
         *schema.SETTINGS_EXPORTED,
+        *schema.ANALYST_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")

@@ -4,6 +4,7 @@ import { DayRangeCard } from "./components/DayRangeCard";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
+import { ResearchPage } from "./components/ResearchPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { OpenTradeCard } from "./components/OpenTradeCard";
 import { IndicatorSwitches } from "./components/IndicatorSwitches";
@@ -129,7 +130,7 @@ function useLayouts() {
   return { layouts, onLayout, reset };
 }
 
-/** The page (#154): the menu bar, then Overview, Detail, Performance or Settings (#166) by the URL. The Overview
+/** The page (#154): the menu bar, then Overview, Detail, Performance, Research (#180) or Settings (#166) by the URL. The Overview
  * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches), its
  * streams and its panel layout (#156) are as the owner left them on return. */
 export function App() {
@@ -148,6 +149,7 @@ export function App() {
       </div>
       {route === "detail" && <DetailPage search={search} />}
       {route === "performance" && <PerformancePage search={search} />}
+      {route === "research" && <ResearchPage search={search} />}
       {route === "settings" && <SettingsPage />}
     </div>
   );

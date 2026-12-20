@@ -1,7 +1,8 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
-`WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side routes
-`/detail`, `/performance` and `/settings` get the same `index.html`).
+`GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
+only), `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
+routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
 4 times a second, the data's age once a second, and the walls and the day's sigma when the
@@ -24,11 +25,12 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from agentic_daytrade_lab.analyst.report import ReportStore
 from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
@@ -41,6 +43,8 @@ from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.performance import Performance
 from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage, range_settings_routes
 from agentic_daytrade_lab.monitor.schema import (
+    AnalystReport,
+    AnalystReportList,
     CandleHistory,
     FlowFeed,
     FreshnessData,
@@ -81,8 +85,8 @@ DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
 WALLS_WINDOW = timedelta(days=1)
 """`GET /api/walls` without `from`: the last day (the 15 min chart opens on it)."""
 CLOSED = None  # put in a page's queue when the server drops it
-PAGE_ROUTES = ("/detail", "/performance", "/settings")
-"""The page's client-side routes (#154, #166): the server answers them with `index.html`."""
+PAGE_ROUTES = ("/detail", "/performance", "/research", "/settings")
+"""The page's client-side routes (#154, #166, #180): the server answers them with `index.html`."""
 
 
 def no_ages(now: datetime) -> tuple[float | None, float | None]:
@@ -218,11 +222,13 @@ def create_app(
     journal: JournalReader | None = None,
     performance: Performance | None = None,
     ranges: RangeSettingsPage | None = None,
+    reports: ReportStore | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
     snapshots and the journal for the Performance page; by default the journal only. `ranges`
-    serves the Settings page (#166)."""
+    serves the Settings page (#166); `reports` the analyst's reports for the Research page
+    (#180), none without it."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if performance is None:
@@ -318,6 +324,24 @@ def create_app(
         A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
         stream."""
         return performance.read(period, unit, service.clock())
+
+    @app.get("/api/analyst/reports")
+    def analyst_reports() -> AnalystReportList:
+        """The analyst's reports, newest first (#180), read only. `found` false: no folder."""
+        if reports is None:
+            return AnalystReportList(reports=[], found=False, unreadable=[])
+        return reports.list()
+
+    @app.get("/api/analyst/reports/{report}")
+    def analyst_report(report: str) -> AnalystReport:
+        """One report by its id (`2026-12-19`, `2026-12-19-week`); 404 when there is none."""
+        try:
+            found = reports.read(report) if reports is not None else None
+        except ValueError as error:
+            raise HTTPException(status_code=500, detail=f"report {report} unreadable") from error
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"no report {report}")
+        return found
 
     @app.websocket("/ws/market")
     async def market(ws: WebSocket) -> None:

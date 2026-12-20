@@ -933,3 +933,231 @@ SETTINGS_EXPORTED: tuple[type[BaseModel], ...] = (
     RangeRefusal,
 )
 """The Settings page's models (#166), declared after `PERFORMANCE_EXPORTED`."""
+
+
+# --- the Research page: the AI analyst's reports (#180) ------------------------------------------
+
+AnalystPeriod = Literal["day", "week"]
+TradeSource = Literal["live", "shadow"]
+"""live: the bot's own trades (they count in the books); shadow: a setup in shadow mode (#178),
+hypothetical, never an order and never in the books."""
+NarrativeCheck = Literal["passed", "failed", "no_llm"]
+"""passed: every number in the narrative is in the statistics; failed: one is not, so the
+report is the statistics only; no_llm: no model answered (or none was asked)."""
+
+
+class AnalystGroup(_Model):
+    """One row of a statistics table: the closed trades of one key (a setup, a session...).
+
+    `win_rate_pct` is wins / count; `expectancy_r` and `expectancy_btc` the mean result per
+    trade, in R (the result over the risk to the initial stop) and in BTC; the averages of the
+    wins and of the losses likewise. `expectancy_b_pct`: the mean result in % of the day's B
+    (BTC, the books), for the trades whose day has a book. `mae_r` and `mfe_r`: the mean
+    adverse and favourable excursion in R, over the `excursions` trades that journaled them.
+    `stops_btc`: what the stop fills cost (or made, after break-even), over `stops` fills;
+    `runners_btc`: what the runner earned (its step and its trailing stop), over `runners` trades.
+    Null: no trade had it.
+    """
+
+    key: str
+    count: int
+    wins: int
+    losses: int
+    win_rate_pct: float | None
+    expectancy_r: float | None
+    expectancy_btc: float | None
+    expectancy_b_pct: float | None
+    total_r: float | None
+    total_btc: float
+    avg_win_r: float | None
+    avg_loss_r: float | None
+    avg_win_btc: float | None
+    avg_loss_btc: float | None
+    mae_r: float | None
+    mfe_r: float | None
+    excursions: int
+    stops_btc: float
+    stops: int
+    runners_btc: float
+    runners: int
+
+
+class AnalystTables(_Model):
+    """The statistics of one source (live or shadow): all its trades, then by setup, by session
+    (UTC: Asia 00-08, Europe 08-13, US 13-24), by gamma regime and by weekday or weekend."""
+
+    source: TradeSource
+    all: AnalystGroup
+    by_setup: list[AnalystGroup]
+    by_session: list[AnalystGroup]
+    by_regime: list[AnalystGroup]
+    by_day_type: list[AnalystGroup]
+
+
+class AnalystChange(_Model):
+    """One figure against the previous period of the same length: null when either is unknown."""
+
+    source: TradeSource
+    metric: str
+    current: float | None
+    previous: float | None
+    change: float | None
+
+
+class AnalystTrade(_Model):
+    """One closed trade the statistics counted, with the journal lines the narrative may cite.
+
+    `r` is null when the trade's initial stop is not journaled; `exit` how it ended: stop,
+    runner, target (an exit step), close (a close-all or a playbook close) or `shadow`'s own
+    word. `lines` are the selected journal lines, `HH:MM:SS UTC event: what it says`."""
+
+    trade_id: str
+    source: TradeSource
+    setup: str
+    side: TradeSide
+    session: str
+    regime: str
+    day_type: str
+    decided_at: UtcTime
+    closed_at: UtcTime | None
+    pnl_btc: float
+    r: float | None
+    pnl_b_pct: float | None
+    exit: str
+    lines: list[str]
+
+
+class AnalystFinding(_Model):
+    """One result a study reports in its JSON summary (`docs/research/<name>.json`)."""
+
+    name: str
+    value: float | None
+    unit: str | None
+    n: int | None
+    low: float | None
+    high: float | None
+    note: str | None
+
+
+class AnalystStudy(_Model):
+    """A study's (or a harness run's) JSON summary, as it wrote it; `doc` its report."""
+
+    study: str
+    title: str
+    status: str
+    updated: str | None
+    doc: str | None
+    summary: str | None
+    findings: list[AnalystFinding]
+
+
+class AnalystBooks(_Model):
+    """The books (BTC, #168) over the period: the days with a book, their mean B in BTC, and
+    the live trades' result in BTC and in % of that B. Shadow trades never count here."""
+
+    days: int
+    b_btc: float | None
+    live_pnl_btc: float
+    live_pnl_b_pct: float | None
+
+
+class AnalystStatistics(_Model):
+    """The statistics of a period, computed in Python from the journal, the books and the
+    studies, before any model writes a word (#180). Every number the narrative may use is here."""
+
+    asset: str
+    period: AnalystPeriod
+    first_day: str
+    last_day: str
+    previous_first_day: str
+    previous_last_day: str
+    live: AnalystTables
+    shadow: AnalystTables
+    changes: list[AnalystChange]
+    books: AnalystBooks
+    trades: list[AnalystTrade]
+    studies: list[AnalystStudy]
+    missing: list[str]
+
+
+class AnalystProposal(_Model):
+    """A proposed change: which parameter, the change, the evidence. Only a proposal: it needs
+    the owner's approval, and runs as a shadow challenger first (PRD E6)."""
+
+    parameter: str
+    change: str
+    evidence: str
+
+
+class AnalystNarrative(_Model):
+    """What the model wrote, and the number check on it (#180).
+
+    With `check` "passed" the three lists are the narrative. "failed": a number in it is not in
+    the statistics (`unmatched`), so the lists are empty and the report is the statistics only;
+    `rejected` keeps the text for the audit. "no_llm": no model answered (`reason`)."""
+
+    check: NarrativeCheck
+    model: str | None
+    reason: str | None
+    worked: list[str]
+    failed: list[str]
+    proposals: list[AnalystProposal]
+    unmatched: list[str]
+    rejected: str | None
+
+
+class AnalystReport(_Model):
+    """`GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180).
+
+    `id` is the last day (`2026-12-19`) for a day's report, `2026-12-19-week` for the week
+    ending that day."""
+
+    id: str
+    period: AnalystPeriod
+    day: str
+    generated_at: UtcTime
+    statistics: AnalystStatistics
+    narrative: AnalystNarrative
+
+
+class AnalystReportSummary(_Model):
+    """One row of the Research page's list of reports."""
+
+    id: str
+    period: AnalystPeriod
+    day: str
+    generated_at: UtcTime
+    check: NarrativeCheck
+    live_trades: int
+    shadow_trades: int
+    live_expectancy_r: float | None
+    shadow_expectancy_r: float | None
+    proposals: int
+
+
+class AnalystReportList(_Model):
+    """`GET /api/analyst/reports`: the reports, newest first. `found` is false when the
+    reports folder does not exist (the analyst never ran, or the wrong `--reports-root`);
+    `unreadable` names the files that could not be read."""
+
+    reports: list[AnalystReportSummary]
+    found: bool
+    unreadable: list[str]
+
+
+ANALYST_EXPORTED: tuple[type[BaseModel], ...] = (
+    AnalystGroup,
+    AnalystTables,
+    AnalystChange,
+    AnalystTrade,
+    AnalystFinding,
+    AnalystStudy,
+    AnalystBooks,
+    AnalystStatistics,
+    AnalystProposal,
+    AnalystNarrative,
+    AnalystReport,
+    AnalystReportSummary,
+    AnalystReportList,
+)
+"""The Research page's models (#180), declared after `SETTINGS_EXPORTED`."""

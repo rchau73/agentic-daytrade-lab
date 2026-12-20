@@ -13,6 +13,6 @@ describe("the routes (#154)", () => {
   });
 
   it("names the menu in its order", () => {
-    expect(ROUTES.map((r) => r.label)).toEqual(["Overview", "Detail", "Performance", "Settings"]);
+    expect(ROUTES.map((r) => r.label)).toEqual(["Overview", "Detail", "Performance", "Research", "Settings"]);
   });
 });
