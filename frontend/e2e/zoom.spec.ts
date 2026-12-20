@@ -124,7 +124,7 @@ test("Reset layout also resets every chart's zoom", async ({ page }) => {
   await open(page);
   await expect.poll(async () => (await view(page, "5m"))?.follow).toBe(true);
   const opening = (await view(page, "5m"))!;
-  await wheel(page, -240);
+  for (let i = 0; i < 4; i++) await wheel(page, -240); // about 10 % a step
   await expect.poll(() => saved(page)).not.toBeNull();
   expect((await view(page, "5m"))!.barSpacing).toBeGreaterThan(opening.barSpacing * 1.2);
 
