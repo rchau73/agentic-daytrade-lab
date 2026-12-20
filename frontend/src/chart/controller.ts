@@ -12,6 +12,9 @@
 //      `ShadowPrimitive` in the "top" layer
 // #203: the owner's cases are markers too (a ★ at the candle, every chart, the "My cases"
 // switch), and a click on the chart picks a candle for "I'd take this".
+// #218: the zoom (bar spacing, live edge or parked times, price scale) is remembered per chart
+// (`lib/zoom`), saved 300 ms after the owner stops zooming or scrolling, and put back on load,
+// after a reconnect's history reload, and cleared by "Reset layout".
 import {
   CandlestickSeries,
   createChart,
@@ -44,6 +47,16 @@ import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
+import { debounce } from "../lib/debounce";
+import {
+  EDGE_OFFSET,
+  loadView,
+  onZoomReset,
+  restorePlan,
+  SAVE_DELAY_MS,
+  saveView,
+  type ChartView,
+} from "../lib/zoom";
 
 export interface ChartSetup {
   /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
@@ -57,7 +70,8 @@ export interface ChartSetup {
   openSpan: number;
   /** The bar interval, in seconds. */
   step: number;
-  /** A name for the browser tests' hook (`window.__adlCharts[name]`). */
+  /** A name for the browser tests' hook (`window.__adlCharts[name]`), and the key its zoom is
+   * remembered under (#218). */
   name: string;
 }
 
@@ -102,6 +116,8 @@ export interface ChartProbe {
   cases(): { id: string; time: number; text: string; position: string; tooltip: string | null }[];
   /** Pick the candle at a time, as a click on the chart does (#203). */
   pick(time: number): void;
+  /** The chart's zoom as it would be saved (#218): bar spacing, live edge or parked, price scale. */
+  view(): ChartView | null;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -142,6 +158,18 @@ const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
  * series of the price pane carries the candles' format and the scale reads as the candles do. */
 const PRICE_FORMAT = { type: "custom", formatter: formatPrice, minMove: 0.1 } as const;
 
+/** The owner's own zoom and scroll gestures on a chart (#218). */
+const TOUCH_EVENTS = ["wheel", "pointerdown", "pointerup", "touchstart", "touchend", "dblclick"] as const;
+
+/** This device's storage, if the browser gives one. */
+function storage(): Storage | undefined {
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 const PRICE_PANE = 0;
 const VOLUME_PANE = 1;
 const RSI_PANE = 2;
@@ -172,6 +200,11 @@ export class ChartController {
   private revision = -1;
   private framed = false;
   private bars: Series["bars"] = [];
+  /** #218: the owner zoomed or scrolled this chart since its view was last set, so its changes
+   * are saved; a chart only moved by new bars or a reset saves nothing. */
+  private touched = false;
+  private readonly saver = debounce(() => this.saveView(), SAVE_DELAY_MS);
+  private readonly stopListening: () => void;
 
   constructor(container: HTMLElement, private readonly setup: ChartSetup) {
     this.chart = createChart(container, {
@@ -199,7 +232,7 @@ export class ChartController {
         borderColor: tokens.line,
         timeVisible: true,
         secondsVisible: setup.seconds,
-        rightOffset: 4,
+        rightOffset: EDGE_OFFSET,
         tickMarkFormatter: tickMark,
       },
     });
@@ -269,7 +302,99 @@ export class ChartController {
       panes[PRICE_PANE]?.setStretchFactor(5);
       for (const i of [VOLUME_PANE, RSI_PANE, DELTA_PANE]) panes[i]?.setStretchFactor(1);
     }
+    // #218: the owner's own zoom and scroll (wheel, drag, pinch, a double click on a scale) mark
+    // the chart touched; then every change of its range is saved, debounced.
+    for (const type of TOUCH_EVENTS) container.addEventListener(type, this.touch, { capture: true, passive: true });
+    const onRange = () => {
+      if (this.touched) this.saver.call();
+    };
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    const unsubscribeReset = onZoomReset(() => this.resetView());
+    // a reload right after a zoom still keeps it
+    const flush = () => this.saver.flush();
+    window.addEventListener("pagehide", flush);
+    this.stopListening = () => {
+      window.removeEventListener("pagehide", flush);
+      for (const type of TOUCH_EVENTS) container.removeEventListener(type, this.touch, { capture: true });
+      this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+      unsubscribeReset();
+    };
     if (PROBE) window.__adlCharts = { ...window.__adlCharts, [setup.name]: this.probe() };
+  }
+
+  private readonly touch = () => {
+    this.touched = true;
+    this.saver.call();
+  };
+
+  /** The chart's zoom now (#218); null before it has a size and bars. */
+  private currentView(): ChartView | null {
+    const scale = this.chart.timeScale();
+    const logical = scale.getVisibleLogicalRange();
+    const width = scale.width();
+    if (!logical || width <= 0 || this.bars.length === 0) return null;
+    // The library's visible range spans width / barSpacing − 1 bars.
+    const barSpacing = width / (logical.to - logical.from + 1);
+    const rightOffset = scale.scrollPosition();
+    // The last bar in sight: a new bar moves the chart on (the library's own rule).
+    const follow = rightOffset >= -0.5;
+    const times = follow ? null : scale.getVisibleRange();
+    if (!follow && !times) return null;
+    const price = this.chart.priceScale("right");
+    const range = price.options().autoScale ? null : price.getVisibleRange();
+    return {
+      barSpacing,
+      follow,
+      rightOffset: follow ? rightOffset : 0,
+      from: times ? (times.from as number) : null,
+      to: times ? (times.to as number) : null,
+      price: range ? { auto: false, from: range.from, to: range.to } : { auto: true },
+    };
+  }
+
+  private saveView(): void {
+    const view = this.currentView();
+    if (view) saveView(storage(), this.setup.name, view);
+  }
+
+  /** Put a view back: the time scale as `restorePlan` says, then the price scale. */
+  private applyView(view: ChartView): void {
+    const first = this.bars[0]?.time;
+    const last = this.bars.at(-1)?.time;
+    if (first === undefined || last === undefined) return;
+    const scale = this.chart.timeScale();
+    const plan = restorePlan(view, first, last);
+    if (plan.kind === "range") {
+      scale.setVisibleRange({ from: plan.from as UTCTimestamp, to: plan.to as UTCTimestamp });
+    } else {
+      scale.applyOptions({ barSpacing: plan.barSpacing });
+      scale.scrollToPosition(plan.rightOffset, false);
+    }
+    const price = this.chart.priceScale("right");
+    if (view.price.auto) {
+      price.setAutoScale(true);
+    } else {
+      price.setAutoScale(false);
+      price.setVisibleRange({ from: view.price.from, to: view.price.to });
+    }
+  }
+
+  /** The opening span (handoff: 6 h, 1 h, 1 day, 5 days back from the last bar), price automatic. */
+  private frameDefault(): void {
+    const last = this.bars.at(-1)?.time;
+    if (last === undefined) return;
+    this.chart.timeScale().setVisibleRange({
+      from: (last - this.setup.openSpan) as UTCTimestamp,
+      to: last as UTCTimestamp,
+    });
+    this.chart.priceScale("right").setAutoScale(true);
+  }
+
+  /** "Reset layout" (#218): back to the opening span; nothing saved until the owner zooms again. */
+  private resetView(): void {
+    this.saver.cancel();
+    this.touched = false;
+    if (this.framed) this.frameDefault();
   }
 
   private probe(): ChartProbe {
@@ -336,6 +461,7 @@ export class ChartController {
             tooltip: this.caseTips.get(String(m.id)) ?? null,
           })),
       pick: (time) => this.onPick?.(time),
+      view: () => this.currentView(),
     };
   }
 
@@ -386,6 +512,9 @@ export class ChartController {
     this.levels.setContext(this.price, this.levelsData?.sigma ?? null);
     const last = series.bars.at(-1);
     if (!last) return;
+    // #218: a full redraw after the chart was framed (a reconnect reloads the history) keeps the
+    // zoom the owner had.
+    const kept = full && this.framed ? this.currentView() : null;
     if (full) {
       const points = series.bars.map(toPoint);
       this.candles.setData(points.map((p) => p.candle));
@@ -407,10 +536,12 @@ export class ChartController {
     this.drawShadow();
     if (!this.framed && series.loaded) {
       this.framed = true;
-      this.chart.timeScale().setVisibleRange({
-        from: (last.time - this.setup.openSpan) as UTCTimestamp,
-        to: last.time as UTCTimestamp,
-      });
+      // #218: the saved zoom, else the opening span
+      const saved = loadView(storage(), this.setup.name);
+      if (saved) this.applyView(saved);
+      else this.frameDefault();
+    } else if (kept) {
+      this.applyView(kept);
     }
   }
 
@@ -547,6 +678,9 @@ export class ChartController {
   }
 
   destroy(): void {
+    // A pending save is written now: the chart going away (a tab, a page) keeps the last zoom.
+    this.saver.flush();
+    this.stopListening();
     const name = this.setup.name;
     if (window.__adlCharts) window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
     this.chart.remove();

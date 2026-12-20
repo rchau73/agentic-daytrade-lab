@@ -35,7 +35,7 @@ export function MenuBar({ current, onResetLayout }: { current: RouteId; onResetL
         <button
           type="button"
           onClick={onResetLayout}
-          title="Puts the Overview's panels back where they start, at this width and every other; saved on this device only."
+          title="Puts the Overview's panels back where they start, at this width and every other, and every chart's zoom; saved on this device only."
           data-testid="reset-layout"
           className="ml-auto min-h-[28px] rounded-full border border-line px-3 text-[12px] text-muted hover:text-text"
         >

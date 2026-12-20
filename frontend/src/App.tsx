@@ -19,11 +19,13 @@ import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TopBar } from "./components/TopBar";
 import { MarketConnection } from "./lib/connection";
+import { debouncedSave } from "./lib/debounce";
 import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
 import { useMediaQuery, useNow } from "./lib/hooks";
-import { clearLayouts, loadLayouts, saveLayouts, type Breakpoint, type Layout, type PanelId } from "./lib/layout";
+import { clearLayouts, loadLayouts, saveLayouts, type Breakpoint, type Layout, type Layouts, type PanelId } from "./lib/layout";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { useLocation } from "./lib/route";
+import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
 import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
@@ -124,17 +126,37 @@ function useBreakpoint(): Breakpoint | null {
   return wide ? "3xl" : xl ? "xl" : md ? "md" : null;
 }
 
-/** The Overview's panel layouts (#156), one per desktop width, saved on this device. */
+/** The Overview's panel layouts (#156), one per desktop width, saved on this device: #218, a
+ * moment after the last move or resize (an arrow key held down writes once), and at once when
+ * the page goes away. "Reset layout" also resets every chart's zoom. */
 function useLayouts() {
   const [layouts, setLayouts] = useState(() => loadLayouts(window.localStorage));
-  const onLayout = useCallback((bp: Breakpoint, layout: Layout, commit: boolean) => {
-    setLayouts((current) => {
-      const next = { ...current, [bp]: layout };
-      if (commit) saveLayouts(window.localStorage, next);
-      return next;
-    });
-  }, []);
-  const reset = useCallback(() => setLayouts(clearLayouts(window.localStorage)), []);
+  const [saver] = useState(() =>
+    debouncedSave((next: Layouts) => saveLayouts(window.localStorage, next), SAVE_DELAY_MS),
+  );
+  useEffect(() => {
+    const flush = () => saver.flush();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      saver.flush();
+    };
+  }, [saver]);
+  const onLayout = useCallback(
+    (bp: Breakpoint, layout: Layout, commit: boolean) => {
+      setLayouts((current) => {
+        const next = { ...current, [bp]: layout };
+        if (commit) saver.save(next);
+        return next;
+      });
+    },
+    [saver],
+  );
+  const reset = useCallback(() => {
+    saver.cancel();
+    setLayouts(clearLayouts(window.localStorage));
+    resetZoom(window.localStorage);
+  }, [saver]);
   return { layouts, onLayout, reset };
 }
 
