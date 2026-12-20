@@ -273,3 +273,65 @@ Look-to decisions (5-minute closes): the bot journaled **112**, the replay made 
 
 Trades with a fill: the bot **9** (+28 USD), the replay **21** (-758 USD).
 <!-- results:end -->
+
+## One exit per slice (#210, PRD v3.24)
+
+`adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md` replays the same 74 days four times in one process (≈ 5 minutes under `nice -n 19`): today's exits (v3.23, frozen in `research/exits_v3_23.py` for this comparison only) and one exit per slice with the break-even that pays its fees and the breakout add (v3.24, `trading/exits.py`), each without and with C3-C5. Sidecar: `playbook-replay-exits-per-slice.json`. Run once, 2026-12-20.
+
+**The data moved under #198's tables.** Between #198's run and this one the perpetual's 30 s bars were downloaded back to 2026-09-21 (90 days on disk, 32 before), so the in-sample half now runs on perp bars and the flow gate is on there too. Out of sample is unchanged and reproduces #198 exactly (321 trades, −0.23 R, −6.8 bp); in sample today's exits now give 727 trades, −0.35 R, −7.5 bp (#198: 634, −0.29 R, −6.6 bp). Both arms below use the same data.
+
+**Reading** (no rule chosen here; the owner decides):
+
+- **Per trade, no change in expectancy.** Out of sample −0.23 R in both (−6.7 vs −6.8 bp, n 302 vs 321); in sample −0.32 vs −0.35 R (−7.8 vs −7.5 bp). The CIs overlap fully. What changes is the shape: the win rate doubles (38 % vs 18 %), the profit factor rises (0.42 vs 0.28), and more trades lose the full 1 R (37 % vs 30 %), because the first exit now waits for a level that pays the fees (exit 1 fills on 37 % of trades vs 67 %).
+- **The account with C3-C5 is a little less bad:** −0.216 vs −0.242 % of B a day, 8 days up vs 5, 27 days at C3 vs 34, C4 never reached (1 today). Still negative on both halves.
+- **The break-even that pays its fees does what it says:** of 116 trades stopped after an exit, 99 netted ≥ 0 on every stop fill (today: 75 of 684, the break-even at the average entry loses the fees).
+- **The breakout add, as written, is mostly a fee:** it fires on 47 % of trades, fills on 353 and is stopped on 323 of them (91 %): the stop at the breakout 30 s candle's low is inside the next bar's noise. The trades with the add average −0.13 R, −5.3 bp; it does not pay. A wider stop (the 5-minute candle, or the range's edge) is the next question, not decided here.
+
+<!-- exits-per-slice:start -->
+### One exit per slice vs today's exits (#210, PRD v3.24), the same 74 days, once
+
+The replay of #198 four times in one process: today's exits (v3.23, frozen in `research/exits_v3_23.py`) and one exit per slice with the break-even that pays its fees and the breakout add (v3.24, `trading/exits.py`), each without and with C3-C5. R and bp as above, net of fees.
+
+**Per trade (C3-C5 out of the way)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today, in sample | 727 | 17 | -0.35 (-0.39, -0.30) | -7.5 (-9.1, -5.8) | +1.6 | -251.3 | 0.23 | 30 % | 66 % | 2.2 |
+| **per slice, in sample** | 566 | 36 | -0.32 (-0.38, -0.25) | -7.8 (-10.2, -5.4) | +1.5 | -179.4 | 0.38 | 41 % | 34 % | 2.2 |
+| today, out of sample | 321 | 20 | -0.23 (-0.33, -0.14) | -6.8 (-10.5, -3.2) | +2.2 | -75.4 | 0.42 | 31 % | 68 % | 2.0 |
+| **per slice, out of sample** | 302 | 42 | -0.23 (-0.33, -0.14) | -6.7 (-10.9, -2.4) | +2.2 | -70.0 | 0.50 | 30 % | 43 % | 2.2 |
+| today, all 74 days | 1,048 | 18 | -0.31 (-0.36, -0.27) | -7.3 (-8.9, -5.7) | +1.8 | -326.7 | 0.28 | 30 % | 67 % | 2.2 |
+| **per slice, all 74 days** | 868 | 38 | -0.29 (-0.34, -0.23) | -7.4 (-9.5, -5.3) | +1.7 | -249.4 | 0.42 | 37 % | 37 % | 2.2 |
+
+**The account with C3-C5: today's exits**
+
+| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | 74 | -0.242 | -0.299 | +0.918 | -0.501 | 5 | 34 | 1 | 9 | -0.18349 |
+| in sample | 50 | -0.257 | -0.334 | +0.159 | -0.500 | 4 | 24 | 0 | 5 | -0.08263 |
+| out of sample | 24 | -0.213 | -0.225 | +0.918 | -0.501 | 1 | 10 | 1 | 4 | -0.10086 |
+
+**The account with C3-C5: one exit per slice**
+
+| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | 74 | -0.216 | -0.247 | +0.745 | -0.513 | 8 | 27 | 0 | 8 | -0.16748 |
+| in sample | 50 | -0.227 | -0.252 | +0.745 | -0.510 | 7 | 20 | 0 | 2 | -0.07592 |
+| out of sample | 24 | -0.194 | -0.209 | +0.616 | -0.513 | 1 | 7 | 0 | 6 | -0.09156 |
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today, trades with C3-C5 | 573 | 17 | -0.33 (-0.38, -0.27) | -9.2 (-11.3, -7.0) | -0.1 | -187.4 | 0.25 | 31 % | 64 % | 1.7 |
+| per slice, trades with C3-C5 | 516 | 39 | -0.32 (-0.38, -0.26) | -8.7 (-11.3, -6.2) | +0.2 | -164.7 | 0.35 | 38 % | 39 % | 1.9 |
+
+**How often each exit fills** (share of filled trades, C3-C5 out of the way)
+
+- **today** (1048 trades): exit 1 697 (67 %), exit 2 360 (34 %), exit 3 147 (14 %), exit 4 140 (13 %), exit 5 10 (1 %).
+  By level: X1 414 (40 %), X1+X2 94 (9 %), X1+X2+X3 11 (1 %), X1+X3 14 (1 %), X2 244 (23 %), X2+X3 12 (1 %), X3 111 (11 %), X4 304 (29 %), X5 (30 s signal) 140 (13 %), closed (C3, the data's end, a continuation) 44 (4 %), runner 10 (1 %), stopped (any slice) 1000 (95 %).
+  Stopped after an exit: 684 trades, every stop fill net ≥ 0 in 75.
+- **per slice** (868 trades): exit 1 320 (37 %), exit 2 72 (8 %), exit 3 20 (2 %), exit 4 32 (4 %), exit 5 1 (0 %).
+  By level: X1 53 (6 %), X1+X2 2 (0 %), X1+X2+X3 1 (0 %), X2 22 (3 %), X3 18 (2 %), X4 186 (21 %), X5 (30 s signal) 139 (16 %), X5 (resting limit) 15 (2 %), closed (C3, the data's end, a continuation) 46 (5 %), runner 1 (0 %), stopped (any slice) 712 (82 %).
+  Stopped after an exit: 116 trades, every stop fill net ≥ 0 in 99.
+
+**The breakout add** (per slice, C3-C5 out of the way): fired on 404 trades of 868: filled on 353 (stopped on 323 of them, kept on 30), unfilled in its bar 51, refused by C2-C5 0. The 353 trades with the add filled: -0.13 R, -5.3 bp a trade. With C3-C5: fired 245, filled 198, stopped 175.
+<!-- exits-per-slice:end -->

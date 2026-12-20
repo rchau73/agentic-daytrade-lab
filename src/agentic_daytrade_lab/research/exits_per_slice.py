@@ -187,17 +187,18 @@ def render(runs: dict[str, tuple[Run, Run]], used: dict[date, str]) -> tuple[str
     lines += [
         "",
         "**The breakout add** (per slice, C3-C5 out of the way): "
-        f"fired on {a['fired']} trades of {len(n_edge.filled)}: filled {a.get('filled', 0)}, "
-        f"then stopped {a.get('stopped', 0)}, unfilled in its bar {a.get('unfilled', 0)}, "
-        f"refused by C2-C5 {a.get('refused', 0)}."
+        f"fired on {a['fired']} trades of {len(n_edge.filled)}: filled on "
+        f"{a.get('filled', 0) + a.get('stopped', 0)} (stopped on {a.get('stopped', 0)} of them, "
+        f"kept on {a.get('filled', 0)}), unfilled in its bar {a.get('unfilled', 0)}, refused by "
+        f"C2-C5 {a.get('refused', 0)}."
         + (
             f" The {a['n_with_the_add']} trades with the add filled: "
             f"{a['trades_with_the_add_r']:+.2f} R, {a['trades_with_the_add_bp']:+.1f} bp a trade."
             if "n_with_the_add" in a
             else ""
         )
-        + f" With C3-C5: fired {a_bot['fired']}, filled {a_bot.get('filled', 0)}, stopped "
-        f"{a_bot.get('stopped', 0)}.",
+        + f" With C3-C5: fired {a_bot['fired']}, filled "
+        f"{a_bot.get('filled', 0) + a_bot.get('stopped', 0)}, stopped {a_bot.get('stopped', 0)}.",
     ]
     findings = []
     for label, half, trades in (
