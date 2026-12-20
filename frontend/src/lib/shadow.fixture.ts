@@ -1,0 +1,87 @@
+// A day of `GET /api/shadow` (#179) around the browser tests' made-up candles (98,560–98,640 on
+// 2026-12-18): a support defended and entered (its shadow trade closed at +1.50 R), a
+// resistance skipped, a support still new. Shaped as `monitor/shadow.py` answers.
+import type { ShadowDay, ShadowSignalData, ShadowTradeData } from "../schema";
+
+const at = (hhmm: string) => `2026-12-18T${hhmm}:00.000Z`;
+
+export function shadowSignal(over: Partial<ShadowSignalData> = {}): ShadowSignalData {
+  return {
+    id: "s-1",
+    time: at("13:20"),
+    status: "entered",
+    why: null,
+    side: "buy",
+    kind: "support",
+    level: 98_560,
+    level_names: ["5 min swing low"],
+    tests: 2,
+    test_times: [at("13:05"), at("13:15")],
+    extreme: 98_555,
+    score: 74,
+    reason: "Support 98,560 defended: 2 tests rejected, absorption 41 BTC sold into it without a new low",
+    signs: [{ name: "absorption", text: "41 BTC sold into 98,560, no new low", points: 30 }],
+    rejection_start: at("13:19"),
+    rejection_high: 98_580,
+    rejection_low: 98_556,
+    trigger: 98_575,
+    stop: 98_550,
+    target: 98_640,
+    inside_wall_range: true,
+    against_gamma: false,
+    regime: "negative",
+    ...over,
+  };
+}
+
+export function shadowTrade(over: Partial<ShadowTradeData> = {}): ShadowTradeData {
+  return {
+    id: "s-1",
+    side: "buy",
+    status: "closed",
+    signal_time: at("13:20"),
+    entry_time: at("13:21"),
+    entry: 98_575,
+    stop: 98_575,
+    initial_stop: 98_550,
+    risk: 25,
+    amount_usd: 1_000,
+    size_note: "1 slice, 0.1 % of B",
+    score: 74,
+    target: 98_640,
+    runner: false,
+    exits: [
+      { time: at("13:35"), label: "partial", price: 98_625, fraction: 0.5, r: 2, note: null },
+      { time: at("13:50"), label: "break-even", price: 98_600, fraction: 0.5, r: 1, note: "no breakout" },
+    ],
+    result_r: 1.5,
+    result_btc: 0.000012,
+    fees_btc: 0.0000004,
+    ...over,
+  };
+}
+
+export const SHADOW_DAY: ShadowDay = {
+  asset: "BTC",
+  day: "2026-12-18",
+  journal_found: true,
+  signals: [
+    shadowSignal(),
+    shadowSignal({
+      id: "s-2",
+      time: at("13:40"),
+      status: "skipped",
+      why: "against gamma: score under 80",
+      side: "sell",
+      kind: "resistance",
+      level: 98_640,
+      score: 55,
+      test_times: [at("13:30"), at("13:38")],
+      reason: "Resistance 98,640 defended: 2 tests rejected, delta turning",
+      against_gamma: true,
+    }),
+    shadowSignal({ id: "s-3", time: at("13:55"), status: "new", level: 98_580, score: 61, test_times: [at("13:45")] }),
+  ],
+  trades: [shadowTrade()],
+  as_of: at("14:00"),
+};

@@ -30,6 +30,7 @@ describe("the Show switches", () => {
       "Swings",
       "Look-to signals",
       "Trades",
+      "Shadow",
     ]);
   });
 
@@ -79,5 +80,12 @@ describe("the Show switches", () => {
       },
     };
     expect(() => saveSwitches(full, defaultSwitches())).not.toThrow();
+  });
+
+  it("has a Shadow switch, on by default, that a saved choice from before keeps on (#179)", () => {
+    expect(defaultSwitches().shadow).toBe(true);
+    const before = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ trades: false }) });
+    expect(loadSwitches(before)).toMatchObject({ trades: false, shadow: true });
+    expect(toggle(defaultSwitches(), "shadow").shadow).toBe(false);
   });
 });

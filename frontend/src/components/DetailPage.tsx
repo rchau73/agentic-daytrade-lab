@@ -5,6 +5,7 @@ import {
   evidenceItems,
   fetchJournal,
   isDay,
+  price,
   rowView,
   shiftDay,
   todayUtc,
@@ -13,8 +14,10 @@ import {
   type TradeView,
 } from "../lib/journal";
 import { navigate } from "../lib/route";
+import { entryText, exitsText, fetchShadow, formatR, resultTone, signalsSummary } from "../lib/shadow";
+import { formatPnlBtc } from "../lib/account";
 import { clock, utcExact, ZONE_LABEL } from "../lib/time";
-import type { JournalDay, JournalEventData, JournalTradeData } from "../schema";
+import type { JournalDay, JournalEventData, JournalTradeData, ShadowDay, ShadowTradeData } from "../schema";
 
 /** Today's journal is read again this often; an earlier day only when asked. */
 export const REFRESH_MS = 30_000;
@@ -40,6 +43,52 @@ type Load =
   | { state: "ready"; data: JournalDay; failed: null }
   | { state: "stale"; data: JournalDay; failed: string; at: string }
   | { state: "error"; failed: string };
+
+/** Which trades the page lists (#179): the bot's (live), the shadow ones, or both. */
+export type Source = "all" | "live" | "shadow";
+const SOURCES: { id: Source; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "live", label: "Live" },
+  { id: "shadow", label: "Shadow" },
+];
+
+/** The filter from the URL (`/detail?date=…&source=shadow`), else all. */
+function sourceFrom(search: string): Source {
+  const asked = new URLSearchParams(search).get("source");
+  return asked === "live" || asked === "shadow" ? asked : "all";
+}
+
+/** The day's shadow trades (#179), read again every 30 s for today; null until read. */
+function useShadowDay(day: string) {
+  const [result, setResult] = useState<{ day: string; data: ShadowDay | null; failed: string | null }>({
+    day,
+    data: null,
+    failed: null,
+  });
+  useEffect(() => {
+    const abort = new AbortController();
+    let timer: number | undefined;
+    function read() {
+      fetchShadow(day, abort.signal)
+        .then((data) => {
+          setResult({ day, data, failed: null });
+          if (day === todayUtc()) timer = window.setTimeout(read, REFRESH_MS);
+        })
+        .catch((error: unknown) => {
+          if (abort.signal.aborted) return;
+          const failed = error instanceof Error ? error.message : String(error);
+          setResult((current) => ({ day, data: current.day === day ? current.data : null, failed }));
+          timer = window.setTimeout(read, REFRESH_MS);
+        });
+    }
+    read();
+    return () => {
+      abort.abort();
+      window.clearTimeout(timer);
+    };
+  }, [day]);
+  return result.day === day ? result : { day, data: null, failed: null };
+}
 
 /** The day from the URL (`/detail?date=2026-12-18`), else today (UTC). */
 function dayFrom(search: string): string {
@@ -96,10 +145,14 @@ function useJournal(day: string) {
  * nothing here can send an order. */
 export function DetailPage({ search }: { search: string }) {
   const day = dayFrom(search);
+  const source = sourceFrom(search);
   const { load, retry } = useJournal(day);
+  const shadow = useShadowDay(day);
+  const url = (d: string, s: Source) => `/detail?date=${d}${s === "all" ? "" : `&source=${s}`}`;
   const setDay = (next: string) => {
-    if (isDay(next)) navigate(`/detail?date=${next}`, true);
+    if (isDay(next)) navigate(url(next, source), true);
   };
+  const live = source !== "shadow";
   const data = load.state === "ready" || load.state === "stale" ? load.data : null;
   const empty = data === null ? null : emptyState(data);
 
@@ -144,6 +197,22 @@ export function DetailPage({ search }: { search: string }) {
             ▶
           </button>
         </div>
+        <div className="flex items-end gap-1" role="group" aria-label="Which trades">
+          {SOURCES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={source === s.id}
+              onClick={() => navigate(url(day, s.id), true)}
+              className={`min-h-[32px] rounded-full border px-2.5 text-[12px] ${
+                source === s.id ? "border-info/60 bg-info/15 font-semibold text-text" : "border-line text-muted"
+              }`}
+              data-testid={`detail-source-${s.id}`}
+            >
+              {s.label}
+            </button>
+          ))}
+        </div>
         <p className="w-full text-[12px] text-muted" data-testid="detail-window">
           {dayWindow(day)} (00:00 to 24:00 UTC)
           {data && (
@@ -156,7 +225,7 @@ export function DetailPage({ search }: { search: string }) {
         </p>
       </header>
 
-      {load.state === "stale" && (
+      {live && load.state === "stale" && (
         <div role="status" className="rounded-[var(--radius-card)] border border-warn/60 bg-warn/10 px-3 py-2 text-warn" data-testid="detail-stale">
           Could not refresh the journal at {clock(load.at)} {ZONE_LABEL} ({load.failed}). Showing it as read at{" "}
           {clock(load.data.as_of)} {ZONE_LABEL}, greyed; retrying in {REFRESH_MS / 1000} s.{" "}
@@ -166,13 +235,13 @@ export function DetailPage({ search }: { search: string }) {
         </div>
       )}
 
-      {load.state === "loading" && (
+      {live && load.state === "loading" && (
         <p className={`${CARD} px-3 py-6 text-center text-muted`} role="status" data-testid="detail-loading">
           Reading the bot&apos;s journal for {day} (UTC)…
         </p>
       )}
 
-      {load.state === "error" && (
+      {live && load.state === "error" && (
         <div className={`${CARD} px-3 py-6 text-center`} role="alert" data-testid="detail-error">
           <p className="text-down-text">Could not read the journal: {load.failed}.</p>
           <p className="text-muted">
@@ -184,17 +253,19 @@ export function DetailPage({ search }: { search: string }) {
         </div>
       )}
 
-      {data && empty && (
+      {live && data && empty && (
         <p className={`${CARD} px-3 py-6 text-center text-muted`} data-testid="detail-empty">
           {empty}
         </p>
       )}
 
-      {data && !empty && (
+      {live && data && !empty && (
         <div className={`${CARD} overflow-x-auto ${load.state === "stale" ? "opacity-45" : ""}`}>
           <JournalTable data={data} />
         </div>
       )}
+
+      {source !== "live" && <ShadowSection day={day} data={shadow.data} failed={shadow.failed} />}
     </main>
   );
 }
@@ -380,5 +451,91 @@ function EventRows({
         </tr>
       )}
     </Fragment>
+  );
+}
+
+/** The shadow trades of the day (#179): hypothetical, never an order, never in the P&L or the
+ * Performance page. Each with its exits and its result in R and BTC, as the runner journaled it. */
+function ShadowSection({ day, data, failed }: { day: string; data: ShadowDay | null; failed: string | null }) {
+  return (
+    <section className={`${CARD} overflow-x-auto border-dashed border-shadow/50`} aria-labelledby="shadow-title" data-testid="shadow-section">
+      <header className="flex flex-wrap items-baseline gap-x-3 px-3 py-2">
+        <h2 id="shadow-title" className="text-[14px] font-semibold text-shadow">
+          Shadow trades · defended levels
+        </h2>
+        <p className="text-[12px] text-muted">
+          Hypothetical: the bot placed no order. Never counted in the P&amp;L or on Performance.
+        </p>
+        {data && (
+          <p className="w-full text-[12px] text-muted" data-testid="shadow-summary">
+            {signalsSummary(data)}
+          </p>
+        )}
+      </header>
+      {failed && (
+        <p role="status" className="px-3 pb-2 text-warn" data-testid="shadow-error">
+          Could not read the shadow trades ({failed}); retrying in {REFRESH_MS / 1000} s.
+        </p>
+      )}
+      {!data && !failed && (
+        <p role="status" className="px-3 pb-3 text-muted">
+          Reading the shadow trades for {day} (UTC)…
+        </p>
+      )}
+      {data && data.trades.length === 0 && (
+        <p className="px-3 pb-3 text-muted" data-testid="shadow-empty">
+          No shadow trade on {day} (UTC).
+        </p>
+      )}
+      {data && data.trades.length > 0 && <ShadowTable trades={data.trades} />}
+    </section>
+  );
+}
+
+function ShadowTable({ trades }: { trades: ShadowTradeData[] }) {
+  return (
+    <table className="w-full min-w-[960px] border-collapse text-left" data-testid="shadow-table">
+      <caption className="sr-only">The day&apos;s shadow trades, hypothetical, one row per trade</caption>
+      <thead>
+        <tr className="border-b border-line text-[11px] text-muted">
+          <th scope="col" className="px-2 py-1 font-normal">Entry {ZONE_LABEL}</th>
+          <th scope="col" className="px-2 py-1 font-normal">Side</th>
+          <th scope="col" className="px-2 py-1 text-right font-normal">Score</th>
+          <th scope="col" className="px-2 py-1 text-right font-normal">Entry</th>
+          <th scope="col" className="px-2 py-1 text-right font-normal">Stop</th>
+          <th scope="col" className="px-2 py-1 font-normal">Exits</th>
+          <th scope="col" className="px-2 py-1 text-right font-normal">Result R</th>
+          <th scope="col" className="px-2 py-1 text-right font-normal">Result BTC</th>
+          <th scope="col" className="px-2 py-1 font-normal">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {trades.map((t) => {
+          const tone = PNL[resultTone(t)];
+          const closed = t.status === "closed";
+          return (
+            <tr key={t.id} className="border-t border-line/60 align-top" data-testid={`shadow-trade-${t.id}`} title={entryText(t)}>
+              <td className="whitespace-nowrap px-2 py-1" title={utcExact(t.entry_time)}>
+                {clock(t.entry_time)}
+              </td>
+              <td className={`whitespace-nowrap px-2 py-1 ${t.side === "buy" ? "text-up-text" : "text-down-text"}`}>
+                Shadow {t.side === "buy" ? "▲ Long" : "▼ Short"}
+              </td>
+              <td className="whitespace-nowrap px-2 py-1 text-right">{Math.round(t.score)}</td>
+              <td className="whitespace-nowrap px-2 py-1 text-right">{price(t.entry)}</td>
+              <td className="whitespace-nowrap px-2 py-1 text-right">{price(t.initial_stop)}</td>
+              <td className="px-2 py-1 text-muted">{exitsText(t)}</td>
+              <td className={`whitespace-nowrap px-2 py-1 text-right font-semibold ${tone}`} data-testid="shadow-r">
+                {closed && t.result_r !== null ? formatR(t.result_r) : "–"}
+              </td>
+              <td className={`whitespace-nowrap px-2 py-1 text-right ${tone}`} data-testid="shadow-btc">
+                {closed && t.result_btc !== null ? formatPnlBtc(t.result_btc, 6) : "–"}
+              </td>
+              <td className="whitespace-nowrap px-2 py-1 text-muted">{closed ? "closed" : "open"}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }

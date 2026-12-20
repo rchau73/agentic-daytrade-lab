@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import type { Timeframe } from "../schema";
+import type { ShadowDay, Timeframe } from "../schema";
 import type { MarketStore } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { ChartController } from "./controller";
@@ -20,6 +20,8 @@ interface Props {
   store: MarketStore;
   tf: Timeframe;
   switches: Switches;
+  /** Today's defended levels and shadow trades (#179), null until read. */
+  shadow: ShadowDay | null;
   /** The volume, RSI 14 and delta panes: the 5 min and 30 s charts. */
   panes: boolean;
   /** The bot's signals, entries, exits and stop lines (#136): the 5 min and 30 s charts. */
@@ -31,7 +33,7 @@ interface Props {
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
-export function PriceChart({ store, tf, switches, panes, signals, className, grip }: Props) {
+export function PriceChart({ store, tf, switches, shadow, panes, signals, className, grip }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -64,6 +66,7 @@ export function PriceChart({ store, tf, switches, panes, signals, className, gri
   }, [store, tf, panes, signals]);
 
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals]);
+  useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
 
   const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
   const hasFlip = levels.walls.some((w) => w.flip !== null);
@@ -83,6 +86,8 @@ export function PriceChart({ store, tf, switches, panes, signals, className, gri
     hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
     signals && switches.trades && "the bot's signals, entries, exits and stops",
+    switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
+    signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
   ].filter(Boolean);
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +

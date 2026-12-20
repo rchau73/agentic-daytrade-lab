@@ -60,7 +60,34 @@ From 768 px the owner arranges the Overview: the top bar, the banners and the Sh
   - exit steps: orange X1–X5 ("Close" for a close-all), red "Stop" when protective stops fire;
   - hovering an entry or exit names the order: "E2 · buy 14,870 USD (0.3260 BTC) at 45,610.0" (the USD amount, the same in BTC at the fill, the fill price); a signal's tooltip names the rule that fired (#122);
   - stop: a red dashed step line labeled "Stop", which moves to break-even after X1.
-- **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Open % levels, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades. Turning off Wall ranges keeps the wall line. **Open % levels** (#157, **off by default**) draws the day's open ±0.5, 1, 1.5 and 2 % on every timeframe, thin dashed lines in the open's yellow labelled "+1.0 %", from the `sigma` message's `open_pct` (with Day σ off, the open is drawn with them); they never widen the price scale. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
+- **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Open % levels, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades, Shadow (#179, below). Turning off Wall ranges keeps the wall line. **Open % levels** (#157, **off by default**) draws the day's open ±0.5, 1, 1.5 and 2 % on every timeframe, thin dashed lines in the open's yellow labelled "+1.0 %", from the `sigma` message's `open_pct` (with Day σ off, the open is drawn with them); they never widen the price scale. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
+
+## Defended levels and shadow trades (#179)
+
+**Task and goal.** The defended-level detector (E4 §8, decision 2026-12-20) runs in **shadow mode**: it places no order. The owner sees on the charts where it found a defended price, how strong it scored and why, and what its hypothetical trade did, without ever mistaking it for the bot's money.
+
+- **Data:** `GET /api/shadow?date=YYYY-MM-DD` (`ShadowDay`, #178), read from the bot's journal. The stream does not carry it: the Overview reads today's (UTC) day on load, then **3 s after each 30 s close** (the detector's beat), so a level appears within one 30 s candle of its detection. A failed read keeps what is drawn and tries at the next close. Nothing is read while the switch is off.
+- **A defended level** (every chart): a short line in `shadow` at the level's price, from its first test to 15 min after its signal (to the right edge while it is **new**, or while its shadow trade is open; to the trade's last exit once closed; at least 48 px wide on the 1 h chart). A badge at its right end: **"S 46,520 · 74 · new"** (S support, R resistance, the score, the status). The status is told by style **and** word: new and entered solid 2 px; skipped dashed 1 px; expired and invalidated dotted 1 px at 50 % ("× invalidated"). Hovering the line or badge shows the detector's reason ("Shadow · Support 46,520 defended · score 74 · new", the reason, and "Why skipped: …" when it ended).
+- **Keyboard:** under the switches, "Defended levels · shadow" lists the day's last 6 levels as chips with the same badge text; each takes focus and shows the reason in a tooltip (`aria-describedby`). An open shadow trade is named there too ("Shadow ▲ long open at 98,575").
+- **A shadow trade** (the 5 min and 30 s charts only, as the bot's, #136): drawn like the bot's markers, each entry and exit on its bar **at its exact price**, a buy ▲ under the price and a sell ▼ over it, the tip on the price; but **hollow**, outlined in `shadow`, labelled **"Shadow E"**, "Shadow partial", "Shadow trail", "Shadow stop"… Its stops are **dashed** `shadow` lines labelled "Shadow stop" (the moved stop "Shadow stop (moved)", from the first exit: the journal has no time for the move). Hovering a mark names the hypothetical order: "Shadow entry · buy 1,000 USD at 98,575.0 · stop 98,550.0 · score 74 · not an order"; an exit's R, and on the last one the result "+1.50 R · +0.000012 BTC". They never widen the price scale.
+- **Switch "Shadow"** (on by default): hides the levels, the shadow trades and the chips on every chart.
+- **Detail page:** a filter **All · Live · Shadow** (`aria-pressed`, `?source=live|shadow` in the URL). The shadow section has a dashed `shadow` border, "Shadow trades · defended levels", "Hypothetical: the bot placed no order. Never counted in the P&L or on Performance.", the day's levels by status ("3 defended levels: 1 new, 1 entered, 1 skipped"), and a table: **Entry BRT · Side ("Shadow ▲ Long") · Score · Entry · Stop · Exits · Result R · Result BTC · Status**, the results in `up-text` / `down-text` with their sign.
+- **Never in the books:** the top bar's P&L tiles and the Performance page read the account stream and `/api/performance`, which skip the shadow lines (#178); the page adds nothing.
+- **Later:** the DOM / tape overlay of the flow signs (#182) is not part of this.
+
+```gherkin
+Scenario: a defended level on the charts
+  Given the detector journals a defended support at 98,580 with score 61 at a 30 s close
+  When the next 30 s candle closes
+  Then every chart shows a short line at 98,580 with "S 98,580 · 61 · new"
+  And hovering it, or focusing its chip, shows the detector's reason
+
+Scenario: the Shadow switch
+  Given a shadow trade entered at 98,575
+  When the owner turns "Shadow" off
+  Then the levels, the hollow "Shadow" marks and the dashed stops are gone
+  And the day's P&L tiles are unchanged
+```
 
 ## Flow column
 
@@ -277,6 +304,7 @@ Scenario: a bad value is refused
 | `wall-band` | `#8B95A3` at 12 % / 5 % | ranges; edges at 45 % / 25 % |
 | `flip` | `#22D3EE` at 60 % | gamma flip; positive regime |
 | `entry` / `exit` / `stop` | `#4DA3FF` / `#FF9F43` / `#FF5C5C` | trade markers and stop |
+| `shadow` | `#F472B6` | defended levels and shadow trades (#179): never the bot's money |
 | `warn` | `#FF9F43` | 75 % of a limit; negative gamma |
 | `info` | `#7AB8FF` | RSI, signals, notices, focus ring, the current page in the menu bar |
 
@@ -284,7 +312,7 @@ Type: Inter, tabular figures for every number; 11–14 px body, 20 px for the P&
 
 ## Components
 
-`MenuBar` (#154; "Reset layout", #156), `PanelGrid` (#156: the grid, the move handles and the resize corners), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `SettingsPage` (`WidthsForm`, `PreviewCard`; #166), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
+`MenuBar` (#154; "Reset layout", #156), `PanelGrid` (#156: the grid, the move handles and the resize corners), `DetailPage` (`JournalTable`, `TradeGroup`, `EventRows`; #154), `PerformancePage` (#155: period and unit buttons, `TileCard`, `ProgressCard`, `TradesTable`), `PerformanceChart` (#155), `SettingsPage` (`WidthsForm`, `PreviewCard`; #166), `TopBar` (`InstrumentCard`, `Balance`, `GammaRegime`, `PnlMeter` ×2, `FreshnessChips`), `StreamBanner`, `IndicatorSwitches`, `PriceChart` (the series above, the `WallBand` primitive, markers, panes; the `ShadowPrimitive`, #179), `ShadowLevels` (#179), `HigherTimeframeChart`, `DayRangeCard`, `OpenTradeCard`, `AggressionMeter` (props `minBtc`: the lower threshold, `halfLife`, `aggregate`), `TapeTable` (props `minBtc`, `name`, `rows`: 15 or 30, `aggregate`, `onChange`: the threshold picker), `BookColumn` (props `depth`, `autoCenter`; the grouping inside), `PhoneSwitch`.
 
 ## States
 
