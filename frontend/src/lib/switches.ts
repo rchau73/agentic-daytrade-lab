@@ -12,7 +12,8 @@ export type SwitchId =
   | "swings"
   | "signals"
   | "trades"
-  | "shadow";
+  | "shadow"
+  | "cases";
 
 export interface SwitchDef {
   id: SwitchId;
@@ -42,6 +43,8 @@ export const SWITCHES: readonly SwitchDef[] = [
   { id: "trades", label: "Trades", built: true },
   // #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), on by default.
   { id: "shadow", label: "Shadow", built: true },
+  // #203: the owner's own cases ("I'd take this"), a ★ at the candle on every chart, on by default.
+  { id: "cases", label: "My cases", built: true },
 ];
 
 export type Switches = Record<SwitchId, boolean>;

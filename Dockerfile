@@ -27,7 +27,7 @@ LABEL org.opencontainers.image.source="https://github.com/rchau73/agentic-daytra
       org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --create-home --uid 10001 adl \
-    && mkdir -p /app/data /app/bot /app/settings /app/reports && chown adl:adl /app/data /app/bot /app/settings /app/reports
+    && mkdir -p /app/data /app/bot /app/settings /app/reports /app/cases && chown adl:adl /app/data /app/bot /app/settings /app/reports /app/cases
 COPY --from=build /opt/venv /opt/venv
 COPY --from=page /frontend/dist /app/frontend/dist
 # The studies' reports and their JSON summaries, which the analyst reads (#180): text, no secrets.
@@ -36,6 +36,6 @@ WORKDIR /app
 USER adl
 # A named volume mounted here starts with this directory's owner, so the recorders (and, in
 # /app/bot, the bot's journal, #109; in /app/settings, the wall ranges' widths, #166; in
-# /app/reports, the analyst's reports, #180) can write.
+# /app/reports, the analyst's reports, #180; in /app/cases, the owner's cases, #203) can write.
 VOLUME ["/app/data", "/app/bot"]
 CMD ["adl-candles", "--help"]

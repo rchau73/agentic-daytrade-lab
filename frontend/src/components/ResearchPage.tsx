@@ -18,6 +18,8 @@ import {
 import { navigate } from "../lib/route";
 import { dayTime, utcExact, ZONE_LABEL } from "../lib/time";
 import type { AnalystReport, AnalystReportList, AnalystTables, NarrativeCheck } from "../schema";
+import type { CasesRead } from "../lib/useCases";
+import { CasesList, CaseStudies } from "./CasesSection";
 
 const CARD = "rounded-[var(--radius-card)] border border-line bg-surface";
 const CHECK_CLASS: Record<CheckTone, string> = {
@@ -65,7 +67,7 @@ function go(path: string) {
 /** The Research page (#180): the AI analyst's reports, each night's and each week's, on the
  * live and shadow trades. The statistics are computed in code; the narrative is a model's,
  * checked number by number; a proposal needs the owner's approval. Read only. */
-export function ResearchPage({ search }: { search: string }) {
+export function ResearchPage({ search, cases }: { search: string; cases?: CasesRead }) {
   const id = reportFrom(search);
   return (
     <main className="flex min-w-0 flex-col gap-2" aria-labelledby="research-title" data-testid="research-page">
@@ -80,6 +82,7 @@ export function ResearchPage({ search }: { search: string }) {
           changes nothing in the bot.
         </p>
       </header>
+      {id === null && cases && <CasesList list={cases.list} failed={cases.failed} onChanged={cases.reload} />}
       {id === null ? <ReportList /> : <ReportDetail id={id} />}
     </main>
   );
@@ -328,6 +331,7 @@ export function ReportView({ report }: { report: AnalystReport }) {
           </div>
         ))}
       </section>
+      {report.cases && <CaseStudies cases={report.cases} />}
       {stats.missing.length > 0 && (
         <section className={`${CARD} px-3 py-2 text-[12px] text-muted`} aria-label="Not known" data-testid="research-missing">
           <Bullets items={stats.missing} />

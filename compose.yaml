@@ -107,8 +107,11 @@ services:
   # The bot's trades (#109) come from the bot's journal: its volume, mounted read only.
   # `deploy.sh guard` runs adl-guard (#124) here, on these same read-only mounts.
   # The Settings page (#166) writes the wall ranges' widths: the `settings` volume is its ONLY
-  # writable mount (the walls recorder reads it each minute); the data and the journal stay read
-  # only. Its API takes the six widths and nothing else, never a path.
+  # writable mount for settings (the walls recorder reads it each minute); the data and the
+  # journal stay read only. Its API takes the six widths and nothing else, never a path.
+  # "I'd take this" (#203): the owner's cases go to the `cases` volume, its other writable mount.
+  # Its own volume, not `settings`: the bot mounts `settings` (read only) and must never see a
+  # case, so the bot does not mount `cases` at all; the analyst reads it, read only.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot", "--reports-root", "/app/reports"]
@@ -117,6 +120,7 @@ services:
       - ADL_DATA_ROOT=/app/data           # adl-guard / adl-bot status defaults here (#135)
       - ADL_JOURNAL_ROOT=/app/bot
       - ADL_SETTINGS_DIR=/app/settings    # the Settings page's widths (#166)
+      - ADL_CASES_DIR=/app/cases          # the owner's "I'd take this" cases (#203)
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
@@ -131,6 +135,7 @@ services:
       - bot:/app/bot:ro
       - settings:/app/settings            # writable: the wall ranges' widths only (#166)
       - reports:/app/reports:ro           # the analyst's reports, the Research page (#180)
+      - cases:/app/cases                  # writable: the owner's cases journal only (#203)
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=5)"]
       interval: 30s
@@ -191,7 +196,8 @@ services:
   # week's on Saturday's night. It sleeps by day and works only from 01:00 to 06:00 BRT, when the
   # market is quiet, so the local model's load never meets a wall (`adl-analyst schedule`). It
   # never changes the bot: the journal and the data are mounted read only, and it writes only its
-  # `reports` volume, which the monitor reads (read only) for the Research page. No API key: the
+  # `reports` volume, which the monitor reads (read only) for the Research page. It studies the
+  # owner's cases (#203: the `cases` volume and the research store, both read only). No API key: the
   # narrative comes from Ollama on the host (free, local; ADR 0004), and without it the report is
   # the statistics only. The studies' summaries are in the image (docs/research/*.json).
   analyst:
@@ -199,6 +205,8 @@ services:
     command: ["adl-analyst", "--root", "/app/data", "--journal-root", "/app/bot", "--reports-root", "/app/reports", "--studies", "/app/docs/research", "schedule"]
     environment:
       - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_CASES_DIR=/app/cases                    # the owner's cases (#203), read only
+      - ADL_RESEARCH_STORE=/app/research-data       # the history the cases are matched in
       - ADL_OLLAMA_BASE_URL=${ADL_ANALYST_OLLAMA_URL:-http://host.docker.internal:11434}
       - ADL_OLLAMA_MODEL
       - 'ADL_LIGHT_PROVIDERS=["ollama"]'
@@ -209,6 +217,9 @@ services:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot:ro
       - reports:/app/reports
+      - cases:/app/cases:ro
+      # The research store (git-ignored, on the host): the history the cases are matched in.
+      - ${ADL_RESEARCH_DATA_DIR:-./research-data}:/app/research-data:ro
 
   # Later, as it lands (not built yet, so not here):
   # orchestrator:  the agents' event loop (adl-poll / adl-develop); it needs the API keys, so it
@@ -219,3 +230,4 @@ volumes:
   bot:          # the bot's journal and its stop switch (#109)
   settings:     # the wall ranges' widths (Settings page, adl-walls, #166); defended_levels.json (#178)
   reports:      # the analyst's reports (#180), written by the analyst, read by the monitor
+  cases:        # the owner's "I'd take this" cases (#203): the monitor writes, the analyst reads

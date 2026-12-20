@@ -1196,6 +1196,199 @@ class AnalystNarrative(_Model):
     rejected: str | None
 
 
+# --- "I'd take this" (#203): the owner's cases and what the analyst finds about them ------------
+
+CaseSide = Literal["long", "short"]
+CaseField = Literal["tf", "candle", "side", "entry", "stop", "target", "note"]
+CASE_NOTE_MAX = 500
+"""The longest note a case keeps, in characters."""
+
+
+class CaseInput(_Model):
+    """The body of `POST /api/cases` and `PUT /api/cases/{id}`: one candle the owner tagged on a
+    chart ("I'd take this") and the plan, all prices optional. Any other key is refused.
+
+    `candle` is the candle's start (UTC) on the `tf` chart; the case's moment is its close.
+    Long: stop < entry < target; short: the other way round. The note is free text, at most
+    500 characters. Nothing here is ever sent outside this machine, and the bot never reads it."""
+
+    tf: Timeframe
+    candle: UtcTime
+    side: CaseSide
+    entry: float | None
+    stop: float | None
+    target: float | None
+    note: str
+
+
+class CaseData(_Model):
+    """One case of the cases journal (`cases.json`), as saved: the input, its id and times."""
+
+    id: str
+    tf: Timeframe
+    candle: UtcTime
+    side: CaseSide
+    entry: float | None
+    stop: float | None
+    target: float | None
+    note: str
+    created_at: UtcTime
+    updated_at: UtcTime
+
+
+class CaseList(_Model):
+    """`GET /api/cases` (and the answer to a write): every case, the newest candle first.
+
+    `writable` is false when the monitor cannot write the cases folder (not mounted writable):
+    the page then lists them and cannot save. `problem` says why the journal could not be read."""
+
+    asset: str
+    cases: list[CaseData]
+    writable: bool
+    problem: str | None
+
+
+class CaseProblem(_Model):
+    """Why one field of a case is refused."""
+
+    field: CaseField
+    message: str
+
+
+class CaseRefusal(_Model):
+    """The `detail` of a 422 from `POST` or `PUT /api/cases`: why, and nothing was written."""
+
+    message: str
+    problems: list[CaseProblem]
+
+
+class CaseFeatures(_Model):
+    """A case's features at its moment (the close of its candle), from the bars closed by then
+    only (no look-ahead). Null: not known (no sigma that day, no aggressor side, no walls...).
+
+    `from_open_pct` / `from_open_sigma`: the price against the UTC day's open, in % and in the
+    day's sigma (implied: the recorded sigma, else DVOL / sqrt(365)). `beyond_1sigma`: the day
+    had already traded beyond +1 sigma ("above"), -1 sigma ("below"), both, or "no".
+    `sweep_*`: a wick through a level in the last 5 minutes that the close took back (a long's
+    level below, a short's above): the level, its kind ("open -1.5 %", "the day's low"), how far
+    past it the wick went (bp) and how many 30 s bars ago the extreme was. `buy_share_pct` and
+    `delta_btc`: the aggression over the last 5 minutes; `candle_delta_btc` the tagged candle's.
+    `volume_ratio`: the last 5 minutes' volume per bar over the 2 hours' before. `trend`: up
+    (EMA 9 > SMA 20 on 5 min and the close above the session VWAP), down (both the other way),
+    else mixed. `bot`: what the bot's journal says it did then."""
+
+    moment: UtcTime
+    source: str
+    price: float
+    day_open: float
+    from_open_pct: float
+    sigma_pct: float | None
+    from_open_sigma: float | None
+    beyond_1sigma: str | None
+    sweep_level: float | None
+    sweep_kind: str | None
+    sweep_depth_bp: float | None
+    reclaim_bars: int | None
+    buy_share_pct: float | None
+    delta_btc: float | None
+    candle_delta_btc: float | None
+    volume_ratio: float | None
+    ema9: float | None
+    sma20: float | None
+    vwap: float | None
+    trend: str
+    session: str
+    regime: str | None
+    wall_above: float | None
+    wall_below: float | None
+    dom: str | None
+    bot: str
+
+
+class CasePlan(_Model):
+    """The case's plan as replayed: a market entry at the next 30 s open, the stop `stop_bp`
+    away (the case's, at least the 25 bp minimum: `stop_bp_case` is what the owner set), the
+    whole position out at `target_r` R (the case's target, else 2 R), taker fees on every fill."""
+
+    side: CaseSide
+    entry: float
+    stop_bp_case: float
+    stop_bp: float
+    target_r: float
+    notes: list[str]
+
+
+class CaseMoment(_Model):
+    """One similar moment in history and the case's plan replayed on it (R net of fees; null:
+    no bar left to enter on). `sample`: the older or the newer half of the moments by time."""
+
+    time: UtcTime
+    source: str
+    distance: float
+    from_open_pct: float
+    from_open_sigma: float | None
+    sweep_depth_bp: float | None
+    session: str
+    trend: str
+    r: float | None
+    r_gross: float | None
+    exit: str | None
+    sample: Literal["older", "newer"]
+
+
+class CaseResult(_Model):
+    """The replayed plan over a set of moments: the counts, the win rate, the expectancy in R
+    net of fees, the same before fees, the fees' mean cost in R and the total."""
+
+    key: str
+    count: int
+    wins: int
+    losses: int
+    win_rate_pct: float | None
+    expectancy_r: float | None
+    gross_r: float | None
+    fees_r: float | None
+    total_r: float | None
+
+
+class CaseStudy(_Model):
+    """One case studied: its features, its pattern, the similar moments found and its plan
+    replayed on each, with the results by sample and by source. `candidates` is how many past
+    moments passed the pattern's rule before the nearest were taken."""
+
+    case: CaseData
+    features: CaseFeatures | None
+    pattern: str | None
+    plan: CasePlan | None
+    candidates: int
+    moments: list[CaseMoment]
+    results: list[CaseResult]
+    missing: list[str]
+
+
+class ShadowHypothesis(_Model):
+    """A pattern at least `min_cases` cases share, proposed as a shadow setup: only a proposal,
+    the owner approves it, and it runs in shadow mode first (no order)."""
+
+    pattern: str
+    cases: list[str]
+    result: CaseResult
+    proposal: str
+
+
+class AnalystCases(_Model):
+    """The owner's cases studied (#203): how moments are matched (`method`), the history read
+    (`pools`), each case's study, and the shadow hypotheses. Computed in code; no model writes
+    about it, so no number here can be invented."""
+
+    method: str
+    pools: list[str]
+    min_cases: int
+    studies: list[CaseStudy]
+    hypotheses: list[ShadowHypothesis]
+    missing: list[str]
+
+
 class AnalystReport(_Model):
     """`GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180).
 
@@ -1208,6 +1401,8 @@ class AnalystReport(_Model):
     generated_at: UtcTime
     statistics: AnalystStatistics
     narrative: AnalystNarrative
+    cases: AnalystCases | None = None
+    """The owner's cases studied (#203); null in a report written before, or with no cases."""
 
 
 class AnalystReportSummary(_Model):
@@ -1223,6 +1418,8 @@ class AnalystReportSummary(_Model):
     live_expectancy_r: float | None
     shadow_expectancy_r: float | None
     proposals: int
+    cases: int = 0
+    """How many of the owner's cases the report studies (#203)."""
 
 
 class AnalystReportList(_Model):
@@ -1246,6 +1443,18 @@ ANALYST_EXPORTED: tuple[type[BaseModel], ...] = (
     AnalystStatistics,
     AnalystProposal,
     AnalystNarrative,
+    CaseInput,
+    CaseData,
+    CaseList,
+    CaseProblem,
+    CaseRefusal,
+    CaseFeatures,
+    CasePlan,
+    CaseMoment,
+    CaseResult,
+    CaseStudy,
+    ShadowHypothesis,
+    AnalystCases,
     AnalystReport,
     AnalystReportSummary,
     AnalystReportList,

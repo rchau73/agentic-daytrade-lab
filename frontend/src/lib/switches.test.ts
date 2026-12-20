@@ -31,6 +31,7 @@ describe("the Show switches", () => {
       "Look-to signals",
       "Trades",
       "Shadow",
+      "My cases", // #203
     ]);
   });
 

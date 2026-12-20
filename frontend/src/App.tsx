@@ -35,6 +35,7 @@ import {
   type TapeId,
 } from "./lib/tapeFilters";
 import { useAccount } from "./lib/useAccount";
+import { useCases, type CasesRead } from "./lib/useCases";
 import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
 import { queuedWhilePaused, STRIP_MAX, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
@@ -144,6 +145,7 @@ export function App() {
   const { route, search } = useLocation();
   const breakpoint = useBreakpoint();
   const { layouts, onLayout, reset } = useLayouts();
+  const cases = useCases(); // #203: the ★ on the charts and the list on the Research page
   return (
     <div className="mx-auto flex min-h-screen flex-col gap-2 p-2">
       <MenuBar current={route} onResetLayout={route === "overview" && breakpoint ? reset : undefined} />
@@ -152,11 +154,12 @@ export function App() {
           breakpoint={breakpoint}
           layout={breakpoint ? layouts[breakpoint] : null}
           onLayout={(layout, commit) => breakpoint && onLayout(breakpoint, layout, commit)}
+          cases={cases}
         />
       </div>
       {route === "detail" && <DetailPage search={search} />}
       {route === "performance" && <PerformancePage search={search} />}
-      {route === "research" && <ResearchPage search={search} />}
+      {route === "research" && <ResearchPage search={search} cases={cases} />}
       {route === "settings" && <SettingsPage />}
     </div>
   );
@@ -168,10 +171,12 @@ function Overview({
   breakpoint,
   layout,
   onLayout,
+  cases,
 }: {
   breakpoint: Breakpoint | null;
   layout: Layout | null;
   onLayout: (layout: Layout, commit: boolean) => void;
+  cases: CasesRead;
 }) {
   const store = useMarket();
   const flowStore = useFlow();
@@ -205,6 +210,7 @@ function Overview({
   }, []);
   const { day: shadow, failedAt: shadowFailedAt } = useShadow(switches.shadow);
   const phone = breakpoint === null;
+  const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
 
   // #182: what the shadow sees on the DOM and the tapes, the event strip, its selection, the pause
@@ -268,6 +274,9 @@ function Overview({
       className={height}
       grip={grip}
       selected={tf === "30s" ? chosen : null}
+      cases={caseList}
+      casesWritable={cases.list?.writable ?? true}
+      onCaseSaved={cases.reload}
     />
   );
   const aggression = (grip?: ReactNode) => (

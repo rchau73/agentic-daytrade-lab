@@ -231,6 +231,7 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
         "bot:/app/bot:ro",
         "settings:/app/settings",  # the Settings page's only writable mount (#166)
         "reports:/app/reports:ro",  # the analyst's reports (#180)
+        "cases:/app/cases",  # the owner's cases journal (#203)
     ]
     assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
 
@@ -245,6 +246,8 @@ def test_the_analyst_reads_the_bot_and_the_data_and_writes_only_its_reports() ->
         "${ADL_DATA_DIR:-data}:/app/data:ro",
         "bot:/app/bot:ro",
         "reports:/app/reports",
+        "cases:/app/cases:ro",  # the owner's cases (#203), read only
+        "${ADL_RESEARCH_DATA_DIR:-./research-data}:/app/research-data:ro",
     ]
     assert analyst["command"][-1] == "schedule"
     assert "/app/reports" in analyst["command"] and "/app/bot" in analyst["command"]
@@ -813,14 +816,15 @@ def _mounts(service: dict[str, Any]) -> list[tuple[str, str, bool]]:
     return out
 
 
-def test_the_monitor_writes_only_the_settings_volume() -> None:
-    """The monitor mounts the data and the journal read only; its one writable mount is the
-    `settings` volume, which the walls recorder mounts at the same place and reads each minute.
-    The bot mounts it read only (the defended levels' shadow thresholds, #178). No other service
-    mounts it, and all three name it with ADL_SETTINGS_DIR."""
+def test_the_monitor_writes_only_the_settings_and_the_cases_volumes() -> None:
+    """The monitor mounts the data and the journal read only; its writable mounts are the
+    `settings` volume, which the walls recorder mounts at the same place and reads each minute,
+    and the `cases` volume (#203). The bot mounts `settings` read only (the defended levels'
+    shadow thresholds, #178). No other service mounts it, and all three name it with
+    ADL_SETTINGS_DIR."""
     services = compose()["services"]
     writable = [(src, dst) for src, dst, rw in _mounts(services["monitor"]) if rw]
-    assert writable == [("settings", "/app/settings")]
+    assert writable == [("settings", "/app/settings"), ("cases", "/app/cases")]
     assert ("settings", "/app/settings", True) in _mounts(services["walls"])
     assert ("settings", "/app/settings", False) in _mounts(services["bot"])
     using = {name for name, s in services.items() if any(m[0] == "settings" for m in _mounts(s))}
@@ -831,6 +835,26 @@ def test_the_monitor_writes_only_the_settings_volume() -> None:
         assert "ADL_SETTINGS_DIR=/app/settings" in env, name
     # the walls recorder still writes its rows into the data volume
     assert ("${ADL_DATA_DIR:-data}", "/app/data", True) in _mounts(services["walls"])
+
+
+def test_the_cases_volume_is_the_monitor_s_and_the_bot_never_sees_it() -> None:
+    """#203: the owner's cases are written by the monitor only and read by the analyst only;
+    the bot does not mount them at all, so a case can never change it."""
+    services = compose()["services"]
+    using = {
+        name: rw
+        for name, s in services.items()
+        for src, dst, rw in _mounts(s)
+        if src == "cases" and dst == "/app/cases"
+    }
+    assert using == {"monitor": True, "analyst": False}
+    assert "cases" in compose()["volumes"]
+    for name in ("monitor", "analyst"):
+        assert "ADL_CASES_DIR=/app/cases" in services[name]["environment"], name
+    research = [m for m in _mounts(services["analyst"]) if m[1] == "/app/research-data"]
+    assert research == [("${ADL_RESEARCH_DATA_DIR:-./research-data}", "/app/research-data", False)]
+    line = next(x for x in (ROOT / "Dockerfile").read_text().splitlines() if "mkdir -p" in x)
+    assert line.count("/app/cases") == 2  # created and given to adl
 
 
 def test_the_image_has_a_settings_folder_the_app_user_owns() -> None:

@@ -14,6 +14,11 @@ Roots, as the other commands: `--root` (the books; default `ADL_DATA_ROOT`, else
 `reports/analyst/` goes; `ADL_REPORTS_ROOT`, else the root) and `--studies` (the studies' JSON
 summaries; `ADL_RESEARCH_DIR`, else `docs/research`).
 
+The owner's cases (#203, "I'd take this" on the monitor) are read from `--cases` (`cases.json`;
+`ADL_CASES_DIR`, else `<root>/cases`), read only, and studied against the research store
+(`--research-store`; `ADL_RESEARCH_STORE`, else `research-data`): each report carries them
+(`case_study.py`). No cases: the report has none.
+
 The model is the light tier (ADR 0004: Ollama first, local and free, then Groq with a key), read
 from the usual settings. No model reachable: the report is the statistics only.
 """
@@ -27,6 +32,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from agentic_daytrade_lab.analyst import case_study
 from agentic_daytrade_lab.analyst.narrative import statistics_only, write_narrative
 from agentic_daytrade_lab.analyst.report import (
     REPORTS_ROOT_ENV,
@@ -38,11 +44,18 @@ from agentic_daytrade_lab.analyst.stats import statistics
 from agentic_daytrade_lab.bot.journal import default_roots
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.monitor.books import BooksStore
-from agentic_daytrade_lab.monitor.schema import AnalystNarrative, AnalystPeriod, AnalystReport
+from agentic_daytrade_lab.monitor.case_store import CASES_DIR_ENV, CaseStore
+from agentic_daytrade_lab.monitor.schema import (
+    AnalystCases,
+    AnalystNarrative,
+    AnalystPeriod,
+    AnalystReport,
+)
 
 log = logging.getLogger(__name__)
 
 RESEARCH_DIR_ENV = "ADL_RESEARCH_DIR"
+RESEARCH_STORE_ENV = "ADL_RESEARCH_STORE"
 BRT = timedelta(hours=-3)
 """Brasília time, UTC-3 all year (no summer time since 2019)."""
 NIGHT_START_HOUR, NIGHT_END_HOUR = 1, 6
@@ -57,6 +70,10 @@ class Roots:
     journal: Path
     reports: Path
     studies: Path
+    cases: Path | None = None
+    """The cases journal's folder (#203); None: no cases studied."""
+    research: Path = Path("research-data")
+    """The research store the cases are matched against."""
 
 
 def run_report(
@@ -72,10 +89,33 @@ def run_report(
         asset, period, day, roots.journal, BooksStore(roots.data), studies_dir=roots.studies
     )
     narrative = narrate(stats) if narrate is not None else statistics_only("no model asked")
-    report = build_report(stats, narrative, now)
+    report = build_report(stats, narrative, now, cases=study_cases(roots, asset))
     json_path, md_path = ReportStore(roots.reports).write(report)
     log.info("analyst: wrote %s and %s (check %s)", json_path, md_path, narrative.check)
     return report
+
+
+def study_cases(roots: Roots, asset: str) -> AnalystCases | None:
+    """The owner's cases studied (#203), or None when there is no cases journal or no case.
+    An unreadable journal is said in the report, never fatal."""
+    if roots.cases is None:
+        return None
+    try:
+        cases = CaseStore(roots.cases).read()
+    except ValueError as error:
+        log.warning("analyst: %s", error)
+        return AnalystCases(
+            method=case_study.METHOD,
+            pools=[],
+            min_cases=case_study.MIN_CASES,
+            studies=[],
+            hypotheses=[],
+            missing=[str(error)],
+        )
+    if not cases:
+        return None
+    where = case_study.Roots(data=roots.data, journal=roots.journal, research=roots.research)
+    return case_study.study_cases(cases, where, asset)
 
 
 def llm_narrator(settings: Settings) -> Callable[..., AnalystNarrative]:
@@ -126,6 +166,16 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get(RESEARCH_DIR_ENV) or "docs/research",
         help="the studies' JSON summaries",
     )
+    parser.add_argument(
+        "--cases",
+        default=os.environ.get(CASES_DIR_ENV) or None,
+        help="the owner's cases journal folder (cases.json, #203); default: --root/cases",
+    )
+    parser.add_argument(
+        "--research-store",
+        default=os.environ.get(RESEARCH_STORE_ENV) or "research-data",
+        help="the research store the cases are matched against",
+    )
     parser.add_argument("--no-llm", action="store_true", help="statistics only, no model call")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="write one report now")
@@ -143,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
         journal=Path(args.journal_root) if args.journal_root else data,
         reports=Path(args.reports_root) if args.reports_root else data,
         studies=Path(args.studies),
+        cases=Path(args.cases) if args.cases else data / "cases",
+        research=Path(args.research_store),
     )
     settings = Settings()
     narrate = None if args.no_llm else llm_narrator(settings)

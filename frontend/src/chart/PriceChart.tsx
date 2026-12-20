@@ -1,5 +1,5 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import type { ShadowDay, Timeframe } from "../schema";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { CandleData, CaseData, ShadowDay, Timeframe } from "../schema";
 import type { MarketStore } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { ChartController } from "./controller";
@@ -8,6 +8,8 @@ import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
 import { lateIv, lateNote } from "../lib/dayRange";
 import { selectionText, type StripEntry } from "../lib/shadowMarks";
 import { levelPrice } from "../lib/shadow";
+import { candleTime, newDraft, type CaseDraft } from "../lib/cases";
+import { CaseDialog } from "../components/CaseForm";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -34,14 +36,38 @@ interface Props {
   grip?: ReactNode;
   /** The detection selected in the DOM's event strip (#182): the 30 s chart draws it. */
   selected?: StripEntry | null;
+  /** The owner's cases (#203), drawn as ★ with the "My cases" switch; empty: none. */
+  cases?: readonly CaseData[];
+  /** Whether a case can be saved here (the cases folder is writable). */
+  casesWritable?: boolean;
+  /** A case was saved: read the journal again. */
+  onCaseSaved?: (saved: CaseData) => void;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
-export function PriceChart({ store, tf, switches, shadow, panes, signals, className, grip, selected = null }: Props) {
+const NO_CASES: readonly CaseData[] = [];
+
+export function PriceChart({
+  store,
+  tf,
+  switches,
+  shadow,
+  panes,
+  signals,
+  className,
+  grip,
+  selected = null,
+  cases = NO_CASES,
+  casesWritable = true,
+  onCaseSaved,
+}: Props) {
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
   const levels = useSyncExternalStore(store.subscribe, () => store.levels);
+  // #203: the candle a click picked, and the "I'd take this" form
+  const [picked, setPicked] = useState<number | null>(null);
+  const [draft, setDraft] = useState<CaseDraft | null>(null);
 
   useEffect(() => {
     const element = box.current;
@@ -55,6 +81,7 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
       name: tf,
     });
     controller.current = chart;
+    chart.setOnPick((time) => setPicked((current) => (current === time ? null : time)));
     const sync = () => {
       chart.sync(store.get(tf));
       chart.syncLevels(store.levels);
@@ -71,6 +98,7 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
 
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals]);
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
+  useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals]);
   useEffect(
     () =>
       controller.current?.selectShadow(
@@ -78,6 +106,15 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
       ),
     [selected, tf, panes, signals],
   );
+
+  const candles = useMemo(
+    () => series.bars.flatMap((b) => (b.candle ? [b.candle] : [])),
+    [series],
+  );
+  const pickedCandle = picked === null ? null : (candles.find((c) => Date.parse(c.start) / 1000 === picked) ?? null);
+  const lastClosed = candles.findLast((c) => c.closed) ?? null;
+  const target: CandleData | null = pickedCandle ?? lastClosed;
+  const openForm = () => target && setDraft(newDraft("long", target, levels.walls));
 
   const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
   const hasFlip = levels.walls.some((w) => w.flip !== null);
@@ -99,6 +136,7 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
     signals && switches.trades && "the bot's signals, entries, exits and stops",
     switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
+    switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
   ].filter(Boolean);
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +
@@ -149,8 +187,58 @@ export function PriceChart({ store, tf, switches, shadow, panes, signals, classN
             Selected: {selected.title} {levelPrice(selected.price)} · Esc clears
           </span>
         )}
-        {grip && <span className="ml-auto self-start">{grip}</span>}
+        {pickedCandle && (
+          <span className="flex items-center gap-1 text-case" data-testid={`picked-${tf}`}>
+            Candle {candleTime(pickedCandle.start)}
+            <button
+              type="button"
+              onClick={() => setPicked(null)}
+              className="rounded-full px-1 text-muted"
+              aria-label={`Clear the picked candle of ${candleTime(pickedCandle.start)}`}
+            >
+              ×
+            </button>
+          </span>
+        )}
+        <span className={grip ? "ml-auto flex items-center gap-1 self-start" : "ml-auto self-start"}>
+          <button
+            type="button"
+            onClick={openForm}
+            disabled={!target}
+            className="rounded-full border border-case/50 px-2 py-0.5 text-[12px] text-text hover:bg-case/10 disabled:opacity-40"
+            title={
+              target
+                ? `Tag the ${name} candle of ${candleTime(target.start)} as a case${pickedCandle ? "" : " (the last closed one: click a candle to pick another)"}`
+                : undefined
+            }
+            data-testid={`take-${tf}`}
+          >
+            <span className="text-case" aria-hidden="true">
+              ★{" "}
+            </span>
+            I&apos;d take this
+            <span className="sr-only">
+              {target ? `: the ${name} candle of ${candleTime(target.start)}` : ""}
+            </span>
+          </button>
+          {grip}
+        </span>
       </header>
+      {draft && (
+        <CaseDialog
+          initial={draft}
+          caseId={null}
+          candles={candles}
+          walls={levels.walls}
+          writable={casesWritable}
+          onClose={() => setDraft(null)}
+          onSaved={(saved) => {
+            setDraft(null);
+            setPicked(null);
+            onCaseSaved?.(saved);
+          }}
+        />
+      )}
       <div className={`relative overflow-hidden rounded-[var(--radius-chart)] ${className}`}>
         <div ref={box} className="absolute inset-0" role="img" aria-label={label} />
         {!series.loaded && (

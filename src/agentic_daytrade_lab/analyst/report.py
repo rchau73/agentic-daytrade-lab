@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from agentic_daytrade_lab.data.atomic import write_text
 from agentic_daytrade_lab.monitor.schema import (
+    AnalystCases,
     AnalystGroup,
     AnalystNarrative,
     AnalystPeriod,
@@ -26,6 +27,8 @@ from agentic_daytrade_lab.monitor.schema import (
     AnalystReportSummary,
     AnalystStatistics,
     AnalystTables,
+    CaseResult,
+    CaseStudy,
 )
 
 REPORTS_ROOT_ENV = "ADL_REPORTS_ROOT"
@@ -38,7 +41,10 @@ def report_id(period: AnalystPeriod, day: date) -> str:
 
 
 def build_report(
-    statistics: AnalystStatistics, narrative: AnalystNarrative, now: datetime
+    statistics: AnalystStatistics,
+    narrative: AnalystNarrative,
+    now: datetime,
+    cases: AnalystCases | None = None,
 ) -> AnalystReport:
     day = date.fromisoformat(statistics.last_day)
     return AnalystReport(
@@ -48,6 +54,7 @@ def build_report(
         generated_at=now,
         statistics=statistics,
         narrative=narrative,
+        cases=cases,
     )
 
 
@@ -113,6 +120,7 @@ def summary(report: AnalystReport) -> AnalystReportSummary:
         live_expectancy_r=stats.live.all.expectancy_r,
         shadow_expectancy_r=stats.shadow.all.expectancy_r,
         proposals=len(report.narrative.proposals),
+        cases=len(report.cases.studies) if report.cases else 0,
     )
 
 
@@ -203,9 +211,103 @@ def markdown(report: AnalystReport) -> str:
             interval = f" [{_cell(f.low)}, {_cell(f.high)}]" if f.low is not None else ""
             n = f", n = {f.n}" if f.n is not None else ""
             out.append(f"  - {f.name}: {_cell(f.value)} {f.unit or ''}{interval}{n}")
+    if report.cases is not None:
+        out += ["", *_cases(report.cases)]
     if stats.missing:
         out += ["", "## Missing", "", *_bullets(stats.missing)]
     return "\n".join(out).rstrip() + "\n"
+
+
+def _cases(cases: AnalystCases) -> list[str]:
+    """The owner's cases (#203): each one's features, its similar moments and its plan's
+    replayed results, with their counts; then the shadow hypotheses."""
+    out = ['## My cases ("I\'d take this")', "", cases.method, ""]
+    out += [f"History: {'; '.join(cases.pools) or 'none'}.", ""]
+    for study in cases.studies:
+        out += _case(study)
+    out += ["### Shadow hypotheses", ""]
+    if not cases.hypotheses:
+        out += [f"None: no pattern is shared by {cases.min_cases} cases yet.", ""]
+    for h in cases.hypotheses:
+        out += [
+            f"- **{h.pattern}** ({PROPOSAL_NOTE}): {h.proposal}",
+            f"  - Cases: {', '.join(h.cases)}; {_result_words(h.result)}",
+        ]
+    if cases.missing:
+        out += ["", *_bullets(cases.missing)]
+    return [*out, ""]
+
+
+def _case(study: CaseStudy) -> list[str]:
+    case = study.case
+    out = [
+        f"### {case.id}: {case.side} on the {case.tf} candle of "
+        f"{case.candle:%Y-%m-%d %H:%M:%S} UTC",
+        "",
+    ]
+    if case.note:
+        out += [f"> {case.note}", ""]
+    f = study.features
+    if f is not None:
+        sweep = (
+            f"a sweep of {f.sweep_kind} ({_cell(f.sweep_level)}) by {_cell(f.sweep_depth_bp)} bp, "
+            f"{f.reclaim_bars} bars ago"
+            if f.sweep_kind
+            else "no sweep"
+        )
+        out += [
+            f"Features at {f.moment:%H:%M:%S} UTC ({f.source}): price {_cell(f.price)}, "
+            f"{_cell(f.from_open_pct)} % from the open ({_cell(f.from_open_sigma)} sigma; "
+            f"beyond 1 sigma: {f.beyond_1sigma or '-'}); {sweep}; buy share "
+            f"{_cell(f.buy_share_pct)} %, delta {_cell(f.delta_btc)} BTC over 5 min, the candle "
+            f"{_cell(f.candle_delta_btc)} BTC; volume x{_cell(f.volume_ratio)}; trend {f.trend} "
+            f"(EMA 9 {_cell(f.ema9)}, SMA 20 {_cell(f.sma20)}, VWAP {_cell(f.vwap)}); "
+            f"{f.session}; gamma {f.regime or 'unknown'}; walls {_cell(f.wall_below)} below, "
+            f"{_cell(f.wall_above)} above; DOM: {f.dom or 'not recorded'}; the bot: {f.bot}.",
+            "",
+        ]
+    if study.pattern:
+        out += [f"Pattern: {study.pattern}.", ""]
+    plan = study.plan
+    if plan is not None:
+        notes = f" ({'; '.join(plan.notes)})" if plan.notes else ""
+        out += [
+            f"Plan replayed: {plan.side} from {_cell(plan.entry)}, stop {_cell(plan.stop_bp)} bp, "
+            f"target {_cell(plan.target_r)} R{notes}.",
+            "",
+        ]
+    out += [f"Similar moments: {len(study.moments)} (of {study.candidates} candidates).", ""]
+    if study.results:
+        out += ["| Sample | n | Wins | Win % | Exp. R | Gross R | Fees R | Total R |",
+                "|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for r in study.results:
+            out.append(
+                f"| {r.key} | {r.count} | {r.wins} | {_cell(r.win_rate_pct)} "
+                f"| {_cell(r.expectancy_r)} | {_cell(r.gross_r)} | {_cell(r.fees_r)} "
+                f"| {_cell(r.total_r)} |"
+            )
+        out.append("")
+    if study.moments:
+        out += ["| Moment (UTC) | Source | Distance | From open % | Sigma | Sweep bp | Session "
+                "| Trend | R | Exit |", "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        for m in study.moments:
+            out.append(
+                f"| {m.time:%Y-%m-%d %H:%M:%S} | {m.source} | {_cell(m.distance)} "
+                f"| {_cell(m.from_open_pct)} | {_cell(m.from_open_sigma)} "
+                f"| {_cell(m.sweep_depth_bp)} | {m.session} | {m.trend} | {_cell(m.r)} "
+                f"| {m.exit or '-'} |"
+            )
+        out.append("")
+    if study.missing:
+        out += [*_bullets(study.missing), ""]
+    return out
+
+
+def _result_words(r: CaseResult) -> str:
+    return (
+        f"n = {r.count}, win {_cell(r.win_rate_pct)} %, expectancy {_cell(r.expectancy_r)} R "
+        f"(gross {_cell(r.gross_r)} R, fees {_cell(r.fees_r)} R)"
+    )
 
 
 def _check_words(narrative: AnalystNarrative) -> str:
