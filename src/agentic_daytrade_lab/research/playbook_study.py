@@ -1,0 +1,687 @@
+"""#198: does the real wall-range playbook have an edge? The bot's rules on 74 days of walls
+rebuilt from the copied option chains (`walls_history`), replayed by `playbook_replay`.
+
+**Walk-forward.** The chains cover 2026-10-07 → 2026-12-19 (74 days). The first 50 days (to
+2026-11-25) are in sample: every table and every variant is read there, and at most one
+variant is chosen. The last 24 days (2026-11-26 → 2026-12-19) are out of sample, reported once
+for today's playbook and the chosen variant. A trade belongs to the day its first slice filled.
+
+**Runs.**
+- *The bot* (the main run): the walls repriced at each 5-minute close, the Deribit perpetual with
+  its flow gate and the trend continuation where the 30 s trades are on disk, Binance spot
+  elsewhere (walls moved by the basis at each snapshot, no gate, no continuation), and the
+  constitution (B from the DVOL band, C2's cap, C3-C5). Its days are what the account would
+  have done.
+- *The rules without the day's limits:* the same with C3-C5 out of the way (B and slices as
+  above), so a losing morning does not stop the afternoon's trades: the per-trade edge, with
+  more trades. The variants and the splits are read on it.
+- *Checks:* the hourly rows as stored (no repricing), spot bars everywhere, the flow gate off.
+"""
+
+import json
+import math
+import statistics
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+
+from agentic_daytrade_lab.research import walls_history
+from agentic_daytrade_lab.research.harness import session
+from agentic_daytrade_lab.research.playbook_replay import (
+    HourlyWalls,
+    Replay,
+    ReplayConfig,
+    ReplayTrade,
+    RepricedWalls,
+    Run,
+    Series,
+    build_series,
+    first_bar_at,
+    walls_for,
+)
+from agentic_daytrade_lab.research.store import (
+    BINANCE_SPOT,
+    DERIBIT_PERP,
+    Bars,
+    Finding,
+    ResearchStore,
+    finding,
+    write_report,
+)
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
+from agentic_daytrade_lab.trading.playbook import Rule
+
+THIRTY = timedelta(seconds=30)
+FIRST = date(2026, 10, 7)
+LAST = date(2026, 12, 19)
+OOS_FROM = date(2026, 11, 26)
+WARM_DAYS = 3
+MAX_AGE = timedelta(minutes=90)
+MIN_TRADES = 100
+NO_LIMITS = ConstitutionConfig(
+    daily_target_pct=100.0, daily_drawdown_pct=100.0, weekly_drawdown_pct=100.0
+)
+"""C3-C5 out of the way (100 x B): the per-trade edge without the day's limits."""
+JOURNAL_URL = "http://127.0.0.1:8000/api/journal"
+CHECK_DAYS = (date(2026, 12, 18), date(2026, 12, 19))
+
+
+# --------------------------------------------------------------------------- inputs
+
+
+@dataclass(frozen=True)
+class Inputs:
+    spot: Bars
+    perp: Bars
+    dvol_t: np.ndarray
+    dvol: np.ndarray
+    chains: list[walls_history.Chain]
+    hourly: list[Any]
+    days: list[date]
+
+    def series(self, perp: bool = True) -> tuple[Series, dict[date, str]]:
+        return build_series(self.spot, self.perp if perp else None, self.days)
+
+
+def load(store: ResearchStore, first: date = FIRST, last: date = LAST) -> Inputs:
+    a = datetime(first.year, first.month, first.day, tzinfo=UTC) - timedelta(days=WARM_DAYS)
+    b = datetime(last.year, last.month, last.day, tzinfo=UTC) + timedelta(days=1)
+    spot = store.load(BINANCE_SPOT, THIRTY, a, b)
+    perp = store.load(DERIBIT_PERP, THIRTY, a, b)
+    dvol_t, dvol = store.load_dvol()
+    chains = [c for c in walls_history.load_chains(store.root) if a <= c.time < b]
+    hourly = walls_history.load(store.root)
+    days = [a.date() + timedelta(days=i) for i in range((b - a).days)]
+    return Inputs(spot, perp, dvol_t, dvol, chains, hourly, days)
+
+
+def replay(
+    inputs: Inputs,
+    config: ReplayConfig | None = None,
+    *,
+    repriced: bool = True,
+    perp: bool = True,
+    limits: bool = True,
+    first: date = FIRST,
+    last: date = LAST,
+) -> tuple[Run, dict[date, str]]:
+    series, used = inputs.series(perp)
+    if repriced:
+        spot_days = {_epoch_day(d) for d, s in used.items() if s == BINANCE_SPOT}
+        walls: HourlyWalls | RepricedWalls = RepricedWalls(
+            inputs.chains, series, spot_days, MAX_AGE
+        )
+    else:
+        walls = HourlyWalls(walls_for(inputs.hourly, inputs.spot, used), MAX_AGE)
+    rep = Replay(
+        series,
+        walls,
+        inputs.dvol_t,
+        inputs.dvol,
+        config,
+        None if limits else NO_LIMITS,
+    )
+    start = first_bar_at(series, _midnight(first))
+    end = first_bar_at(series, _midnight(last) + timedelta(days=1))
+    return rep.run(start, end), used
+
+
+def _midnight(d: date) -> datetime:
+    return datetime(d.year, d.month, d.day, tzinfo=UTC)
+
+
+def _epoch_day(d: date) -> int:
+    return int(_midnight(d).timestamp()) // 86400
+
+
+# --------------------------------------------------------------------------- statistics
+
+
+CONST = ConstitutionConfig()
+
+
+@dataclass(frozen=True)
+class Stats:
+    n: int
+    win: float
+    r: float
+    r_ci: tuple[float, float]
+    bp: float
+    bp_ci: tuple[float, float]
+    gross_bp: float  # before fees
+    total_r: float
+    pf: float
+    full_loss: float  # share of trades at about -1 R or worse
+    step1: float  # share that took exit step 1
+    slices: float  # mean slices filled
+
+
+def stats(trades: Sequence[ReplayTrade]) -> Stats | None:
+    ts = [t for t in trades if t.entries]
+    if not ts:
+        return None
+    rs = [t.r(CONST) for t in ts]
+    bps = [t.bp for t in ts]
+    gains = sum(r for r in rs if r > 0)
+    losses = -sum(r for r in rs if r <= 0)
+    return Stats(
+        n=len(ts),
+        win=sum(r > 0 for r in rs) / len(ts),
+        r=statistics.fmean(rs),
+        r_ci=ci95(rs),
+        bp=statistics.fmean(bps),
+        bp_ci=ci95(bps),
+        gross_bp=statistics.fmean(_gross_bp(t) for t in ts),
+        total_r=sum(rs),
+        pf=gains / losses if losses > 0 else math.inf,
+        full_loss=sum(r <= -0.95 for r in rs) / len(ts),
+        step1=sum(1 in t.steps for t in ts) / len(ts),
+        slices=statistics.fmean(len(t.entries) for t in ts),
+    )
+
+
+def _gross_bp(t: ReplayTrade) -> float:
+    notional = sum(x.usd / x.price for x in t.entries)
+    return t.gross_btc / notional * 1e4
+
+
+def ci95(xs: Sequence[float]) -> tuple[float, float]:
+    if len(xs) < 2:
+        return (math.nan, math.nan)
+    m, sd = statistics.fmean(xs), statistics.stdev(xs)
+    h = 1.959964 * sd / math.sqrt(len(xs))
+    return (m - h, m + h)
+
+
+def f(x: float, d: int = 2) -> str:
+    return "-" if not math.isfinite(x) else f"{x:+.{d}f}"
+
+
+HEADER = [
+    "| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R "
+    "| exit 1 | slices |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
+]
+
+
+def row(name: str, s: Stats | None) -> str:
+    if s is None:
+        return f"| {name} | 0 | | | | | | | | | |"
+    pf = "∞" if math.isinf(s.pf) else f"{s.pf:.2f}"
+    return (
+        f"| {name} | {s.n:,} | {s.win * 100:.0f} | {f(s.r)} ({f(s.r_ci[0])}, {f(s.r_ci[1])}) "
+        f"| {f(s.bp, 1)} ({f(s.bp_ci[0], 1)}, {f(s.bp_ci[1], 1)}) | {f(s.gross_bp, 1)} "
+        f"| {s.total_r:+.1f} | {pf} "
+        f"| {s.full_loss * 100:.0f} % | {s.step1 * 100:.0f} % | {s.slices:.1f} |"
+    )
+
+
+def table(rows: Sequence[tuple[str, Sequence[ReplayTrade]]]) -> list[str]:
+    return [*HEADER, *(row(name, stats(ts)) for name, ts in rows)]
+
+
+def entered(t: ReplayTrade) -> date:
+    return t.entry_time.date()
+
+
+def in_sample(trades: Sequence[ReplayTrade]) -> list[ReplayTrade]:
+    return [t for t in trades if t.entries and entered(t) < OOS_FROM]
+
+
+def out_of_sample(trades: Sequence[ReplayTrade]) -> list[ReplayTrade]:
+    return [t for t in trades if t.entries and entered(t) >= OOS_FROM]
+
+
+def regime(t: ReplayTrade) -> str:
+    return {"POSITIVE/PINNING": "positive", "NEGATIVE/ACCELERATION": "negative"}.get(
+        t.regime or "", (t.regime or "unknown").lower()
+    )
+
+
+SPLITS: list[tuple[str, Callable[[ReplayTrade], str]]] = [
+    ("Gamma regime at the decision", regime),
+    ("Wall rank (#164)", lambda t: f"rank {t.rank}" if t.rank else "continuation"),
+    ("Rule that fired", lambda t: t.rule),
+    ("Side", lambda t: t.direction),
+    ("Type of day (range width)", lambda t: t.day_type or "unknown"),
+    ("Session (UTC)", lambda t: session(t.entry_time)),
+    (
+        "Bars (flow)",
+        lambda t: "Deribit perp, flow gate" if t.aggressor else "Binance spot, no gate",
+    ),
+]
+
+
+def split_tables(trades: Sequence[ReplayTrade]) -> list[str]:
+    lines: list[str] = []
+    for title, key in SPLITS:
+        groups: dict[str, list[ReplayTrade]] = {}
+        for t in trades:
+            groups.setdefault(key(t), []).append(t)
+        lines += ["", f"**{title}**", "", *table(sorted(groups.items()))]
+    return lines
+
+
+# --------------------------------------------------------------------------- variants
+
+
+VARIANTS: list[ReplayConfig] = [
+    ReplayConfig(name="rank 1 only", ranks=(1,)),
+    ReplayConfig(name="ranks 1-2", ranks=(1, 2)),
+    ReplayConfig(
+        name="close inside only (no rejections)", rules=(Rule.CLOSE_INSIDE, Rule.PULLBACK)
+    ),
+    ReplayConfig(name="rejections only", rules=(Rule.REJECTION, Rule.PULLBACK)),
+    ReplayConfig(name="buys only", sides=("buy",)),
+    ReplayConfig(name="sells only", sides=("sell",)),
+    ReplayConfig(name="no trend continuation", continuation=False),
+]
+"""Read in sample only; the best by E [bp] (at least `MIN_TRADES` trades) goes out of sample."""
+
+
+def choose(runs: Sequence[tuple[ReplayConfig, Run]]) -> ReplayConfig | None:
+    scored = []
+    for cfg, run in runs:
+        s = stats(in_sample(run.trades))
+        if s is not None and s.n >= MIN_TRADES:
+            scored.append((s.bp, cfg))
+    return max(scored, key=lambda x: x[0])[1] if scored else None
+
+
+# --------------------------------------------------------------------------- the real trades
+
+
+def fetch_journal(days: Sequence[date], url: str = JOURNAL_URL) -> dict[str, Any] | None:
+    """The monitor's read-only journal (GET only) for the days and the day after (a trade decided
+    late is filed under the next day); None when the monitor is not reachable."""
+    trades: dict[str, Any] = {}
+    signals: dict[str, Any] = {}
+    try:
+        for day in [*days, days[-1] + timedelta(days=1)]:
+            body = httpx.get(url, params={"date": day.isoformat()}, timeout=10).json()
+            for t in body.get("trades") or []:
+                trades[str(t["trade_id"])] = t
+            for e in body.get("events") or []:
+                if e.get("kind") == "signal":
+                    signals[e["time"]] = e
+    except (httpx.HTTPError, ValueError):
+        return None
+    return {"trades": list(trades.values()), "signals": list(signals.values())}
+
+
+def _parse(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def sanity(
+    run: Run, journal: dict[str, Any], days: Sequence[date]
+) -> tuple[list[str], dict[str, Any]]:
+    """The replay's decisions and trades next to the bot's on the same days."""
+    first, last = days[0], days[-1]
+
+    def inside(t: datetime) -> bool:
+        return first <= t.date() <= last
+
+    real = {
+        _parse(e["time"]): "buy" if e.get("side") == "buy" else "sell"
+        for e in journal["signals"]
+        if inside(_parse(e["time"]))
+    }
+    ours = {
+        d.time: "buy" if d.action == "look to buy" else "sell"
+        for d in run.decisions
+        if inside(d.time)
+    }
+    both = set(real) & set(ours)
+    same = sum(1 for k in both if real[k] == ours[k])
+    real_trades = sorted(
+        (t for t in journal["trades"] if inside(_parse(t["decided_at"]))),
+        key=lambda t: t["decided_at"],
+    )
+    our_trades = {t.decided_at: t for t in run.trades if inside(t.decided_at)}
+    lines = [
+        f"Look-to decisions (5-minute closes): the bot journaled **{len(real)}**, the replay made "
+        f"**{len(ours)}**; **{len(both)}** at the same close ({_pct(len(both), len(real))} of the "
+        f"bot's), **{same}** of them on the same side.",
+        "",
+        "| decided (UTC) | bot: side, rule, range | bot: slices, avg entry, P&L USD | replay "
+        "at that close | replay: slices, avg entry, R, P&L USD |",
+        "|---|---|---|---|---|",
+    ]
+    for t in real_trades:
+        at = _parse(t["decided_at"])
+        o = our_trades.get(at)
+        avg = t.get("average_entry")
+        pnl = t.get("pnl_usd")
+        decided = ours.get(at)
+        mine = "no decision" if decided is None else decided
+        if o is not None:
+            mine = f"{o.direction} {o.rule}, {o.range_low:,.1f}-{o.range_high:,.1f}"
+        res = "-"
+        if o is not None and o.entries:
+            usd = o.pnl_btc * (o.average_entry or 0.0)
+            res = f"{len(o.entries)}, {o.average_entry:,.1f}, {o.r(CONST):+.2f} R, {usd:+,.1f}"
+        elif o is not None:
+            res = "no fill"
+        elif decided is not None:
+            res = "a trade was already open"
+        lines.append(
+            f"| {at:%m-%d %H:%M} | {t['side']} {t.get('rule') or 'close inside'}, "
+            f"{t['range_low']:,.1f}-{t['range_high']:,.1f} | {t.get('slices', 0)}, "
+            f"{'-' if avg is None else f'{avg:,.1f}'}, {'-' if pnl is None else f'{pnl:+,.1f}'} "
+            f"| {mine} | {res} |"
+        )
+    filled_real = [t for t in real_trades if (t.get("slices") or 0) > 0]
+    filled_ours = [t for t in run.trades if inside(t.decided_at) and t.entries]
+    real_pnl = sum(t.get("pnl_usd") or 0.0 for t in filled_real)
+    our_pnl = sum(t.pnl_btc * (t.average_entry or 0.0) for t in filled_ours)
+    lines += [
+        "",
+        f"Trades with a fill: the bot **{len(filled_real)}** ({real_pnl:+,.0f} USD), the replay "
+        f"**{len(filled_ours)}** ({our_pnl:+,.0f} USD).",
+    ]
+    summary = {
+        "bot_decisions": len(real),
+        "replay_decisions": len(ours),
+        "same_close": len(both),
+        "same_side": same,
+        "bot_trades": len(filled_real),
+        "replay_trades": len(filled_ours),
+        "bot_pnl_usd": real_pnl,
+        "replay_pnl_usd": our_pnl,
+    }
+    return lines, summary
+
+
+def _pct(a: int, b: int) -> str:
+    return f"{a / b * 100:.0f} %" if b else "-"
+
+
+# --------------------------------------------------------------------------- days
+
+
+def day_lines(run: Run, used: dict[date, str]) -> tuple[list[str], dict[str, float]]:
+    days = [d for d in run.days if FIRST <= d.date <= LAST]
+    pnl = [d.pnl_pct_b for d in days if math.isfinite(d.pnl_pct_b)]
+    at_c3 = sum(1 for d in days if d.low_pct_b <= -0.45)
+    c4 = sum(1 for d in days if d.c4)
+    c5 = sum(1 for d in days if d.c5)
+    traded = sum(1 for d in days if d.trades)
+    win = sum(1 for x in pnl if x > 0)
+    btc = sum(d.pnl_btc for d in days)
+    lines = [
+        f"{len(days)} days ({sum(1 for d in days if used.get(d.date) == DERIBIT_PERP)} on the "
+        f"perpetual), {traded} with a trade. Day P&L in % of that day's B (C3: -0.5 %, C4: "
+        "+1 %, C5: -1.5 % a week):",
+        "",
+        "| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 "
+        "reached | days under C5's lock | total BTC |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for name, sel in (
+        ("all", days),
+        ("in sample", [d for d in days if d.date < OOS_FROM]),
+        ("out of sample", [d for d in days if d.date >= OOS_FROM]),
+    ):
+        xs = [d.pnl_pct_b for d in sel if math.isfinite(d.pnl_pct_b)]
+        if not xs:
+            continue
+        lines.append(
+            f"| {name} | {len(sel)} | {statistics.fmean(xs):+.3f} | {statistics.median(xs):+.3f} "
+            f"| {max(xs):+.3f} | {min(xs):+.3f} | {sum(x > 0 for x in xs)} "
+            f"| {sum(1 for d in sel if d.low_pct_b <= -0.45)} | {sum(1 for d in sel if d.c4)} "
+            f"| {sum(1 for d in sel if d.c5 and d.trades == 0)} "
+            f"| {sum(d.pnl_btc for d in sel):+.5f} |"
+        )
+    summary = {
+        "days": len(days),
+        "mean_pct_b": statistics.fmean(pnl) if pnl else math.nan,
+        "days_up": win,
+        "at_c3": at_c3,
+        "c4": c4,
+        "c5": c5,
+        "total_btc": btc,
+    }
+    return lines, summary
+
+
+# --------------------------------------------------------------------------- the report
+
+
+def coverage(inputs: Inputs, used: dict[date, str]) -> list[str]:
+    span = [d for d in used if FIRST <= d <= LAST]
+    perp = sorted(d for d in span if used[d] == DERIBIT_PERP)
+    snaps = [c for c in inputs.chains if FIRST <= c.time.date() <= LAST]
+    return [
+        f"- Option chains: {len({c.time.date() for c in snaps})} days, {len(snaps):,} hourly "
+        f"snapshots ({FIRST} → {LAST}; 2026-11-04 has 15 hours).",
+        f"- Bars: Deribit BTC-PERPETUAL 30 s with buy/sell aggression on {len(perp)} days "
+        f"({perp[0] if perp else '-'} → {perp[-1] if perp else '-'}; the download was still "
+        f"adding older days), Binance BTCUSDT spot 30 s on the other {len(span) - len(perp)}.",
+        "- DVOL hourly (C1's band at 00:00).",
+    ]
+
+
+def run(store: ResearchStore, report: Path | None, fetch: bool = True) -> int:
+    inputs = load(store)
+    if not inputs.chains:
+        print("no option chains: run `adl-history import` first")
+        return 1
+    bot, used = replay(inputs)
+    edge, _ = replay(inputs, limits=False)
+    hourly, _ = replay(inputs, repriced=False, limits=False)
+    spot_only, _ = replay(inputs, perp=False, limits=False)
+    no_gate, _ = replay(inputs, ReplayConfig(name="no flow gate", gate=False), limits=False)
+    optimistic, _ = replay(inputs, ReplayConfig(name="optimistic fills", optimistic=True),
+                           limits=False)  # fmt: skip
+    check, _ = replay(inputs, first=CHECK_DAYS[0], last=CHECK_DAYS[-1])
+    variant_runs = [(cfg, replay(inputs, cfg, limits=False)[0]) for cfg in VARIANTS]
+    chosen = choose(variant_runs)
+    journal = fetch_journal(CHECK_DAYS) if fetch else None
+    text, findings, status, summary = render(
+        inputs, used, bot, edge, hourly, spot_only, no_gate, optimistic, variant_runs, chosen,
+        journal, check,
+    )  # fmt: skip
+    print(text)
+    sidecar = {
+        "study": "playbook-replay",
+        "title": "The real wall-range playbook on 74 days of rebuilt walls",
+        "status": status,
+        "summary": summary,
+        "findings": findings,
+    }
+    if report is not None:
+        write_report(report, text, sidecar)
+    return 0
+
+
+def render(
+    inputs: Inputs,
+    used: dict[date, str],
+    bot: Run,
+    edge: Run,
+    hourly: Run,
+    spot_only: Run,
+    no_gate: Run,
+    optimistic: Run,
+    variant_runs: Sequence[tuple[ReplayConfig, Run]],
+    chosen: ReplayConfig | None,
+    journal: dict[str, Any] | None,
+    check: Run,
+) -> tuple[str, list[Finding], str, str]:
+    e_in, e_out = in_sample(edge.trades), out_of_sample(edge.trades)
+    s_in, s_out = stats(e_in), stats(e_out)
+    lines = ["### Data", "", *coverage(inputs, used), ""]
+    lines += [
+        "### Headline: the rules, trade by trade (C3-C5 out of the way)",
+        "",
+        "R = the loss if every slice were stopped at the trade's initial stop (one tick and the "
+        "taker fees of both sides included); bp on the BTC notional filled. Net of fees.",
+        "",
+        *table(
+            [
+                ("in sample (2026-10-07 → 11-25)", e_in),
+                ("**out of sample (11-26 → 12-19, once)**", e_out),
+                ("all 74 days", [t for t in edge.trades if t.entries]),
+            ]
+        ),
+        "",
+        "### The account: the bot with its limits (C1-C5)",
+        "",
+    ]
+    dl, dsum = day_lines(bot, used)
+    lines += dl
+    lines += ["", *table([("trades, all days", bot.filled)])]
+    lines += ["", "### In sample: by regime, rank, rule, side, type of day, session, bars", ""]
+    lines += split_tables(e_in)
+    lines += ["", "### Out of sample: the same splits (read, not chosen on)", ""]
+    lines += split_tables(e_out)
+    lines += [
+        "",
+        "### Checks: how much the replay's own choices move the result",
+        "",
+        *table(
+            [
+                ("today's run, in sample", e_in),
+                ("hourly rows as stored (no repricing), in sample", in_sample(hourly.trades)),
+                ("Binance spot bars everywhere, in sample", in_sample(spot_only.trades)),
+                ("today's run, out of sample", e_out),
+                ("hourly rows as stored, out of sample", out_of_sample(hourly.trades)),
+                ("Binance spot everywhere, out of sample", out_of_sample(spot_only.trades)),
+                ("optimistic fills (a bound), in sample", in_sample(optimistic.trades)),
+                ("optimistic fills (a bound), out of sample", out_of_sample(optimistic.trades)),
+            ]
+        ),
+        "",
+        "The flow gate, on the perpetual's days only (its trades and the same days without it):",
+        "",
+        *table(
+            [
+                ("gate on (the bot)", [t for t in edge.filled if t.aggressor]),
+                ("gate off", [t for t in no_gate.filled if t.aggressor]),
+            ]
+        ),
+        "",
+        "### Variants (tier 2), chosen in sample",
+        "",
+        *table(
+            [("today's playbook", e_in)]
+            + [(cfg.name, in_sample(run.trades)) for cfg, run in variant_runs]
+        ),
+    ]
+    findings: list[Finding] = []
+    if s_in is not None:
+        findings.append(
+            finding("E [R], in sample", s_in.r, "R", s_in.n, s_in.r_ci[0], s_in.r_ci[1])
+        )
+        findings.append(
+            finding("E [bp], in sample", s_in.bp, "bp", s_in.n, s_in.bp_ci[0], s_in.bp_ci[1])
+        )
+    if s_out is not None:
+        findings.append(
+            finding("E [R], out of sample", s_out.r, "R", s_out.n, s_out.r_ci[0], s_out.r_ci[1])
+        )
+        findings.append(
+            finding(
+                "E [bp], out of sample", s_out.bp, "bp", s_out.n, s_out.bp_ci[0], s_out.bp_ci[1]
+            )
+        )
+    if chosen is not None:
+        run_c = next(run for cfg, run in variant_runs if cfg == chosen)
+        c_in, c_out = stats(in_sample(run_c.trades)), stats(out_of_sample(run_c.trades))
+        lines += [
+            "",
+            f"In-sample pick (best E [bp], ≥ {MIN_TRADES} trades): **{chosen.name}**. Out of "
+            "sample, once:",
+            "",
+            *table(
+                [
+                    (f"{chosen.name}, in sample", in_sample(run_c.trades)),
+                    (f"**{chosen.name}, out of sample**", out_of_sample(run_c.trades)),
+                    ("**today's playbook, out of sample**", e_out),
+                ]
+            ),
+        ]
+        if c_out is not None:
+            findings.append(
+                finding(
+                    f"E [bp], {chosen.name}, out of sample",
+                    c_out.bp,
+                    "bp",
+                    c_out.n,
+                    c_out.bp_ci[0],
+                    c_out.bp_ci[1],
+                    note=f"in sample {c_in.bp:+.1f} bp" if c_in else None,
+                )
+            )
+    n_days = int(dsum["days"])
+    findings += [
+        finding("mean day P&L, the bot with its limits", dsum["mean_pct_b"], "% of B", n_days),
+        finding("days at C3 (≤ -0.45 % of B)", dsum["at_c3"], "days", n_days),
+        finding("days up", dsum["days_up"], "days", n_days),
+    ]
+    if journal is not None:
+        sl, ssum = sanity(check, journal, CHECK_DAYS)
+        lines += [
+            "",
+            "### Sanity check: the bot's testnet journal, 2026-12-18 and 12-19",
+            "",
+            "The replay run on these two days alone, its account fresh on 12-18 00:00 (as the "
+            "testnet account's week was), the walls repriced, the perpetual's bars.",
+            "",
+            *sl,
+        ]
+        findings.append(
+            finding(
+                "decisions at the same close as the bot's (12-18/19)",
+                ssum["same_close"] / ssum["bot_decisions"] if ssum["bot_decisions"] else None,
+                "rate",
+                ssum["bot_decisions"],
+                note=f"{ssum['same_side']} on the same side",
+            )
+        )
+    no_edge = s_out is None or s_out.r_ci[1] < 0 or (s_in is not None and s_in.r_ci[1] < 0)
+    status = "no edge" if no_edge else "inconclusive"
+    summary = (
+        f"The bot's own rules on rebuilt walls: {s_in.n if s_in else 0} trades in sample at "
+        f"{f(s_in.r) if s_in else '-'} R ({f(s_in.bp, 1) if s_in else '-'} bp), "
+        f"{s_out.n if s_out else 0} out of sample at {f(s_out.r) if s_out else '-'} R "
+        f"({f(s_out.bp, 1) if s_out else '-'} bp); with its limits the account averages "
+        f"{dsum['mean_pct_b']:+.2f} % of B a day."
+    )
+    return "\n".join(lines), findings, status, summary
+
+
+def dump_trades(run: Run, path: Path) -> None:
+    """Every trade of a run as JSON lines (for the analyst or a notebook; not committed)."""
+    with path.open("w") as out:
+        for t in run.trades:
+            out.write(
+                json.dumps(
+                    {
+                        "decided_at": t.decided_at.isoformat(),
+                        "direction": t.direction,
+                        "rule": t.rule,
+                        "regime": t.regime,
+                        "rank": t.rank,
+                        "wall": t.wall,
+                        "day_type": t.day_type,
+                        "range": [t.range_low, t.range_high],
+                        "stop": t.stop,
+                        "slices": len(t.entries),
+                        "average_entry": t.average_entry,
+                        "r": t.r(CONST) if t.entries else None,
+                        "bp": t.bp if t.entries else None,
+                        "pnl_btc": t.pnl_btc,
+                        "ended": t.ended,
+                        "steps": sorted(t.steps),
+                        "aggressor": t.aggressor,
+                    }
+                )
+                + "\n"
+            )

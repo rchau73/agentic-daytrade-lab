@@ -1,0 +1,275 @@
+# The real playbook on rebuilt walls: does it have an edge? (#198, E4)
+
+**Question.** Every earlier study (#189, #190, #193, #194) replayed the playbook on *proxy* walls (round strikes near the open) with simplified entries. Here the bot's own code (`trading.playbook`, `entries`, `exits`, `continuation`, `constitution`) runs on the walls rebuilt hour by hour from the copied Deribit option chains with the live recorder's GEX code: three ranked walls a side, the gamma regime and the flip, the day-type widths (0.10 / 0.20 / 0.30 %).
+Does today's playbook make money, net of fees, and where?
+
+**Status: no edge. Today's playbook loses about 7 bp (≈ −0.25 R) a trade, in sample and out of sample.**
+
+- **Per trade (C3-C5 out of the way):** in sample (2026-10-07 → 11-25) **634 trades, −0.29 R (95 % CI −0.34 to −0.23), −6.6 bp**; out of sample (11-26 → 12-19, run once) **321 trades, −0.23 R (−0.33 to −0.14), −6.8 bp**. Win rate 20-22 %, profit factor 0.32-0.42.
+- **Before fees the entries earn about +2 bp a trade** (gross +2.3 in sample, +2.2 out of sample); the fees of a taker entry and a taker stop are about 9 bp. The walls are found where the bot thinks; the reaction there is too small to pay the round trip.
+- **The account with its limits (C1-C5): 74 days, 3 up, 32 at the C3 stop (≤ −0.45 % of B), C4 reached once (2026-12-10, +0.92 %).** Mean −0.24 % of B a day, total −0.184 BTC on B ≈ 37-112 k USD a day. C5's weekly lock stops trading on 10 days.
+- **No split is positive out of sample with a CI above 0.** The least bad in both halves: negative gamma (−4.6 bp in, −3.8 bp out), high-volatility days (−2.7 / −5.1 bp, n = 73 / 61), sells (−5.4 / −6.5 bp). The worst in both: buys (−11.7 / −8.6 bp), quiet days with ± 0.10 % ranges (−8.4 / −9.9 bp; win rate 9-10 %), positive gamma (−7.8 / −9.1 bp), rank 1 (−7.1 / −9.0 bp; ranks 2 and 3 do no worse than rank 1).
+- **The in-sample pick (sells only, −4.7 bp) loses −7.2 bp out of sample (n = 297)**, no better than today's playbook (−6.8 bp): the side split does not hold.
+- **The flow gate changes almost nothing** on the 32 perpetual days (−6.6 bp with it, −6.7 bp without, 424 vs 413 trades). The trend continuation (pullback entries) loses on its few trades (10 in, 23 out of sample).
+- **The replay's own choices do not move the verdict:** hourly rows without repricing −5.9 / −7.4 bp; Binance spot bars everywhere −6.9 / −7.0 bp; optimistic fills (exits first and on a touch, no same-bar stop) −6.8 / −7.0 bp.
+
+## What the numbers say
+
+1. **The problem is the size of the move, not the direction.** Gross of fees the playbook is slightly positive (+2 bp), in both halves. Exit step 1 is reached on two trades in three, but the ladder's first steps are 15 % and 20 % of the size and the stop (5/5 swing, limited by the edge) is reached on about 30 % of trades at a full −1 R. With taker entries (stop orders) and taker stops the round trip costs ≈ 9 bp a trade (#189).
+2. **Quiet days are the worst** (win rate 9-10 %): ± 0.10 % ranges sit inside the noise of a 5-minute bar; entries and stops are a few bp apart and the fees dominate. The owner already widened them to ± 0.20 % live on 12-19 (see below).
+3. **Negative gamma does less badly than positive gamma, in both halves** (in: −4.6 vs −7.8 bp; out: −3.8 vs −9.1 bp). In negative gamma the playbook only trades with the move (§3), which suits a trending market; in positive gamma it fades both walls.
+4. **Rank 1 is not the best wall** (in: rank 1 −7.1, rank 2 −6.9, rank 3 −5.3 bp; out: −9.0, −3.0, −7.3). The CIs overlap; #164's "all three ranks" costs nothing measurable.
+5. **Rejections and close-inside are alike** (in −5.4 vs −7.0 bp; out −10.2 vs −4.6): the order flips, so neither is better.
+6. **The day limits make it worse, not better:** the bot with C3-C5 trades less (527 trades) but at −9.2 bp a trade (gross −0.1 bp): C3's close-all and C2's shrinking slices cut the trades that would recover.
+
+## Sanity check against the bot's real trades (testnet, 2026-12-18 and 12-19)
+
+- **The walls match.** 2026-12-18 16:00:49 rebuilt: Call 1 45,500, flip 45,018.6, positive gamma; the bot's journal at 16:00: call range around 45,500 (wall 45,500), flip 45,019.25, positive. 18:00 Call 1 46,000 and 19:00 Put 1 45,500 match the journal's ranges too.
+- **The decisions mostly match:** of the bot's 112 look-to decisions, the replay made 87 at the same 5-minute close (78 %), 78 on the same side (70 %); the replay made 134 in all.
+- **The trades do not match, and the reasons are known:**
+  1. *The bot's rules changed during 12-18*: ranges were ± 0.5 % until about 20:00 (then ± 0.3 %; ranks 1-3; rejection, DCA and the continuation were switched on that day). The replay applies today's rules all day: at 16:20 the bot sold the call range 45,272-45,727 (± 0.5 %), the replay's call range was 45,363-45,636 (± 0.3 %) and its decision that close was a buy at the put range.
+  2. *Quiet-day widths*: on 12-19 afternoon the owner widened quiet ranges to ± 0.20 % at runtime (17:10 range 46,906-47,094); the replay uses the configured ± 0.10 % (46,953-47,047).
+  3. *One trade at a time*: once the replay's trade differs, the next decisions fall on "a trade was already open" (6 of 15 rows).
+  4. *00:00-08:00*: the copied chains never contain the same-day expiry, so before 08:00 the replay's walls are the next day's expiry; the bot uses the expiring one (the 00:40 decision on 12-19 has no counterpart).
+  
+  Where both agree on the range they agree on the trade: 12-19 05:25 sell rejection at Call 1 47,000 (46,953-47,047): the bot 3 slices at 46,959.7, −22 USD; the replay 1 slice at 46,950.0, −0.21 R, −13 USD.
+- **The totals differ:** the bot 9 filled trades, +28 USD; the replay 21 trades, −758 USD, both days at C3. Two days and rules that changed mid-run are not a test of either; they show that the replay reads the same walls and makes mostly the same calls.
+
+## Proposals for the owner (tier 2: your decision)
+
+1. **Do not size up.** 955 trades over 74 days say today's playbook loses ≈ 7 bp a trade after fees, in sample and out of sample, and the bot with its limits is up on 3 days of 74. Keep testnet only.
+2. **The fees are the first lever, the entries the second.** A gross edge of +2 bp cannot pay ≈ 9 bp of taker fees. Before anything else, test (a research story, not a rule change): maker entries (resting limits inside the range instead of stop orders, #189's harness: a fill needs a trade-through) and fewer, larger exits; then wider stops with fewer slices. A change of the decision rules alone (ranks, rules, sides) moved nothing out of sample here.
+3. **Quiet days (± 0.10 %): stop trading them, or keep the ± 0.20 % you set on 12-19.** They are the worst split in both halves (−8.4 / −9.9 bp, win rate 9-10 %). A replay of ± 0.20 % on quiet days is a one-line config change (`RangeRule`) for a next run; it was not run here to keep the out-of-sample read to one.
+4. **Negative gamma deserves a closer look** (the least bad in both halves, still negative, n = 236 / 135): a candidate for a later study, not a rule.
+5. **Keep all three ranks (#164) and both rules:** no evidence for dropping any.
+
+## Simplifications (what the replay does not do)
+
+- **Walls hourly, not per minute.** The copied chains are hourly snapshots (≈ hh:00:48; 1,562 rows over 74 days, some hours missing). Each 5-minute decision reprices the last snapshot's 0DTE chain (open interest and IV frozen since the snapshot) at the current price; a row is used only after its snapshot (tested). The live recorder refreshes every minute. A row older than 90 minutes counts as stale (C10 in the live bot: 2 minutes).
+- **No same-day expiry** in the copied data: before 08:00 UTC the nearest expiry is the next day's.
+- **IV is the copied `iv` column as Deribit's mark IV.** The open interest is the snapshot's.
+- **Bars.** Deribit BTC-PERPETUAL 30 s with aggression where on disk (32 days, 2026-11-18 → 12-19; the download was still adding older days during the work), Binance BTCUSDT spot 30 s elsewhere. On spot days the walls are moved by the basis measured at each snapshot (chain underlying − spot close: median −68 USD, p10 −128, p90 −28 over 610 snapshots; perpetual − spot ≈ −59 USD). **The flow gate and the continuation's flow need aggression: only on perpetual days.** On spot days entries are not gated.
+- **No DOM**: the order book is not in the data; nothing in the replay reads it (the bot's live gate reads Times & Trades only).
+- **No re-entries (§7)**: the bot does not implement them, so neither does the replay.
+- **Fills.** Entries are stop orders (taker, 0.05 %) filled at the trigger (or the open on a gap) plus a tick, capped by their limit; stops are taker at the stop (or the open) less a tick; steps 1-3 are resting maker limits (0 %) that need a one-tick trade-through; X5 and the runner are market (taker) at the 30 s close less a tick. Inside a 30 s bar: stops before exits (the worse order); a slice filled and stopped in the same bar is stopped. The "optimistic fills" row is the bound the other way.
+- **Budget.** C1's band from DVOL at 00:00, on a fixed collateral of 22,979 USD and an IM rate of 3.09 % (B ≈ 37 / 74 / 112 k USD); the testnet account's B on 12-19 was 73,755 USD.
+- **Walk-forward.** The first 50 days are in sample (all tables and variants read there, one variant chosen), the last 24 out of sample, read once. Seven variants were tried in sample; none was positive.
+
+## Method
+
+Code: `src/agentic_daytrade_lab/research/walls_history.py` (walls from the chains, the research walls store in the live `WallRow` schema under `research-data/walls/BTC/60m/`, repricing), `research/playbook_replay.py` (the replay: the bot's 30 s / 5 min loop around the pure `trading/` functions, fills, fees, the constitution), `research/playbook_study.py` (this report).
+Tests: `tests/test_research_walls_history.py` (an hour rebuilt from a hand-made chain matches the GEX worked out by hand with an independent Black-Scholes gamma; the recorded fixture rebuilds; no row is read before its snapshot; repricing refuses a time before its chain), `tests/test_research_playbook_replay.py` (a buy at the put range with the bot's entry, stop and exits, P&L on the inverse contract fee by fee; no decision before the walls row exists; negative gamma takes no buy at the put; the flow gate blocks a buy against selling; repriced walls read no chain after now).
+Run it: `adl-research walls-rebuild` then `adl-research playbook-replay --report docs/research/playbook-replay.md` (≈ 11 minutes under `nice`; reads the monitor's journal with one GET a day for the sanity check, `--no-journal` to skip).
+
+<!-- results:start -->
+### Data
+
+- Option chains: 74 days, 1,562 hourly snapshots (2026-10-07 → 2026-12-19; 2026-11-04 has 15 hours).
+- Bars: Deribit BTC-PERPETUAL 30 s with buy/sell aggression on 32 days (2026-11-18 → 2026-12-19; the download was still adding older days), Binance BTCUSDT spot 30 s on the other 42.
+- DVOL hourly (C1's band at 00:00).
+
+### Headline: the rules, trade by trade (C3-C5 out of the way)
+
+R = the loss if every slice were stopped at the trade's initial stop (one tick and the taker fees of both sides included); bp on the BTC notional filled. Net of fees.
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| in sample (2026-10-07 → 11-25) | 634 | 22 | -0.29 (-0.34, -0.23) | -6.6 (-8.6, -4.7) | +2.3 | -182.6 | 0.32 | 31 % | 67 % | 3.0 |
+| **out of sample (11-26 → 12-19, once)** | 321 | 20 | -0.23 (-0.33, -0.14) | -6.8 (-10.5, -3.2) | +2.2 | -75.4 | 0.42 | 31 % | 68 % | 2.0 |
+| all 74 days | 955 | 21 | -0.27 (-0.32, -0.22) | -6.7 (-8.5, -4.9) | +2.3 | -258.0 | 0.35 | 31 % | 67 % | 2.7 |
+
+### The account: the bot with its limits (C1-C5)
+
+74 days (32 on the perpetual), 63 with a trade. Day P&L in % of that day's B (C3: -0.5 %, C4: +1 %, C5: -1.5 % a week):
+
+| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | 74 | -0.243 | -0.313 | +0.918 | -0.501 | 3 | 32 | 1 | 10 | -0.18381 |
+| in sample | 50 | -0.258 | -0.313 | +0.251 | -0.500 | 2 | 22 | 0 | 6 | -0.08295 |
+| out of sample | 24 | -0.213 | -0.225 | +0.918 | -0.501 | 1 | 10 | 1 | 4 | -0.10086 |
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| trades, all days | 527 | 18 | -0.32 (-0.38, -0.26) | -9.2 (-11.6, -6.9) | -0.1 | -169.3 | 0.26 | 33 % | 62 % | 1.8 |
+
+### In sample: by regime, rank, rule, side, type of day, session, bars
+
+
+**Gamma regime at the decision**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| negative | 236 | 27 | -0.21 (-0.30, -0.12) | -4.6 (-8.0, -1.3) | +4.2 | -48.8 | 0.41 | 24 % | 73 % | 3.0 |
+| positive | 398 | 19 | -0.34 (-0.41, -0.26) | -7.8 (-10.2, -5.4) | +1.2 | -133.8 | 0.27 | 35 % | 63 % | 3.0 |
+
+**Wall rank (#164)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| rank 1 | 288 | 20 | -0.34 (-0.43, -0.26) | -7.1 (-9.9, -4.2) | +1.9 | -98.8 | 0.28 | 36 % | 62 % | 3.1 |
+| rank 2 | 204 | 21 | -0.26 (-0.36, -0.16) | -6.9 (-10.2, -3.5) | +2.0 | -53.3 | 0.33 | 28 % | 70 % | 3.0 |
+| rank 3 | 142 | 27 | -0.22 (-0.33, -0.10) | -5.3 (-9.9, -0.8) | +3.5 | -30.5 | 0.39 | 26 % | 71 % | 2.9 |
+
+**Rule that fired**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| close inside | 459 | 22 | -0.29 (-0.36, -0.23) | -7.0 (-9.1, -4.8) | +2.0 | -135.2 | 0.32 | 32 % | 66 % | 3.1 |
+| continuation pullback | 10 | 0 | -0.60 (-0.79, -0.41) | -10.8 (-13.3, -8.2) | -1.5 | -6.0 | 0.00 | 30 % | 70 % | 2.4 |
+| rejection | 165 | 24 | -0.25 (-0.35, -0.15) | -5.4 (-10.1, -0.7) | +3.5 | -41.3 | 0.34 | 28 % | 68 % | 2.7 |
+
+**Side**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| buy | 125 | 18 | -0.39 (-0.49, -0.29) | -11.7 (-15.3, -8.2) | -2.7 | -48.5 | 0.16 | 34 % | 63 % | 3.2 |
+| sell | 509 | 23 | -0.26 (-0.33, -0.20) | -5.4 (-7.6, -3.1) | +3.5 | -134.1 | 0.36 | 30 % | 68 % | 2.9 |
+
+**Type of day (range width)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| high | 73 | 32 | -0.14 (-0.29, +0.02) | -2.7 (-8.1, +2.8) | +6.1 | -9.9 | 0.56 | 19 % | 73 % | 3.0 |
+| normal | 435 | 24 | -0.27 (-0.34, -0.20) | -6.8 (-9.3, -4.2) | +2.2 | -118.5 | 0.35 | 32 % | 66 % | 2.9 |
+| quiet | 126 | 10 | -0.43 (-0.54, -0.32) | -8.4 (-11.8, -5.1) | +0.5 | -54.1 | 0.16 | 34 % | 66 % | 3.4 |
+
+**Session (UTC)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Asia 00-08 | 144 | 20 | -0.31 (-0.42, -0.20) | -7.4 (-10.9, -4.0) | +1.4 | -44.6 | 0.27 | 31 % | 67 % | 3.0 |
+| Europe 08-13 | 121 | 20 | -0.32 (-0.44, -0.20) | -7.6 (-10.7, -4.5) | +1.4 | -39.0 | 0.24 | 30 % | 69 % | 3.0 |
+| US 13-21 | 260 | 23 | -0.27 (-0.36, -0.18) | -5.5 (-9.4, -1.7) | +3.4 | -70.3 | 0.36 | 32 % | 65 % | 3.0 |
+| late US 21-24 | 109 | 23 | -0.26 (-0.41, -0.11) | -7.0 (-10.6, -3.4) | +1.9 | -28.7 | 0.37 | 30 % | 69 % | 3.1 |
+
+**Bars (flow)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Binance spot, no gate | 531 | 22 | -0.29 (-0.35, -0.23) | -6.7 (-8.7, -4.7) | +2.2 | -153.4 | 0.32 | 31 % | 67 % | 3.2 |
+| Deribit perp, flow gate | 103 | 21 | -0.28 (-0.42, -0.15) | -6.0 (-12.4, +0.3) | +3.0 | -29.1 | 0.32 | 31 % | 68 % | 2.0 |
+
+### Out of sample: the same splits (read, not chosen on)
+
+
+**Gamma regime at the decision**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| negative | 135 | 24 | -0.14 (-0.29, +0.00) | -3.8 (-9.9, +2.4) | +5.2 | -19.2 | 0.59 | 27 % | 72 % | 2.3 |
+| positive | 186 | 17 | -0.30 (-0.43, -0.17) | -9.1 (-13.6, -4.6) | +0.1 | -56.3 | 0.32 | 33 % | 66 % | 1.8 |
+
+**Wall rank (#164)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| continuation | 3 | 0 | -0.71 (-1.07, -0.34) | -12.5 (-22.0, -3.0) | -3.3 | -2.1 | 0.00 | 33 % | 67 % | 1.7 |
+| rank 1 | 156 | 19 | -0.29 (-0.44, -0.13) | -9.0 (-14.3, -3.7) | +0.1 | -44.5 | 0.37 | 36 % | 63 % | 2.0 |
+| rank 2 | 102 | 21 | -0.18 (-0.32, -0.04) | -3.0 (-8.5, +2.4) | +5.9 | -18.2 | 0.49 | 24 % | 74 % | 2.0 |
+| rank 3 | 60 | 23 | -0.18 (-0.42, +0.07) | -7.3 (-17.8, +3.1) | +1.6 | -10.5 | 0.53 | 28 % | 72 % | 2.1 |
+
+**Rule that fired**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| close inside | 178 | 22 | -0.20 (-0.34, -0.06) | -4.6 (-9.5, +0.3) | +4.4 | -36.2 | 0.49 | 30 % | 69 % | 2.1 |
+| continuation pullback | 23 | 13 | -0.50 (-0.78, -0.21) | -6.3 (-17.0, +4.3) | +2.8 | -11.4 | 0.20 | 43 % | 57 % | 1.5 |
+| rejection | 120 | 19 | -0.23 (-0.38, -0.08) | -10.2 (-16.5, -3.9) | -1.2 | -27.8 | 0.38 | 28 % | 69 % | 2.0 |
+
+**Side**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| buy | 51 | 22 | -0.36 (-0.52, -0.19) | -8.6 (-16.3, -0.8) | +0.5 | -18.3 | 0.22 | 31 % | 69 % | 1.8 |
+| sell | 270 | 20 | -0.21 (-0.32, -0.10) | -6.5 (-10.6, -2.4) | +2.5 | -57.2 | 0.47 | 30 % | 68 % | 2.0 |
+
+**Type of day (range width)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| high | 61 | 36 | -0.06 (-0.36, +0.23) | -5.1 (-15.3, +5.1) | +3.8 | -3.9 | 0.80 | 25 % | 74 % | 2.1 |
+| normal | 161 | 21 | -0.21 (-0.33, -0.08) | -5.6 (-11.1, -0.1) | +3.4 | -33.2 | 0.48 | 32 % | 67 % | 2.1 |
+| quiet | 99 | 9 | -0.39 (-0.54, -0.24) | -9.9 (-14.5, -5.3) | -0.8 | -38.4 | 0.20 | 32 % | 67 % | 1.9 |
+
+**Session (UTC)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Asia 00-08 | 100 | 16 | -0.36 (-0.50, -0.22) | -9.1 (-14.8, -3.3) | +0.0 | -36.2 | 0.21 | 33 % | 66 % | 1.8 |
+| Europe 08-13 | 55 | 15 | -0.18 (-0.52, +0.16) | -9.6 (-19.9, +0.7) | -0.6 | -10.0 | 0.56 | 35 % | 65 % | 1.8 |
+| US 13-21 | 125 | 26 | -0.14 (-0.29, +0.01) | -5.2 (-11.1, +0.8) | +3.8 | -17.4 | 0.59 | 23 % | 75 % | 2.2 |
+| late US 21-24 | 41 | 22 | -0.29 (-0.52, -0.06) | -2.7 (-13.5, +8.1) | +6.4 | -11.8 | 0.38 | 41 % | 56 % | 2.3 |
+
+**Bars (flow)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Deribit perp, flow gate | 321 | 20 | -0.23 (-0.33, -0.14) | -6.8 (-10.5, -3.2) | +2.2 | -75.4 | 0.42 | 31 % | 68 % | 2.0 |
+
+### Checks: how much the replay's own choices move the result
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today's run, in sample | 634 | 22 | -0.29 (-0.34, -0.23) | -6.6 (-8.6, -4.7) | +2.3 | -182.6 | 0.32 | 31 % | 67 % | 3.0 |
+| hourly rows as stored (no repricing), in sample | 623 | 19 | -0.29 (-0.36, -0.21) | -5.9 (-7.7, -4.1) | +3.1 | -178.4 | 0.39 | 35 % | 63 % | 2.8 |
+| Binance spot bars everywhere, in sample | 620 | 22 | -0.28 (-0.34, -0.23) | -6.9 (-8.9, -4.9) | +2.0 | -176.6 | 0.33 | 32 % | 66 % | 3.1 |
+| today's run, out of sample | 321 | 20 | -0.23 (-0.33, -0.14) | -6.8 (-10.5, -3.2) | +2.2 | -75.4 | 0.42 | 31 % | 68 % | 2.0 |
+| hourly rows as stored, out of sample | 297 | 19 | -0.32 (-0.41, -0.22) | -7.4 (-10.9, -3.9) | +1.8 | -94.7 | 0.35 | 40 % | 56 % | 2.0 |
+| Binance spot everywhere, out of sample | 301 | 25 | -0.23 (-0.35, -0.10) | -7.0 (-10.8, -3.3) | +2.0 | -67.9 | 0.46 | 33 % | 66 % | 2.5 |
+| optimistic fills (a bound), in sample | 639 | 22 | -0.30 (-0.35, -0.25) | -6.8 (-8.7, -4.8) | +2.2 | -191.7 | 0.30 | 30 % | 68 % | 3.0 |
+| optimistic fills (a bound), out of sample | 326 | 20 | -0.25 (-0.34, -0.15) | -7.0 (-10.5, -3.5) | +2.1 | -80.4 | 0.40 | 29 % | 69 % | 2.0 |
+
+The flow gate, on the perpetual's days only (its trades and the same days without it):
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| gate on (the bot) | 424 | 21 | -0.25 (-0.33, -0.17) | -6.6 (-9.8, -3.5) | +2.4 | -104.6 | 0.40 | 31 % | 68 % | 2.0 |
+| gate off | 413 | 22 | -0.25 (-0.33, -0.17) | -6.7 (-9.8, -3.6) | +2.3 | -103.4 | 0.41 | 31 % | 67 % | 2.5 |
+
+### Variants (tier 2), chosen in sample
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today's playbook | 634 | 22 | -0.29 (-0.34, -0.23) | -6.6 (-8.6, -4.7) | +2.3 | -182.6 | 0.32 | 31 % | 67 % | 3.0 |
+| rank 1 only | 368 | 20 | -0.32 (-0.39, -0.25) | -6.7 (-9.1, -4.3) | +2.3 | -117.8 | 0.29 | 33 % | 65 % | 3.0 |
+| ranks 1-2 | 529 | 21 | -0.30 (-0.36, -0.24) | -6.8 (-8.8, -4.7) | +2.2 | -158.2 | 0.31 | 32 % | 66 % | 3.0 |
+| close inside only (no rejections) | 535 | 22 | -0.29 (-0.35, -0.23) | -6.8 (-8.8, -4.8) | +2.1 | -155.8 | 0.32 | 31 % | 67 % | 3.0 |
+| rejections only | 411 | 23 | -0.24 (-0.29, -0.18) | -6.5 (-9.2, -3.7) | +2.4 | -96.6 | 0.33 | 24 % | 72 % | 2.8 |
+| buys only | 189 | 15 | -0.38 (-0.46, -0.29) | -9.7 (-12.4, -7.0) | -0.7 | -70.9 | 0.19 | 32 % | 67 % | 3.0 |
+| sells only | 555 | 23 | -0.25 (-0.31, -0.18) | -4.7 (-6.9, -2.6) | +4.2 | -137.9 | 0.40 | 30 % | 68 % | 2.9 |
+| no trend continuation | 626 | 22 | -0.29 (-0.35, -0.23) | -6.7 (-8.7, -4.7) | +2.2 | -180.7 | 0.32 | 32 % | 66 % | 3.0 |
+
+In-sample pick (best E [bp], ≥ 100 trades): **sells only**. Out of sample, once:
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| sells only, in sample | 555 | 23 | -0.25 (-0.31, -0.18) | -4.7 (-6.9, -2.6) | +4.2 | -137.9 | 0.40 | 30 % | 68 % | 2.9 |
+| **sells only, out of sample** | 297 | 20 | -0.24 (-0.34, -0.14) | -7.2 (-11.0, -3.4) | +1.9 | -71.2 | 0.42 | 32 % | 67 % | 2.1 |
+| **today's playbook, out of sample** | 321 | 20 | -0.23 (-0.33, -0.14) | -6.8 (-10.5, -3.2) | +2.2 | -75.4 | 0.42 | 31 % | 68 % | 2.0 |
+
+### Sanity check: the bot's testnet journal, 2026-12-18 and 12-19
+
+The replay run on these two days alone, its account fresh on 12-18 00:00 (as the testnet account's week was), the walls repriced, the perpetual's bars.
+
+Look-to decisions (5-minute closes): the bot journaled **112**, the replay made **134**; **87** at the same close (78 % of the bot's), **78** of them on the same side.
+
+| decided (UTC) | bot: side, rule, range | bot: slices, avg entry, P&L USD | replay at that close | replay: slices, avg entry, R, P&L USD |
+|---|---|---|---|---|
+| 12-18 16:00 | sell close inside, 45,272.5-45,727.5 | 0, -, - | no decision | - |
+| 12-18 16:20 | sell rejection, 45,272.5-45,727.5 | 1, 45,715.5, -15.3 | buy rejection, 44,865.0-45,135.0 | 1, 45,260.5, +0.18 R, +30.5 |
+| 12-18 17:00 | sell close inside, 45,272.5-45,727.5 | 3, 45,499.2, +48.3 | sell | a trade was already open |
+| 12-18 17:35 | sell close inside, 45,272.5-45,727.5 | 3, 45,662.8, -35.2 | buy | a trade was already open |
+| 12-18 18:05 | sell rejection, 45,770.0-46,230.0 | 5, 45,806.3, +47.9 | buy rejection, 45,363.5-45,636.5 | 1, 45,739.0, +0.08 R, +0.7 |
+| 12-18 19:05 | sell close inside, 45,770.0-46,230.0 | 0, -, - | no decision | - |
+| 12-18 19:25 | buy close inside, 45,272.5-45,727.5 | 1, 45,714.0, +0.7 | no decision | - |
+| 12-18 20:05 | buy rejection, 45,363.5-45,636.5 | 0, -, - | buy | a trade was already open |
+| 12-18 20:15 | buy close inside, 45,363.5-45,636.5 | 5, 45,636.4, +3.7 | buy | a trade was already open |
+| 12-18 21:05 | buy close inside, 45,363.5-45,636.5 | 0, -, - | sell | a trade was already open |
+| 12-18 23:05 | buy rejection, 45,363.5-45,636.5 | 2, 45,664.2, -0.1 | buy rejection, 45,363.5-45,636.5 | no fill |
+| 12-18 23:35 | buy rejection, 45,363.5-45,636.5 | 0, -, - | buy | a trade was already open |
+| 12-19 00:40 | buy rejection, 45,954.0-46,046.0 | 0, -, - | no decision | - |
+| 12-19 05:25 | sell rejection, 46,953.0-47,047.0 | 3, 46,959.7, -22.2 | sell rejection, 46,953.0-47,047.0 | 1, 46,950.0, -0.21 R, -12.7 |
+| 12-19 17:10 | sell close inside, 46,906.0-47,094.0 | 2, 46,976.8, +0.5 | sell close inside, 46,953.0-47,047.0 | no fill |
+
+Trades with a fill: the bot **9** (+28 USD), the replay **21** (-758 USD).
+<!-- results:end -->

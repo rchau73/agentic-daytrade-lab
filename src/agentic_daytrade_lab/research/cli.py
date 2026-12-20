@@ -9,6 +9,8 @@
     adl-research weekend-sigma --report docs/research/weekend-sigma.md        # #190
     adl-research exit-merge --report docs/research/exit-merge-rule.md         # #193
     adl-research open-ranges --report docs/research/open-pct-ranges.md        # #194
+    adl-research walls-rebuild                                 # #198: walls from the chains
+    adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -27,7 +29,9 @@ from agentic_daytrade_lab.research import (
     exit_merge,
     maker_orders,
     open_ranges,
+    playbook_study,
     volatility,
+    walls_history,
     weekend_sigma,
 )
 from agentic_daytrade_lab.research.downloads import fetch_dvol, http_get, rebuild_trades
@@ -95,6 +99,14 @@ def _parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="do not fetch the named case's public trades (2026-12-20) from Deribit",
             )
+    sub.add_parser("walls-rebuild", help="#198: hourly walls from the copied option chains")
+    pr = sub.add_parser("playbook-replay", help="#198: the bot's playbook on the rebuilt walls")
+    pr.add_argument("--report", type=Path)
+    pr.add_argument(
+        "--no-journal",
+        action="store_true",
+        help="do not read the monitor's journal (GET http://127.0.0.1:8000/api/journal)",
+    )
     return p
 
 
@@ -126,6 +138,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return weekend_sigma.run(store, args.report)
     if args.command == "exit-merge":
         return exit_merge.run(store, args.report)
+    if args.command == "walls-rebuild":
+        print(walls_history.rebuild(args.root))
+        return 0
+    if args.command == "playbook-replay":
+        return playbook_study.run(store, args.report, fetch=not args.no_journal)
     if args.command == "open-ranges":
         return open_ranges.run(store, args.report, fetch_case=not args.no_case_fetch)
     return 2
