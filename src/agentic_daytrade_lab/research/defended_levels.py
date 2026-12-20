@@ -264,6 +264,32 @@ def random_entries(trades: Sequence[Trade], bars: Bars, seed: int, copies: int =
     return out
 
 
+def random_stop_entries(
+    trades: Sequence[Trade], bars: Bars, seed: int, copies: int = 5
+) -> list[Signal]:
+    """Baseline (c): the same *order type* at random bars of the same UTC day: a stop entry as
+    far from that bar's close as the real one was from its signal bar's close, the same side and
+    stop distance. It separates what the level adds from what a stop entry adds by itself (a
+    buy-stop fills only when the price is already moving up)."""
+    rng = random.Random(seed)
+    day = bars.t // DAY
+    out: list[Signal] = []
+    for t in trades:
+        s = t.signal
+        if s.entry is None:
+            continue
+        offset = s.entry - float(bars.c[s.bar])
+        dist = abs(s.entry - s.stop)
+        d = day[s.bar]
+        a = int(np.searchsorted(day, d, side="left"))
+        b = int(np.searchsorted(day, d, side="right")) - 2
+        for _ in range(copies):
+            k = rng.randint(a, max(a, b))
+            entry = float(bars.c[k]) + offset
+            out.append(Signal(k, s.side, entry, entry - s.side * dist, s.expires, "random stop"))
+    return out
+
+
 def run_random(h: Harness, sigs: Sequence[Signal], plan: ExitPlan) -> list[Trade]:
     """Each random signal on its own (they overlap by design; one trade each)."""
     out = []
@@ -406,6 +432,8 @@ def study(bars: Bars, ctx: Context) -> tuple[str, Params, ExitPlan]:
     no_time = h.run(sigs, replace(plan, time_stop_bars=None))
     structure = h.run(raw[replace(p, min_stop_bp=0.0)], plan)
     rnd = run_random(h, random_entries(trades, bars, seed=7), plan)
+    rnd_stop = run_random(h, random_stop_entries(trades, bars, seed=7), plan)
+    rnd_structure = run_random(h, random_stop_entries(structure, bars, seed=7), plan)
     ins, oos = _before(trades, OOS_START), _after(trades, OOS_START)
     n_cells = len(cells)
     lines = [
@@ -456,16 +484,31 @@ def study(bars: Bars, ctx: Context) -> tuple[str, Params, ExitPlan]:
         summary_row("defended levels, in sample", summarize(ins)),
         summary_row("(a) same entries, fixed 2R, in sample", summarize(_before(fixed, OOS_START))),
         summary_row("(b) random entries, same stop, in sample", summarize(_before(rnd, OOS_START))),
+        summary_row(
+            "(c) random stop entries, same stop, in sample",
+            summarize(_before(rnd_stop, OOS_START)),
+        ),
         summary_row("same, no time stop, in sample", summarize(_before(no_time, OOS_START))),
         summary_row("same, structure stop, in sample", summarize(_before(structure, OOS_START))),
         summary_row("**defended levels, OUT OF SAMPLE**", summarize(oos)),
         summary_row("(a) fixed 2R, out of sample", summarize(_after(fixed, OOS_START))),
         summary_row("(b) random, out of sample", summarize(_after(rnd, OOS_START))),
+        summary_row(
+            "(c) random stop entries, out of sample", summarize(_after(rnd_stop, OOS_START))
+        ),
         summary_row("same, no time stop, out of sample", summarize(_after(no_time, OOS_START))),
         summary_row("same, structure stop, out of sample", summarize(_after(structure, OOS_START))),
         "",
         "Random entries (b): 5 per trade, at random 30 s bars of the same UTC day, same side, "
-        "same stop distance, market entry, same exits.",
+        "same stop distance, market entry, same exits. (c): the same, but a stop entry as far "
+        "from the random bar's close as the real entry was from its signal bar's close.",
+        "",
+        "**With the structure's own stop** (median ~8 bp), against random stop entries with the "
+        "same stops, all 7 months:",
+        "",
+        *summary_header(),
+        summary_row("defended levels, structure stop", summarize(structure)),
+        summary_row("(c) random stop entries, same stops", summarize(rnd_structure)),
         "",
         "Exit reasons (chosen cell, all 7 months): "
         + ", ".join(
