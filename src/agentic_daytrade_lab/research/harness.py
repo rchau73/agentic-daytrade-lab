@@ -17,6 +17,11 @@ from the next bar on, so a signal can never fill on the bar that produced it.
   (the favourable excursion counts from the close).
 - *Costs*: Deribit's taker fee (0.05 % of the notional) on every fill, entry and exits, and one
   tick (0.5 USD on BTC-PERPETUAL) plus `slippage_bp` on every market or stop fill.
+- *Maker fills* (#189): a limit entry (`Signal.order="limit"`: a buy limit below the market) or,
+  with `Costs.maker_targets`, a resting target fills only when the price trades **through** it:
+  by one tick plus `queue_bp` (the queue ahead of us), never on a touch. It fills at its own
+  price, never better, with no slippage, and pays `maker_fee`. A limit that is already
+  through the market when the signal closes is marketable: it fills at the next open as a taker.
 
 **The trade (the mantra: fail fast, then aim far):** an initial stop; a **time stop** (out at the
 close if the trade has not gone `time_stop_r` R in its favour within `time_stop_bars` bars); the
@@ -35,8 +40,9 @@ import math
 import statistics
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 import numpy as np
 
@@ -58,9 +64,26 @@ class Costs:
     target_fee: float | None = None
     """The fee on a target (a resting limit) fill; None = `fee` (taker, the conservative case).
     0.0 models a maker fill."""
+    maker_fee: float = 0.0
+    """The maker fee per side (Deribit BTC-PERPETUAL: 0.00 % at the time of writing; a
+    parameter, so a changed schedule or a rebate is one number)."""
+    queue_bp: float = 0.0
+    """The queue penalty of a resting limit: it fills only when the price trades this far past
+    it, on top of the one tick that makes a touch a trade-through."""
+    maker_targets: bool = False
+    """Targets rest as maker limits: they need a trade-through and pay `maker_fee`."""
 
     def slip(self, price: float) -> float:
         return self.tick + price * self.slippage_bp / 1e4
+
+    def through(self, price: float) -> float:
+        """How far past a resting limit the price must trade for it to fill (never a touch)."""
+        return max(self.tick, 1e-9) + price * self.queue_bp / 1e4
+
+    def maker_filled(self, side: int, limit: float, extreme: float) -> bool:
+        """A resting limit that works for `side` (a buy limit: side = LONG, below the market;
+        a sell limit: SHORT) filled, given the bar's extreme against it (its low for a buy)."""
+        return side * (limit - extreme) >= self.through(limit) - 1e-9
 
 
 @dataclass(frozen=True)
@@ -98,6 +121,10 @@ class Signal:
     tag: str = ""
     stop_distance: float | None = None
     """For a market entry: the stop this far from the fill's open, against the trade."""
+    order: str = "stop"
+    """"stop" (a buy-stop above the market for a long) or "limit" (a buy limit below it, #189)."""
+    level: float | None = None
+    """The level the signal is about, when there is one (a defended level's price)."""
 
 
 @dataclass(frozen=True)
@@ -117,6 +144,8 @@ class Trade:
     reason: str
     exits: tuple[tuple[int, float, float, str], ...] = field(default=())
     """(bar, price, fraction, why) for each exit fill."""
+    entry_maker: bool = False
+    """The entry was a resting limit that filled as a maker."""
 
     @property
     def side(self) -> int:
@@ -289,7 +318,22 @@ class Harness:
         fill: float | None = None
         planned = 0.0
         stop = sig.stop
+        maker = False
+        if sig.order == "limit" and sig.entry is not None:
+            if side * (s.c[sig.bar] - sig.entry) < 0:  # through the market: marketable
+                sig = replace(sig, entry=None, stop_distance=abs(sig.entry - sig.stop))
+            else:
+                maker = True
         while k <= last_entry:
+            if maker:
+                assert sig.entry is not None
+                planned = sig.entry
+                adverse = s.low[k] if side == LONG else s.h[k]
+                if costs.maker_filled(side, sig.entry, adverse):
+                    fill = sig.entry  # a resting limit: its own price, no slippage
+                    break
+                k += 1
+                continue
             if sig.entry is None:
                 planned = s.o[k]
                 fill = planned + side * costs.slip(planned)
@@ -312,7 +356,7 @@ class Harness:
         risk = abs(planned - stop)
         if risk <= 0 or side * (planned - stop) <= 0:
             return None, k
-        trade = self._manage(sig, plan, k, fill, planned, stop, risk)
+        trade = self._manage(sig, plan, k, fill, planned, stop, risk, maker)
         return trade, trade.exit_bar
 
     def _manage(
@@ -324,6 +368,7 @@ class Harness:
         planned: float,
         stop0: float,
         risk: float,
+        maker: bool = False,
     ) -> Trade:
         s, ctx, costs, side = self.s, self.ctx, self.costs, sig.side
         n = len(s.c)
@@ -350,7 +395,7 @@ class Harness:
                 price = stop - side * costs.slip(stop)
                 exits.append((j, price, remaining, "stop"))
                 remaining, reason = 0.0, "stop"
-            elif j > k and not partial_done and side * (fav - target) >= 0:
+            elif j > k and not partial_done and self._target_hit(side, fav, target):
                 part = min(plan.target_fraction, remaining)
                 exits.append((j, target, part, "target"))
                 remaining -= part
@@ -395,7 +440,9 @@ class Harness:
             j += 1
         gross = sum(f * side * (p - fill) for _, p, f, _ in exits)
         target_fee = costs.fee if costs.target_fee is None else costs.target_fee
-        fees = costs.fee * fill + sum(
+        if costs.maker_targets:
+            target_fee = costs.maker_fee
+        fees = (costs.maker_fee if maker else costs.fee) * fill + sum(
             (target_fee if why == "target" else costs.fee) * f * p for _, p, f, why in exits
         )
         return Trade(
@@ -413,7 +460,13 @@ class Harness:
             mae_r=mae / risk,
             reason=reason,
             exits=tuple(exits),
+            entry_maker=maker,
         )
+
+    def _target_hit(self, side: int, fav: float, target: float) -> bool:
+        if self.costs.maker_targets:
+            return side * (fav - target) >= self.costs.through(target) - 1e-9
+        return side * (fav - target) >= 0
 
     def _impulsive(self, j: int, side: int, plan: ExitPlan) -> bool:
         """A 5-minute candle in the trade's direction with range ≥ z x ATR (of the bar before)
@@ -433,6 +486,29 @@ class Harness:
 
 
 # --------------------------------------------------------------------------- metrics
+
+
+class Result(Protocol):
+    """What the metrics read from a trade: the harness's `Trade`, or the playbook replay's."""
+
+    @property
+    def r(self) -> float: ...
+    @property
+    def r_gross(self) -> float: ...
+    @property
+    def bp(self) -> float: ...
+    @property
+    def mfe_r(self) -> float: ...
+    @property
+    def mae_r(self) -> float: ...
+    @property
+    def entry_time(self) -> datetime: ...
+    @property
+    def side(self) -> int: ...
+    @property
+    def bars(self) -> int: ...
+    @property
+    def stop_bp(self) -> float: ...
 
 
 @dataclass(frozen=True)
@@ -457,7 +533,7 @@ class Summary:
     stop_bp_median: float
 
 
-def summarize(trades: Sequence[Trade]) -> Summary | None:
+def summarize(trades: Sequence[Result]) -> Summary | None:
     if not trades:
         return None
     rs = [t.r for t in trades]
@@ -531,7 +607,7 @@ def dvol_band(value: float | None) -> str:
     return "DVOL >70"
 
 
-Key = Callable[[Trade], str]
+Key = Callable[[Result], str]
 
 
 def splits(ctx: Context) -> list[tuple[str, Key]]:
@@ -547,8 +623,8 @@ def splits(ctx: Context) -> list[tuple[str, Key]]:
     ]
 
 
-def group(trades: Sequence[Trade], key: Key) -> dict[str, list[Trade]]:
-    out: dict[str, list[Trade]] = {}
+def group[T: Result](trades: Sequence[T], key: Callable[[T], str]) -> dict[str, list[T]]:
+    out: dict[str, list[T]] = {}
     for t in trades:
         out.setdefault(key(t), []).append(t)
     return dict(sorted(out.items()))
@@ -583,7 +659,9 @@ def summary_row(name: str, s: Summary | None) -> str:
     )
 
 
-def split_tables(trades: Sequence[Trade], keys: Sequence[tuple[str, Key]]) -> list[str]:
+def split_tables[T: Result](
+    trades: Sequence[T], keys: Sequence[tuple[str, Callable[[T], str]]]
+) -> list[str]:
     lines: list[str] = []
     for title, key in keys:
         lines += ["", f"**{title}**", "", *summary_header()]

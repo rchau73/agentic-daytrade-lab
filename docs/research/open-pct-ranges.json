@@ -1,0 +1,73 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/open-pct-ranges.md",
+  "study": "open-pct-ranges",
+  "title": "The open's ±0.5…2 % levels as tradable ranges",
+  "status": "rejected",
+  "summary": "The open's % levels are no better reversal points than matched control levels, and traded as ranges they lose after costs in and out of sample, whatever the shape.",
+  "findings": [
+    {
+      "name": "reaction rate minus controls, reversal 0.05 %",
+      "value": 0.001,
+      "unit": "rate",
+      "n": 33575,
+      "low": -0.0051,
+      "high": 0.007,
+      "note": "5-minute touches, 2 years; 95 % CI"
+    },
+    {
+      "name": "reaction rate minus controls, reversal 0.1 %",
+      "value": 0.0008,
+      "unit": "rate",
+      "n": 32568,
+      "low": -0.0051,
+      "high": 0.0068,
+      "note": "5-minute touches, 2 years; 95 % CI"
+    },
+    {
+      "name": "reaction rate minus controls, reversal 0.2 %",
+      "value": 0.0018,
+      "unit": "rate",
+      "n": 30369,
+      "low": -0.0038,
+      "high": 0.0075,
+      "note": "5-minute touches, 2 years; 95 % CI"
+    },
+    {
+      "name": "playbook entry, inner ±0.2 %, out of sample: expectancy",
+      "value": -8.1158,
+      "unit": "bp",
+      "n": 1221,
+      "low": -9.8232,
+      "high": -6.4084,
+      "note": "run once; 95 % CI"
+    },
+    {
+      "name": "playbook entry, inner ±0.2 %, out of sample: controls' expectancy",
+      "value": -8.4076,
+      "unit": "bp",
+      "n": 3716,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "defended entry (2 tests), 0.1 % targets, out of sample: expectancy",
+      "value": -7.8788,
+      "unit": "bp",
+      "n": 194,
+      "low": -11.7924,
+      "high": -3.9653,
+      "note": "run once; 95 % CI"
+    },
+    {
+      "name": "defended entry (2 tests), 0.1 % targets, out of sample: controls' expectancy",
+      "value": -7.0322,
+      "unit": "bp",
+      "n": 627,
+      "low": null,
+      "high": null,
+      "note": null
+    }
+  ]
+}

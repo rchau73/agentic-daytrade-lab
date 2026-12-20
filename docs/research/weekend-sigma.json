@@ -1,0 +1,118 @@
+{
+  "updated": "2026-12-20",
+  "doc": "docs/research/weekend-sigma.md",
+  "study": "weekend-sigma",
+  "title": "A weekend sigma factor for wall-range widths and stops",
+  "status": "no change",
+  "summary": "Today's fixed widths already halve the weekend range (0.10 vs 0.20 %), close to the 0.55 factor; sigma-scaled widths do not beat them in or out of sample.",
+  "findings": [
+    {
+      "name": "fixed 0.1/0.2/0.3 %, in sample, weekday: expectancy",
+      "value": -9.4825,
+      "unit": "bp",
+      "n": 911,
+      "low": -11.5381,
+      "high": -7.4268,
+      "note": "95 % CI"
+    },
+    {
+      "name": "fixed 0.1/0.2/0.3 %, in sample, weekend: expectancy",
+      "value": -8.5795,
+      "unit": "bp",
+      "n": 111,
+      "low": -13.2368,
+      "high": -3.9222,
+      "note": "95 % CI"
+    },
+    {
+      "name": "fixed 0.1/0.2/0.3 %, out of sample, weekday: expectancy",
+      "value": -8.4961,
+      "unit": "bp",
+      "n": 366,
+      "low": -13.1829,
+      "high": -3.8093,
+      "note": "95 % CI"
+    },
+    {
+      "name": "fixed 0.1/0.2/0.3 %, out of sample, weekend: expectancy",
+      "value": -11.7065,
+      "unit": "bp",
+      "n": 157,
+      "low": -18.2429,
+      "high": -5.1701,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(DVOL), weekend x0.45, in sample, weekday: expectancy",
+      "value": -8.9535,
+      "unit": "bp",
+      "n": 812,
+      "low": -10.9629,
+      "high": -6.9441,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(DVOL), weekend x0.45, in sample, weekend: expectancy",
+      "value": -6.0471,
+      "unit": "bp",
+      "n": 106,
+      "low": -12.1531,
+      "high": 0.0589,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(DVOL), weekend x0.45, out of sample, weekday: expectancy",
+      "value": -9.011,
+      "unit": "bp",
+      "n": 379,
+      "low": -13.341,
+      "high": -4.6809,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(DVOL), weekend x0.45, out of sample, weekend: expectancy",
+      "value": -14.8937,
+      "unit": "bp",
+      "n": 179,
+      "low": -19.4091,
+      "high": -10.3783,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(realised, same weekday), in sample, weekday: expectancy",
+      "value": -9.0211,
+      "unit": "bp",
+      "n": 807,
+      "low": -10.9036,
+      "high": -7.1386,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(realised, same weekday), in sample, weekend: expectancy",
+      "value": -7.6307,
+      "unit": "bp",
+      "n": 104,
+      "low": -13.0507,
+      "high": -2.2107,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(realised, same weekday), out of sample, weekday: expectancy",
+      "value": -8.0757,
+      "unit": "bp",
+      "n": 363,
+      "low": -12.794,
+      "high": -3.3574,
+      "note": "95 % CI"
+    },
+    {
+      "name": "0.06 sigma(realised, same weekday), out of sample, weekend: expectancy",
+      "value": -11.6632,
+      "unit": "bp",
+      "n": 151,
+      "low": -19.5861,
+      "high": -3.7402,
+      "note": "95 % CI"
+    }
+  ]
+}
