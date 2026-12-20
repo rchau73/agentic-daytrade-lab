@@ -335,3 +335,82 @@ The replay of #198 four times in one process: today's exits (v3.23, frozen in `r
 
 **The breakout add** (per slice, C3-C5 out of the way): fired on 404 trades of 868: filled on 353 (stopped on 323 of them, kept on 30), unfilled in its bar 51, refused by C2-C5 0. The 353 trades with the add filled: -0.13 R, -5.3 bp a trade. With C3-C5: fired 245, filled 198, stopped 175.
 <!-- exits-per-slice:end -->
+
+## Pullback slices (#222, PRD v3.25)
+
+`adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md` replays the same 74 days four times in one process (≈ 9 minutes under `nice -n 19`): today's rules (v3.24, with #214's half size on quiet days) and the same with pullback slices placed as the bot's live mode would (`trading/pullback.py`, the owner's refinement included: the open and the close beyond EMA 9, a close across SMA 20 ending the setup, the lateral test between the walls only), each without and with C3-C5. Sidecar: `playbook-replay-pullback-slices.json`. Run once, 2026-12-20.
+
+**How the replay places them.** At each 5-minute close of an open trade (at least one slice open, fewer than 5 entered) the detector reads the close and the flow gate at that bar. A signal places a stop entry at the close with its own stop (one tick below the touch candle's low or 25 bp below the trigger, whichever is farther), sized by `check_order` and C2 with every open slice to its own stop; it fills in a later bar like a slice, moves to each next 30 s close while the gate is go, and is cancelled unfilled at the next 5-minute close. A filled one is one more slice for the exits (1 = 1). The trade's R counts each pullback slice to its own stop.
+
+**Reading** (no rule chosen here; the owner decides):
+
+- **Per trade, slightly worse, within the noise.** Out of sample −0.28 R, −8.4 bp (n 292) vs −0.23 R, −6.7 bp (n 302); in sample −0.33 vs −0.32 R. The CIs overlap.
+- **It fires often enough to matter:** 181 signals in 119 of 828 trades, 169 pullback slices filled in 114 trades; 7 refused by C2-C5. The close across SMA 20 ended the setup in 149 trades.
+- **The pullback slice's own result is negative:** −0.25 R of its own stop, −9.7 bp a slice (n 169, CI −0.42 to −0.07), 37 % winners, 76 % end at their stop. Both halves agree (−0.25 R in and out of sample).
+- **It hurts the trades it joins:** those 113 trades made +0.06 R, +0.5 bp without it; with their pullback slices −0.12 R, −7.1 bp. The slice buys late in a move that the exits then close at the next ladder level or at its own stop.
+- **The account with C3-C5: no real change:** −0.201 vs −0.196 % of B a day, 29 days at C3 vs 26, one C4 day (none today).
+- The owner's three cases (2026-12-20) are after the replay's last day; they are the unit tests' examples.
+
+
+<!-- pullback-slices:start -->
+### Pullback slices vs today's rules (#222, PRD v3.25), the same 74 days, once
+
+The replay of #198 four times in one process: today's rules (v3.24: one exit per slice, the breakout add) and the same with pullback slices placed as the bot's live mode would (`trading/pullback.py`: the trend test, the touch of EMA 9 with an open and a close above it, the lateral test between the walls, the close across SMA 20 ending the setup, the flow gate; its own stop; C2 with every slice to its own stop), each without and with C3-C5. R and bp as above, net of fees; a trade's R counts each pullback slice to its own stop.
+
+**Per trade (C3-C5 out of the way)**
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today, in sample | 566 | 36 | -0.32 (-0.38, -0.25) | -7.8 (-10.2, -5.4) | +1.5 | -179.4 | 0.38 | 41 % | 34 % | 2.2 |
+| **with pullbacks, in sample** | 536 | 35 | -0.33 (-0.39, -0.26) | -8.2 (-10.6, -5.9) | +1.1 | -175.2 | 0.37 | 39 % | 32 % | 2.4 |
+| today, out of sample | 302 | 42 | -0.23 (-0.33, -0.14) | -6.7 (-10.9, -2.4) | +2.2 | -70.0 | 0.50 | 30 % | 43 % | 2.2 |
+| **with pullbacks, out of sample** | 292 | 39 | -0.28 (-0.36, -0.19) | -8.4 (-12.4, -4.4) | +0.5 | -80.3 | 0.43 | 31 % | 42 % | 2.4 |
+| today, all 74 days | 868 | 38 | -0.29 (-0.34, -0.23) | -7.4 (-9.5, -5.3) | +1.7 | -249.4 | 0.42 | 37 % | 37 % | 2.2 |
+| **with pullbacks, all 74 days** | 828 | 37 | -0.31 (-0.36, -0.26) | -8.3 (-10.4, -6.2) | +0.9 | -255.6 | 0.39 | 36 % | 35 % | 2.4 |
+
+**How often a pullback slice fires** (C3-C5 out of the way): 181 signals in 119 of 828 trades; 169 pullback slices filled, in 114 trades; 1 entries unfilled by the next 5-minute close, 7 refused by C2-C5; the setup ended by a close across SMA 20 in 149 trades. With C3-C5: 117 signals, 99 filled.
+
+**Each pullback slice's own result** (its fills net of fees; R of its own stop)
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | stopped |
+|---|---|---|---|---|---|
+| in sample | 107 | 37 | -0.25 (-0.47, -0.02) | -9.3 (-17.3, -1.2) | 71 % |
+| out of sample | 62 | 35 | -0.25 (-0.53, +0.03) | -10.5 (-21.0, -0.1) | 84 % |
+| all 74 days | 169 | 37 | -0.25 (-0.42, -0.07) | -9.7 (-16.1, -3.4) | 76 % |
+| with C3-C5, all | 99 | 39 | -0.17 (-0.42, +0.08) | -7.3 (-16.2, +1.6) | 69 % |
+
+**The trades a pullback slice joined**, against the same trades without it (today):
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today, those trades | 113 | 58 | +0.06 (-0.12, +0.25) | +0.5 (-7.3, +8.3) | +9.3 | +7.1 | 1.19 | 22 % | 55 % | 2.4 |
+| with their pullback slices | 114 | 44 | -0.12 (-0.27, +0.03) | -7.1 (-13.2, -0.9) | +2.2 | -13.7 | 0.69 | 20 % | 43 % | 3.8 |
+
+**The account with C3-C5: today's rules**
+
+| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | 74 | -0.196 | -0.233 | +0.745 | -0.513 | 10 | 26 | 0 | 7 | -0.14491 |
+| in sample | 50 | -0.210 | -0.252 | +0.745 | -0.510 | 8 | 19 | 0 | 1 | -0.06982 |
+| out of sample | 24 | -0.166 | -0.149 | +0.616 | -0.513 | 2 | 7 | 0 | 6 | -0.07509 |
+
+**The account with C3-C5: with pullback slices**
+
+| | days | mean % of B | median | best | worst | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|---|
+| all | 74 | -0.201 | -0.165 | +1.003 | -0.573 | 11 | 29 | 1 | 10 | -0.14907 |
+| in sample | 50 | -0.219 | -0.217 | +1.003 | -0.573 | 8 | 23 | 1 | 3 | -0.07365 |
+| out of sample | 24 | -0.162 | -0.077 | +0.616 | -0.513 | 3 | 6 | 0 | 7 | -0.07542 |
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today, trades with C3-C5 | 521 | 39 | -0.30 (-0.37, -0.24) | -8.2 (-10.9, -5.6) | +0.7 | -158.4 | 0.38 | 38 % | 39 % | 2.0 |
+| with pullbacks, trades with C3-C5 | 468 | 37 | -0.34 (-0.40, -0.28) | -9.5 (-12.1, -7.0) | -0.5 | -159.3 | 0.32 | 36 % | 37 % | 2.2 |
+
+**Exits filled** (share of filled trades, C3-C5 out of the way)
+
+- **today** (868 trades): exit 1 320 (37 %), exit 2 72 (8 %), exit 3 20 (2 %), exit 4 32 (4 %), exit 5 1 (0 %).
+  By level: X1 53 (6 %), X1+X2 2 (0 %), X1+X2+X3 1 (0 %), X2 22 (3 %), X3 18 (2 %), X4 186 (21 %), X5 (30 s signal) 139 (16 %), X5 (resting limit) 15 (2 %), closed (C3, the data's end, a continuation) 46 (5 %), runner 1 (0 %), stopped (any slice) 712 (82 %).
+- **with pullbacks** (828 trades): exit 1 293 (35 %), exit 2 74 (9 %), exit 3 27 (3 %), exit 4 31 (4 %), exit 5 1 (0 %).
+  By level: X1 55 (7 %), X1+X2 2 (0 %), X1+X2+X3 1 (0 %), X2 24 (3 %), X3 22 (3 %), X4 159 (19 %), X5 (30 s signal) 133 (16 %), X5 (resting limit) 15 (2 %), closed (C3, the data's end, a continuation) 46 (6 %), runner 1 (0 %), stopped (any slice) 693 (84 %).
+<!-- pullback-slices:end -->
