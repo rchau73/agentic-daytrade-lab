@@ -444,7 +444,11 @@ class DeribitOrderClient:
         )
         trades = result.get("trades", []) if isinstance(result, dict) else []
         actions = self._take_trades(trades)
-        actions += self.state.reconcile_orders(await self.open_orders())
+        open_orders = await self.open_orders()
+        actions += self.state.reconcile_orders(open_orders)
+        # An order cancelled or filled while the connection was down sent its update to no one:
+        # what is no longer listed is gone (#175), or the bot waits on it forever.
+        self.state.mark_gone({str(o["order_id"]) for o in open_orders})
         actions += self.state.retry_unplaced_stops()
         await self._run(actions)
         mismatch = self.state.check_position(await self.exchange_position())

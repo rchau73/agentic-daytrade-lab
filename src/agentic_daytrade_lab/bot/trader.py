@@ -19,7 +19,10 @@
 6. what the exchange did since: fills (a resting exit's fill takes its step at once,
    `exits.on_exit_fill`: the break-even moves and a new plan, without waiting for a close),
    stops that fired (the build ends: stopped out), the resting stops, the open-trade card, and
-   the trade's end when it is flat.
+   the trade's end when it is flat: by exits, by stops or by both (#175). When the trade's own
+   fills leave nothing open but the order client still holds an order or a position it never
+   heard the end of, the exchange is asked (at most every 10 s, only then): flat with no order
+   there closes the trade, "closed on the exchange, reconciled".
 
 A close is read only once it is on disk (a candle on disk has closed), and only after the flow
 recorder has written the second that ended with it (or 2 s later): the gate and C10 read that
@@ -54,7 +57,9 @@ swings.
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
 still resting keeps working (#129): the next flow second reads the gate again, the next close
-moves it. With nothing working, the next close places the next slice.
+moves it. With nothing working, the next close places the next slice. A journaled trade the
+exchange shows flat with no order resting (its stops filled while the bot was down) is closed at
+start, "closed on the exchange, reconciled" (#175).
 """
 
 import contextlib
@@ -109,6 +114,11 @@ SIGNAL_LABELS = {Action.LOOK_TO_BUY: "Look to buy", Action.LOOK_TO_SELL: "Look t
 CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
 """The 5-minute signal of a confirmed trend continuation (#143)."""
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
+RECONCILED = "closed on the exchange, reconciled"
+"""`trade closed`'s reason when the exchange, not the bot's own state, showed it flat (#175)."""
+RECONCILE_EVERY = timedelta(seconds=10)
+"""How often a trade that should be flat, but is not by the order client's state, asks the
+exchange (#175): only in that state, so a normal tick makes no call."""
 
 
 def perpetual_taker_fee(summary: dict[str, Any]) -> float | None:
@@ -227,6 +237,8 @@ class Bot:
         """The last 5-minute close's levels: where the resting exits rest (#130)."""
         self.levels_5m: dict[str, Any] = {}
         """The same close as the journal's evidence (#154): its indicators and its swings."""
+        self.reconciled_at: datetime | None = None
+        """When the exchange was last asked whether a trade that should be flat is (#175)."""
 
     # --- start ------------------------------------------------------------------------------
 
@@ -258,6 +270,7 @@ class Bot:
             await self._restore(journaled, now)
             self.market = self._market(now)
             await self._rest_exits(now)  # the resting exits match by label: none placed twice
+            await self._reconcile_on_start(journaled, now)
         self.journal.write(
             now,
             bj.BOT,
@@ -266,12 +279,29 @@ class Bot:
             trade=journaled.trade if journaled else None,
             stopped=self.mode,
             reason=(
-                f"took over trade {journaled.trade} from the journal and the exchange"
-                if journaled
-                else "flat account: no position, no open order"
+                "flat account: no position, no open order"
+                if journaled is None
+                else f"trade {journaled.trade} {RECONCILED}"
+                if self.trade is None
+                else f"took over trade {journaled.trade} from the journal and the exchange"
             ),
         )
         await self._read_account(now)
+
+    async def _reconcile_on_start(self, journaled: JournaledTrade, now: datetime) -> None:
+        """The journal's open trade, flat on the exchange with no order resting, is closed (#175).
+
+        `resume` already read the exchange: its position matches the bot's fills and its open
+        orders are linked, so no call is made here. A trade still waiting for its first slice
+        (nothing filled, the build open) is not closed: the next close places that slice."""
+        trade = self.trade
+        if trade is None:
+            return
+        if journaled.ended is None and not self._has_fills(trade):
+            return
+        state = self.client.state
+        if abs(state.position) <= EPSILON and not self._resting_orders():
+            await self._finish(trade, RECONCILED, now)
 
     async def _restore(self, journaled: JournaledTrade, now: datetime) -> None:
         state = self.client.state
@@ -890,20 +920,50 @@ class Bot:
             await self._end_build("stopped out: a protective stop fired", now)
         self._journal_stops(trade, now)
         flat = abs(state.position) <= EPSILON and not any(e.state in OPEN_STATES for e in mine)
-        if trade.build.ended is not None and trade.build.pending is None and flat:
-            if self._resting_orders():
-                with contextlib.suppress(*ERRORS):
-                    await self.client.cancel_all()  # a stop left over once flat
-            self._journal_card(trade, now, closed=True)
-            self.journal.write(
-                now,
-                bj.TRADE_CLOSED,
-                trade=trade.trade,
-                reason="flat" if self._has_fills(trade) else "no slice filled",
-            )
-            self.trade = None
+        done = trade.build.ended is not None and trade.build.pending is None
+        if done and flat:
+            await self._finish(trade, "flat" if self._has_fills(trade) else "no slice filled", now)
+            return
+        if done and self._open_amount() <= EPSILON and await self._flat_on_exchange(now):
+            await self._finish(trade, RECONCILED, now)
             return
         self._journal_card(trade, now)
+
+    async def _finish(self, trade: OpenTrade, reason: str, now: datetime) -> None:
+        """The trade is flat: leftover orders cancelled, the card emptied, `trade closed`."""
+        if self._resting_orders():
+            with contextlib.suppress(*ERRORS):
+                await self.client.cancel_all()  # a stop or an exit left over once flat
+        self._journal_card(trade, now, closed=True)
+        self.journal.write(now, bj.TRADE_CLOSED, trade=trade.trade, reason=reason)
+        self.trade = None
+
+    def _open_amount(self) -> float:
+        """USD of the trade still open by its own fills: entries less exits and stops."""
+        return sum(s.size for s in self._slices())
+
+    async def _flat_on_exchange(self, now: datetime) -> bool:
+        """The build is over and the trade's own fills closed it, yet the order client still
+        holds an order open or a position (#175): an update it never received. Ask the exchange,
+        at most every `RECONCILE_EVERY` and only in this state: flat, with no order there but
+        reduce-only ones (an exit or a stop left over, which can only close), means the trade is
+        closed. What the client thought open and the exchange does not list is marked gone."""
+        if self.reconciled_at is not None and now - self.reconciled_at < RECONCILE_EVERY:
+            return False
+        self.reconciled_at = now
+        try:
+            size = await self.client.exchange_position()
+            if abs(size) > EPSILON:
+                return False
+            orders = await self.client.open_orders()
+        except ERRORS as error:
+            log.warning("reconcile: exchange not read: %s", error)
+            return False
+        if any(not o.get("reduce_only") for o in orders):
+            return False  # an order that could still open a position: not flat yet
+        # flat: a reduce-only order left (an exit, a stop) can only close, and `_finish` cancels it
+        self.client.state.mark_gone({str(o["order_id"]) for o in orders})
+        return True
 
     def _has_fills(self, trade: OpenTrade) -> bool:
         state = self.client.state
