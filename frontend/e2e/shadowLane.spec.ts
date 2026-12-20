@@ -348,8 +348,11 @@ test("Scenario: live marks on their rows, and a mark whose id disappears fades",
   await expect(page.getByTestId("shadow-heartbeat")).toHaveText(/· stale · last checked \d s ago/);
   // and "detector off" when the detector is off (on the socket the page has now: 5 s of silence
   // made it reconnect, as with no message at all)
-  flow.at(-1)!.send(shadowMessage(9, [], { enabled: false }));
-  await expect(page.getByTestId("shadow-heartbeat")).toHaveText("· detector off");
+  // The reconnect races the stale check, so send on the newest socket until the page shows it
+  await expect(async () => {
+    flow.at(-1)!.send(shadowMessage(9, [], { enabled: false }));
+    await expect(page.getByTestId("shadow-heartbeat")).toHaveText("· detector off", { timeout: 1_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(page.getByTestId("strip-off")).toHaveText("The shadow detector is off: these are earlier detections.");
 });
 
