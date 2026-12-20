@@ -1,7 +1,8 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
-only), `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
+only), `GET /api/shadow` (#178: the defended-level signals and shadow trades, `shadow.py`),
+`WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
 routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
 
 One Deribit subscription feeds one `Market`; a publisher sends what changed to every open page
@@ -54,9 +55,11 @@ from agentic_daytrade_lab.monitor.schema import (
     PerformanceData,
     PerformancePeriod,
     PerformanceUnit,
+    ShadowDay,
     Timeframe,
     WallsHistory,
 )
+from agentic_daytrade_lab.monitor.shadow import ShadowReader
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 
 log = logging.getLogger(__name__)
@@ -223,14 +226,17 @@ def create_app(
     performance: Performance | None = None,
     ranges: RangeSettingsPage | None = None,
     reports: ReportStore | None = None,
+    shadow: ShadowReader | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
     snapshots and the journal for the Performance page; by default the journal only. `ranges`
     serves the Settings page (#166); `reports` the analyst's reports for the Research page
-    (#180), none without it."""
+    (#180), none without it. `shadow` reads the shadow lines of the same journal (#178)."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
+    if shadow is None and service.trades is not None:
+        shadow = ShadowReader(service.trades.root, service.trades.asset)
     if performance is None:
         performance = Performance(service.market.asset, journal=journal)
 
@@ -313,6 +319,25 @@ def create_app(
                 as_of=now,
             )
         return journal.day(day, now)
+
+    @app.get("/api/shadow")
+    def shadow_day(day: Annotated[date, Query(alias="date")]) -> ShadowDay:
+        """The defended-level signals and shadow trades of one UTC day (#178), read only from
+        the bot's journal. Shadow mode: hypothetical trades, never orders, never in the books.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        now = service.clock()
+        if shadow is None:
+            return ShadowDay(
+                asset=service.market.asset,
+                day=day.isoformat(),
+                journal_found=False,
+                signals=[],
+                trades=[],
+                as_of=now,
+            )
+        return shadow.day(day, now)
 
     @app.get("/api/performance")
     def performance_period(

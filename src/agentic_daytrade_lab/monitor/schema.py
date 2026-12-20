@@ -1161,3 +1161,123 @@ ANALYST_EXPORTED: tuple[type[BaseModel], ...] = (
     AnalystReportList,
 )
 """The Research page's models (#180), declared after `SETTINGS_EXPORTED`."""
+# --- GET /api/shadow (#178): defended levels in shadow mode ---------------------------------------
+
+ShadowSignalStatus = Literal["new", "entered", "skipped", "expired", "invalidated"]
+"""new: waiting for its entry; entered: its shadow trade started; skipped: not traded (another
+shadow trade open or waiting, or against the gamma rule without a high score); expired: no 30 s
+close beyond its entry stop in time; invalidated: a close beyond its stop first."""
+LevelKind = Literal["support", "resistance"]
+ShadowSignName = Literal["absorption", "dom refill", "delta turning"]
+ShadowExitLabel = Literal[
+    "stop", "break-even", "trail", "partial", "no breakout", "target", "time stop", "max time"
+]
+
+
+class ShadowSign(_Model):
+    """One flow sign of a defended level: its name, its numbers in words, its score points."""
+
+    name: ShadowSignName
+    text: str
+    points: float
+
+
+class ShadowSignalData(_Model):
+    """A defended level (E4 §8) found on a 30 s close: shadow mode, never an order.
+
+    `time` is the rejection candle's end; `test_times` the start of each rejected test;
+    `extreme` the defended extreme (the tests' lowest low, a resistance's highest high);
+    `trigger` the entry stop beyond the rejection candle, `stop` the shadow trade's stop and
+    `target` the runner's next level (null when the signal was not traded). `score` 0-100;
+    `reason` names the level, the tests and the flow signs with their numbers.
+    """
+
+    id: str
+    time: UtcTime
+    status: ShadowSignalStatus
+    why: str | None
+    side: TradeSide
+    kind: LevelKind
+    level: float
+    level_names: list[str]
+    tests: int
+    test_times: list[UtcTime]
+    extreme: float
+    score: float
+    reason: str
+    signs: list[ShadowSign]
+    rejection_start: UtcTime
+    rejection_high: float
+    rejection_low: float
+    trigger: float | None
+    stop: float | None
+    target: float | None
+    inside_wall_range: bool
+    against_gamma: bool
+    regime: str | None
+
+
+class ShadowExitData(_Model):
+    """One hypothetical exit: `fraction` of the trade's size at `price`, worth `r` R."""
+
+    time: UtcTime
+    label: ShadowExitLabel
+    price: float
+    fraction: float
+    r: float
+    note: str | None
+
+
+class ShadowTradeData(_Model):
+    """A hypothetical trade of a defended level, never in the books (shadow mode).
+
+    `risk` is R in USD (entry to the initial stop); `stop` the stop now (break-even, trailed).
+    `amount_usd` is the size it would have had (0: no B that day), `size_note` why. The result,
+    once closed, in R and in BTC after Deribit's taker fees (inverse: amount x (1/entry -
+    1/exit)); null while open, and in BTC with no size.
+    """
+
+    id: str
+    side: TradeSide
+    status: TradeStatus
+    signal_time: UtcTime
+    entry_time: UtcTime
+    entry: float
+    stop: float
+    initial_stop: float
+    risk: float
+    amount_usd: float
+    size_note: str
+    score: float
+    target: float | None
+    runner: bool
+    exits: list[ShadowExitData]
+    result_r: float | None
+    result_btc: float | None
+    fees_btc: float | None
+
+
+class ShadowDay(_Model):
+    """`GET /api/shadow?date=YYYY-MM-DD`: the day's defended-level signals and shadow trades.
+
+    Read only from the bot's journal (its `shadow` lines). `journal_found` is false when the
+    journal's directory does not exist. `signals` by time; `trades` those entered that day or
+    with an exit that day, by entry time.
+    """
+
+    asset: str
+    day: str
+    journal_found: bool
+    signals: list[ShadowSignalData]
+    trades: list[ShadowTradeData]
+    as_of: UtcTime
+
+
+SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (
+    ShadowSign,
+    ShadowSignalData,
+    ShadowExitData,
+    ShadowTradeData,
+    ShadowDay,
+)
+"""The shadow signals and trades (#178, the monitor's #179), declared after `ANALYST_EXPORTED`."""
