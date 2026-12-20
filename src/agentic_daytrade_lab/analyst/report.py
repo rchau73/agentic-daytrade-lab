@@ -20,6 +20,7 @@ from agentic_daytrade_lab.data.atomic import write_text
 from agentic_daytrade_lab.monitor.schema import (
     AnalystCases,
     AnalystGroup,
+    AnalystMarkets,
     AnalystNarrative,
     AnalystPeriod,
     AnalystReport,
@@ -45,6 +46,7 @@ def build_report(
     narrative: AnalystNarrative,
     now: datetime,
     cases: AnalystCases | None = None,
+    markets: AnalystMarkets | None = None,
 ) -> AnalystReport:
     day = date.fromisoformat(statistics.last_day)
     return AnalystReport(
@@ -55,6 +57,7 @@ def build_report(
         statistics=statistics,
         narrative=narrative,
         cases=cases,
+        markets=markets,
     )
 
 
@@ -214,11 +217,45 @@ def markdown(report: AnalystReport) -> str:
             interval = f" [{_cell(f.low)}, {_cell(f.high)}]" if f.low is not None else ""
             n = f", n = {f.n}" if f.n is not None else ""
             out.append(f"  - {f.name}: {_cell(f.value)} {f.unit or ''}{interval}{n}")
+    if report.markets is not None:
+        out += ["", *_markets(report.markets)]
     if report.cases is not None:
         out += ["", *_cases(report.cases)]
     if stats.missing:
         out += ["", "## Missing", "", *_bullets(stats.missing)]
     return "\n".join(out).rstrip() + "\n"
+
+
+def _markets(m: AnalystMarkets) -> list[str]:
+    """BTC and traditional markets (#217): the regime now, the week's flags and large moves."""
+    out = ["## BTC and markets", ""]
+    if m.as_of is None:
+        return [*out, *_bullets(m.missing), ""]
+    since = f" since {m.regime_since}" if m.regime_since else ""
+    out += [
+        f"As of the US close of {m.as_of}{' (stale)' if m.stale else ''}: regime **{m.regime}**"
+        f"{since}; BTC's correlation with the Nasdaq-100 {_signed(m.corr_30)} (30 d), "
+        f"{_signed(m.corr_90)} (90 d); beta {_signed(m.beta_90)} (90 d).",
+        "",
+        "| Market | 30 d | 90 d | As of | Source |",
+        "|---|---|---|---|---|",
+    ]
+    for s in m.series:
+        out.append(f"| {s.label} | {_signed(s.corr_30)} | {_signed(s.corr_90)} | {s.day or '-'} "
+                   f"| {s.source} |")  # fmt: skip
+    out += ["", "Flags in the week:" if m.flags else "No regime flag in the week."]
+    out += [f"- {f.day} ({f.kind}): {f.text}" for f in m.flags]
+    if m.big_moves:
+        out += ["", "Nasdaq-100 moves over 2 % in the week:"]
+        out += [f"- {b.day}: Nasdaq-100 {_signed(b.nasdaq_pct, 1)} %, BTC {_signed(b.btc_pct, 1)} %"
+                for b in m.big_moves]  # fmt: skip
+    if m.missing:
+        out += ["", *_bullets(m.missing)]
+    return [*out, ""]
+
+
+def _signed(value: float | None, digits: int = 2) -> str:
+    return "-" if value is None else f"{value:+.{digits}f}"
 
 
 def _cases(cases: AnalystCases) -> list[str]:

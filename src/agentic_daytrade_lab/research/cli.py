@@ -13,6 +13,7 @@
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
     adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md  # #210
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
+    adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -27,6 +28,7 @@ from pathlib import Path
 
 from agentic_daytrade_lab.data.deribit import DeribitPublic
 from agentic_daytrade_lab.research import (
+    cross_asset,
     defended_levels,
     exit_merge,
     exits_per_slice,
@@ -125,6 +127,20 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="#210: only the comparison of one exit per slice with today's exits (4 replays)",
     )
+    mk = sub.add_parser(
+        "markets", help="#217: FRED and gold closes, BTC's closes, correlations and the regime"
+    )
+    mk.add_argument(
+        "--data-root",
+        type=Path,
+        default=None,
+        help="the bot's live candle store (BTC's recent closes); none: the research store only",
+    )
+    mk.add_argument(
+        "--no-research-btc",
+        action="store_true",
+        help="do not read BTC's closes from the Binance 5 min research store",
+    )
     return p
 
 
@@ -145,6 +161,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         yesterday = (now - timedelta(days=1)).date()
         n = rebuild_trades(store, DeribitPublic(), yesterday, args.days, args.instrument)
         print(f"{n} days written; {len(store.days('deribit-perp', timedelta(seconds=30)))} on disk")
+        return 0
+    if args.command == "markets":
+        summary = cross_asset.update(
+            cross_asset.CrossAssetStore(args.root),
+            cross_asset.http_fetch(),
+            now,
+            data_root=args.data_root,
+            research_root=None if args.no_research_btc else args.root,
+        )
+        print(cross_asset.text(summary))
         return 0
     if args.command == "volatility":
         return volatility.run(store, args.report)

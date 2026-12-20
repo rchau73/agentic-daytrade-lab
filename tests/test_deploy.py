@@ -184,8 +184,10 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "books",
         "bot",
         "analyst",
+        "markets",
     }
-    commands = {name: s["command"][:2] for name, s in services.items() if name != "retention"}
+    loops = ("retention", "markets")  # sleep loops in a shell
+    commands = {name: s["command"][:2] for name, s in services.items() if name not in loops}
     assert commands == {
         "recorder": ["adl-candles", "record"],
         "walls": ["adl-walls", "record"],
@@ -196,6 +198,7 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "analyst": ["adl-analyst", "--root"],
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
+    assert "adl-research --root /app/research-data markets" in services["markets"]["command"][-1]
     for name, service in services.items():
         restart = "on-failure:3" if name == "bot" else "unless-stopped"
         assert service["restart"] == restart, name
@@ -232,6 +235,8 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
         "settings:/app/settings",  # the Settings page's only writable mount (#166)
         "reports:/app/reports:ro",  # the analyst's reports (#180)
         "cases:/app/cases",  # the owner's cases journal (#203)
+        # BTC and markets' summary (#217): only that folder of the research store, read only
+        "${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset:ro",
     ]
     assert "/api/health" in " ".join(monitor["healthcheck"]["test"])
 
@@ -254,6 +259,23 @@ def test_the_analyst_reads_the_bot_and_the_data_and_writes_only_its_reports() ->
     assert "profiles" not in analyst
     assert "/app/reports" in services["monitor"]["command"]
     assert "reports" in compose()["volumes"]
+
+
+def test_the_markets_job_writes_only_the_research_store_s_cross_asset_folder() -> None:
+    """#217: a light job twice a day, outside the bot. It reads the live data and the research
+    store read only and writes only `cross_asset/`; no key (public sources); the bot never
+    mounts the research store."""
+    services = compose()["services"]
+    markets = services["markets"]
+    assert markets["volumes"] == [
+        "${ADL_DATA_DIR:-data}:/app/data:ro",
+        "${ADL_RESEARCH_DATA_DIR:-./research-data}:/app/research-data:ro",
+        "${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset",
+    ]
+    loop = markets["command"][-1]
+    assert "--data-root /app/data" in loop and "sleep 43200" in loop and "trap" in loop
+    assert "profiles" not in markets
+    assert not any("research-data" in v for v in services["bot"]["volumes"])
 
 
 def test_each_recorder_has_a_health_check_on_its_own_data() -> None:

@@ -34,3 +34,21 @@ test("Scenario: the owner opens a report from the list", async ({ page }) => {
   await expect(page).toHaveURL(/\/research$/);
   await expect(list).toBeVisible();
 });
+
+test("Scenario: the Research page shows BTC and markets (#217)", async ({ page }) => {
+  const markets = JSON.parse(readFileSync(new URL("../src/lib/markets.fixture.json", import.meta.url), "utf8")) as {
+    markets: unknown;
+  };
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/analyst/reports", (route) => route.fulfill({ json: answers.list }));
+  await page.route("**/api/research/markets", (route) => route.fulfill({ json: markets.markets }));
+
+  await page.goto("/research");
+  const section = page.getByTestId("markets");
+  await expect(section).toContainText("As of the US close of 2026-12-18");
+  await expect(page.getByTestId("markets-regime")).toContainText("Decoupled since 2026-12-18");
+  await expect(page.getByTestId("markets-row-NASDAQ100")).toContainText("+0.49");
+  await expect(page.getByTestId("markets-chart-NASDAQ100").locator("canvas").first()).toBeVisible();
+  await expect(page.getByTestId("markets-multiples").getByRole("img")).toHaveCount(6);
+});

@@ -20,6 +20,7 @@ import { dayTime, utcExact, ZONE_LABEL } from "../lib/time";
 import type { AnalystReport, AnalystReportList, AnalystTables, NarrativeCheck } from "../schema";
 import type { CasesRead } from "../lib/useCases";
 import { CasesList, CaseStudies } from "./CasesSection";
+import { MarketsSection, WeekMarkets } from "./MarketsSection";
 
 const CARD = "rounded-[var(--radius-card)] border border-line bg-surface";
 const CHECK_CLASS: Record<CheckTone, string> = {
@@ -82,6 +83,7 @@ export function ResearchPage({ search, cases }: { search: string; cases?: CasesR
           changes nothing in the bot.
         </p>
       </header>
+      {id === null && <MarketsSection />}
       {id === null && cases && <CasesList list={cases.list} failed={cases.failed} onChanged={cases.reload} />}
       {id === null ? <ReportList /> : <ReportDetail id={id} />}
     </main>
@@ -331,6 +333,7 @@ export function ReportView({ report }: { report: AnalystReport }) {
           </div>
         ))}
       </section>
+      {report.markets && <WeekMarkets markets={report.markets} />}
       {report.cases && <CaseStudies cases={report.cases} />}
       {stats.missing.length > 0 && (
         <section className={`${CARD} px-3 py-2 text-[12px] text-muted`} aria-label="Not known" data-testid="research-missing">

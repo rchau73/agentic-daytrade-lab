@@ -19,6 +19,9 @@ The owner's cases (#203, "I'd take this" on the monitor) are read from `--cases`
 (`--research-store`; `ADL_RESEARCH_STORE`, else `research-data`): each report carries them
 (`case_study.py`). No cases: the report has none.
 
+The week's report also has "BTC and markets" (#217): the regime and the flags of the week, from
+the summary `adl-research markets` keeps in the same research store (`cross_asset/`), read only.
+
 The model is the light tier (ADR 0004: Ollama first, local and free, then Groq with a key), read
 from the usual settings. No model reachable: the report is the statistics only.
 """
@@ -47,10 +50,12 @@ from agentic_daytrade_lab.monitor.books import BooksStore
 from agentic_daytrade_lab.monitor.case_store import CASES_DIR_ENV, CaseStore
 from agentic_daytrade_lab.monitor.schema import (
     AnalystCases,
+    AnalystMarkets,
     AnalystNarrative,
     AnalystPeriod,
     AnalystReport,
 )
+from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, week_section
 
 log = logging.getLogger(__name__)
 
@@ -89,10 +94,23 @@ def run_report(
         asset, period, day, roots.journal, BooksStore(roots.data), studies_dir=roots.studies
     )
     narrative = narrate(stats) if narrate is not None else statistics_only("no model asked")
-    report = build_report(stats, narrative, now, cases=study_cases(roots, asset))
+    report = build_report(
+        stats,
+        narrative,
+        now,
+        cases=study_cases(roots, asset),
+        markets=markets(period, day, roots, now),
+    )
     json_path, md_path = ReportStore(roots.reports).write(report)
     log.info("analyst: wrote %s and %s (check %s)", json_path, md_path, narrative.check)
     return report
+
+
+def markets(period: AnalystPeriod, day: date, roots: Roots, now: datetime) -> AnalystMarkets | None:
+    """The week's "BTC and markets" (#217); None in a day's report."""
+    if period != "week":
+        return None
+    return week_section(CrossAssetStore(roots.research), day - timedelta(days=6), day, now)
 
 
 def study_cases(roots: Roots, asset: str) -> AnalystCases | None:
