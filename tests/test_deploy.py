@@ -863,3 +863,38 @@ def test_the_image_has_a_settings_folder_the_app_user_owns() -> None:
     [line] = [line for line in text.splitlines() if "mkdir -p" in line]
     assert "/app/settings" in line and "chown adl:adl" in line
     assert line.count("/app/settings") == 2  # created and given to adl
+
+
+def test_every_third_party_module_the_package_imports_is_a_runtime_dependency() -> None:
+    """The image installs only `dependencies` and the monitor extra: the analyst crashed on
+    2026-12-20 because `analyst/case_study.py` imports numpy, then a dev-only dependency."""
+    import ast
+    import sys
+    import tomllib
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    declared = project["dependencies"] + project["optional-dependencies"]["monitor"]
+    names = {d.split(">")[0].split("=")[0].split("[")[0].strip().lower() for d in declared}
+    aliases = {"pydantic_settings": "pydantic-settings"}
+    # The services' packages, at module level only: optional features import lazily inside a
+    # function or a try (tracing, embeddings) and are not part of the image.
+    services = ("analyst", "bot", "data", "execution", "monitor", "research", "shadow", "trading")
+    missing = set()
+    for path in (ROOT / "src" / "agentic_daytrade_lab").rglob("*.py"):
+        if path.relative_to(ROOT / "src" / "agentic_daytrade_lab").parts[0] not in services:
+            continue
+        for node in ast.parse(path.read_text()).body:
+            mods = []
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods = [node.module]
+            for mod in mods:
+                top = mod.split(".")[0]
+                if top in sys.stdlib_module_names or top == "agentic_daytrade_lab":
+                    continue
+                dist = aliases.get(top, top.replace("_", "-")).lower()
+                if dist not in names and top.lower() not in names:
+                    missing.add((top, str(path.relative_to(ROOT))))
+    allowed = {"nautilus_trader", "pandas", "langgraph", "fastapi", "uvicorn", "starlette"}
+    assert sorted(m for m in missing if m[0] not in allowed) == []
