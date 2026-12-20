@@ -10,6 +10,8 @@
 //   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
 //   5. #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), the
 //      `ShadowPrimitive` in the "top" layer
+// #203: the owner's cases are markers too (a ★ at the candle, every chart, the "My cases"
+// switch), and a click on the chart picks a candle for "I'd take this".
 import {
   CandlestickSeries,
   createChart,
@@ -31,7 +33,8 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Levels, Series, Trades } from "../lib/market";
-import type { ShadowDay } from "../schema";
+import type { CaseData, ShadowDay } from "../schema";
+import { caseMarkers, caseTooltips } from "../lib/cases";
 import type { Switches } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens } from "../lib/tokens";
@@ -95,6 +98,10 @@ export interface ChartProbe {
   shadowSelection(): ShadowSelection | null;
   /** The tooltip hovering an object of the chart shows (a marker, a level), by its id. */
   tooltip(id: string): string | null;
+  /** The owner's cases as drawn (#203): each ★'s bar time, position and tooltip. */
+  cases(): { id: string; time: number; text: string; position: string; tooltip: string | null }[];
+  /** Pick the candle at a time, as a click on the chart does (#203). */
+  pick(time: number): void;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -156,6 +163,9 @@ export class ChartController {
   private readonly stopSeries: ISeriesApi<"Line">[] = [];
   private drawnMarkers: SeriesMarker<Time>[] = [];
   private tooltips = new Map<string, string>();
+  private casesData: readonly CaseData[] = [];
+  private caseTips = new Map<string, string>();
+  private onPick: ((time: number) => void) | null = null;
   private drawnStops: { time: number; price: number }[][] = [];
   private price: number | null = null;
   private switches: Switches | null = null;
@@ -228,6 +238,11 @@ export class ChartController {
       if (host.title !== (text ?? "")) host.title = text ?? "";
     });
 
+    // #203: a click picks its candle (the bar under the pointer) for "I'd take this".
+    this.chart.subscribeClick((param) => {
+      if (typeof param.time === "number") this.onPick?.(param.time);
+    });
+
     if (setup.panes) {
       this.volume = this.chart.addSeries(
         HistogramSeries,
@@ -295,7 +310,7 @@ export class ChartController {
       },
       trades: () => ({
         markers: this.drawnMarkers
-          .filter((m) => m.text)
+          .filter((m) => m.text && !String(m.id ?? "").startsWith("case-"))
           .map((m) => ({
             time: m.time as number,
             text: m.text ?? "",
@@ -310,11 +325,34 @@ export class ChartController {
       shadow: () => this.shadow.drawn(),
       shadowSelection: () => this.shadow.selected(),
       tooltip: (id) => this.tooltipOf(id) ?? null,
+      cases: () =>
+        this.drawnMarkers
+          .filter((m) => String(m.id ?? "").startsWith("case-"))
+          .map((m) => ({
+            id: String(m.id),
+            time: m.time as number,
+            text: m.text ?? "",
+            position: m.position,
+            tooltip: this.caseTips.get(String(m.id)) ?? null,
+          })),
+      pick: (time) => this.onPick?.(time),
     };
   }
 
   private tooltipOf(id: string): string | undefined {
-    return this.tooltips.get(id) ?? this.shadowTips.get(id);
+    return this.tooltips.get(id) ?? this.shadowTips.get(id) ?? this.caseTips.get(id);
+  }
+
+  /** Where a click on the chart reports the candle it picked (#203); null: nowhere. */
+  setOnPick(handler: ((time: number) => void) | null): void {
+    this.onPick = handler;
+  }
+
+  /** The owner's cases (#203): a ★ at each case's bar, as the "My cases" switch says. */
+  syncCases(cases: readonly CaseData[]): void {
+    if (cases === this.casesData) return;
+    this.casesData = cases;
+    this.drawMarkers();
   }
 
   private addLine(key: LineKey, pane = PRICE_PANE): ISeriesApi<"Line"> {
@@ -468,12 +506,15 @@ export class ChartController {
     const swings = this.switches?.swings ?? true;
     const show = { signals: this.showsSignals(), trades: this.showsTrades() };
     const bot = (show.signals || show.trades) && this.tradesData;
+    const cases = (this.switches?.cases ?? true) && this.bars.length > 0 ? this.casesData : [];
     const markers = [
       ...(swings ? swingMarkers(this.bars) : []),
       ...(bot ? tradeMarkers(bot.events, this.setup.step, this.lastBar(), show) : []),
+      ...(cases.length ? caseMarkers(cases, this.setup.step, new Set(this.bars.map((b) => b.time))) : []),
     ].sort((a, b) => (a.time as number) - (b.time as number));
     this.drawnMarkers = markers;
     this.tooltips = this.tradesData ? markerTooltips(this.tradesData.events, show) : new Map();
+    this.caseTips = caseTooltips(cases);
     this.markers.setMarkers(markers);
   }
 

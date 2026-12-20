@@ -23,6 +23,8 @@ export type WidthField = "quiet" | "normal" | "high" | "order";
 export type AnalystPeriod = "day" | "week";
 export type TradeSource = "live" | "shadow";
 export type NarrativeCheck = "passed" | "failed" | "no_llm";
+export type CaseSide = "long" | "short";
+export type CaseField = "tf" | "candle" | "side" | "entry" | "stop" | "target" | "note";
 export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
@@ -775,6 +777,150 @@ export interface AnalystNarrative {
   rejected: string | null;
 }
 
+/** The body of `POST /api/cases` and `PUT /api/cases/{id}`: one candle the owner tagged on a */
+export interface CaseInput {
+  tf: Timeframe;
+  candle: string;
+  side: CaseSide;
+  entry: number | null;
+  stop: number | null;
+  target: number | null;
+  note: string;
+}
+
+/** One case of the cases journal (`cases.json`), as saved: the input, its id and times. */
+export interface CaseData {
+  id: string;
+  tf: Timeframe;
+  candle: string;
+  side: CaseSide;
+  entry: number | null;
+  stop: number | null;
+  target: number | null;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** `GET /api/cases` (and the answer to a write): every case, the newest candle first. */
+export interface CaseList {
+  asset: string;
+  cases: CaseData[];
+  writable: boolean;
+  problem: string | null;
+}
+
+/** Why one field of a case is refused. */
+export interface CaseProblem {
+  field: CaseField;
+  message: string;
+}
+
+/** The `detail` of a 422 from `POST` or `PUT /api/cases`: why, and nothing was written. */
+export interface CaseRefusal {
+  message: string;
+  problems: CaseProblem[];
+}
+
+/** A case's features at its moment (the close of its candle), from the bars closed by then */
+export interface CaseFeatures {
+  moment: string;
+  source: string;
+  price: number;
+  day_open: number;
+  from_open_pct: number;
+  sigma_pct: number | null;
+  from_open_sigma: number | null;
+  beyond_1sigma: string | null;
+  sweep_level: number | null;
+  sweep_kind: string | null;
+  sweep_depth_bp: number | null;
+  reclaim_bars: number | null;
+  buy_share_pct: number | null;
+  delta_btc: number | null;
+  candle_delta_btc: number | null;
+  volume_ratio: number | null;
+  ema9: number | null;
+  sma20: number | null;
+  vwap: number | null;
+  trend: string;
+  session: string;
+  regime: string | null;
+  wall_above: number | null;
+  wall_below: number | null;
+  dom: string | null;
+  bot: string;
+}
+
+/** The case's plan as replayed: a market entry at the next 30 s open, the stop `stop_bp` */
+export interface CasePlan {
+  side: CaseSide;
+  entry: number;
+  stop_bp_case: number;
+  stop_bp: number;
+  target_r: number;
+  notes: string[];
+}
+
+/** One similar moment in history and the case's plan replayed on it (R net of fees; null: */
+export interface CaseMoment {
+  time: string;
+  source: string;
+  distance: number;
+  from_open_pct: number;
+  from_open_sigma: number | null;
+  sweep_depth_bp: number | null;
+  session: string;
+  trend: string;
+  r: number | null;
+  r_gross: number | null;
+  exit: string | null;
+  sample: "older" | "newer";
+}
+
+/** The replayed plan over a set of moments: the counts, the win rate, the expectancy in R */
+export interface CaseResult {
+  key: string;
+  count: number;
+  wins: number;
+  losses: number;
+  win_rate_pct: number | null;
+  expectancy_r: number | null;
+  gross_r: number | null;
+  fees_r: number | null;
+  total_r: number | null;
+}
+
+/** One case studied: its features, its pattern, the similar moments found and its plan */
+export interface CaseStudy {
+  case: CaseData;
+  features: CaseFeatures | null;
+  pattern: string | null;
+  plan: CasePlan | null;
+  candidates: number;
+  moments: CaseMoment[];
+  results: CaseResult[];
+  missing: string[];
+}
+
+/** A pattern at least `min_cases` cases share, proposed as a shadow setup: only a proposal, */
+export interface ShadowHypothesis {
+  pattern: string;
+  cases: string[];
+  result: CaseResult;
+  proposal: string;
+}
+
+/** The owner's cases studied (#203): how moments are matched (`method`), the history read */
+export interface AnalystCases {
+  method: string;
+  pools: string[];
+  min_cases: number;
+  studies: CaseStudy[];
+  hypotheses: ShadowHypothesis[];
+  missing: string[];
+}
+
 /** `GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180). */
 export interface AnalystReport {
   id: string;
@@ -783,6 +929,7 @@ export interface AnalystReport {
   generated_at: string;
   statistics: AnalystStatistics;
   narrative: AnalystNarrative;
+  cases: AnalystCases | null;
 }
 
 /** One row of the Research page's list of reports. */
@@ -797,6 +944,7 @@ export interface AnalystReportSummary {
   live_expectancy_r: number | null;
   shadow_expectancy_r: number | null;
   proposals: number;
+  cases: number;
 }
 
 /** `GET /api/analyst/reports`: the reports, newest first. `found` is false when the */

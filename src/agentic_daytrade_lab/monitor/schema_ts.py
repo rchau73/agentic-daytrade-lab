@@ -42,6 +42,8 @@ ALIASES: dict[str, Any] = {
     "AnalystPeriod": schema.AnalystPeriod,
     "TradeSource": schema.TradeSource,
     "NarrativeCheck": schema.NarrativeCheck,
+    "CaseSide": schema.CaseSide,
+    "CaseField": schema.CaseField,
     "ShadowSignalStatus": schema.ShadowSignalStatus,
     "LevelKind": schema.LevelKind,
     "ShadowSignName": schema.ShadowSignName,

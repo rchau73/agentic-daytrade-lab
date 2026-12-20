@@ -60,7 +60,7 @@ From 768 px the owner arranges the Overview: the top bar, the banners and the Sh
   - exit steps: orange X1–X5 ("Close" for a close-all), red "Stop" when protective stops fire;
   - hovering an entry or exit names the order: "E2 · buy 14,870 USD (0.3260 BTC) at 45,610.0" (the USD amount, the same in BTC at the fill, the fill price); a signal's tooltip names the rule that fired (#122);
   - stop: a red dashed step line labeled "Stop", which moves to break-even after X1.
-- **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Open % levels, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades, Shadow (#179, below). Turning off Wall ranges keeps the wall line. **Open % levels** (#157, **off by default**) draws the day's open ±0.5, 1, 1.5 and 2 % on every timeframe, thin dashed lines in the open's yellow labelled "+1.0 %", from the `sigma` message's `open_pct` (with Day σ off, the open is drawn with them); they never widen the price scale. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
+- **Show switches** (one row, every chart at once): VWAP σ bands, Day σ, Open % levels, Call/put walls, Wall ranges, Wall labels, Gamma flip, Swings, Look-to signals, Trades, Shadow (#179, below), My cases (#203, below). Turning off Wall ranges keeps the wall line. **Open % levels** (#157, **off by default**) draws the day's open ±0.5, 1, 1.5 and 2 % on every timeframe, thin dashed lines in the open's yellow labelled "+1.0 %", from the `sigma` message's `open_pct` (with Day σ off, the open is drawn with them); they never widen the price scale. **Look-to signals** shows or hides the "Look to buy/sell" squares (owner, 2026-12-18: they crowd the chart); **Trades** the entries, exits and stop lines. Both affect only the 5 min and 30 s charts, the ones that draw them (#136). **EMA 9, SMA 20 and VWAP have no switch:** they are always drawn, on every timeframe (owner, 2026-12-18). The choice is remembered on the device (`localStorage`), never sent to the server.
 
 ## Defended levels and shadow trades (#179)
 
@@ -290,6 +290,35 @@ Scenario: a bad value is refused
   Then the page says "at most 2 %" and nothing is written
 ```
 
+## "I'd take this": the owner's cases (#203)
+
+**Task and goal.** On any chart, the owner tags a candle he would have traded ("exactly the type of market condition I want to catch") in under 15 seconds, without leaving the Overview, and later sees what the analyst found about it: the features at that moment, the similar moments in history, and his plan replayed on them. His own eye is the source of hypotheses; a case never changes the bot.
+
+**On the charts (every timeframe).**
+- **Pick a candle:** a click on a chart picks the candle under the pointer; the header shows "Candle 20/12 00:08:30 BRT ×" in `case` (× clears it, a second click on the same candle too).
+- **"★ I'd take this"**, a small pill at the right of each chart's header (before the move handle), always there so the keyboard reaches it: it opens the form on the picked candle, or on the last closed one when none is picked. Its accessible name says which ("I'd take this: the 30 s candle of 20/12 00:08:30 BRT").
+- **The form** is a modal dialog (`role="dialog"`, `aria-modal`, focus on the side, Esc or Cancel closes, focus returns to the button): the candle in BRT with its OHLC and ◀ ▶ to step to the candle before or after (keyboard: no need to click the chart); **Side** ▲ Long / ▼ Short (`aria-pressed`); **Entry, Stop, Target**, all optional, prefilled with the candle's close, one tick beyond its extreme (under the low for a long) and the next wall in the trade's direction (any rank, either side, from the walls row known at the candle's close; empty when none); a line "Stop 26.2 bp from the entry, target 3.4 R." and, under 25 bp, "The analyst replays it with the 25 bp minimum stop."; **Note** (500 characters, a counter). A price the owner typed is never re-prefilled when he changes the side or steps the candle. Under the fields: "Saved on this machine only, in the cases journal: never sent anywhere else, and the bot never reads it." **Save case** / **Cancel**.
+- **States:** a problem is under its field (`aria-invalid`, "× A long's stop is below its entry."); a refusal from the server: "Refused, nothing was written: …" (`role="alert"`); a read-only cases folder: an amber line and Save off.
+- **The ★:** a small marker at the case's candle, in `case` (`#BEF264`), "★" over an ▲ under the bar for a long, ▼ over it for a short (shape and glyph, never colour alone). The case's moment is its candle's close, so a case tagged on the 30 s chart sits on the 5 min candle that holds it, and a 5 min case on the 30 s bar that closes with it. Hovering it: "My case · ▲ Long · the 30 s candle of 20/12 00:08:30 BRT · entry 46,250.0 · stop 46,129.0 · target 46,666.5 · “note”". Each chart's `aria-label` adds "your cases, a ★ at each tagged candle".
+- **Switch "My cases"** (on by default) hides the ★ on every chart.
+
+**Research page.** Above the reports, **★ My cases**: a real table, Candle BRT · Chart · Side · Entry · Stop · Target · Note, with **Edit** (the same form, no candle steps) and **Delete** (then "Delete it" / "Keep": the consequence before the click). Empty: "No case yet: on the Overview, click a candle on any chart, then ★ I'd take this." In a report, **My cases studied**: how the moments are matched (a `<details>`), and per case its features as a definition list (moment and source, price and open, from the open in % and σ, beyond ±1σ, the sweep, the aggression, the candle's delta, the volume, the trend with EMA 9 / SMA 20 / VWAP, the session, the gamma regime, the nearest walls, the DOM, what the bot did), the pattern, the plan replayed, "30 similar moments, of 1,204 that share the pattern", the results table (Sample · n · Wins · Win % · Exp. R · Gross R · Fees R · Total R: all, the older half, the newer half out of sample, per source) and the moments in a `<details>` table. **Shadow hypotheses**: a pattern ten cases share, in the proposal's amber box "proposal — needs the owner's approval".
+
+**Server.** `GET/POST /api/cases`, `PUT/DELETE /api/cases/{id}` (`CaseList`, `CaseInput`, `CaseData`; 422 `CaseRefusal`, 409 read only, 404 unknown id). The journal is `cases.json` in its own `cases` volume (`ADL_CASES_DIR`), written by the monitor only, read by the analyst only, never mounted by the bot. The study is the analyst's (`analyst/case_study.py`), in each night's report (`AnalystReport.cases`).
+
+```gherkin
+Scenario: tag a candle
+  Given the owner picks the 30 s candle of 2026-12-20 03:08:30 UTC
+  When he chooses "★ I'd take this", keeps "▲ Long" and writes a note
+  And saves
+  Then the case is saved and listed on the Research page
+  And a ★ is drawn under that candle on the 30 s chart and under 03:05 on the 5 min chart
+
+Scenario: a case never changes the bot
+  When the owner saves, edits or deletes a case
+  Then only the cases journal changes: the bot's journal, the data and the settings are as they were
+```
+
 ## Design tokens
 
 | Token | Value | Use |
@@ -310,6 +339,7 @@ Scenario: a bad value is refused
 | `flip` | `#22D3EE` at 60 % | gamma flip; positive regime |
 | `entry` / `exit` / `stop` | `#4DA3FF` / `#FF9F43` / `#FF5C5C` | trade markers and stop |
 | `shadow` | `#F472B6` | defended levels and shadow trades (#179): never the bot's money |
+| `case` | `#BEF264` | the owner's cases, ★ (#203): his own eye, never an order |
 | `warn` | `#FF9F43` | 75 % of a limit; negative gamma |
 | `info` | `#7AB8FF` | RSI, signals, notices, focus ring, the current page in the menu bar |
 

@@ -23,7 +23,10 @@ read every second from the flow recorder's seconds, the candles and the journal,
 `GET /api/performance`) reads the books, the equity snapshots the books service stores every
 minute under `--root` (`account/<ASSET>/`) and the journal, all read only.
 The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' widths, in
-`ADL_SETTINGS_DIR` (else `--root`/settings); in the stack that folder is the one writable mount.
+`ADL_SETTINGS_DIR` (else `--root`/settings); in the stack that folder is writable. The owner's
+"I'd take this" cases (#203, `/api/cases`) go to `cases.json` in `ADL_CASES_DIR` (else
+`--root`/cases): in the stack the `cases` volume, the only other writable mount, which the bot never
+mounts.
 """
 
 import argparse
@@ -92,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from agentic_daytrade_lab.analyst.report import ReportStore
     from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
+    from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
+    from agentic_daytrade_lab.monitor.cases import CasesPage
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.performance import Performance
@@ -151,8 +156,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     ranges = RangeSettingsPage(root, asset, settings)  # the Settings page (#166)
     reports = ReportStore(Path(args.reports_root) if args.reports_root else root)  # #180
+    cases = CasesPage(CaseStore(cases_dir(root)), asset)  # "I'd take this" (#203)
     app = create_app(
-        service, Path(args.static), flow, account, journal, performance, ranges, reports
+        service,
+        Path(args.static),
+        flow,
+        account,
+        journal,
+        performance,
+        ranges,
+        reports,
+        cases=cases,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

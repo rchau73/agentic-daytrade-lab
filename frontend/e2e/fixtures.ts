@@ -329,6 +329,10 @@ export async function fakeServer(
       json: { asset: "BTC", day: iso(NOW).slice(0, 10), journal_found: true, signals: [], trades: [], as_of: iso(NOW), touch_pct: 0.03, delta_turn_seconds: 10, absorption_volume_ratio: 1.5 },
     }),
   );
+  // #203: no case unless a test routes its own (a later route wins)
+  await page.route("**/api/cases", (route) =>
+    route.fulfill({ json: { asset: "BTC", cases: [], writable: true, problem: null } }),
+  );
   await page.route("**/api/candles?*", (route) => {
     const tf = new URL(route.request().url()).searchParams.get("tf") as Timeframe;
     return route.fulfill({ json: history(tf, 120, last) });
