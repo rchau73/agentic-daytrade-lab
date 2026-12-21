@@ -20,7 +20,8 @@ The owner's cases (#203, "I'd take this" on the monitor) are read from `--cases`
 (`case_study.py`). No cases: the report has none.
 
 The week's report also has "BTC and markets" (#217): the regime and the flags of the week, from
-the summary `adl-research markets` keeps in the same research store (`cross_asset/`), read only.
+the summary `adl-research markets` keeps in the same research store (`cross_asset/`), read only,
+and the halving-cycle label (#232: the phase, the halving clock, the ETF era) from `cycle/`.
 
 The model is the light tier (ADR 0004: Ollama first, local and free, then Groq with a key), read
 from the usual settings. No model reachable: the report is the statistics only.
@@ -56,6 +57,7 @@ from agentic_daytrade_lab.monitor.schema import (
     AnalystReport,
 )
 from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, week_section
+from agentic_daytrade_lab.research.cycle_label import week_line
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +112,8 @@ def markets(period: AnalystPeriod, day: date, roots: Roots, now: datetime) -> An
     """The week's "BTC and markets" (#217); None in a day's report."""
     if period != "week":
         return None
-    return week_section(CrossAssetStore(roots.research), day - timedelta(days=6), day, now)
+    section = week_section(CrossAssetStore(roots.research), day - timedelta(days=6), day, now)
+    return section.model_copy(update={"cycle": week_line(roots.research, day)})
 
 
 def study_cases(roots: Roots, asset: str) -> AnalystCases | None:

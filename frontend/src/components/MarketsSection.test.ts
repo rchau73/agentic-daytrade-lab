@@ -65,6 +65,13 @@ describe("Scenario: the week's report states the regime and the week's flags", (
     expect(shown).toContain("Flags in the week:");
     expect(shown).toContain("crossed below +0.5");
     expect(shown).toContain("2026-12-15: Nasdaq-100 −3.0 %, BTC −5.0 %.");
+    expect(shown).not.toContain("Cycle phase");
+  });
+
+  it("shows the halving-cycle label when the report has one (#232)", () => {
+    const line = "Cycle phase: bear since 2026-11-25 · halving 2024-04-20 + 32 months, cycle year 3 of 4 · ETF era";
+    const shown = text(renderToStaticMarkup(createElement(WeekMarkets, { markets: { ...WEEK, cycle: line } })));
+    expect(shown).toContain(line);
   });
 });
 

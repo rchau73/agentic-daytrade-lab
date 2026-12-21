@@ -1659,6 +1659,9 @@ class AnalystMarkets(_Model):
     flags: list[MarketFlag]
     big_moves: list[MarketBigMove]
     missing: list[str]
+    cycle: str | None = None
+    """The halving-cycle label (#232): "Cycle phase: bear since ... · halving 2024-04-20 + 32
+    months, cycle year 3 of 4 · ETF era"; null in a report written before it."""
 
 
 class AnalystReport(_Model):

@@ -146,13 +146,14 @@ export function MarketsView({ data }: { data: MarketData }) {
   );
 }
 
-/** The week's report section (#217): the regime and the week's flags. */
+/** The week's report section (#217): the cycle label (#232), the regime and the week's flags. */
 export function WeekMarkets({ markets }: { markets: AnalystMarkets }) {
   return (
     <section className={`${CARD} flex flex-col gap-1 px-3 py-2 text-[13px]`} aria-labelledby="week-markets-title" data-testid="research-markets">
       <h3 id="week-markets-title" className="text-[13px] font-semibold">
         BTC and markets
       </h3>
+      {markets.cycle && <p data-testid="research-cycle">{markets.cycle}</p>}
       {markets.as_of !== null && (
         <>
           <p>

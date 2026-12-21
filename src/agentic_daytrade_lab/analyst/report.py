@@ -227,8 +227,11 @@ def markdown(report: AnalystReport) -> str:
 
 
 def _markets(m: AnalystMarkets) -> list[str]:
-    """BTC and traditional markets (#217): the regime now, the week's flags and large moves."""
+    """BTC and traditional markets (#217): the cycle label (#232), the regime now, the week's
+    flags and large moves."""
     out = ["## BTC and markets", ""]
+    if m.cycle:
+        out += [m.cycle, ""]
     if m.as_of is None:
         return [*out, *_bullets(m.missing), ""]
     since = f" since {m.regime_since}" if m.regime_since else ""

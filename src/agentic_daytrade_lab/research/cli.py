@@ -16,6 +16,7 @@
     adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md  # #222
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
+    adl-research cycle --report docs/research/halving-cycle.md               # #232
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -31,6 +32,7 @@ from pathlib import Path
 from agentic_daytrade_lab.data.deribit import DeribitPublic
 from agentic_daytrade_lab.research import (
     cross_asset,
+    cycle,
     defended_levels,
     exit_merge,
     exits_per_slice,
@@ -156,6 +158,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not read BTC's closes from the Binance 5 min research store",
     )
+    cy = sub.add_parser("cycle", help="#232: the halving cycle and the ETF era, by phase")
+    cy.add_argument("--report", type=Path)
+    cy.add_argument(
+        "--refresh", action="store_true", help="ask FRED again for every series (one request each)"
+    )
+    cy.add_argument("--no-fetch", action="store_true", help="never ask FRED: the stored closes")
     return p
 
 
@@ -187,6 +195,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(cross_asset.text(summary))
         return 0
+    if args.command == "cycle":
+        fetch = None if args.no_fetch else cross_asset.http_fetch()
+        return cycle.run(store, args.report, fetch, refresh=args.refresh)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
