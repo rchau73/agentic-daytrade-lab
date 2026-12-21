@@ -1099,6 +1099,7 @@ export interface AnalystMarkets {
   flags: MarketFlag[];
   big_moves: MarketBigMove[];
   missing: string[];
+  cycle: string | null;
 }
 
 /** `GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180). */

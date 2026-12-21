@@ -1,0 +1,1668 @@
+{
+  "updated": "2026-12-21",
+  "doc": "docs/research/halving-cycle.md",
+  "study": "halving-cycle",
+  "title": "The halving cycle and the ETF era",
+  "status": "label in use (read only)",
+  "summary": "Phase at 2026-12-20: bear since 2026-11-25, cycle year 3 (32 months after the 2024 halving). The 2024 cycle's high came 534 days after the halving (2016: 525, 2020: 546); its fall so far -65 % in 425 days (past cycles: -83 % in 364 d, -77 % in 378 d). ETF era / before, median daily range: x0.77 (0.67-0.88). Daily correlation with the Nasdaq-100: +0.38 before the ETFs, +0.43 in the ETF era.",
+  "rule": "Daily close at 00:00 UTC vs its 200-day simple average (S) and the drawdown from the highest close so far (D; deep = 20 % or more): bull = close >= S, not deep; bear = close < S, deep; correction = close < S, not deep, or close >= S, deep, after a bull; recovery = close >= S, deep, after a bear. The phase changes once the new raw phase has held 14 days in a row. Cycle year k = the k-th 365.25 days after the halving (2016-07-09, 2020-05-11, 2024-04-20). ETF era from 2024-01-11.",
+  "findings": [
+    {
+      "name": "all: median range ETF era / before",
+      "value": 0.7712,
+      "unit": "ratio",
+      "n": 2182,
+      "low": 0.6711,
+      "high": 0.8756,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "all: median rv ETF era / before",
+      "value": 0.7729,
+      "unit": "ratio",
+      "n": 2182,
+      "low": 0.6877,
+      "high": 0.8615,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "bull: median range ETF era / before",
+      "value": 0.5498,
+      "unit": "ratio",
+      "n": 855,
+      "low": 0.434,
+      "high": 0.6469,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "bull: median rv ETF era / before",
+      "value": 0.5245,
+      "unit": "ratio",
+      "n": 855,
+      "low": 0.4233,
+      "high": 0.6381,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "bear: median range ETF era / before",
+      "value": 0.788,
+      "unit": "ratio",
+      "n": 821,
+      "low": 0.6373,
+      "high": 0.9317,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "bear: median rv ETF era / before",
+      "value": 0.7714,
+      "unit": "ratio",
+      "n": 821,
+      "low": 0.6274,
+      "high": 0.8962,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "recovery: median range ETF era / before",
+      "value": 0.9065,
+      "unit": "ratio",
+      "n": 492,
+      "low": 0.7172,
+      "high": 1.0941,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "recovery: median rv ETF era / before",
+      "value": 1.0243,
+      "unit": "ratio",
+      "n": 492,
+      "low": 0.8257,
+      "high": 1.1619,
+      "note": "20-day block bootstrap, 95 %"
+    },
+    {
+      "name": "daily correlation with the Nasdaq-100, before the ETFs",
+      "value": 0.3808,
+      "unit": "r",
+      "n": 767,
+      "low": 0.3186,
+      "high": 0.4397,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "daily correlation with the Nasdaq-100, ETF era",
+      "value": 0.426,
+      "unit": "r",
+      "n": 738,
+      "low": 0.3651,
+      "high": 0.4834,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "daily correlation with the Nasdaq-100, bear, before the ETFs",
+      "value": 0.5172,
+      "unit": "r",
+      "n": 358,
+      "low": 0.4369,
+      "high": 0.5892,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "daily correlation with the Nasdaq-100, bear, ETF era",
+      "value": 0.4264,
+      "unit": "r",
+      "n": 206,
+      "low": 0.3076,
+      "high": 0.5321,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2016, year 1",
+      "value": 0.01,
+      "unit": "r",
+      "n": 51,
+      "low": -0.2664,
+      "high": 0.2848,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2016, year 2",
+      "value": 0.0614,
+      "unit": "r",
+      "n": 52,
+      "low": -0.2151,
+      "high": 0.3288,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2016, year 3",
+      "value": -0.0074,
+      "unit": "r",
+      "n": 52,
+      "low": -0.2797,
+      "high": 0.266,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2016, year 4",
+      "value": 0.2908,
+      "unit": "r",
+      "n": 43,
+      "low": -0.0105,
+      "high": 0.5437,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2020, year 1",
+      "value": 0.2535,
+      "unit": "r",
+      "n": 52,
+      "low": -0.0208,
+      "high": 0.4924,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2020, year 2",
+      "value": 0.3298,
+      "unit": "r",
+      "n": 52,
+      "low": 0.0625,
+      "high": 0.5529,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2020, year 3",
+      "value": 0.3805,
+      "unit": "r",
+      "n": 52,
+      "low": 0.1201,
+      "high": 0.592,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2020, year 4",
+      "value": -0.1128,
+      "unit": "r",
+      "n": 49,
+      "low": -0.3819,
+      "high": 0.1739,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2024, year 1",
+      "value": 0.1884,
+      "unit": "r",
+      "n": 51,
+      "low": -0.092,
+      "high": 0.441,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2024, year 2",
+      "value": 0.4409,
+      "unit": "r",
+      "n": 52,
+      "low": 0.191,
+      "high": 0.6372,
+      "note": "Fisher 95 % CI"
+    },
+    {
+      "name": "weekly correlation with the Nasdaq-100, cycle 2024, year 3",
+      "value": 0.2421,
+      "unit": "r",
+      "n": 34,
+      "low": -0.1046,
+      "high": 0.5364,
+      "note": "Fisher 95 % CI"
+    }
+  ],
+  "phase_rule": {
+    "by_year": {
+      "2016": {
+        "share": {
+          "bull": 0.8169398907103825,
+          "correction": 0.1830601092896175,
+          "bear": 0.0,
+          "recovery": 0.0
+        },
+        "majority": "bull",
+        "owner": ""
+      },
+      "2017": {
+        "share": {
+          "bull": 0.9315068493150684,
+          "correction": 0.0684931506849315,
+          "bear": 0.0,
+          "recovery": 0.0
+        },
+        "majority": "bull",
+        "owner": ""
+      },
+      "2018": {
+        "share": {
+          "bull": 0.0547945205479452,
+          "correction": 0.1780821917808219,
+          "bear": 0.7671232876712328,
+          "recovery": 0.0
+        },
+        "majority": "bear",
+        "owner": ""
+      },
+      "2019": {
+        "share": {
+          "bull": 0.0,
+          "correction": 0.0,
+          "bear": 0.5150684931506849,
+          "recovery": 0.4849315068493151
+        },
+        "majority": "bear",
+        "owner": ""
+      },
+      "2020": {
+        "share": {
+          "bull": 0.10382513661202186,
+          "correction": 0.0,
+          "bear": 0.25136612021857924,
+          "recovery": 0.644808743169399
+        },
+        "majority": "recovery",
+        "owner": ""
+      },
+      "2021": {
+        "share": {
+          "bull": 0.6246575342465753,
+          "correction": 0.0,
+          "bear": 0.2465753424657534,
+          "recovery": 0.12876712328767123
+        },
+        "majority": "bull",
+        "owner": "bull"
+      },
+      "2022": {
+        "share": {
+          "bull": 0.024657534246575342,
+          "correction": 0.0,
+          "bear": 0.9753424657534246,
+          "recovery": 0.0
+        },
+        "majority": "bear",
+        "owner": "bear"
+      },
+      "2023": {
+        "share": {
+          "bull": 0.0,
+          "correction": 0.0,
+          "bear": 0.19726027397260273,
+          "recovery": 0.8027397260273973
+        },
+        "majority": "recovery",
+        "owner": "recovery"
+      },
+      "2024": {
+        "share": {
+          "bull": 0.773224043715847,
+          "correction": 0.03825136612021858,
+          "bear": 0.0,
+          "recovery": 0.1885245901639344
+        },
+        "majority": "bull",
+        "owner": "bull"
+      },
+      "2025": {
+        "share": {
+          "bull": 0.9013698630136986,
+          "correction": 0.0,
+          "bear": 0.09863013698630137,
+          "recovery": 0.0
+        },
+        "majority": "bull",
+        "owner": "half bull, then bear by December"
+      },
+      "2026": {
+        "share": {
+          "bull": 0.0,
+          "correction": 0.0,
+          "bear": 0.7598870056497176,
+          "recovery": 0.2401129943502825
+        },
+        "majority": "bear",
+        "owner": "bear"
+      }
+    },
+    "changes": [
+      {
+        "day": "2016-08-14",
+        "phase": "correction"
+      },
+      {
+        "day": "2016-10-20",
+        "phase": "bull"
+      },
+      {
+        "day": "2017-01-19",
+        "phase": "correction"
+      },
+      {
+        "day": "2017-02-13",
+        "phase": "bull"
+      },
+      {
+        "day": "2018-01-21",
+        "phase": "correction"
+      },
+      {
+        "day": "2018-03-27",
+        "phase": "bear"
+      },
+      {
+        "day": "2019-04-15",
+        "phase": "recovery"
+      },
+      {
+        "day": "2019-10-09",
+        "phase": "bear"
+      },
+      {
+        "day": "2020-02-10",
+        "phase": "recovery"
+      },
+      {
+        "day": "2020-03-21",
+        "phase": "bear"
+      },
+      {
+        "day": "2020-05-12",
+        "phase": "recovery"
+      },
+      {
+        "day": "2020-11-24",
+        "phase": "bull"
+      },
+      {
+        "day": "2021-06-03",
+        "phase": "bear"
+      },
+      {
+        "day": "2021-09-01",
+        "phase": "recovery"
+      },
+      {
+        "day": "2021-10-18",
+        "phase": "bull"
+      },
+      {
+        "day": "2022-01-10",
+        "phase": "bear"
+      },
+      {
+        "day": "2023-01-26",
+        "phase": "recovery"
+      },
+      {
+        "day": "2023-09-12",
+        "phase": "bear"
+      },
+      {
+        "day": "2023-10-29",
+        "phase": "recovery"
+      },
+      {
+        "day": "2024-03-10",
+        "phase": "bull"
+      },
+      {
+        "day": "2024-10-13",
+        "phase": "correction"
+      },
+      {
+        "day": "2024-10-27",
+        "phase": "bull"
+      },
+      {
+        "day": "2025-11-26",
+        "phase": "bear"
+      },
+      {
+        "day": "2026-09-01",
+        "phase": "recovery"
+      },
+      {
+        "day": "2026-11-25",
+        "phase": "bear"
+      }
+    ],
+    "months_2025_2026": {
+      "2025-01": "bull",
+      "2025-02": "bull",
+      "2025-03": "bull",
+      "2025-04": "bull",
+      "2025-05": "bull",
+      "2025-06": "bull",
+      "2025-07": "bull",
+      "2025-08": "bull",
+      "2025-09": "bull",
+      "2025-10": "bull",
+      "2025-11": "bear",
+      "2025-12": "bear",
+      "2026-01": "bear",
+      "2026-02": "bear",
+      "2026-03": "bear",
+      "2026-04": "bear",
+      "2026-05": "bear",
+      "2026-06": "bear",
+      "2026-07": "bear",
+      "2026-08": "bear",
+      "2026-09": "recovery",
+      "2026-10": "recovery",
+      "2026-11": "bear",
+      "2026-12": "bear"
+    }
+  },
+  "by_phase": {
+    "all": {
+      "days": 2182,
+      "range_pct": 3.622684513875611,
+      "rv_pct": 2.3952838469028785,
+      "crossings": 17.0,
+      "lateral_share": 0.11982985792850596,
+      "hunt_rate": 0.6460172834867556,
+      "breakouts": 21292
+    },
+    "before the ETFs": {
+      "days": 1107,
+      "range_pct": 4.17626862025903,
+      "rv_pct": 2.7333002109581206,
+      "crossings": 17.0,
+      "lateral_share": 0.12247503262069656,
+      "hunt_rate": 0.6560037523452158,
+      "breakouts": 10660
+    },
+    "ETF era": {
+      "days": 1075,
+      "range_pct": 3.2207567909750754,
+      "rv_pct": 2.1126144642630016,
+      "crossings": 17.0,
+      "lateral_share": 0.11710594315245478,
+      "hunt_rate": 0.6360045146726863,
+      "breakouts": 10632
+    },
+    "bull": {
+      "days": 855,
+      "range_pct": 3.917935893209332,
+      "rv_pct": 2.5291974608984047,
+      "crossings": 17.0,
+      "lateral_share": 0.11723115659519168,
+      "hunt_rate": 0.6490979837283339,
+      "breakouts": 8481
+    },
+    "bull, before the ETFs": {
+      "days": 243,
+      "range_pct": 6.091269942327058,
+      "rv_pct": 4.09466183851194,
+      "crossings": 17.0,
+      "lateral_share": 0.11949874256973021,
+      "hunt_rate": 0.6684602649006622,
+      "breakouts": 2416
+    },
+    "bull, ETF era": {
+      "days": 612,
+      "range_pct": 3.3489019949340393,
+      "rv_pct": 2.147496561924373,
+      "crossings": 17.0,
+      "lateral_share": 0.11633079157588962,
+      "hunt_rate": 0.6413849958779885,
+      "breakouts": 6065
+    },
+    "correction": {
+      "days": 14,
+      "range_pct": 2.5880536459450294,
+      "rv_pct": 1.9441123301323575,
+      "crossings": 16.0,
+      "lateral_share": 0.10367063492063491,
+      "hunt_rate": 0.5985915492957746,
+      "breakouts": 142
+    },
+    "correction, ETF era": {
+      "days": 14,
+      "range_pct": 2.5880536459450294,
+      "rv_pct": 1.9441123301323575,
+      "crossings": 16.0,
+      "lateral_share": 0.10367063492063491,
+      "hunt_rate": 0.5985915492957746,
+      "breakouts": 142
+    },
+    "bear": {
+      "days": 821,
+      "range_pct": 3.671175976343085,
+      "rv_pct": 2.5253944756393323,
+      "crossings": 17.0,
+      "lateral_share": 0.11897753417241846,
+      "hunt_rate": 0.6438252058264724,
+      "breakouts": 7895
+    },
+    "bear, before the ETFs": {
+      "days": 517,
+      "range_pct": 4.048159761832876,
+      "rv_pct": 2.731946763338312,
+      "crossings": 17.0,
+      "lateral_share": 0.12027186761229315,
+      "hunt_rate": 0.6565040650406504,
+      "breakouts": 4920
+    },
+    "bear, ETF era": {
+      "days": 304,
+      "range_pct": 3.1899835550697735,
+      "rv_pct": 2.107291263420897,
+      "crossings": 17.0,
+      "lateral_share": 0.11677631578947369,
+      "hunt_rate": 0.6228571428571429,
+      "breakouts": 2975
+    },
+    "recovery": {
+      "days": 492,
+      "range_pct": 3.0805219912779562,
+      "rv_pct": 2.0361098749143496,
+      "crossings": 17.0,
+      "lateral_share": 0.1262279810298103,
+      "hunt_rate": 0.6455802262253875,
+      "breakouts": 4774
+    },
+    "recovery, before the ETFs": {
+      "days": 347,
+      "range_pct": 3.1917192766627767,
+      "rv_pct": 2.0101671171646682,
+      "crossings": 17.0,
+      "lateral_share": 0.12784181876400896,
+      "hunt_rate": 0.6462093862815884,
+      "breakouts": 3324
+    },
+    "recovery, ETF era": {
+      "days": 145,
+      "range_pct": 2.8933744610999974,
+      "rv_pct": 2.0589195238570372,
+      "crossings": 17.0,
+      "lateral_share": 0.12236590038314177,
+      "hunt_rate": 0.6441379310344828,
+      "breakouts": 1450
+    },
+    "etf_ratio": {
+      "all: range_pct": [
+        0.7712044132772546,
+        0.6710716171295114,
+        0.8755997114962456
+      ],
+      "all: rv_pct": [
+        0.7729170969925963,
+        0.6877429357590256,
+        0.8614640813588552
+      ],
+      "all: crossings": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "bull: range_pct": [
+        0.5497871587767218,
+        0.4340123517253091,
+        0.6469448166091912
+      ],
+      "bull: rv_pct": [
+        0.5244624944913167,
+        0.42334836129669323,
+        0.6380650142604078
+      ],
+      "bull: crossings": [
+        1.0,
+        0.9411764705882353,
+        1.0625
+      ],
+      "bear: range_pct": [
+        0.7880083155674301,
+        0.6372932161566169,
+        0.9317061909300659
+      ],
+      "bear: rv_pct": [
+        0.7713515108346714,
+        0.6274257914355191,
+        0.896224857475832
+      ],
+      "bear: crossings": [
+        1.0,
+        0.9411764705882353,
+        1.0
+      ],
+      "recovery: range_pct": [
+        0.906525358372142,
+        0.7172473871122561,
+        1.0940626320943223
+      ],
+      "recovery: rv_pct": [
+        1.0242529122459898,
+        0.8257340080660673,
+        1.1618932691693018
+      ],
+      "recovery: crossings": [
+        1.0,
+        0.9444444444444444,
+        1.1176470588235294
+      ]
+    },
+    "cycle 2020, year 1": {
+      "days": 137,
+      "range_pct": 6.530404209881377,
+      "rv_pct": 4.469302870620148,
+      "crossings": 17.0,
+      "lateral_share": 0.11939882400648824,
+      "hunt_rate": 0.6647230320699709,
+      "breakouts": 1372
+    },
+    "cycle 2020, year 2": {
+      "days": 363,
+      "range_pct": 4.922701088834788,
+      "rv_pct": 3.237966520891069,
+      "crossings": 17.0,
+      "lateral_share": 0.11881121824303642,
+      "hunt_rate": 0.6641156462585034,
+      "breakouts": 3528
+    },
+    "cycle 2020, year 3": {
+      "days": 364,
+      "range_pct": 3.679187177460092,
+      "rv_pct": 2.4737478434073914,
+      "crossings": 17.0,
+      "lateral_share": 0.12434180402930402,
+      "hunt_rate": 0.6409198113207547,
+      "breakouts": 3392
+    },
+    "cycle 2020, year 4": {
+      "days": 344,
+      "range_pct": 2.836054822072335,
+      "rv_pct": 1.8429085925725435,
+      "crossings": 17.0,
+      "lateral_share": 0.12461644056847546,
+      "hunt_rate": 0.6514115898959881,
+      "breakouts": 3365
+    },
+    "cycle 2024, year 1": {
+      "days": 366,
+      "range_pct": 3.5845015199771755,
+      "rv_pct": 2.3456075202246884,
+      "crossings": 17.0,
+      "lateral_share": 0.11351130843958712,
+      "hunt_rate": 0.6434734205399387,
+      "breakouts": 3593
+    },
+    "cycle 2024, year 2": {
+      "days": 365,
+      "range_pct": 2.925422795202762,
+      "rv_pct": 1.9340141785251317,
+      "crossings": 17.0,
+      "lateral_share": 0.11950152207001523,
+      "hunt_rate": 0.6359624931053502,
+      "breakouts": 3626
+    },
+    "cycle 2024, year 3": {
+      "days": 243,
+      "range_pct": 2.7697277976986068,
+      "rv_pct": 1.9293069413796264,
+      "crossings": 17.0,
+      "lateral_share": 0.11806984453589392,
+      "hunt_rate": 0.6274834437086093,
+      "breakouts": 2416
+    }
+  },
+  "weekend_holiday": {
+    "all": {
+      "weekday": {
+        "days": 1472,
+        "range_pct": 4.101158310410383,
+        "hunt_rate": 0.6456506610995129
+      },
+      "weekend": {
+        "days": 608,
+        "range_pct": 2.454407636638375,
+        "hunt_rate": 0.6476754015215553
+      },
+      "holiday weekday": {
+        "days": 86,
+        "range_pct": 3.2575448258307462,
+        "hunt_rate": 0.6244131455399061
+      },
+      "holiday weekend": {
+        "days": 16,
+        "range_pct": 2.104756802198495,
+        "hunt_rate": 0.7354838709677419
+      },
+      "weekend_over_weekday": [
+        0.5984669332096021,
+        0.48148676727464296,
+        0.6943708672452282
+      ]
+    },
+    "before the ETFs": {
+      "weekday": {
+        "days": 744,
+        "range_pct": 4.738282370670827,
+        "hunt_rate": 0.6550041817674938
+      },
+      "weekend": {
+        "days": 304,
+        "range_pct": 3.0122473549324784,
+        "hunt_rate": 0.6625472021970478
+      },
+      "holiday weekday": {
+        "days": 47,
+        "range_pct": 3.797764005380805,
+        "hunt_rate": 0.6209150326797386
+      },
+      "holiday weekend": {
+        "days": 12,
+        "range_pct": 2.4051615451099284,
+        "hunt_rate": 0.6929824561403509
+      },
+      "weekend_over_weekday": [
+        0.6357255898419613,
+        0.47366429754191697,
+        0.8284543215538909
+      ]
+    },
+    "ETF era": {
+      "weekday": {
+        "days": 728,
+        "range_pct": 3.647258416457758,
+        "hunt_rate": 0.636325736520289
+      },
+      "weekend": {
+        "days": 304,
+        "range_pct": 2.0038849612742275,
+        "hunt_rate": 0.6332445036642238
+      },
+      "holiday weekday": {
+        "days": 39,
+        "range_pct": 2.4185154313071666,
+        "hunt_rate": 0.628498727735369
+      },
+      "holiday weekend": {
+        "days": 4,
+        "range_pct": 1.2657888610935235,
+        "hunt_rate": 0.8536585365853658
+      },
+      "weekend_over_weekday": [
+        0.5494222598080709,
+        0.46943546063252806,
+        0.6208937523599773
+      ]
+    },
+    "bull": {
+      "weekday": {
+        "days": 575,
+        "range_pct": 4.396228357510537,
+        "hunt_rate": 0.6492119089316988
+      },
+      "weekend": {
+        "days": 235,
+        "range_pct": 2.6051075223100657,
+        "hunt_rate": 0.6431034482758621
+      },
+      "holiday weekday": {
+        "days": 38,
+        "range_pct": 4.210335064892174,
+        "hunt_rate": 0.6535433070866141
+      },
+      "holiday weekend": {
+        "days": 7,
+        "range_pct": 3.706373474270764,
+        "hunt_rate": 0.8142857142857143
+      },
+      "weekend_over_weekday": [
+        0.5925778441102787,
+        0.43123624250932296,
+        0.8361758348044749
+      ]
+    },
+    "correction": {
+      "weekday": {
+        "days": 10,
+        "range_pct": 3.395879828251207,
+        "hunt_rate": 0.57
+      },
+      "weekend": {
+        "days": 4,
+        "range_pct": 1.7112246392302977,
+        "hunt_rate": 0.6666666666666666
+      },
+      "holiday weekday": {
+        "days": 0,
+        "range_pct": NaN,
+        "hunt_rate": null
+      },
+      "holiday weekend": {
+        "days": 0,
+        "range_pct": NaN,
+        "hunt_rate": null
+      },
+      "weekend_over_weekday": null
+    },
+    "bear": {
+      "weekday": {
+        "days": 554,
+        "range_pct": 4.126663687268151,
+        "hunt_rate": 0.6451189807007682
+      },
+      "weekend": {
+        "days": 230,
+        "range_pct": 2.6919712588282367,
+        "hunt_rate": 0.6468181818181818
+      },
+      "holiday weekday": {
+        "days": 31,
+        "range_pct": 2.203750897039628,
+        "hunt_rate": 0.5921052631578947
+      },
+      "holiday weekend": {
+        "days": 6,
+        "range_pct": 0.7966457400415325,
+        "hunt_rate": 0.6851851851851852
+      },
+      "weekend_over_weekday": [
+        0.6523359941188521,
+        0.4808583202886702,
+        0.8263163331871524
+      ]
+    },
+    "recovery": {
+      "weekday": {
+        "days": 333,
+        "range_pct": 3.6864429481891525,
+        "hunt_rate": 0.6425690350605027
+      },
+      "weekend": {
+        "days": 139,
+        "range_pct": 1.9263328209421053,
+        "hunt_rate": 0.656319290465632
+      },
+      "holiday weekday": {
+        "days": 17,
+        "range_pct": 3.287153647905349,
+        "hunt_rate": 0.6167664670658682
+      },
+      "holiday weekend": {
+        "days": 3,
+        "range_pct": 2.595910232595945,
+        "hunt_rate": 0.6451612903225806
+      },
+      "weekend_over_weekday": [
+        0.5225451330769556,
+        0.3764540493848147,
+        0.6467316152838154
+      ]
+    },
+    "bull, before the ETFs": {
+      "weekday": {
+        "days": 158,
+        "range_pct": 6.497050415970985,
+        "hunt_rate": 0.6727501573316551
+      },
+      "weekend": {
+        "days": 63,
+        "range_pct": 5.14890531523416,
+        "hunt_rate": 0.6556836902800659
+      },
+      "holiday weekday": {
+        "days": 17,
+        "range_pct": 5.021549373085534,
+        "hunt_rate": 0.6432748538011696
+      },
+      "holiday weekend": {
+        "days": 5,
+        "range_pct": 3.778398954668765,
+        "hunt_rate": 0.7755102040816326
+      },
+      "weekend_over_weekday": [
+        0.7924989011286062,
+        0.5804537824752368,
+        1.0129847108918661
+      ]
+    },
+    "bull, ETF era": {
+      "weekday": {
+        "days": 417,
+        "range_pct": 3.765002860944416,
+        "hunt_rate": 0.6401358893472459
+      },
+      "weekend": {
+        "days": 172,
+        "range_pct": 2.020509973567365,
+        "hunt_rate": 0.6386456509048453
+      },
+      "holiday weekday": {
+        "days": 21,
+        "range_pct": 2.6944671279983545,
+        "hunt_rate": 0.6619047619047619
+      },
+      "holiday weekend": {
+        "days": 2,
+        "range_pct": 2.0701867954917774,
+        "hunt_rate": 0.9047619047619048
+      },
+      "weekend_over_weekday": [
+        0.5366556276827208,
+        0.44775176784861065,
+        0.6080899049071568
+      ]
+    },
+    "bear, before the ETFs": {
+      "weekday": {
+        "days": 353,
+        "range_pct": 4.566685223035088,
+        "hunt_rate": 0.656547619047619
+      },
+      "weekend": {
+        "days": 144,
+        "range_pct": 3.082217691664149,
+        "hunt_rate": 0.6644832605531296
+      },
+      "holiday weekday": {
+        "days": 16,
+        "range_pct": 2.506272346086228,
+        "hunt_rate": 0.5921052631578947
+      },
+      "holiday weekend": {
+        "days": 4,
+        "range_pct": 0.7966457400415325,
+        "hunt_rate": 0.6176470588235294
+      },
+      "weekend_over_weekday": [
+        0.6749354380978465,
+        0.4939139398850449,
+        0.8470714395316656
+      ]
+    },
+    "bear, ETF era": {
+      "weekday": {
+        "days": 201,
+        "range_pct": 3.5639649636745645,
+        "hunt_rate": 0.6256954982296409
+      },
+      "weekend": {
+        "days": 86,
+        "range_pct": 2.046527468505343,
+        "hunt_rate": 0.6174334140435835
+      },
+      "holiday weekday": {
+        "days": 15,
+        "range_pct": 2.143587448205554,
+        "hunt_rate": 0.5921052631578947
+      },
+      "holiday weekend": {
+        "days": 2,
+        "range_pct": 0.7902780804326901,
+        "hunt_rate": 0.8
+      },
+      "weekend_over_weekday": [
+        0.574227718107337,
+        0.4716993081712827,
+        0.8427890721732738
+      ]
+    }
+  },
+  "open_levels": {
+    "all": {
+      "rate": 0.24975856922478773,
+      "controls": 0.25172616015512966,
+      "n": 79733,
+      "diff": [
+        -0.0019675909303419337,
+        -0.005449703930377771,
+        0.0015145220696939033
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9156736938588451,
+        "2": 0.6755270394133822,
+        "3": 0.43583868010999083
+      }
+    },
+    "before the ETFs": {
+      "rate": 0.2829029366103252,
+      "controls": 0.2838185691461033,
+      "n": 45733,
+      "diff": [
+        -0.0009156325357781436,
+        -0.005692267524230157,
+        0.0038610024526738694
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9331526648599819,
+        "2": 0.7344173441734417,
+        "3": 0.5121951219512195
+      }
+    },
+    "ETF era": {
+      "rate": 0.2051764705882353,
+      "controls": 0.20764283319277782,
+      "n": 34000,
+      "diff": [
+        -0.002466362604542527,
+        -0.007451050929125449,
+        0.0025183257200403954
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.8976744186046511,
+        "2": 0.6148837209302326,
+        "3": 0.3572093023255814
+      }
+    },
+    "bull": {
+      "rate": 0.25907387893689265,
+      "controls": 0.2619186650699235,
+      "n": 34164,
+      "diff": [
+        -0.002844786133030852,
+        -0.00822377716710805,
+        0.002534204901046345
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9309941520467836,
+        "2": 0.7181286549707603,
+        "3": 0.4994152046783626
+      }
+    },
+    "correction": {
+      "rate": 0.15839243498817968,
+      "controls": 0.18022181146025879,
+      "n": 423,
+      "diff": [
+        -0.02182937647207911,
+        -0.06348427539508136,
+        0.019825522450923144
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9285714285714286,
+        "2": 0.5714285714285714,
+        "3": 0.35714285714285715
+      }
+    },
+    "bear": {
+      "rate": 0.2580198932876622,
+      "controls": 0.2600265333197265,
+      "n": 30362,
+      "diff": [
+        -0.0020066400320642996,
+        -0.007716566612620442,
+        0.0037032865484918423
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9208282582216809,
+        "2": 0.6894031668696712,
+        "3": 0.4238733252131547
+      }
+    },
+    "recovery": {
+      "rate": 0.21387987012987014,
+      "controls": 0.21282246703157118,
+      "n": 14784,
+      "diff": [
+        0.0010574030982989646,
+        -0.0065944698298954375,
+        0.008709276026493367
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.8800813008130082,
+        "2": 0.5813008130081301,
+        "3": 0.3475609756097561
+      }
+    },
+    "bull, before the ETFs": {
+      "rate": 0.336260366576068,
+      "controls": 0.3299984010598689,
+      "n": 14349,
+      "diff": [
+        0.0062619655161991195,
+        -0.002634781887919534,
+        0.015158712920317773
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 1.0,
+        "2": 0.934156378600823,
+        "3": 0.7860082304526749
+      }
+    },
+    "bull, ETF era": {
+      "rate": 0.2031794095382286,
+      "controls": 0.20986727209221095,
+      "n": 19815,
+      "diff": [
+        -0.006687862553982349,
+        -0.013207923503992561,
+        -0.0001678016039721366
+      ],
+      "verdict": "the % levels react less",
+      "reached": {
+        "1": 0.9035947712418301,
+        "2": 0.6323529411764706,
+        "3": 0.38562091503267976
+      }
+    },
+    "bear, before the ETFs": {
+      "rate": 0.27840636686163583,
+      "controls": 0.28149218442138446,
+      "n": 20858,
+      "diff": [
+        -0.003085817559748627,
+        -0.010139642725979232,
+        0.003968007606481979
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.9361702127659575,
+        "2": 0.7350096711798839,
+        "3": 0.48936170212765956
+      }
+    },
+    "bear, ETF era": {
+      "rate": 0.21327861952861954,
+      "controls": 0.21211565947154323,
+      "n": 9504,
+      "diff": [
+        0.0011629600570763066,
+        -0.008394630071644513,
+        0.010720550185797127
+      ],
+      "verdict": "no difference shown",
+      "reached": {
+        "1": 0.8947368421052632,
+        "2": 0.6118421052631579,
+        "3": 0.3125
+      }
+    }
+  },
+  "correlation": {
+    "all": {
+      "NASDAQ100": [
+        0.3968148770776938,
+        0.3533709574967744,
+        0.4385508737702182,
+        1505
+      ],
+      "SP500": [
+        0.39375895124106225,
+        0.35019732256196,
+        0.43562096080136437,
+        1505
+      ],
+      "beta": 0.9742830896802682,
+      "days": 1505
+    },
+    "before the ETFs": {
+      "NASDAQ100": [
+        0.3808069805237104,
+        0.3186053764697206,
+        0.4397430190984629,
+        767
+      ],
+      "SP500": [
+        0.3724521127060164,
+        0.30983071832899334,
+        0.43185617953481664,
+        767
+      ],
+      "beta": 1.016298613671953,
+      "days": 767
+    },
+    "ETF era": {
+      "NASDAQ100": [
+        0.4260436335114221,
+        0.3651007110641168,
+        0.4833507222893037,
+        738
+      ],
+      "SP500": [
+        0.43056893151401127,
+        0.36989419618593017,
+        0.4875865431509814,
+        738
+      ],
+      "beta": 0.9247780194108742,
+      "days": 738
+    },
+    "bull": {
+      "NASDAQ100": [
+        0.33186410558541385,
+        0.2581849144695809,
+        0.40170515366135334,
+        592
+      ],
+      "SP500": [
+        0.3343914724986069,
+        0.26083631050165146,
+        0.40408653732926275,
+        592
+      ],
+      "beta": 0.8909691974142357,
+      "days": 592
+    },
+    "correction": {
+      "NASDAQ100": null,
+      "SP500": null,
+      "beta": null,
+      "days": 10
+    },
+    "bear": {
+      "NASDAQ100": [
+        0.49323538787573334,
+        0.4281074807330108,
+        0.5532665431167303,
+        564
+      ],
+      "SP500": [
+        0.4808678539571452,
+        0.4147734381561292,
+        0.5419146228930215,
+        564
+      ],
+      "beta": 1.1121599865848286,
+      "days": 564
+    },
+    "recovery": {
+      "NASDAQ100": [
+        0.3018267057087084,
+        0.20179532208717188,
+        0.39562635755080583,
+        339
+      ],
+      "SP500": [
+        0.3058055116950599,
+        0.20599650267077568,
+        0.39931726147102675,
+        339
+      ],
+      "beta": 0.7547711874099502,
+      "days": 339
+    },
+    "bull, before the ETFs": {
+      "NASDAQ100": [
+        0.22506683231280555,
+        0.07716665872529516,
+        0.3632748709927795,
+        170
+      ],
+      "SP500": [
+        0.2450128294927205,
+        0.09811692461376931,
+        0.3814596433851246,
+        170
+      ],
+      "beta": 0.8217762773404703,
+      "days": 170
+    },
+    "bull, ETF era": {
+      "NASDAQ100": [
+        0.4125782800761361,
+        0.3301209005492241,
+        0.48878671860423467,
+        422
+      ],
+      "SP500": [
+        0.40539554746213335,
+        0.32241355472995675,
+        0.48219424534455463,
+        422
+      ],
+      "beta": 0.9168774510088702,
+      "days": 422
+    },
+    "bear, before the ETFs": {
+      "NASDAQ100": [
+        0.5171594838138545,
+        0.4369301236104436,
+        0.5892252417995146,
+        358
+      ],
+      "SP500": [
+        0.4904453167937347,
+        0.4075105856281736,
+        0.5653559928782919,
+        358
+      ],
+      "beta": 1.1647031629210591,
+      "days": 358
+    },
+    "bear, ETF era": {
+      "NASDAQ100": [
+        0.42641401536678947,
+        0.3076458006837691,
+        0.5320985743871486,
+        206
+      ],
+      "SP500": [
+        0.4578011813818038,
+        0.3425365028112293,
+        0.559488562132216,
+        206
+      ],
+      "beta": 0.9680539921830135,
+      "days": 206
+    },
+    "2020": {
+      "NASDAQ100": null,
+      "SP500": null,
+      "beta": null,
+      "days": 7
+    },
+    "2021": {
+      "NASDAQ100": [
+        0.21424078468170968,
+        0.0931335862295752,
+        0.32910090317701035,
+        252
+      ],
+      "SP500": [
+        0.21628279573640816,
+        0.09525581857298672,
+        0.3310088760728782,
+        252
+      ],
+      "beta": 0.8679393721978286,
+      "days": 252
+    },
+    "2022": {
+      "NASDAQ100": [
+        0.6012295952885316,
+        0.5158091823462637,
+        0.6748131546239049,
+        251
+      ],
+      "SP500": [
+        0.5852281596255863,
+        0.49745585421337607,
+        0.6611395399571462,
+        251
+      ],
+      "beta": 1.1728432260603194,
+      "days": 251
+    },
+    "2023": {
+      "NASDAQ100": [
+        0.21570992530754132,
+        0.09416295370129163,
+        0.33092067211088944,
+        250
+      ],
+      "SP500": [
+        0.19565183287618984,
+        0.07336570108578977,
+        0.3121419255965195,
+        250
+      ],
+      "beta": 0.5827176069358275,
+      "days": 250
+    },
+    "2024": {
+      "NASDAQ100": [
+        0.3339212080268711,
+        0.21940166021930163,
+        0.439364306283458,
+        252
+      ],
+      "SP500": [
+        0.3885771183093765,
+        0.2783709700085798,
+        0.4886845186295161,
+        252
+      ],
+      "beta": 1.0166638106806187,
+      "days": 252
+    },
+    "2025": {
+      "NASDAQ100": [
+        0.4810098252152685,
+        0.37959614880685344,
+        0.5710009512905869,
+        250
+      ],
+      "SP500": [
+        0.4321553438570397,
+        0.3255427069559222,
+        0.5279174139977355,
+        250
+      ],
+      "beta": 0.8488744966310917,
+      "days": 250
+    },
+    "2026": {
+      "NASDAQ100": [
+        0.48686737943862707,
+        0.38458638990514726,
+        0.5773385330364795,
+        243
+      ],
+      "SP500": [
+        0.5148117558259042,
+        0.41591273410057616,
+        0.6016758907582946,
+        243
+      ],
+      "beta": 0.9302985019814144,
+      "days": 243
+    }
+  },
+  "cycle_years": {
+    "years": {
+      "2016, year 1": {
+        "days": 366,
+        "return_pct": 277.8474115165014,
+        "max_drawdown_pct": -32.64598371930667,
+        "btc_vol": 58.82138349680501,
+        "nasdaq_vol": 10.751326073463682,
+        "weekly_corr_nasdaq": [
+          0.009959807278250105,
+          -0.26635494634586376,
+          0.28476187733860586,
+          51
+        ],
+        "partial": false
+      },
+      "2016, year 2": {
+        "days": 365,
+        "return_pct": 167.6954843813163,
+        "max_drawdown_pct": -69.72191254663458,
+        "btc_vol": 103.55407506336401,
+        "nasdaq_vol": 16.434133375345965,
+        "weekly_corr_nasdaq": [
+          0.061425613385126726,
+          -0.21508011019507725,
+          0.3288140021092672,
+          52
+        ],
+        "partial": false
+      },
+      "2016, year 3": {
+        "days": 365,
+        "return_pct": 86.50665628360589,
+        "max_drawdown_pct": -83.39900882218973,
+        "btc_vol": 68.72271307740417,
+        "nasdaq_vol": 21.346956658248438,
+        "weekly_corr_nasdaq": [
+          -0.007400007256278399,
+          -0.27973541228754484,
+          0.26603756685151986,
+          52
+        ],
+        "partial": false
+      },
+      "2016, year 4": {
+        "days": 306,
+        "return_pct": -30.359780185504594,
+        "max_drawdown_pct": -74.50538027455383,
+        "btc_vol": 84.96636935201155,
+        "nasdaq_vol": 36.00719559039666,
+        "weekly_corr_nasdaq": [
+          0.2907966518351049,
+          -0.010460851460321713,
+          0.5436579764762096,
+          43
+        ],
+        "partial": false
+      },
+      "2020, year 1": {
+        "days": 366,
+        "return_pct": 547.181736190534,
+        "max_drawdown_pct": -25.17484619719531,
+        "btc_vol": 66.15516756197,
+        "nasdaq_vol": 23.807136475534588,
+        "weekly_corr_nasdaq": [
+          0.2535187231468514,
+          -0.020822187733705443,
+          0.49235527626104536,
+          52
+        ],
+        "partial": false
+      },
+      "2020, year 2": {
+        "days": 365,
+        "return_pct": -48.64314499977237,
+        "max_drawdown_pct": -56.899544959314085,
+        "btc_vol": 74.42208192840476,
+        "nasdaq_vol": 23.899716766189126,
+        "weekly_corr_nasdaq": [
+          0.3297848573645326,
+          0.0625103694583639,
+          0.5529229967393285,
+          52
+        ],
+        "partial": false
+      },
+      "2020, year 3": {
+        "days": 365,
+        "return_pct": -7.33687603808969,
+        "max_drawdown_pct": -76.62925431645935,
+        "btc_vol": 59.25110390808578,
+        "nasdaq_vol": 28.415252532745654,
+        "weekly_corr_nasdaq": [
+          0.38054579814406725,
+          0.12012007587061331,
+          0.5919694571237881,
+          52
+        ],
+        "partial": false
+      },
+      "2020, year 4": {
+        "days": 344,
+        "return_pct": 136.63802597240795,
+        "max_drawdown_pct": -62.78668473975071,
+        "btc_vol": 46.582182752588594,
+        "nasdaq_vol": 16.4721906719791,
+        "weekly_corr_nasdaq": [
+          -0.11277243614488826,
+          -0.3818597826752352,
+          0.17394000198566908,
+          49
+        ],
+        "partial": false
+      },
+      "2024, year 1": {
+        "days": 366,
+        "return_pct": 33.47210293771303,
+        "max_drawdown_pct": -28.09527676693755,
+        "btc_vol": 50.172664072023906,
+        "nasdaq_vol": 24.892131556611673,
+        "weekly_corr_nasdaq": [
+          0.18835659267216082,
+          -0.09200275989062918,
+          0.4410464271439699,
+          51
+        ],
+        "partial": false
+      },
+      "2024, year 2": {
+        "days": 365,
+        "return_pct": -10.963082084320074,
+        "max_drawdown_pct": -49.53425573570812,
+        "btc_vol": 43.25353584235446,
+        "nasdaq_vol": 16.72112068667436,
+        "weekly_corr_nasdaq": [
+          0.44092917849409563,
+          0.19101345184327304,
+          0.6371601950331415,
+          52
+        ],
+        "partial": false
+      },
+      "2024, year 3": {
+        "days": 244,
+        "return_pct": -38.76268987593381,
+        "max_drawdown_pct": -65.4426323298829,
+        "btc_vol": 46.51628797465149,
+        "nasdaq_vol": 26.918162653641154,
+        "weekly_corr_nasdaq": [
+          0.24213220166028457,
+          -0.10459807292833759,
+          0.536378775587518,
+          34
+        ],
+        "partial": true
+      }
+    },
+    "peaks": [
+      {
+        "halving": "2016-07-09",
+        "peak": "2017-12-16",
+        "peak_close": 19497.400390625,
+        "days_after_halving": 525,
+        "low_after_peak": "2018-12-15",
+        "low_close": 3236.76171875,
+        "drawdown_pct": -83.39900882218973,
+        "days_peak_to_low": 364,
+        "to_date": false,
+        "last_day": "2020-05-10",
+        "cycle_high": null,
+        "cycle_high_close": null
+      },
+      {
+        "halving": "2020-05-11",
+        "peak": "2021-11-08",
+        "peak_close": 67525.83,
+        "days_after_halving": 546,
+        "low_after_peak": "2022-11-21",
+        "low_close": 15781.29,
+        "drawdown_pct": -76.62925431645935,
+        "days_peak_to_low": 378,
+        "to_date": false,
+        "last_day": "2024-04-19",
+        "cycle_high": "2024-03-13",
+        "cycle_high_close": 73072.41
+      },
+      {
+        "halving": "2024-04-20",
+        "peak": "2025-10-06",
+        "peak_close": 124658.54,
+        "days_after_halving": 534,
+        "low_after_peak": "2026-12-05",
+        "low_close": 43078.71,
+        "drawdown_pct": -65.4426323298829,
+        "days_peak_to_low": 425,
+        "to_date": true,
+        "last_day": "2026-12-20",
+        "cycle_high": null,
+        "cycle_high_close": null
+      }
+    ]
+  },
+  "now": {
+    "day": "2026-12-20",
+    "phase": "bear",
+    "since": "2026-11-25",
+    "halving": "2024-04-20",
+    "months": 32,
+    "cycle_year": 3,
+    "etf": true,
+    "line": "Cycle phase: bear since 2026-11-25 (BTC -63 % from its high of 124,659, below its 200-day average) · halving 2024-04-20 + 32 months, cycle year 3 of 4 · ETF era (as of the close of 2026-12-20)"
+  }
+}
