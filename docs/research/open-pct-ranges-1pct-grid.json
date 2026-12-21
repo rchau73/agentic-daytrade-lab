@@ -1,0 +1,559 @@
+{
+  "updated": "2026-12-21",
+  "doc": "docs/research/open-pct-ranges.md",
+  "study": "open-pct-ranges-1pct-grid",
+  "title": "The open's 0 / ±1 / ±2 / ±3 % levels as support and resistance (#231)",
+  "status": "rejected",
+  "summary": "On the 1 % grid (0, ±1, ±2, ±3 %) the open's levels are no better reversal points than matched controls and, traded as ± 0.30 % zones by the bot's playbook, lose after fees in and out of sample.",
+  "convention": "zone = ± 0.30 % of the level's price (main); ± 0.15 % secondary",
+  "levels": [
+    3.0,
+    2.0,
+    1.0,
+    0.0,
+    -1.0,
+    -2.0,
+    -3.0
+  ],
+  "events": {
+    "reached": {
+      "+3 %": 0.13717421124828533,
+      "+2 %": 0.27709190672153633,
+      "+1 %": 0.5473251028806584,
+      "0 % (the open)": 0.9574759945130316,
+      "-1 %": 0.5775034293552812,
+      "-2 %": 0.3401920438957476,
+      "-3 %": 0.1934156378600823
+    },
+    "reversal": {
+      "0.30": {
+        "all, in sample": {
+          "rate": 0.194169835234474,
+          "controls": 0.20066831120208542,
+          "diff": -0.006498475967611411,
+          "low": -0.012921264428231428,
+          "high": -7.568750699139381e-05,
+          "n": 19725,
+          "verdict": "the % levels react less"
+        },
+        "all, out of sample": {
+          "rate": 0.26065500224315835,
+          "controls": 0.2519564216664109,
+          "diff": 0.008698580576747439,
+          "low": -0.012354207637855111,
+          "high": 0.02975136879134999,
+          "n": 2229,
+          "verdict": "no difference shown"
+        },
+        "+3 %, in sample": {
+          "rate": 0.26480263157894735,
+          "controls": 0.25115800308800823,
+          "diff": 0.013644628490939115,
+          "low": -0.026378899100471524,
+          "high": 0.053668156082349754,
+          "n": 608,
+          "verdict": "no difference shown"
+        },
+        "+3 %, out of sample": {
+          "rate": 0.43478260869565216,
+          "controls": 0.3116883116883117,
+          "diff": 0.12309429700734048,
+          "low": -0.008242088552356641,
+          "high": 0.2544306825670376,
+          "n": 69,
+          "verdict": "no difference shown"
+        },
+        "+2 %, in sample": {
+          "rate": 0.2361842105263158,
+          "controls": 0.21705919796308085,
+          "diff": 0.019125012563234955,
+          "low": -0.0052561586931226395,
+          "high": 0.04350618381959255,
+          "n": 1520,
+          "verdict": "no difference shown"
+        },
+        "+2 %, out of sample": {
+          "rate": 0.21428571428571427,
+          "controls": 0.28209459459459457,
+          "diff": -0.0678088803088803,
+          "low": -0.13262800018620735,
+          "high": -0.0029897604315532456,
+          "n": 224,
+          "verdict": "the % levels react less"
+        },
+        "+1 %, in sample": {
+          "rate": 0.19766046790641872,
+          "controls": 0.19666224160819268,
+          "diff": 0.000998226298226046,
+          "low": -0.014502648607259132,
+          "high": 0.016499101203711224,
+          "n": 3334,
+          "verdict": "no difference shown"
+        },
+        "+1 %, out of sample": {
+          "rate": 0.31399317406143346,
+          "controls": 0.2193877551020408,
+          "diff": 0.09460541895939265,
+          "low": 0.03548365237767585,
+          "high": 0.15372718554110942,
+          "n": 293,
+          "verdict": "the % levels react more"
+        },
+        "0 % (the open), in sample": {
+          "rate": 0.1479534359744649,
+          "controls": 0.16767983789260385,
+          "diff": -0.01972640191813896,
+          "low": -0.029095291340141924,
+          "high": -0.010357512496135994,
+          "n": 7989,
+          "verdict": "the % levels react less"
+        },
+        "0 % (the open), out of sample": {
+          "rate": 0.19129287598944592,
+          "controls": 0.19989224137931033,
+          "diff": -0.008599365389864416,
+          "low": -0.04199140312765612,
+          "high": 0.024792672347927286,
+          "n": 758,
+          "verdict": "no difference shown"
+        },
+        "-1 %, in sample": {
+          "rate": 0.2203806015960712,
+          "controls": 0.20325721044490946,
+          "diff": 0.017123391151161738,
+          "low": 0.001024230112128821,
+          "high": 0.033222552190194654,
+          "n": 3258,
+          "verdict": "the % levels react more"
+        },
+        "-1 %, out of sample": {
+          "rate": 0.28292682926829266,
+          "controls": 0.2494639027877055,
+          "diff": 0.03346292648058716,
+          "low": -0.015679429884958324,
+          "high": 0.08260528284613264,
+          "n": 410,
+          "verdict": "no difference shown"
+        },
+        "-2 %, in sample": {
+          "rate": 0.24781491002570694,
+          "controls": 0.23794976238968094,
+          "diff": 0.009865147636026,
+          "low": -0.012188795976729033,
+          "high": 0.031919091248781034,
+          "n": 1945,
+          "verdict": "no difference shown"
+        },
+        "-2 %, out of sample": {
+          "rate": 0.30742049469964666,
+          "controls": 0.31868131868131866,
+          "diff": -0.011260823981671997,
+          "low": -0.07295893797299619,
+          "high": 0.05043729000965219,
+          "n": 283,
+          "verdict": "no difference shown"
+        },
+        "-3 %, in sample": {
+          "rate": 0.2511671335200747,
+          "controls": 0.28164367126574685,
+          "diff": -0.03047653774567216,
+          "low": -0.06060505779516378,
+          "high": -0.00034801769618054285,
+          "n": 1071,
+          "verdict": "the % levels react less"
+        },
+        "-3 %, out of sample": {
+          "rate": 0.328125,
+          "controls": 0.3242258652094718,
+          "diff": 0.0038991347905282248,
+          "low": -0.0731979723601359,
+          "high": 0.08099624194119234,
+          "n": 192,
+          "verdict": "no difference shown"
+        }
+      },
+      "0.15": {
+        "all, in sample": {
+          "rate": 0.28348214285714285,
+          "controls": 0.29233226837060705,
+          "diff": -0.008850125513464202,
+          "low": -0.015848702115216863,
+          "high": -0.0018515489117115393,
+          "n": 21504,
+          "verdict": "the % levels react less"
+        },
+        "all, out of sample": {
+          "rate": 0.34795081967213115,
+          "controls": 0.33944436609787054,
+          "diff": 0.008506453574260608,
+          "low": -0.0133719307296726,
+          "high": 0.030384837878193818,
+          "n": 2440,
+          "verdict": "no difference shown"
+        },
+        "+3 %, in sample": {
+          "rate": 0.3556231003039514,
+          "controls": 0.3459715639810427,
+          "diff": 0.009651536322908716,
+          "low": -0.032178880335324414,
+          "high": 0.051481952981141846,
+          "n": 658,
+          "verdict": "no difference shown"
+        },
+        "+3 %, out of sample": {
+          "rate": 0.49295774647887325,
+          "controls": 0.38934426229508196,
+          "diff": 0.1036134841837913,
+          "low": -0.02778942611914237,
+          "high": 0.23501639448672496,
+          "n": 71,
+          "verdict": "no difference shown"
+        },
+        "+2 %, in sample": {
+          "rate": 0.3299462044231919,
+          "controls": 0.31511874879320334,
+          "diff": 0.01482745562998855,
+          "low": -0.011012779571825258,
+          "high": 0.040667690831802356,
+          "n": 1673,
+          "verdict": "no difference shown"
+        },
+        "+2 %, out of sample": {
+          "rate": 0.3130081300813008,
+          "controls": 0.37915407854984895,
+          "diff": -0.06614594846854815,
+          "low": -0.13487631643670317,
+          "high": 0.0025844194996068603,
+          "n": 246,
+          "verdict": "no difference shown"
+        },
+        "+1 %, in sample": {
+          "rate": 0.2907103825136612,
+          "controls": 0.28968014484007243,
+          "diff": 0.0010302376735887853,
+          "low": -0.015838910887451194,
+          "high": 0.017899386234628764,
+          "n": 3660,
+          "verdict": "no difference shown"
+        },
+        "+1 %, out of sample": {
+          "rate": 0.3836477987421384,
+          "controls": 0.30754892823858343,
+          "diff": 0.07609887050355496,
+          "low": 0.01594152144784159,
+          "high": 0.13625621955926834,
+          "n": 318,
+          "verdict": "the % levels react more"
+        },
+        "0 % (the open), in sample": {
+          "rate": 0.23316478970351642,
+          "controls": 0.25830683441633256,
+          "diff": -0.02514204471281614,
+          "low": -0.03576498885703489,
+          "high": -0.014519100568597391,
+          "n": 8702,
+          "verdict": "the % levels react less"
+        },
+        "0 % (the open), out of sample": {
+          "rate": 0.2853745541022592,
+          "controls": 0.2918307086614173,
+          "diff": -0.0064561545591581004,
+          "low": -0.042818513580784805,
+          "high": 0.029906204462468604,
+          "n": 841,
+          "verdict": "no difference shown"
+        },
+        "-1 %, in sample": {
+          "rate": 0.3093363329583802,
+          "controls": 0.2968983247636424,
+          "diff": 0.012438008194737782,
+          "low": -0.004804434135988345,
+          "high": 0.02968045052546391,
+          "n": 3556,
+          "verdict": "no difference shown"
+        },
+        "-1 %, out of sample": {
+          "rate": 0.3694690265486726,
+          "controls": 0.34078947368421053,
+          "diff": 0.028679552864462055,
+          "low": -0.021794725666128965,
+          "high": 0.07915383139505308,
+          "n": 452,
+          "verdict": "no difference shown"
+        },
+        "-2 %, in sample": {
+          "rate": 0.3458076740881099,
+          "controls": 0.32602911253717326,
+          "diff": 0.019778561550936657,
+          "low": -0.003540669014541562,
+          "high": 0.043097792116414874,
+          "n": 2111,
+          "verdict": "no difference shown"
+        },
+        "-2 %, out of sample": {
+          "rate": 0.40460526315789475,
+          "controls": 0.39938712972420837,
+          "diff": 0.005218133433686378,
+          "low": -0.05791145879727587,
+          "high": 0.06834772566464863,
+          "n": 304,
+          "verdict": "no difference shown"
+        },
+        "-3 %, in sample": {
+          "rate": 0.3382867132867133,
+          "controls": 0.36735838474481214,
+          "diff": -0.029071671458098858,
+          "low": -0.06072644552537654,
+          "high": 0.0025831026091788223,
+          "n": 1144,
+          "verdict": "no difference shown"
+        },
+        "-3 %, out of sample": {
+          "rate": 0.40865384615384615,
+          "controls": 0.39414802065404475,
+          "diff": 0.014505825499801395,
+          "low": -0.06322385147484998,
+          "high": 0.09223550247445277,
+          "n": 208,
+          "verdict": "no difference shown"
+        }
+      }
+    }
+  },
+  "trades": {
+    "0.30": {
+      "account": {
+        "in sample": {
+          "days": 153,
+          "traded": 120,
+          "mean_pct_b": -0.17826769397935174,
+          "median_pct_b": -0.23910142890012212,
+          "days_up": 18,
+          "at_c3": 68,
+          "c4": 9,
+          "c5_lock": 33,
+          "total_btc": -0.1578049413222572
+        },
+        "out of sample": {
+          "days": 61,
+          "traded": 56,
+          "mean_pct_b": -0.23490741271739032,
+          "median_pct_b": -0.4978702289683695,
+          "days_up": 4,
+          "at_c3": 33,
+          "c4": 4,
+          "c5_lock": 5,
+          "total_btc": -0.1641756869952205
+        }
+      },
+      "% levels, in sample": {
+        "n": 1907,
+        "win": 0.48820136339800735,
+        "r": -0.1755117124212169,
+        "bp": -7.303997540808971,
+        "bp_low": -8.998262189328369,
+        "bp_high": -5.609732892289572,
+        "gross_bp": 1.7832212470942133
+      },
+      "controls, in sample": {
+        "n": 5004,
+        "win": 0.482414068745004,
+        "r": -0.17257852947320534,
+        "bp": -7.14073623147768,
+        "bp_low": -8.194931343818448,
+        "bp_high": -6.086541119136912,
+        "gross_bp": 1.8696343072530144
+      },
+      "% levels, out of sample": {
+        "n": 1321,
+        "win": 0.46555639666919,
+        "r": -0.18365346305397082,
+        "bp": -8.209047520346628,
+        "bp_low": -10.290777063113506,
+        "bp_high": -6.127317977579749,
+        "gross_bp": 0.742108560308225
+      },
+      "controls, out of sample": {
+        "n": 3324,
+        "win": 0.46269554753309267,
+        "r": -0.19243063646184239,
+        "bp": -8.341302380269768,
+        "bp_low": -9.68929629521775,
+        "bp_high": -6.993308465321787,
+        "gross_bp": 0.6108525864471548
+      }
+    },
+    "0.15": {
+      "account": {
+        "in sample": {
+          "days": 153,
+          "traded": 117,
+          "mean_pct_b": -0.2114645240947825,
+          "median_pct_b": -0.20464203739534095,
+          "days_up": 15,
+          "at_c3": 66,
+          "c4": 5,
+          "c5_lock": 36,
+          "total_btc": -0.1955205759166304
+        },
+        "out of sample": {
+          "days": 61,
+          "traded": 53,
+          "mean_pct_b": -0.23698230603591747,
+          "median_pct_b": -0.3540324566118948,
+          "days_up": 6,
+          "at_c3": 28,
+          "c4": 0,
+          "c5_lock": 8,
+          "total_btc": -0.16868717454943455
+        }
+      },
+      "% levels, in sample": {
+        "n": 1774,
+        "win": 0.44306651634723787,
+        "r": -0.2189371312003657,
+        "bp": -8.579093302566692,
+        "bp_low": -10.048293117534655,
+        "bp_high": -7.109893487598729,
+        "gross_bp": 0.34281853708274107
+      },
+      "controls, in sample": {
+        "n": 5153,
+        "win": 0.43857946827091016,
+        "r": -0.20714134796529007,
+        "bp": -8.007022707090062,
+        "bp_low": -8.864614467418326,
+        "bp_high": -7.1494309467617985,
+        "gross_bp": 1.0199985053633707
+      },
+      "% levels, out of sample": {
+        "n": 1111,
+        "win": 0.4239423942394239,
+        "r": -0.21280915474687412,
+        "bp": -8.277629742871824,
+        "bp_low": -10.225839109110597,
+        "bp_high": -6.329420376633051,
+        "gross_bp": 0.6330747151424176
+      },
+      "controls, out of sample": {
+        "n": 3198,
+        "win": 0.4202626641651032,
+        "r": -0.217396495533455,
+        "bp": -8.033285765695968,
+        "bp_low": -9.15756583170656,
+        "bp_high": -6.909005699685376,
+        "gross_bp": 0.928372453605543
+      }
+    }
+  },
+  "findings": [
+    {
+      "name": "reversal rate minus controls, ±0.30 % zone, all, in sample",
+      "value": -0.0065,
+      "unit": "rate",
+      "n": 19725,
+      "low": -0.0129,
+      "high": -0.0001,
+      "note": "5-minute touches; 95 % CI"
+    },
+    {
+      "name": "reversal rate minus controls, ±0.30 % zone, all, out of sample",
+      "value": 0.0087,
+      "unit": "rate",
+      "n": 2229,
+      "low": -0.0124,
+      "high": 0.0298,
+      "note": "5-minute touches; 95 % CI"
+    },
+    {
+      "name": "reversal rate minus controls, ±0.15 % zone, all, in sample",
+      "value": -0.0089,
+      "unit": "rate",
+      "n": 21504,
+      "low": -0.0158,
+      "high": -0.0019,
+      "note": "5-minute touches; 95 % CI"
+    },
+    {
+      "name": "reversal rate minus controls, ±0.15 % zone, all, out of sample",
+      "value": 0.0085,
+      "unit": "rate",
+      "n": 2440,
+      "low": -0.0134,
+      "high": 0.0304,
+      "note": "5-minute touches; 95 % CI"
+    },
+    {
+      "name": "±0.30 % zone, % levels, in sample: expectancy",
+      "value": -7.304,
+      "unit": "bp",
+      "n": 1907,
+      "low": -8.9983,
+      "high": -5.6097,
+      "note": "net of fees; E [R] -0.18; win 49 %; 95 % CI"
+    },
+    {
+      "name": "±0.30 % zone, controls, in sample: expectancy",
+      "value": -7.1407,
+      "unit": "bp",
+      "n": 5004,
+      "low": -8.1949,
+      "high": -6.0865,
+      "note": "net of fees; E [R] -0.17; win 48 %; 95 % CI"
+    },
+    {
+      "name": "±0.30 % zone, % levels, out of sample: expectancy",
+      "value": -8.209,
+      "unit": "bp",
+      "n": 1321,
+      "low": -10.2908,
+      "high": -6.1273,
+      "note": "net of fees; E [R] -0.18; win 47 %; 95 % CI"
+    },
+    {
+      "name": "±0.30 % zone, controls, out of sample: expectancy",
+      "value": -8.3413,
+      "unit": "bp",
+      "n": 3324,
+      "low": -9.6893,
+      "high": -6.9933,
+      "note": "net of fees; E [R] -0.19; win 46 %; 95 % CI"
+    },
+    {
+      "name": "±0.15 % zone, % levels, in sample: expectancy",
+      "value": -8.5791,
+      "unit": "bp",
+      "n": 1774,
+      "low": -10.0483,
+      "high": -7.1099,
+      "note": "net of fees; E [R] -0.22; win 44 %; 95 % CI"
+    },
+    {
+      "name": "±0.15 % zone, controls, in sample: expectancy",
+      "value": -8.007,
+      "unit": "bp",
+      "n": 5153,
+      "low": -8.8646,
+      "high": -7.1494,
+      "note": "net of fees; E [R] -0.21; win 44 %; 95 % CI"
+    },
+    {
+      "name": "±0.15 % zone, % levels, out of sample: expectancy",
+      "value": -8.2776,
+      "unit": "bp",
+      "n": 1111,
+      "low": -10.2258,
+      "high": -6.3294,
+      "note": "net of fees; E [R] -0.21; win 42 %; 95 % CI"
+    },
+    {
+      "name": "±0.15 % zone, controls, out of sample: expectancy",
+      "value": -8.0333,
+      "unit": "bp",
+      "n": 3198,
+      "low": -9.1576,
+      "high": -6.909,
+      "note": "net of fees; E [R] -0.22; win 42 %; 95 % CI"
+    }
+  ]
+}
