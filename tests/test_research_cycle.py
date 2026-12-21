@@ -16,7 +16,12 @@ from agentic_daytrade_lab.analyst.report import build_report, markdown
 from agentic_daytrade_lab.research import cycle
 from agentic_daytrade_lab.research import cycle_label as cl
 from agentic_daytrade_lab.research.cli import main as research_main
-from agentic_daytrade_lab.research.cross_asset import BTC_UTC, CrossAssetStore
+from agentic_daytrade_lab.research.cross_asset import (
+    BTC_UTC,
+    NEW_YORK,
+    CrossAssetStore,
+    parse_chart,
+)
 from agentic_daytrade_lab.research.store import BINANCE_SPOT, ResearchStore
 from tests.research_bars import bars, flat
 from tests.test_analyst import fixture_week
@@ -111,7 +116,7 @@ def test_the_label_s_line_names_the_phase_the_clock_and_the_era() -> None:
 
 
 def chart(days: list[date], closes: list[float | None], utc: bool) -> str:
-    zone = UTC if utc else cl.NEW_YORK
+    zone = UTC if utc else NEW_YORK
     times = [int(datetime(d.year, d.month, d.day, tzinfo=zone).timestamp()) for d in days]
     return json.dumps(
         {"chart": {"result": [{"timestamp": times, "indicators": {"quote": [{"close": closes}]}}]}}
@@ -121,12 +126,12 @@ def chart(days: list[date], closes: list[float | None], utc: bool) -> str:
 def test_yahoo_s_bars_are_their_day_and_today_s_is_left_out() -> None:
     days = [date(2026, 12, 18), date(2026, 12, 19), date(2026, 12, 20), date(2026, 12, 21)]
     text = chart(days, [1.0, None, 3.0, 4.0], utc=True)
-    assert cl.parse_chart(text, date(2026, 12, 21), utc_days=True) == {
+    assert parse_chart(text, date(2026, 12, 21), utc_days=True) == {
         date(2026, 12, 18): 1.0,
         date(2026, 12, 20): 3.0,
     }
     with pytest.raises(ValueError):
-        cl.parse_chart('{"chart": {"result": []}}', date(2026, 12, 21), utc_days=False)
+        parse_chart('{"chart": {"result": []}}', date(2026, 12, 21), utc_days=False)
 
 
 def test_the_fetch_asks_fred_first_then_yahoo_once_each_and_only_for_what_is_missing(

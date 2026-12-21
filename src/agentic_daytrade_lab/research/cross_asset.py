@@ -10,6 +10,18 @@ public chart endpoint, no key. It is unofficial: when it fails the others go on 
 says gold is missing. One request per series, a plain generic User-Agent (FRED refuses some
 custom ones), a pause between series, a few retries with a growing wait.
 
+**Yahoo fallback (#235).** When FRED does not answer for a series, the same market comes from
+Yahoo's public chart (the fetcher #232 uses): SP500 → ^GSPC, NASDAQ100 → ^NDX, VIXCLS → ^VIX,
+DGS10 → ^TNX (the yield in percent; a quote in tenths of a point is divided by 10) and DTWEXBGS
+→ DX-Y.NYB, which is **the ICE US Dollar Index, not FRED's broad dollar index**: a different
+basket at a different level (~100 against ~120), so its moves are close but not the same. Once
+FRED has failed in a pass, the remaining series go straight to Yahoo (no 2 minutes of retries
+each); the second pass, for what neither answered, asks FRED once more. The source is kept per
+row (`source` in the Parquet file) and per series (the summary's `source`, from the series' last
+close: "Yahoo (fallback) ^GSPC"), so the page says where each value came from. A fetch replaces
+the rows of its window that came from the other source, so a series never mixes two sources
+inside the window it is measured on.
+
 BTC's daily closes come from our own candles: the close at the US close (16:00 New York time,
 the same moment as the stocks') and at 00:00 UTC, both stored. The bot's live candle store
 (`data/`, the perpetual, rolled up to 1 h past 182 days) first, then the Binance spot 5 min
@@ -43,6 +55,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -73,7 +86,9 @@ US_CLOSE_HOUR = 16
 USER_AGENT = "Mozilla/5.0"
 """Generic on purpose: no name, no address. FRED's edge refuses some custom agents."""
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-GOLD_URL = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F"
+CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+"""Yahoo Finance's public chart endpoint, no key (unofficial): gold, and FRED's fallback."""
+FALLBACK = "Yahoo (fallback)"
 
 WINDOWS = (30, 90)
 MIN_SHARE = 0.8
@@ -102,17 +117,40 @@ class Market:
     label: str
     source: str
     returns: Returns = "log"
+    yahoo: str = ""
+    """The Yahoo chart symbol: the source itself for gold, FRED's fallback for the others."""
+    fallback_note: str = ""
+    """What the fallback's source says beyond its symbol (a different index)."""
+
+    @property
+    def fred(self) -> bool:
+        return self.source.startswith("FRED")
+
+    @property
+    def fallback_source(self) -> str:
+        """The per-row and per-series source of a close fetched from Yahoo for a FRED series."""
+        return f"{FALLBACK} {self.yahoo}" + (
+            f": {self.fallback_note}" if self.fallback_note else ""
+        )
 
 
 MARKETS: tuple[Market, ...] = (
-    Market("SP500", "S&P 500", "FRED SP500"),
-    Market("NASDAQ100", "Nasdaq-100", "FRED NASDAQ100"),
-    Market("DTWEXBGS", "Dollar index (broad)", "FRED DTWEXBGS"),
-    Market("VIXCLS", "VIX", "FRED VIXCLS"),
-    Market("DGS10", "US 10-year yield", "FRED DGS10", "change"),
-    Market("GOLD", "Gold (COMEX futures)", "Yahoo Finance GC=F (unofficial)"),
+    Market("SP500", "S&P 500", "FRED SP500", yahoo="^GSPC"),
+    Market("NASDAQ100", "Nasdaq-100", "FRED NASDAQ100", yahoo="^NDX"),
+    Market(
+        "DTWEXBGS",
+        "Dollar index (broad)",
+        "FRED DTWEXBGS",
+        yahoo="DX-Y.NYB",
+        fallback_note="the ICE US Dollar Index, not FRED's broad dollar index",
+    ),
+    Market("VIXCLS", "VIX", "FRED VIXCLS", yahoo="^VIX"),
+    Market("DGS10", "US 10-year yield", "FRED DGS10", "change", yahoo="^TNX"),
+    Market("GOLD", "Gold (COMEX futures)", "Yahoo Finance GC=F (unofficial)", yahoo="GC=F"),
 )
-FRED_IDS = tuple(m.id for m in MARKETS if m.source.startswith("FRED"))
+FRED_IDS = tuple(m.id for m in MARKETS if m.fred)
+TENTHS_ABOVE = 20.0
+"""A 10-year yield quote whose median is above this is in tenths of a point (CBOE's old TNX)."""
 
 METHOD = (
     "Daily moves on US trading days (log returns; the 10-year yield's change in points), BTC "
@@ -182,31 +220,43 @@ def fetch_fred(fetch: Fetch, series: str, start: date) -> Closes:
     return parse_fred(fetch(FRED_URL, {"id": series, "cosd": start.isoformat()}), series)
 
 
-def parse_gold(text: str, today: date) -> Closes:
-    """Yahoo's chart JSON: a bar's time is its trading day's start in New York. Today's bar is
-    still trading, so it is left for tomorrow's run."""
+def parse_chart(text: str, today: date, utc_days: bool = False) -> Closes:
+    """Yahoo's chart JSON: a bar's time is its day's start (New York, or UTC for crypto); the
+    bar of today is still open and is left for tomorrow's run."""
     body = json.loads(text)
     result = (body.get("chart") or {}).get("result") or []
     if not result:
-        raise ValueError(f"gold: no chart in the answer ({text[:60]!r})")
+        raise ValueError(f"chart: no data in the answer ({text[:60]!r})")
     chart = result[0]
     times = chart.get("timestamp") or []
     closes = chart["indicators"]["quote"][0].get("close") or []
+    zone = UTC if utc_days else NEW_YORK
     out: Closes = {}
     for ts, close in zip(times, closes, strict=False):
         if close is None or not math.isfinite(float(close)):
             continue
-        day = datetime.fromtimestamp(int(ts), NEW_YORK).date()
+        day = datetime.fromtimestamp(int(ts), zone).date()
         if day < today:
             out[day] = float(close)
     return out
 
 
-def fetch_gold(fetch: Fetch, start: date, today: date) -> Closes:
+def fetch_chart(
+    fetch: Fetch, symbol: str, start: date, today: date, utc_days: bool = False
+) -> Closes:
+    """One request to Yahoo's chart for `symbol`'s daily closes from `start` to yesterday."""
     first = int(datetime(start.year, start.month, start.day, tzinfo=UTC).timestamp())
     last = int(datetime(today.year, today.month, today.day, tzinfo=UTC).timestamp()) + 86_400
     query = {"period1": str(first), "period2": str(last), "interval": "1d"}
-    return parse_gold(fetch(GOLD_URL, query), today)
+    return parse_chart(fetch(CHART_URL.format(symbol=symbol), query), today, utc_days)
+
+
+def fetch_yahoo(fetch: Fetch, market: Market, start: date, today: date) -> Closes:
+    """A market's closes from Yahoo's chart; the 10-year yield in percent."""
+    rows = fetch_chart(fetch, market.yahoo, start, today)
+    if market.id == "DGS10" and rows and float(np.median(list(rows.values()))) > TENTHS_ABOVE:
+        rows = {d: round(v / 10, 4) for d, v in rows.items()}
+    return rows
 
 
 # --------------------------------------------------------------------------- BTC's closes
@@ -337,14 +387,29 @@ class CrossAssetStore:
         table = read_parquet(path)
         return dict(zip(table["day"].to_pylist(), table["source"].to_pylist(), strict=True))
 
-    def merge(self, series: str, rows: Closes, source: str, replace: bool) -> int:
+    def merge(
+        self,
+        series: str,
+        rows: Closes,
+        source: str,
+        replace: bool,
+        window_start: date | None = None,
+    ) -> int:
         """Add closes; `replace` lets a new value overwrite a stored one (FRED revises), else
-        a stored close is kept. Returns how many days were added or changed."""
+        a stored close is kept. With `window_start`, a stored close from another source on or
+        after it that `rows` lacks is dropped, so the fetched window holds one source (#235:
+        FRED's broad dollar and Yahoo's ICE dollar are different levels). Returns how many days
+        were added, changed or dropped."""
         values = self.read(series)
         sources = self.sources(series)
         changed = 0
+        if window_start is not None:
+            for day in [d for d in values if d >= window_start and d not in rows]:
+                if sources.get(day) != source:
+                    del values[day], sources[day]
+                    changed += 1
         for day, value in rows.items():
-            if day in values and (not replace or values[day] == value):
+            if day in values and (not replace or (values[day] == value and sources[day] == source)):
                 continue
             values[day], sources[day] = value, source
             changed += 1
@@ -515,8 +580,12 @@ def summarise(
     btc_source: str,
     missing: Sequence[str] = (),
     history_days: int = HISTORY_DAYS,
+    sources: Mapping[str, str] | None = None,
 ) -> MarketSummary:
-    """The whole summary from the stored closes: pure, no file, no network."""
+    """The whole summary from the stored closes: pure, no file, no network. `sources`: each
+    series' source as stored at its last close (FRED, or Yahoo as the fallback), else the
+    series' own."""
+    sources = sources or {}
     days = trading_days(series)
     first = (now.astimezone(NEW_YORK).date()) - timedelta(days=history_days)
     btc = moves(btc_ny, days, "log")
@@ -543,7 +612,7 @@ def summarise(
             MarketSeries(
                 id=market.id,
                 label=market.label,
-                source=market.source,
+                source=sources.get(market.id, market.source),
                 returns=market.returns,
                 last_close_day=last_close.isoformat() if last_close else None,
                 last_value=closes[last_close] if last_close else None,
@@ -692,31 +761,57 @@ def update(
     retry_pause_s: float = 120.0,
     history_days: int = HISTORY_DAYS,
 ) -> MarketSummary:
-    """The daily job: fetch each series (one request each), add BTC's new closes, write the
-    summary. A series that fails is named in the summary; the rest go on."""
+    """The daily job: fetch each series (one request each; a FRED series that FRED does not
+    answer from Yahoo, #235), add BTC's new closes, write the summary. A series that fails is
+    named in the summary; the rest go on."""
     pause = pause or time.sleep
     today = now.astimezone(NEW_YORK).date()
     start = today - timedelta(days=history_days + WARMUP_DAYS)
     missing: list[str] = []
     pending = list(MARKETS)
+    fred_down = False
+    asked = 0
+
+    def ask(name: str, get: Callable[[], Closes]) -> Closes | str:
+        """One source, after the polite pause: its closes, or why it failed."""
+        nonlocal asked
+        if asked:
+            pause(pause_s)
+        asked += 1
+        try:
+            return get()
+        except (RuntimeError, ValueError, KeyError, httpx.HTTPError) as error:
+            log.warning("%s: %s", name, error)
+            return str(error).splitlines()[0][:200]
+
     for attempt in range(PASSES):
         if attempt:
             pause(retry_pause_s)  # a refused series gets one more try, after the others
+            asked, fred_down = 0, False  # FRED too, once
         failed: list[tuple[Market, str]] = []
-        for k, market in enumerate(pending):
-            if k:
-                pause(pause_s)
-            try:
-                if market.id == "GOLD":
-                    rows = fetch_gold(fetch, start, today)
-                else:
-                    rows = fetch_fred(fetch, market.id, start)
-            except (RuntimeError, ValueError, KeyError, httpx.HTTPError) as error:
-                log.warning("%s: %s", market.id, error)
-                failed.append((market, str(error).splitlines()[0][:200]))
+        for market in pending:
+            source = market.source
+            if not market.fred:
+                got = ask(market.id, partial(fetch_chart, fetch, market.yahoo, start, today))
+            else:
+                got = "FRED did not answer earlier in this run"
+                if not fred_down:
+                    got = ask(market.id, partial(fetch_fred, fetch, market.id, start))
+                    fred_down = isinstance(got, str)
+                if isinstance(got, str):
+                    why = got
+                    source = market.fallback_source
+                    got = ask(source, partial(fetch_yahoo, fetch, market, start, today))
+                    if isinstance(got, str):
+                        got = f"FRED: {why}; Yahoo {market.yahoo}: {got}"
+                    else:
+                        log.warning("%s: FRED did not answer (%s); from %s", market.id, why, source)
+            if isinstance(got, str):
+                failed.append((market, got))
                 continue
-            changed = store.merge(market.id, rows, market.source, replace=True)
-            log.info("%s: %d closes, %d new or revised", market.id, len(rows), changed)
+            changed = store.merge(market.id, got, source, replace=True, window_start=start)
+            log.info("%s: %d closes from %s, %d new or revised", market.id, len(got), source,
+                     changed)  # fmt: skip
         pending = [m for m, _ in failed]
         if not pending:
             break
@@ -746,7 +841,10 @@ def update(
     btc_source = (
         "BTC at 16:00 New York time from " + " and ".join(sources) if sources else "BTC: stored"
     )
-    summary = summarise(series, store.read(BTC_NY), now, btc_source, missing, history_days)
+    last_sources = {m.id: store.sources(m.id)[max(series[m.id])] for m in MARKETS if series[m.id]}
+    summary = summarise(
+        series, store.read(BTC_NY), now, btc_source, missing, history_days, last_sources
+    )
     store.write_summary(summary)
     return summary
 

@@ -145,7 +145,8 @@ def _parser() -> argparse.ArgumentParser:
         help="#222: only the comparison of pullback slices with today's rules (4 replays)",
     )
     mk = sub.add_parser(
-        "markets", help="#217: FRED and gold closes, BTC's closes, correlations and the regime"
+        "markets",
+        help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
     )
     mk.add_argument(
         "--data-root",

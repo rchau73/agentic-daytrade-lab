@@ -141,7 +141,7 @@ def test_gold_bars_are_their_new_york_day_and_today_s_is_left_for_tomorrow() -> 
             (datetime(2026, 12, 21, 5, 0, tzinfo=UTC), 3690.0),  # today: still trading
         ]
     )
-    assert ca.parse_gold(body, today=date(2026, 12, 21)) == {
+    assert ca.parse_chart(body, today=date(2026, 12, 21)) == {
         date(2026, 12, 17): 3734.6,
         date(2026, 12, 19): 3700.0,
     }
@@ -191,6 +191,117 @@ def test_a_refused_series_is_named_and_the_others_go_on(tmp_path: Path) -> None:
     assert result.as_of == "2026-12-18"
     assert store.read_summary() == result
     assert store.read("NASDAQ100") == world()[0]["NASDAQ100"]
+
+
+def yahoo_answer(url: str, query: dict[str, str]) -> str:
+    """The fake Yahoo chart for a symbol: the synthetic world's closes, as Yahoo quotes them (the
+    ICE dollar at its own level, the 10-year yield in tenths of a point as CBOE's old TNX)."""
+    symbol = url.rsplit("/", 1)[-1]
+    market = next(m for m in ca.MARKETS if m.yahoo == symbol)
+    closes = world()[0][market.id]
+    if symbol == "DX-Y.NYB":
+        closes = {d: round(v * 0.82, 4) for d, v in closes.items()}
+    if symbol == "^TNX":
+        closes = {d: v * 10 for d, v in closes.items()}
+    first, last = int(query["period1"]), int(query["period2"])
+    days = [
+        (int(datetime(d.year, d.month, d.day, tzinfo=ca.NEW_YORK).timestamp()), v)
+        for d, v in closes.items()
+    ]
+    days = [(t, v) for t, v in days if first <= t < last]
+    return json.dumps(
+        {
+            "chart": {
+                "result": [
+                    {
+                        "timestamp": [t for t, _ in days],
+                        "indicators": {"quote": [{"close": [v for _, v in days]}]},
+                    }
+                ]
+            }
+        }
+    )
+
+
+def test_when_fred_times_out_every_series_comes_from_yahoo(tmp_path: Path) -> None:
+    """#235's Gherkin: FRED times out for every series, the job runs, every series is updated
+    from Yahoo, and the summary (what the page shows) says "Yahoo (fallback)" with the last
+    close. Once FRED has failed, the other series go straight to Yahoo."""
+    calls: list[str] = []
+    pauses: list[float] = []
+
+    def fetch(url: str, query: dict[str, str] | object) -> str:
+        assert isinstance(query, dict)
+        if url == ca.FRED_URL:
+            calls.append(f"FRED {query['id']}")
+            raise RuntimeError(f"{url}: gave up after 3 attempts (ReadTimeout)")
+        calls.append(url.rsplit("/", 1)[-1])
+        return yahoo_answer(url, query)
+
+    store = ca.CrossAssetStore(tmp_path)
+    store.merge(ca.BTC_NY, world()[1], "synthetic", replace=False)
+    result = ca.update(store, fetch, NOW, None, None, pause=pauses.append, history_days=400)
+    assert calls == ["FRED SP500", "^GSPC", "^NDX", "DX-Y.NYB", "^VIX", "^TNX", "GC=F"]
+    assert pauses == [3.0] * 6  # polite between every request, no second pass
+    assert result.missing == []
+    assert result.as_of == "2026-12-18"
+    by_id = {s.id: s for s in result.series}
+    for market in ca.MARKETS[:-1]:
+        s = by_id[market.id]
+        assert s.source.startswith(f"Yahoo (fallback) {market.yahoo}"), s.source
+        assert s.last_close_day == max(world()[0][market.id]).isoformat()
+        assert set(store.sources(market.id).values()) == {s.source}  # per row too
+    assert "ICE US Dollar Index, not FRED's broad dollar index" in by_id["DTWEXBGS"].source
+    assert by_id["GOLD"].source == "Yahoo Finance GC=F (unofficial)"
+    assert store.read("NASDAQ100") == world()[0]["NASDAQ100"]
+    assert store.read("DGS10") == pytest.approx(world()[0]["DGS10"])  # back in percent
+    assert "Yahoo (fallback) ^GSPC" in ca.text(result)
+
+
+def test_fred_back_replaces_the_fallback_rows_of_its_window(tmp_path: Path) -> None:
+    """A day with FRED down, then a day with FRED back: FRED's closes replace Yahoo's in the
+    fetched window, and a Yahoo close FRED lacks is dropped, so the window holds one source (the
+    two dollar indices are different levels)."""
+    store = ca.CrossAssetStore(tmp_path)
+    store.merge(ca.BTC_NY, world()[1], "synthetic", replace=False)
+
+    def fred_down(url: str, query: dict[str, str] | object) -> str:
+        assert isinstance(query, dict)
+        if url == ca.FRED_URL:
+            raise RuntimeError("gave up")
+        return yahoo_answer(url, query)
+
+    ca.update(store, fred_down, NOW, None, None, pause=lambda s: None, history_days=400)
+    dollar = world()[0]["DTWEXBGS"]
+    assert max(store.read("DTWEXBGS")) == max(dollar)
+
+    def fred_up(url: str, query: dict[str, str] | object) -> str:
+        assert isinstance(query, dict)
+        if url != ca.FRED_URL:
+            return yahoo_answer(url, query)
+        name = query["id"]
+        closes = {d: v for d, v in world()[0][name].items() if d < date(2026, 12, 4)}
+        return f"observation_date,{name}\n" + "".join(f"{d},{v}\n" for d, v in closes.items())
+
+    result = ca.update(store, fred_up, NOW, None, None, pause=lambda s: None, history_days=400)
+    assert store.read("DTWEXBGS") == {d: v for d, v in dollar.items() if d < date(2026, 12, 4)}
+    assert set(store.sources("DTWEXBGS").values()) == {"FRED DTWEXBGS"}
+    assert {s.id: s.source for s in result.series}["SP500"] == "FRED SP500"
+
+
+def test_a_series_neither_fred_nor_yahoo_answers_is_named_with_both_reasons(
+    tmp_path: Path,
+) -> None:
+    def down(url: str, query: object) -> str:
+        raise RuntimeError("down")
+
+    result = ca.update(ca.CrossAssetStore(tmp_path), down, NOW, None, None,
+                       pause=lambda s: None, history_days=400)  # fmt: skip
+    assert "S&P 500: not updated this run (FRED: down; Yahoo ^GSPC: down)" in result.missing
+    assert (
+        "VIX: not updated this run (FRED: FRED did not answer earlier in this run; "
+        "Yahoo ^VIX: down)" in result.missing
+    )
 
 
 # --- BTC's closes from our candles --------------------------------------------------------------
