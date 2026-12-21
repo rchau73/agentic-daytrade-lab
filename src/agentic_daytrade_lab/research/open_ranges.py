@@ -121,15 +121,17 @@ TRADE_SEP = "|---|---|---|---|---|---|---|"
 class PctBook(LevelBook):
     """Only the open's % levels (or their controls) as candidate levels for `detect`."""
 
-    def __init__(self, bars: Bars, ctx: Context, seed: int | None) -> None:
+    def __init__(
+        self, bars: Bars, ctx: Context, seed: int | None, pcts: Sequence[float] = PCTS
+    ) -> None:
         super().__init__(bars, ctx)
         for start in list(self.day_levels):
             d = int(bars.t[start]) // DAY
             o = float(bars.o[start])
             self.day_levels[start] = [
                 Level(f"{sign * p:+g} %", o * (1 + open_pct(sign * p, d, seed) / 100))
-                for p in PCTS
-                for sign in (1.0, -1.0)
+                for p in pcts
+                for sign in ((1.0, -1.0) if p != 0 else (1.0,))
             ]
 
     def at(self, i: int, low: float, high: float) -> list[Level]:
@@ -195,7 +197,9 @@ def run(store: ResearchStore, report: Path | None, fetch_case: bool = True) -> i
     return 0
 
 
-def event_study(five: Bars, ctx: Context) -> tuple[list[str], list[Finding]]:
+def event_study(
+    five: Bars, ctx: Context, pcts: Sequence[float] = PCTS
+) -> tuple[list[str], list[Finding]]:
     days = open_levels.days_from_bars(five)
     lines = [
         f"{len(days)} complete UTC days of 5-minute Binance spot candles "
@@ -212,7 +216,8 @@ def event_study(five: Bars, ctx: Context) -> tuple[list[str], list[Finding]]:
         rng = random.Random(194)
         cases: list[open_levels.Touch] = []
         for day in days:
-            cases += open_levels.touches(day, open_levels.day_levels(day.open, rng, 3), w)
+            levels = None if tuple(pcts) == PCTS else pcts  # #194's set: #157's exact levels
+            cases += open_levels.touches(day, open_levels.day_levels(day.open, rng, 3, levels), w)
         first: dict[tuple[object, float], datetime] = {}
         for t in sorted(cases, key=lambda t: t.time):
             first.setdefault((t.day, t.level.price), t.time)

@@ -41,12 +41,13 @@ import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import numpy as np
 
 from agentic_daytrade_lab.data.candles import Candle, aggregate
-from agentic_daytrade_lab.data.sigma import SigmaRow, open_pct_levels
+from agentic_daytrade_lab.data.sigma import PRICE_STEP, SigmaRow, open_pct_levels
 from agentic_daytrade_lab.data.store import CandleStore, SigmaStore, WallStore
 from agentic_daytrade_lab.data.wall_range import DEFAULT_RANGE_RULE, half_width_pct
 from agentic_daytrade_lab.data.walls import WallRow
@@ -104,14 +105,43 @@ class Touch:
 # --- 1. levels ---------------------------------------------------------------------------------
 
 
-def day_levels(open_price: float, rng: random.Random, controls: int) -> list[Level]:
-    """The eight % levels and, per level, `controls` matched random levels (see the docstring)."""
+def grid_pcts(levels: Sequence[float]) -> tuple[float, ...]:
+    """The signed % levels of a symmetric grid, top to bottom: (0, 1) → (1, 0, -1); 0 = the open,
+    once."""
+    out = {0.0} if any(p == 0 for p in levels) else set()
+    out |= {s * abs(p) for p in levels if p != 0 for s in (1.0, -1.0)}
+    return tuple(sorted(out, reverse=True))
+
+
+def pct_prices(open_price: float, levels: Sequence[float] | None = None) -> dict[float, float]:
+    """Signed % → price for the symmetric grid `levels` (None: #157's ±0.5…2 %), rounded to 0.1
+    USD half up as `data.sigma.open_pct_levels`."""
+    if levels is None:
+        return open_pct_levels(open_price)
+    base = Decimal(str(open_price))
+    return {
+        pct: float((base * (1 + Decimal(str(pct)) / 100)).quantize(PRICE_STEP, ROUND_HALF_UP))
+        for pct in grid_pcts(levels)
+    }
+
+
+def day_levels(
+    open_price: float,
+    rng: random.Random,
+    controls: int,
+    levels: Sequence[float] | None = None,
+    control_range: tuple[float, float] = (CONTROL_MIN_PCT, CONTROL_MAX_PCT),
+) -> list[Level]:
+    """The % levels (`levels`, a symmetric grid in %, 0 = the open; None: #157's eight) and, per
+    level, `controls` matched random levels `control_range` points from it on a random side (see
+    the docstring); the open's controls fall on both sides."""
     out: list[Level] = []
-    for pct, price in open_pct_levels(open_price).items():
+    lo, hi = control_range
+    for pct, price in pct_prices(open_price, levels).items():
         out.append(Level(pct, price, pct, control=False))
         sign = 1.0 if pct > 0 else -1.0
         for _ in range(controls):
-            offset = rng.uniform(CONTROL_MIN_PCT, CONTROL_MAX_PCT) * rng.choice((-1.0, 1.0))
+            offset = rng.uniform(lo, hi) * rng.choice((-1.0, 1.0))
             c_pct = pct + sign * offset
             out.append(Level(c_pct, open_price * (1 + c_pct / 100), pct, control=True))
     return out

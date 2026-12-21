@@ -60,7 +60,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import numpy as np
 
@@ -141,6 +141,10 @@ class ReplayConfig:
     holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
     pullback: bool = False
     """Pullback slices (#222) as live mode would place them (needs the per-slice exits)."""
+    min_stop_bp: float | None = None
+    """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
+    the decision's close (moved away from the price when the swing or the edge is nearer).
+    None: the bot's stop as it is."""
 
 
 @dataclass(frozen=True)
@@ -257,6 +261,19 @@ def dvol_at_midnight(dvol_t: np.ndarray, dvol: np.ndarray, day: int) -> float | 
 
 
 # --------------------------------------------------------------------------- the walls
+
+
+class WallsSource(Protocol):
+    """Where the replay reads its walls row at each 30 s close (`row`: the row and whether it
+    counts as fresh)."""
+
+    name: str
+
+    def reset(self) -> None: ...
+
+    def row(
+        self, k: int, now: datetime, close: float, five: bool
+    ) -> tuple[WallRow | None, bool]: ...
 
 
 class HourlyWalls:
@@ -530,7 +547,7 @@ class Replay:
     def __init__(
         self,
         series: Series,
-        walls: "HourlyWalls | RepricedWalls",
+        walls: WallsSource,
         dvol_t: np.ndarray,
         dvol: np.ndarray,
         config: ReplayConfig | None = None,
@@ -1206,6 +1223,7 @@ class Replay:
         else:
             assert ind is not None
             build = entries.start_build(decision, number, swings=ind.swings)
+        build = self._floor_stop(build, decision.snapshot.close)
         snap = decision.snapshot
         wall = snap.wall
         trade = ReplayTrade(
@@ -1233,6 +1251,21 @@ class Replay:
             now=now,
         )
         op.build = step.build
+
+    def _floor_stop(self, build: Build, close: float) -> Build:
+        """`min_stop_bp` (#231): the stop moved to that distance from the close when nearer."""
+        floor = self.cfg.min_stop_bp
+        if floor is None:
+            return build
+        side = 1 if build.direction == "buy" else -1
+        stop = build.fixed_stop if build.fixed_stop is not None else build.edge
+        far = close - side * close * floor / 1e4
+        if side * (stop - far) <= 0:
+            return build
+        tick = self.cfg.tick
+        far = math.floor(far / tick) * tick if side == 1 else math.ceil(far / tick) * tick
+        why = f"stop {far:,.1f} = the {floor:g} bp floor ({build.stop_reason})"
+        return replace(build, fixed_stop=far, stop_reason=why)
 
     def _record(self, d: Decision, opened: bool) -> None:
         wall = d.snapshot.wall
