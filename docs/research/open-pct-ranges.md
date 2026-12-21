@@ -1,5 +1,7 @@
 # The open's ±0.5…2 % levels as tradable ranges (#194, E5)
 
+*#231 redid it on a 1 % grid with the open itself (0, ±1, ±2, ±3 %, zones of ± 0.30 % of the level's price): [its section below](#231-the-same-question-on-a-1--grid-the-open-included-0-1-2-3-), same verdict.*
+
 **The owner's case, 2026-12-20.** The day's open (00:00 UTC) was 47,056.5, so −2 % = 46,115.4.
 At **03:08:30 UTC** a 30 s candle reached 46,129.5 (0.03 % above −2 %) and closed at 46,261.0 near its high, with buy volume 1.86M against sell 1.49M USD; the price then rose to the 46,420s (the bot later shorted at 46,426).
 The owner: this should have been a long, with the −2 % level treated like a wall range.
@@ -481,3 +483,207 @@ Open 47,056.5 (the owner: 47,056.5); -2 % = 46,115.4. The 30 s candle of 03:08:3
 | defended entry (1 test), 0.1 % targets | -1.5 % range | 03:05:00 | long | 46,419.0 | 46,302.5 | -35.2 / -1.01 |
 | defended entry (1 test), 0.1 % targets | -2 % range | 03:09:00 | long | 46,264.5 | 46,120.3 | +0.4 / +0.01 |
 <!-- results:end -->
+
+## #231: the same question on a 1 % grid, the open included (0, ±1, ±2, ±3 %)
+
+**The owner (2026-12-21):** redo the study with 1 % steps and the open itself as a level: **0 (the 00:00 UTC open), ±1, ±2, ±3 %**. Each level has a **trade zone of ± 0.30 % of the level's price** (the wall ranges' convention: the +1 % level at 47,000 gives about 46,859–47,141). **± 0.15 %** is the one secondary sensitivity, declared before the run in case "0.3 %" meant the total width. Nothing else was varied and nothing was chosen; both were run once, in the same process.
+
+**Status: rejected, as for #194. The open and its ±1 / ±2 / ±3 % levels are not better reversal points than levels next to them, and traded as zones they lose about 8 bp a trade after fees, in and out of sample, the same as their controls.**
+
+**Reversal points?** (two years of 5-minute touches; a reversal is the price coming back 0.30 % of the level before a 5-minute close beyond it)
+
+| | #194 (±0.5…2 %, reversal 0.05–0.20 %) | #231 in sample, ± 0.30 % (main) | #231 out of sample, ± 0.30 % (main) | #231, ± 0.15 % (secondary), in / out |
+|---|---|---|---|---|
+| all levels vs controls | +0.1 to +0.2 pts, no difference shown | 19.4 % vs 20.1 %: **−0.6 pts (−1.3, −0.0)**, the levels react *less* | 26.1 % vs 25.2 %: +0.9 pts (−1.2, +3.0), no difference | −0.9 (−1.6, −0.2) / +0.9 (−1.3, +3.0) |
+| the open (0 %) | – | 14.8 % vs 16.8 %: **−2.0 pts (−2.9, −1.0)**, less | 19.1 % vs 20.0 %: −0.9 (−4.2, +2.5) | −2.5 (−3.6, −1.5) / −0.6 (−4.3, +3.0) |
+| ±1 % | – | +1: +0.1 (−1.5, +1.6); −1: +1.7 (+0.1, +3.3) | +1: **+9.5 (+3.5, +15.4)**; −1: +3.3 (−1.6, +8.3) | +1: +0.1 / +7.6 (+1.6, +13.6); −1: +1.2 / +2.9 |
+| ±2 % | – | +2: +1.9 (−0.5, +4.4); −2: +1.0 (−1.2, +3.2) | +2: **−6.8 (−13.3, −0.3)**; −2: −1.1 (−7.3, +5.0) | +2: +1.5 / −6.6; −2: +2.0 / +0.5 |
+| ±3 % | – | +3: +1.4 (−2.6, +5.4); −3: −3.0 (−6.1, −0.0) | +3: +12.3 (−0.8, +25.4), n = 69; −3: +0.4 (−7.3, +8.1) | +3: +1.0 / +10.4; −3: −2.9 / +1.5 |
+
+**As trades** (the bot's own playbook on the % levels as walls, 30 s bars 2026-05-20 → 2026-12-19, one exit per slice, a 25 bp minimum stop, net of every fill's fee; controls three seeds pooled)
+
+| zone | sample | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | controls n | controls E [bp] | account: mean day, % of B (days up / days) |
+|---|---|---|---|---|---|---|---|---|
+| #194's best, playbook entry, inner ±0.20 % | out | 1,221 | – | −0.33 | −8.1 (−9.8, −6.4) | 3,716 | −8.4 | – |
+| **± 0.30 % (main)** | in | 1,907 | 49 | −0.18 (−0.21, −0.14) | −7.3 (−9.0, −5.6) | 5,004 | −7.1 | −0.18 % (18 / 153) |
+| **± 0.30 % (main)** | **out** | **1,321** | 47 | −0.18 (−0.22, −0.14) | **−8.2 (−10.3, −6.1)** | 3,324 | −8.3 | −0.24 % (4 / 61) |
+| ± 0.15 % (secondary) | in | 1,774 | 44 | −0.22 (−0.25, −0.18) | −8.6 (−10.0, −7.1) | 5,153 | −8.0 | −0.21 % (15 / 153) |
+| ± 0.15 % (secondary) | out | 1,111 | 42 | −0.21 (−0.26, −0.17) | −8.3 (−10.2, −6.3) | 3,198 | −8.0 | −0.24 % (6 / 61) |
+
+### What the numbers say
+
+1. **The open is not a reversal point; if anything it is a weaker one.** It is reached on 96 % of days (the price comes back to it after the first 5 minutes) and has the most touches, but in sample it reverses 2.0 points *less* often than levels 0.10–0.50 points from it (CI −2.9 to −1.0), at both zone widths. Out of sample: no difference. As trades it is the most traded level and loses like its controls (−9.9 bp vs −9.8 bp out of sample).
+2. **No level holds up across both halves.** The in-sample leads (−1 %: +1.7 points) do not repeat out of sample; the out-of-sample ones (+1 %: +9.5 points, n = 293; +3 %: +12.3, n = 69) were not there in sample, and +2 % goes the other way (−6.8). With 7 levels × 2 halves × 2 widths and the splits, a few "significant" cells are expected by chance; the out-of-sample half has only 60 days.
+3. **First touch, ±1 sigma, session: nothing.** The first touch of the day reverses as often as its controls (−1.1 points in sample, +5.8 out of sample, CIs across 0); levels beyond ±1 sigma reverse *less* in sample (−2.5) and the same out of sample; no session differs out of sample.
+4. **The trades lose the same as the controls, after fees.** Gross of fees the ± 0.30 % zones make +1.8 bp in sample and +0.7 bp out of sample; the fees take ≈ 9 bp. The % levels and their controls are within 0.2 bp of each other in both halves; no level is positive out of sample (−4.7 to −21.3 bp). That is the same picture as #194 (−8.1 bp vs −8.4 bp) and #198 (the walls: ≈ −7 bp): the mechanics lose the fees, wherever the range is.
+5. **The account under C3–C5 loses.** Main zone: −0.18 % of B a day in sample (18 up days of 153, the C3 drawdown reached on 68), −0.24 % out of sample (4 up of 61, C3 on 33); −0.164 BTC out of sample. The ± 0.15 % zone is no better.
+6. **How often the levels are reached** (share of 729 days): +1 % 55 %, −1 % 58 %, +2 % 28 %, −2 % 34 %, +3 % 14 %, −3 % 19 %, the open 96 %. The ±3 % levels are rare (32–76 trades per level and half): their cells are the noisiest and should not be read as an edge.
+
+### Proposal for the owner (tier 2: your decision)
+
+- **Do not trade the open's levels as zones, on either grid.** The 1 % grid with the open changes nothing from #194: no reversal edge over nearby levels and the same ≈ 8 bp loss a trade after fees.
+- **Keep them on the chart as context** (as #157 and #194 decided).
+- The one thing both studies agree on is that the result does not depend on *where* the range is: the loss is the playbook's fee drag (#189, #198). Work on the fees and the exits, not on new levels.
+
+### Caveats and data (#231)
+
+- **Event study:** the 5-minute Binance spot export, 729 days (2024-12-20 → 2026-12-18); in sample 669 days before 2026-10-20, out of sample 60 days. The reversal is the zone's half-width (0.30 % or 0.15 % of the level), much larger than #194's 0.05–0.20 %, so the rates are lower (≈ 20 % vs ≈ 35 %); the comparison with the controls is what counts.
+- **Controls** 0.10–0.50 points from each level on a random side (never closer than half the grid to the next level); the open's fall on both sides. Three per level in the event study (seed 231); three seeds in the trades. Two controls of neighbouring levels can land close to each other.
+- **Trades are the bot's own playbook, not #194's proxy** (the issue asked for one exit per slice and the account under C3–C5, which only `playbook_replay` has): E4's decision at a 5-minute close, the slices' stop entries with the DCA rule, the flow gate and the trend continuation on the 87 perpetual days (Binance spot without the gate elsewhere), one exit per slice with the break-even that pays its fees and the breakout add, B from DVOL, C2–C5. The levels below the previous 5-minute close are the put walls (supports: buys) and those above the call walls (resistances: sells), the nearest three on each side, regime positive (both sides traded, as #194). X5 is the next level in the trade's direction (toward the open for a level beyond it), the runner the one after. Beyond ±3 % there are no levels on one side, so no trades.
+- **The 25 bp minimum stop is a research floor** (`ReplayConfig.min_stop_bp`), not the bot's rule: the swing stop limited by the edge, moved to 25 bp from the decision's close when nearer.
+- "continuation" rows are the bot's trend-continuation trades (perpetual days), which do not belong to a level.
+- In sample / out of sample: before / from 2026-10-20 (#194's split); a trade belongs to the day its first slice filled.
+
+### Method (#231)
+
+Code: `src/agentic_daytrade_lab/research/open_grid.py` (the study, `PctWalls`), `research/open_levels.py` (`grid_pcts`, `pct_prices`, `day_levels(levels=…, control_range=…)`), `research/playbook.py` (`Config.pct_levels` with 0 once, `Config.control_range`), `research/playbook_replay.py` (`min_stop_bp`, a `WallsSource` protocol). The level set is a parameter; the default is #194's and its levels reproduce exactly (`tests/test_research_open_grid.py` freezes them).
+Run it: `adl-research --root research-data open-ranges --levels 0,1,2,3 --report docs/research/open-pct-ranges.md` (≈ 30 minutes of CPU under `nice -n 19`, one process; reads nothing from Deribit). Sidecar: `open-pct-ranges-1pct-grid.json`. Run once, 2026-12-21.
+
+<!-- open-1pct-grid:start -->
+### #231 results: the 1 % grid (+3 %, +2 %, +1 %, 0 % (the open), -1 %, -2 %, -3 %)
+
+Convention: each level's zone is **± 0.30 % of the level's price** (main); ± 0.15 % is the one secondary sensitivity, declared before the run. Run once.
+
+#### 1. Reversal points? (event study)
+
+729 complete UTC days of 5-minute Binance spot candles (2024-12-20 → 2026-12-18; in sample 669 days before 2026-10-20, out of sample 60). 3 controls per level, 0.10-0.50 points from it on a random side, seed 231.
+
+**How often each level is reached** (share of days: the day's high or low reached it; the open, the price came back to it after 00:05):
+
+| level | days reached | share |
+|---|---|---|
+| +3 % | 100 of 729 | 14 % |
+| +2 % | 202 of 729 | 28 % |
+| +1 % | 399 of 729 | 55 % |
+| 0 % (the open) | 698 of 729 | 96 % |
+| -1 % | 421 of 729 | 58 % |
+| -2 % | 248 of 729 | 34 % |
+| -3 % | 141 of 729 | 19 % |
+
+**Reversal = 0.30 % of the level back from it (main: the zone ± 0.30 % of the level's price)**
+
+| split | in: % levels (resolved) | in: controls (resolved) | in: difference, pts (95 % CI) | in: verdict | out: % levels (resolved) | out: controls (resolved) | out: difference, pts (95 % CI) | out: verdict |
+|---|---|---|---|---|---|---|---|---|
+| all | 19.4 % (19,725) | 20.1 % (57,159) | -0.6 (-1.3, -0.0) | the % levels react less | 26.1 % (2,229) | 25.2 % (6,517) | +0.9 (-1.2, +3.0) | no difference shown |
+| +3 % | 26.5 % (608) | 25.1 % (1,943) | +1.4 (-2.6, +5.4) | no difference shown | 43.5 % (69) | 31.2 % (231) | +12.3 (-0.8, +25.4) | no difference shown |
+| +2 % | 23.6 % (1,520) | 21.7 % (4,713) | +1.9 (-0.5, +4.4) | no difference shown | 21.4 % (224) | 28.2 % (592) | -6.8 (-13.3, -0.3) | the % levels react less |
+| +1 % | 19.8 % (3,334) | 19.7 % (10,546) | +0.1 (-1.5, +1.6) | no difference shown | 31.4 % (293) | 21.9 % (980) | +9.5 (+3.5, +15.4) | the % levels react more |
+| 0 % (the open) | 14.8 % (7,989) | 16.8 % (19,740) | -2.0 (-2.9, -1.0) | the % levels react less | 19.1 % (758) | 20.0 % (1,856) | -0.9 (-4.2, +2.5) | no difference shown |
+| -1 % | 22.0 % (3,258) | 20.3 % (10,991) | +1.7 (+0.1, +3.3) | the % levels react more | 28.3 % (410) | 24.9 % (1,399) | +3.3 (-1.6, +8.3) | no difference shown |
+| -2 % | 24.8 % (1,945) | 23.8 % (5,892) | +1.0 (-1.2, +3.2) | no difference shown | 30.7 % (283) | 31.9 % (910) | -1.1 (-7.3, +5.0) | no difference shown |
+| -3 % | 25.1 % (1,071) | 28.2 % (3,334) | -3.0 (-6.1, -0.0) | the % levels react less | 32.8 % (192) | 32.4 % (549) | +0.4 (-7.3, +8.1) | no difference shown |
+| first touch of the day | 23.5 % (2,009) | 24.6 % (5,889) | -1.1 (-3.2, +1.1) | no difference shown | 38.2 % (220) | 32.4 % (648) | +5.8 (-1.6, +13.1) | no difference shown |
+| later touch | 18.9 % (17,716) | 19.5 % (51,270) | -0.6 (-1.3, +0.1) | no difference shown | 24.7 % (2,009) | 24.4 % (5,869) | +0.3 (-1.8, +2.5) | no difference shown |
+| level beyond ±1 sigma | 22.3 % (1,735) | 24.8 % (5,371) | -2.5 (-4.8, -0.2) | the % levels react less | 28.4 % (148) | 29.1 % (364) | -0.7 (-9.4, +7.9) | no difference shown |
+| level inside ±1 sigma | 19.1 % (17,990) | 19.6 % (51,788) | -0.4 (-1.1, +0.2) | no difference shown | 25.9 % (2,081) | 25.0 % (6,153) | +0.9 (-1.2, +3.1) | no difference shown |
+| Asia 00-08 | 17.2 % (6,749) | 18.1 % (17,046) | -1.0 (-2.0, +0.1) | no difference shown | 24.4 % (856) | 25.8 % (2,368) | -1.3 (-4.7, +2.0) | no difference shown |
+| Europe 08-13 | 16.2 % (3,302) | 16.4 % (10,190) | -0.3 (-1.7, +1.2) | no difference shown | 24.2 % (372) | 20.4 % (1,219) | +3.8 (-1.1, +8.7) | no difference shown |
+| US 13-21 | 23.6 % (7,772) | 23.8 % (24,221) | -0.1 (-1.2, +0.9) | no difference shown | 30.2 % (786) | 28.6 % (2,384) | +1.5 (-2.1, +5.2) | no difference shown |
+| late US 21-24 | 15.9 % (1,902) | 16.6 % (5,702) | -0.7 (-2.6, +1.2) | no difference shown | 20.9 % (215) | 18.5 % (546) | +2.4 (-3.9, +8.8) | no difference shown |
+
+**Reversal = 0.15 % of the level back from it (secondary sensitivity: ± 0.15 %)**
+
+| split | in: % levels (resolved) | in: controls (resolved) | in: difference, pts (95 % CI) | in: verdict | out: % levels (resolved) | out: controls (resolved) | out: difference, pts (95 % CI) | out: verdict |
+|---|---|---|---|---|---|---|---|---|
+| all | 28.3 % (21,504) | 29.2 % (62,600) | -0.9 (-1.6, -0.2) | the % levels react less | 34.8 % (2,440) | 33.9 % (7,091) | +0.9 (-1.3, +3.0) | no difference shown |
+| +3 % | 35.6 % (658) | 34.6 % (2,110) | +1.0 (-3.2, +5.1) | no difference shown | 49.3 % (71) | 38.9 % (244) | +10.4 (-2.8, +23.5) | no difference shown |
+| +2 % | 33.0 % (1,673) | 31.5 % (5,179) | +1.5 (-1.1, +4.1) | no difference shown | 31.3 % (246) | 37.9 % (662) | -6.6 (-13.5, +0.3) | no difference shown |
+| +1 % | 29.1 % (3,660) | 29.0 % (11,599) | +0.1 (-1.6, +1.8) | no difference shown | 38.4 % (318) | 30.8 % (1,073) | +7.6 (+1.6, +13.6) | the % levels react more |
+| 0 % (the open) | 23.3 % (8,702) | 25.8 % (21,699) | -2.5 (-3.6, -1.5) | the % levels react less | 28.5 % (841) | 29.2 % (2,032) | -0.6 (-4.3, +3.0) | no difference shown |
+| -1 % | 30.9 % (3,556) | 29.7 % (12,058) | +1.2 (-0.5, +3.0) | no difference shown | 36.9 % (452) | 34.1 % (1,520) | +2.9 (-2.2, +7.9) | no difference shown |
+| -2 % | 34.6 % (2,111) | 32.6 % (6,389) | +2.0 (-0.4, +4.3) | no difference shown | 40.5 % (304) | 39.9 % (979) | +0.5 (-5.8, +6.8) | no difference shown |
+| -3 % | 33.8 % (1,144) | 36.7 % (3,566) | -2.9 (-6.1, +0.3) | no difference shown | 40.9 % (208) | 39.4 % (581) | +1.5 (-6.3, +9.2) | no difference shown |
+| first touch of the day | 33.2 % (2,009) | 34.8 % (5,893) | -1.6 (-4.0, +0.8) | no difference shown | 44.5 % (220) | 41.2 % (650) | +3.3 (-4.3, +10.9) | no difference shown |
+| later touch | 27.9 % (19,495) | 28.7 % (56,707) | -0.8 (-1.5, -0.1) | the % levels react less | 33.8 % (2,220) | 33.2 % (6,441) | +0.6 (-1.7, +2.9) | no difference shown |
+| level beyond ±1 sigma | 32.0 % (1,888) | 33.7 % (5,833) | -1.7 (-4.1, +0.7) | no difference shown | 38.8 % (160) | 38.8 % (392) | -0.0 (-9.0, +8.9) | no difference shown |
+| level inside ±1 sigma | 28.0 % (19,616) | 28.8 % (56,767) | -0.8 (-1.5, -0.0) | the % levels react less | 34.5 % (2,280) | 33.7 % (6,699) | +0.9 (-1.4, +3.1) | no difference shown |
+| Asia 00-08 | 25.5 % (7,320) | 27.4 % (18,651) | -1.9 (-3.1, -0.7) | the % levels react less | 32.6 % (925) | 34.3 % (2,565) | -1.6 (-5.2, +1.9) | no difference shown |
+| Europe 08-13 | 25.3 % (3,634) | 25.7 % (11,239) | -0.4 (-2.1, +1.2) | no difference shown | 32.2 % (413) | 29.7 % (1,338) | +2.5 (-2.6, +7.7) | no difference shown |
+| US 13-21 | 32.8 % (8,409) | 32.9 % (26,355) | -0.2 (-1.3, +1.0) | no difference shown | 40.1 % (863) | 37.1 % (2,581) | +3.0 (-0.8, +6.7) | no difference shown |
+| late US 21-24 | 26.0 % (2,141) | 25.5 % (6,355) | +0.4 (-1.7, +2.6) | no difference shown | 28.5 % (239) | 28.5 % (607) | -0.0 (-6.8, +6.7) | no difference shown |
+
+#### 2. As trades (the bot's playbook on % walls)
+
+30 s bars 2026-05-20 → 2026-12-19 (214 days, 87 on the Deribit perpetual with its flow gate, Binance spot elsewhere). In sample before 2026-10-20, out of sample from it. Stop at least 25 bp from the decision's close. A trade belongs to the day its first slice filled.
+
+#### Zone ± 0.30 % of the level's price (main)
+
+**Per trade, C3-C5 out of the way** (R and bp net of every fill's fee; controls: 3 seeds pooled)
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| % levels, in sample | 1,907 | 49 | -0.18 (-0.21, -0.14) | -7.3 (-9.0, -5.6) | +1.8 | -334.7 | 0.58 | 32 % | 45 % | 3.1 |
+| controls, in sample | 5,004 | 48 | -0.17 (-0.19, -0.15) | -7.1 (-8.2, -6.1) | +1.9 | -863.6 | 0.59 | 33 % | 44 % | 3.1 |
+| **% levels, out of sample** | 1,321 | 47 | -0.18 (-0.22, -0.14) | -8.2 (-10.3, -6.1) | +0.7 | -242.6 | 0.54 | 29 % | 46 % | 2.5 |
+| controls, out of sample | 3,324 | 46 | -0.19 (-0.22, -0.17) | -8.3 (-9.7, -7.0) | +0.6 | -639.6 | 0.53 | 31 % | 44 % | 2.5 |
+
+**By level** (E [bp] per trade, n in brackets)
+
+| level | in: % levels | in: controls | out: % levels | out: controls |
+|---|---|---|---|---|
+| +3 % | -5.6 (32) | -11.2 (98) | -7.7 (50) | -11.6 (133) |
+| +2 % | -5.2 (121) | -2.5 (312) | -7.2 (110) | -8.0 (313) |
+| +1 % | -4.8 (357) | -6.5 (947) | -4.7 (197) | -3.3 (513) |
+| 0 % (the open) | -7.5 (699) | -7.2 (1,827) | -9.9 (385) | -9.8 (959) |
+| -1 % | -9.4 (418) | -6.1 (1,102) | -4.9 (299) | -7.5 (678) |
+| -2 % | -7.4 (185) | -12.2 (482) | -10.3 (178) | -10.2 (446) |
+| -3 % | -8.6 (76) | -8.2 (167) | -21.3 (57) | -13.2 (180) |
+| continuation | -10.6 (19) | -8.1 (69) | -9.5 (45) | -6.0 (102) |
+
+**By session** (E [bp], n)
+
+| session | in: % levels | in: controls | out: % levels | out: controls |
+|---|---|---|---|---|
+| Asia 00-08 | -8.6 (570) | -7.4 (1,628) | -7.1 (498) | -9.9 (1,261) |
+| Europe 08-13 | -7.1 (352) | -7.0 (951) | -10.2 (244) | -10.4 (593) |
+| US 13-21 | -6.2 (795) | -6.8 (1,978) | -9.8 (456) | -6.8 (1,145) |
+| late US 21-24 | -8.1 (190) | -8.1 (447) | -3.0 (123) | -4.3 (325) |
+
+**The account with C3-C5** (the % levels; day P&L in % of that day's B; C3 -0.5 %, C4 +1 %, C5 -1.5 % a week)
+
+| | days | with a trade | mean % of B | median | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|
+| in sample | 153 | 120 | -0.178 | -0.239 | 18 | 68 | 9 | 33 | -0.15780 |
+| out of sample | 61 | 56 | -0.235 | -0.498 | 4 | 33 | 4 | 5 | -0.16418 |
+
+#### Zone ± 0.15 % of the level's price (secondary sensitivity)
+
+**Per trade, C3-C5 out of the way** (R and bp net of every fill's fee; controls: 3 seeds pooled)
+
+| | n | win % | E [R] (95 % CI) | E [bp] (95 % CI) | gross bp | total R | PF | at -1 R | exit 1 | slices |
+|---|---|---|---|---|---|---|---|---|---|---|
+| % levels, in sample | 1,774 | 44 | -0.22 (-0.25, -0.18) | -8.6 (-10.0, -7.1) | +0.3 | -388.4 | 0.51 | 29 % | 44 % | 2.7 |
+| controls, in sample | 5,153 | 44 | -0.21 (-0.23, -0.19) | -8.0 (-8.9, -7.1) | +1.0 | -1067.4 | 0.53 | 30 % | 41 % | 2.8 |
+| **% levels, out of sample** | 1,111 | 42 | -0.21 (-0.26, -0.17) | -8.3 (-10.2, -6.3) | +0.6 | -236.4 | 0.52 | 28 % | 42 % | 2.2 |
+| controls, out of sample | 3,198 | 42 | -0.22 (-0.24, -0.19) | -8.0 (-9.2, -6.9) | +0.9 | -695.2 | 0.51 | 29 % | 42 % | 2.3 |
+
+**By level** (E [bp] per trade, n in brackets)
+
+| level | in: % levels | in: controls | out: % levels | out: controls |
+|---|---|---|---|---|
+| +3 % | -3.2 (32) | -8.4 (97) | -10.2 (47) | -5.7 (133) |
+| +2 % | -11.4 (103) | -5.9 (338) | -8.8 (108) | -7.0 (276) |
+| +1 % | -6.7 (291) | -8.9 (957) | -8.4 (151) | -3.9 (487) |
+| 0 % (the open) | -10.0 (724) | -8.0 (1,942) | -10.0 (360) | -9.0 (978) |
+| -1 % | -7.0 (370) | -6.9 (1,109) | -4.8 (238) | -8.8 (691) |
+| -2 % | -10.3 (169) | -9.2 (518) | -7.2 (136) | -9.3 (419) |
+| -3 % | -7.5 (72) | -8.8 (155) | -13.3 (55) | -11.2 (174) |
+| continuation | +10.4 (13) | -14.5 (37) | -2.5 (16) | -9.3 (40) |
+
+**By session** (E [bp], n)
+
+| session | in: % levels | in: controls | out: % levels | out: controls |
+|---|---|---|---|---|
+| Asia 00-08 | -9.2 (579) | -8.3 (1,650) | -7.5 (425) | -8.6 (1,242) |
+| Europe 08-13 | -8.5 (323) | -8.1 (965) | -9.8 (191) | -9.0 (604) |
+| US 13-21 | -8.1 (724) | -7.9 (2,047) | -9.5 (392) | -7.6 (1,096) |
+| late US 21-24 | -8.6 (148) | -7.5 (491) | -3.8 (103) | -4.7 (256) |
+
+**The account with C3-C5** (the % levels; day P&L in % of that day's B; C3 -0.5 %, C4 +1 %, C5 -1.5 % a week)
+
+| | days | with a trade | mean % of B | median | days up | at C3 (≤ -0.45 %) | C4 reached | days under C5's lock | total BTC |
+|---|---|---|---|---|---|---|---|---|---|
+| in sample | 153 | 117 | -0.211 | -0.205 | 15 | 66 | 5 | 36 | -0.19552 |
+| out of sample | 61 | 53 | -0.237 | -0.354 | 6 | 28 | 0 | 8 | -0.16869 |
+
+<!-- open-1pct-grid:end -->

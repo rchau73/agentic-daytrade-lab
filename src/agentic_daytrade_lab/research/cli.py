@@ -9,6 +9,7 @@
     adl-research weekend-sigma --report docs/research/weekend-sigma.md        # #190
     adl-research exit-merge --report docs/research/exit-merge-rule.md         # #193
     adl-research open-ranges --report docs/research/open-pct-ranges.md        # #194
+    adl-research open-ranges --levels 0,1,2,3 --report docs/research/open-pct-ranges.md  # #231
     adl-research walls-rebuild                                 # #198: walls from the chains
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
     adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md  # #210
@@ -34,6 +35,7 @@ from agentic_daytrade_lab.research import (
     exit_merge,
     exits_per_slice,
     maker_orders,
+    open_grid,
     open_ranges,
     playbook_study,
     pullback_slices,
@@ -115,6 +117,12 @@ def _parser() -> argparse.ArgumentParser:
                 "--no-case-fetch",
                 action="store_true",
                 help="do not fetch the named case's public trades (2026-12-20) from Deribit",
+            )
+            sp.add_argument(
+                "--levels",
+                default="0.5,1,1.5,2",
+                help="the symmetric grid in %% (0 = the open), e.g. 0,1,2,3 (#231); the default "
+                "is #194's study",
             )
     sub.add_parser("walls-rebuild", help="#198: hourly walls from the copied option chains")
     pr = sub.add_parser("playbook-replay", help="#198: the bot's playbook on the rebuilt walls")
@@ -201,6 +209,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "playbook-replay":
         return playbook_study.run(store, args.report, fetch=not args.no_journal)
     if args.command == "open-ranges":
+        levels = open_grid.parse_levels(args.levels)
+        if levels != open_ranges.PCTS:
+            return open_grid.run(store, args.report, levels)
         return open_ranges.run(store, args.report, fetch_case=not args.no_case_fetch)
     return 2
 

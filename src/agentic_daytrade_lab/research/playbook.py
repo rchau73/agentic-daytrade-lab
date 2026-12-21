@@ -133,6 +133,8 @@ class Config:
     levels: str = "walls"
     """"walls" (the strike-grid proxy) or "open_pct" (the open's ± % levels, #194)."""
     pct_levels: tuple[float, ...] = (0.5, 1.0, 1.5, 2.0)
+    """For "open_pct": the symmetric grid in % (each ± p; 0 = the open itself, once). The
+    default is #194's ±0.5…2 %."""
     shape: str = "sym"
     """For "open_pct": "sym" = [L - w, L + w]; "inner" = only the side toward the open
     ([L, L + w] below the open); "outer" = only the side away from it ([L - w, L])."""
@@ -141,6 +143,9 @@ class Config:
     control_seed: int | None = None
     """For "open_pct": each % level moved to a matched control, 0.10-0.25 points away from it
     on a random side (as #157), seeded per day and level."""
+    control_range: tuple[float, float] = (0.10, 0.25)
+    """For "open_pct" with `control_seed`: how far (points) a control lies from its level; #194's
+    0.10-0.25 by default, #231's 1 % grid uses 0.10-0.50."""
     fees_in_r: bool = True
     """R includes the round trip's taker fees: risk = |entry - stop| + 2 x fee x entry."""
 
@@ -211,13 +216,19 @@ def exit_plan(
 # --------------------------------------------------------------------------- days and walls
 
 
-def open_pct(pct: float, d: int, control_seed: int | None) -> float:
-    """The % level `pct` of day `d`, or, with a seed, its matched control: 0.10-0.25 points away
-    on a random side (as #157), the same for a given seed, day and level."""
+def open_pct(
+    pct: float,
+    d: int,
+    control_seed: int | None,
+    control_range: tuple[float, float] = (0.10, 0.25),
+) -> float:
+    """The % level `pct` of day `d`, or, with a seed, its matched control: `control_range` points
+    away (0.10-0.25 by default) on a random side (as #157), the same for a given seed, day and
+    level."""
     if control_seed is None:
         return pct
     rng = random.Random(control_seed * 1_000_003 + d * 101 + round(pct * 10))
-    return pct + rng.choice((-1.0, 1.0)) * rng.uniform(0.10, 0.25)
+    return pct + rng.choice((-1.0, 1.0)) * rng.uniform(*control_range)
 
 
 def proxy_walls(
@@ -504,8 +515,8 @@ class Playbook:
             return out
         day_open = self.days.open[d]
         for p in cfg.pct_levels:
-            for sign in (1.0, -1.0):
-                pct = open_pct(sign * p, d, cfg.control_seed)
+            for sign in (1.0, -1.0) if p != 0 else (1.0,):
+                pct = open_pct(sign * p, d, cfg.control_seed, cfg.control_range)
                 level = day_open * (1 + pct / 100)
                 if cfg.range_pct is not None:
                     w = level * cfg.range_pct / 100
@@ -567,7 +578,8 @@ class Playbook:
             ranges = [(lo, hi) for _, lo, hi, _, _ in cands]
             o = self.days.open[d]
             w = (cands[0][2] - cands[0][1]) / 2 if cands else 0.0
-            ranges.append((o - w, o + w))
+            if (o - w, o + w) not in ranges:
+                ranges.append((o - w, o + w))
         beyond = [r for r in ranges if (r[0] > own[1] if side == LONG else r[1] < own[0])]
         return sorted(beyond, key=lambda r: side * r[0])
 
