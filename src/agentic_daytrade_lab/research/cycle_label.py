@@ -26,23 +26,22 @@ public CSV first and, when FRED does not answer, Yahoo Finance's public chart (u
 cycle store lacks (all of them with `refresh`). Read only: nothing in the bot reads this.
 """
 
-import json
 import logging
 import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from agentic_daytrade_lab.research.cross_asset import (
     BTC_UTC,
-    NEW_YORK,
     Closes,
     CrossAssetStore,
     Fetch,
+    fetch_chart,
     fetch_fred,
 )
 
@@ -64,7 +63,6 @@ BTC_DAILY = "BTC_DAILY"
 BTC_HISTORY = "BTC_HISTORY"
 """BTC's daily price before the candles: FRED's Coinbase series (CBBTCUSD), else Yahoo's."""
 EQUITIES = ("NASDAQ100", "SP500")
-CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 HISTORY_START = date(2014, 12, 1)
 FETCH_PAUSE_S = 5.0
 BINANCE_SOURCE = "binance BTCUSDT 5m (00:00 UTC)"
@@ -235,34 +233,6 @@ SOURCES = (
 )
 
 
-def parse_chart(text: str, today: date, utc_days: bool) -> Closes:
-    """Yahoo's chart JSON: a bar's time is its day's start (New York, or UTC for crypto); the
-    bar of today is still open and is left out."""
-    body = json.loads(text)
-    result = (body.get("chart") or {}).get("result") or []
-    if not result:
-        raise ValueError(f"chart: no data in the answer ({text[:60]!r})")
-    chart = result[0]
-    times = chart.get("timestamp") or []
-    closes = chart["indicators"]["quote"][0].get("close") or []
-    zone = UTC if utc_days else NEW_YORK
-    out: Closes = {}
-    for ts, close in zip(times, closes, strict=False):
-        if close is None or not math.isfinite(float(close)):
-            continue
-        day = datetime.fromtimestamp(int(ts), zone).date()
-        if day < today:
-            out[day] = float(close)
-    return out
-
-
-def fetch_chart(fetch: Fetch, source: Source, start: date, today: date) -> Closes:
-    first = int(datetime(start.year, start.month, start.day, tzinfo=UTC).timestamp())
-    last = int(datetime(today.year, today.month, today.day, tzinfo=UTC).timestamp()) + DAY_S
-    query = {"period1": str(first), "period2": str(last), "interval": "1d"}
-    return parse_chart(fetch(CHART_URL.format(symbol=source.yahoo), query), today, source.utc_days)
-
-
 def fetch_history(
     store: CycleStore,
     fetch: Fetch,
@@ -282,7 +252,7 @@ def fetch_history(
             (f"FRED {source.fred}", partial(fetch_fred, fetch, source.fred, HISTORY_START)),
             (
                 f"Yahoo Finance {source.yahoo} (unofficial)",
-                partial(fetch_chart, fetch, source, HISTORY_START, today),
+                partial(fetch_chart, fetch, source.yahoo, HISTORY_START, today, source.utc_days),
             ),
         ]
         errors = []
