@@ -5,8 +5,9 @@ adl-candles check --instrument BTC-PERPETUAL --hours 1
 adl-candles record --instrument BTC-PERPETUAL
 adl-candles age --instrument BTC-PERPETUAL   # health: exit 0 when the last candle is < 2 min old
 adl-candles retain [--dry-run]   # once a day: record the past days' wall touches, roll old
-                                 # candles and walls up, delete past 2 years, and delete raw
-                                 # flow past 5 days and equity snapshots past 2 years
+                                 # candles and walls up, delete past 2 years, delete raw flow
+                                 # past ADL_RAW_FLOW_DAYS (90) and equity snapshots past 2 years,
+                                 # and guard the disk (under 5 GB free: oldest raw flow first)
 adl-walls record                 # the bot's asset (ADL_ASSET), one row a minute
 adl-walls age                    # health: exit 0 when the last wall row is < 3 min old
 adl-walls touches --days 7       # the walls' touch records of the last 7 UTC days (today so far)
@@ -49,6 +50,7 @@ from agentic_daytrade_lab.data.deribit import (
     live_trades,
     trades_channel,
 )
+from agentic_daytrade_lab.data.disk import free_bytes, guard_disk
 from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
 from agentic_daytrade_lab.data.range_widths import (
     SIDES,
@@ -61,6 +63,7 @@ from agentic_daytrade_lab.data.range_widths import (
     settings_path,
 )
 from agentic_daytrade_lab.data.retention import (
+    RAW_FLOW_DAYS,
     WALL_LADDER,
     Action,
     apply,
@@ -116,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return check(args.instrument, args.hours)
     if args.command == "retain":
-        return retain(store, datetime.now(UTC).date(), args.dry_run)
+        raw_days = Settings().raw_flow_days
+        return retain(store, datetime.now(UTC).date(), args.dry_run, raw_days=raw_days)
     if args.command == "age":
         return health.check("candles", store.root, args.instrument, datetime.now(UTC), args.max_age)
     asyncio.run(record(store, args.instrument))
@@ -146,12 +150,16 @@ def retain(
     dry_run: bool,
     flow: FlowStore | None = None,
     walls: WallStore | None = None,
+    raw_days: int = RAW_FLOW_DAYS,
+    free: Callable[[], int] | None = None,
 ) -> int:
     """Apply the retention ladder to every instrument's candles and every asset's walls (or only
     print the plan).
 
-    The same daily run deletes raw flow past 5 days and the account's equity snapshots past two
-    years (#155), so one scheduled job keeps the disk bounded.
+    The same daily run deletes raw flow past `raw_days` (90, #240) and the account's equity
+    snapshots past two years (#155), so one scheduled job keeps the disk bounded. Then the disk
+    guard (#240) reads the data volume's free space (`free`, by default the store's filesystem):
+    under 10 GB it warns, under 5 GB it deletes the oldest raw flow days, nothing else.
     It first records the touch statistics of every ended day that has none yet (#104), before
     the walls' 1-minute rows are rolled up.
     """
@@ -165,8 +173,9 @@ def retain(
                 logging.info("%s wall touches %s: %d walls", asset, day, len(found))
                 if not dry_run:
                     touches.write(asset, day, found)
-    for kind, instrument, day in clean_flow(flow, today, dry_run):
+    for kind, instrument, day in clean_flow(flow, today, dry_run, raw_days):
         logging.info("%s flow %s %s delete", instrument, kind, day)
+    guard_disk(flow, today, free or (lambda: free_bytes(store.root)), dry_run)
     for asset, day in clean_account(AccountStore(store.root), today, dry_run):
         logging.info("%s equity snapshots %s delete", asset, day)
     for instrument in store.instruments():

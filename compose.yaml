@@ -29,6 +29,9 @@ x-recorder: &recorder
     # monitor (and read only by the bot, for the defended levels' shadow thresholds, #178). A file `adl-walls ranges set` wrote before #166 under /app/data/settings is
     # moved there when the walls recorder starts.
     - ADL_SETTINGS_DIR=/app/settings
+    # How many days retention keeps the raw flow (#240): passed only when set, else 90
+    # (config.py). Only the retention service reads it.
+    - ADL_RAW_FLOW_DAYS
   volumes:
     # A named volume by default; set ADL_DATA_DIR=./data to keep the Parquet files on the host.
     - ${ADL_DATA_DIR:-data}:/app/data
@@ -85,8 +88,10 @@ services:
       start_period: 30m
       start_interval: 5s
 
-  # Retention, once a day: roll old candles and walls up, delete raw flow past 5 days and the
-  # account's equity snapshots (#155) past 2 years. A sleep
+  # Retention, once a day: roll old candles and walls up, delete raw flow past 90 days
+  # (ADL_RAW_FLOW_DAYS, #240) and the account's equity snapshots (#155) past 2 years, then guard
+  # the disk: under 10 GB free it warns (the monitor's top bar shows it too), under 5 GB it deletes
+  # the oldest raw flow days until 5 GB are free, never anything else. A sleep
   # loop rather than cron: the slim image has no cron daemon (and cron wants root); the job is
   # idempotent, so running it at every start and then every 24 h is enough, and Docker restarts
   # the loop if it dies. The trap makes `down` stop it at once instead of waiting out the sleep.

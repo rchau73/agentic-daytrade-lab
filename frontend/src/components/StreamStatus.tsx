@@ -68,6 +68,17 @@ export function FreshnessChips({ view }: { view: StreamView }) {
             {view.flowFeed}
           </span>
         )}
+        {view.disk && (
+          <span
+            role="status"
+            className={`rounded-full border px-2 py-0.5 text-[12px] ${CHIP[view.disk.state === "critical" ? "stale" : "warn"]}`}
+            data-testid="disk"
+            data-state={view.disk.state}
+            title={view.disk.title}
+          >
+            {view.disk.text}
+          </span>
+        )}
       </div>
     </section>
   );

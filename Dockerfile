@@ -22,6 +22,8 @@ COPY src /src/src
 RUN /opt/venv/bin/pip install --no-deps /src
 
 FROM python:3.13-slim
+# scripts/deploy.sh reads the source label (#240): an untagged image is this project's, and may be
+# pruned, only when it carries exactly this repository's URL. Keep it as it is.
 LABEL org.opencontainers.image.source="https://github.com/rchau73/agentic-daytrade-lab" \
       org.opencontainers.image.description="Agentic Day-Trade Lab: the market-data recorders and the monitor" \
       org.opencontainers.image.licenses="MIT"

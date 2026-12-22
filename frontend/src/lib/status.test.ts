@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FreshnessMessage } from "../schema";
 import { freshness } from "./fixtures";
 import type { Freshness, Link } from "./market";
-import { formatAge, streamView } from "./status";
+import { diskView, formatAge, streamView } from "./status";
 
 const OPEN: Link = { state: "open", attempt: 0, retryAt: null, lostAt: null, refused: null };
 
@@ -53,6 +53,29 @@ describe("Scenario: the stream drops", () => {
     const view = streamView(link, null, 0);
     expect(view.state).toBe("lost");
     expect(view.banner).toContain("schema version 2");
+  });
+});
+
+describe("the disk guard (#240): the data volume's free space on the data-age card", () => {
+  it("nothing when the disk is fine or unknown (an older server)", () => {
+    expect(streamView(OPEN, fresh(), 0).disk).toBeNull();
+    expect(streamView(OPEN, fresh({ disk: { free_gb: 120, total_gb: 460, state: "ok" } }), 0).disk).toBeNull();
+    expect(diskView(undefined)).toBeNull();
+  });
+
+  it("under 10 GB a warning, under 5 GB what retention will delete", () => {
+    const low = streamView(OPEN, fresh({ disk: { free_gb: 8.24, total_gb: 460, state: "low" } }), 0);
+    expect(low.disk).toMatchObject({ state: "low", text: "! Disk 8.2 GB free" });
+    expect(low.disk?.title).toContain("Under 10 GB free");
+    const critical = diskView({ free_gb: 4, total_gb: 460, state: "critical" });
+    expect(critical).toMatchObject({ state: "critical", text: "× Disk 4.0 GB free" });
+    expect(critical?.title).toContain("deletes the oldest raw flow days");
+    expect(critical?.title).toContain("never candles, walls or the journal");
+  });
+
+  it("the warning stays while the stream is lost", () => {
+    const lost = fresh({ stream: "reconnecting", disk: { free_gb: 3, total_gb: 460, state: "critical" } });
+    expect(streamView(OPEN, lost, 0).disk?.state).toBe("critical");
   });
 });
 

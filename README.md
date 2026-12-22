@@ -65,7 +65,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-candles backfill --start 2026-12-16 --end 2026-12-17   # Parquet under data/
 .venv/bin/adl-candles check --hours 6      # our 5 m (from 30 s) vs Deribit's own candles
 .venv/bin/adl-candles record               # live, from the trades WebSocket
-.venv/bin/adl-candles retain               # daily: record the ended days' wall touches, roll old candles and walls up, raw flow kept 5 days, equity snapshots 2 years
+.venv/bin/adl-candles retain               # daily: record the ended days' wall touches, roll old candles and walls up, raw flow kept 90 days (ADL_RAW_FLOW_DAYS), equity snapshots 2 years; under 10 GB free it warns, under 5 GB it deletes the oldest raw flow days, nothing else
 .venv/bin/adl-walls record                 # 0DTE walls a minute; range = wall ± 0.10/0.20/0.30 % by UTC day type (ADL_WALL_HALF_WIDTH_PCT_*, ADL_HOLIDAYS)
 .venv/bin/adl-walls ranges show            # the active half-widths, their source (file or env), today's day type and ranges
 .venv/bin/adl-walls ranges set --normal 0.15   # change them at runtime (#139): the recorder's next minute, no restart
@@ -110,6 +110,9 @@ scripts/deploy.sh guard               # is it safe to load the machine now? exit
 scripts/deploy.sh status              # containers, health, each one's image id (OLD IMAGE when not recreated), data age
 scripts/deploy.sh logs walls --follow # one service's logs (all of them without a name)
 scripts/deploy.sh up --tag <sha>      # run the image CI pushed for that commit; an older sha = rollback
+scripts/deploy.sh rollback            # back to the image before the last deploy (:rollback-1), same guard
+                                      # (each healthy `up` keeps :local, :rollback-1, :rollback-2 and removes
+                                      # this project's older images only; never another project's, never forced)
 scripts/deploy.sh down                # stop the stack; the data volume is kept
 scripts/deploy.sh start-bot           # the owner only: start the bot on Deribit testnet (#109)
 scripts/deploy.sh stop-bot            # no new entries; resting entries cancelled, stops kept

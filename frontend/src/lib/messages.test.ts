@@ -23,6 +23,16 @@ describe("parseMessage", () => {
     }
   });
 
+  it("reads the disk's free space (#240), and a freshness without it (an older server)", () => {
+    const low = freshness({ disk: { free_gb: 8.2, total_gb: 460, state: "low" } });
+    expect(parseMessage(JSON.stringify(low))).toEqual({ ok: true, message: low });
+    const older = freshness();
+    delete (older.data as { disk?: unknown }).disk;
+    expect(parseMessage(JSON.stringify(older))).toMatchObject({ ok: true });
+    const bad = freshness({ disk: { free_gb: 8.2, total_gb: 460, state: "full" as "low" } });
+    expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
   it("refuses a schema version it does not know", () => {
     const parsed = parseMessage(JSON.stringify({ ...message(candle()), v: 2 }));
     expect(parsed).toMatchObject({ ok: false, reason: "version", detail: "schema version 2" });

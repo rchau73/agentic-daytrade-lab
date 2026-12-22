@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     # under these exact names, and ADL_FLOW_RAW=true. Without both, the flow stays on the
     # public 100 ms channels.
     flow_raw: bool = False
+    # How many days the raw flow (every book change and trade, #102) is kept (PRD v3.27, #240):
+    # the retention service deletes older days. The disk guard (data.disk) deletes the oldest
+    # sooner when the data volume runs under 5 GB free.
+    raw_flow_days: int = Field(default=90, ge=1)
     deribit_mainnet_read_client_id: SecretStr | None = Field(
         default=None, validation_alias="DERIBIT_MAINNET_READ_CLIENT_ID"
     )
