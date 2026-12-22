@@ -98,4 +98,4 @@ CI builds the image on every pull request and pushes `ghcr.io/rchau73/agentic-da
 
 No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of any ranked wall range (ranks 1-3, #164), the bot has a trade open or the data is stale. An agent waits (`up --wait`) or reports; only the owner uses `--force`. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
 An agent that deploys checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
-Rollback is `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script.
+Rollback is `scripts/deploy.sh rollback` (the image before the last deploy, kept as `:rollback-1`; `:rollback-2` is the one before) or `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script, and it removes only this project's older images (#240), never another project's.

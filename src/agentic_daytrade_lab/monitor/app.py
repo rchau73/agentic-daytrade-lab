@@ -24,6 +24,7 @@ No authentication yet: it listens on
 import asyncio
 import contextlib
 import logging
+import shutil
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ from agentic_daytrade_lab.analyst.report import ReportStore
 from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
+from agentic_daytrade_lab.data.disk import GB, disk_state
 from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.cases import CasesPage, cases_routes
@@ -54,6 +56,7 @@ from agentic_daytrade_lab.monitor.schema import (
     AnalystReport,
     AnalystReportList,
     CandleHistory,
+    DiskData,
     FlowFeed,
     FreshnessData,
     FreshnessMessage,
@@ -86,6 +89,8 @@ Feeds = Callable[[], AsyncGenerator[tuple[str, Any], None]]
 again to subscribe again (a book sequence gap needs a new snapshot)."""
 FeedKind = Callable[[], FlowFeed | None]
 """Which channels feed the flow now ("raw" or "100ms"); None: no flow stream."""
+DiskReader = Callable[[], DiskData | None]
+"""The data volume's free space now (#240); None: it cannot be read."""
 RAW_PUBLISH_EVERY = 0.05
 """On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
 
@@ -112,6 +117,28 @@ def no_flow() -> FlowFeed | None:
     return None
 
 
+def no_disk() -> DiskData | None:
+    return None
+
+
+def disk_reader(root: Path) -> DiskReader:
+    """The free space of the filesystem holding `root` (#240): in the container, the data volume
+    the monitor mounts read only, the same one the recorders fill. `statvfs`: cheap every second."""
+
+    def read() -> DiskData | None:
+        try:
+            usage = shutil.disk_usage(root)
+        except OSError:
+            return None
+        return DiskData(
+            free_gb=round(usage.free / GB, 1),
+            total_gb=round(usage.total / GB, 1),
+            state=disk_state(usage.free),
+        )
+
+    return read
+
+
 @dataclass
 class Settings:
     publish_every: float = 0.25  # forming candles at most 4 times a second (ADR 0008)
@@ -133,8 +160,10 @@ class MarketService:
         levels: Levels | None = None,
         flow_feed: FeedKind = no_flow,
         trades: TradeJournal | None = None,
+        disk: DiskReader = no_disk,
     ) -> None:
         self.market = market
+        self._disk = disk
         self.trades = trades
         self._flow_feed = flow_feed
         self._feed = feed
@@ -167,6 +196,7 @@ class MarketService:
                 stream=stream.state,
                 since=stream.since,
                 flow_feed=self._flow_feed(),
+                disk=self._disk(),
             ),
         )
 

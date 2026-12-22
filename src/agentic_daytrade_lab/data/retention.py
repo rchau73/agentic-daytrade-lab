@@ -13,7 +13,9 @@ limit; past it, the day is rolled up into a coarser interval and the finer files
 The 0DTE walls follow the same ladder from 1 minute instead of 30 s (`WALL_LADDER`, #74): a
 coarser wall row is the wall row at that candle's close, not an average (`walls_at_close`).
 
-Raw flow (the DOM and Times & Trades messages) is kept 5 days, then deleted (`clean_flow`).
+Raw flow (the DOM and Times & Trades messages) is kept 90 days (PRD v3.27, #240; the setting
+`ADL_RAW_FLOW_DAYS`), then deleted (`clean_flow`); the disk guard (`data.disk`) deletes the
+oldest raw flow days sooner when the data volume runs under 5 GB free.
 The account's equity snapshots (#155, one a minute) are kept two years, then deleted
 (`clean_account`), as the per-second flow features.
 
@@ -136,9 +138,10 @@ def apply_walls(store: WallStore, asset: str, plan: list[Action]) -> None:
         store.delete_day(asset, action.interval, action.day)
 
 
-RAW_FLOW_DAYS = 5
-"""Raw DOM and Times & Trades (millisecond book updates and aggressions): the last 5 days only
-(PRD v3.13). They are big and only needed to recompute or study recent flow."""
+RAW_FLOW_DAYS = 90
+"""Raw DOM and Times & Trades (millisecond book updates and aggressions): the last 90 days (PRD
+v3.27, #240; 5 days before), enough to study the flow over a quarter. The default of the setting
+`ADL_RAW_FLOW_DAYS` (`Settings.raw_flow_days`). They are big: the disk guard watches the space."""
 
 
 def expired(days: list[date], today: date, keep: int) -> list[date]:
@@ -146,15 +149,18 @@ def expired(days: list[date], today: date, keep: int) -> list[date]:
     return [day for day in sorted(days) if (today - day).days > keep]
 
 
-def clean_flow(store: FlowStore, today: date, dry_run: bool = False) -> list[tuple[str, str, date]]:
-    """Delete raw flow days past 5 days and per-second feature days past 2 years.
+def clean_flow(
+    store: FlowStore, today: date, dry_run: bool = False, raw_days: int = RAW_FLOW_DAYS
+) -> list[tuple[str, str, date]]:
+    """Delete raw flow days past `raw_days` (90 by default) and per-second feature days past
+    2 years.
 
     Returns what was (or, with `dry_run`, would be) deleted as (kind, instrument, day).
     Per-second features follow the candles' two-year limit; rolling them up to a coarser grain
     is not defined yet (which columns sum, which keep the last value), so they stay at 1 s.
     """
     deleted = []
-    for kind, keep in (("raw", RAW_FLOW_DAYS), ("features", MAX_AGE_DAYS)):
+    for kind, keep in (("raw", raw_days), ("features", MAX_AGE_DAYS)):
         for instrument in store.instruments(kind):
             for day in expired(store.days(instrument, kind), today, keep):
                 if not dry_run:

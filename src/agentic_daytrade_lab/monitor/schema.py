@@ -28,6 +28,8 @@ TradingMode = Literal["counted", "test"]
 """The owner's switch (#227, C12): a trade opened in `test` counts in no metric."""
 FlowFeed = Literal["raw", "100ms"]
 """Which Deribit channels feed `/ws/flow` (#102): raw (every change, a mainnet key) or 100 ms."""
+DiskState = Literal["ok", "low", "critical"]
+"""The data volume's free space (#240): ok >= 10 GB, low < 10 GB, critical < 5 GB."""
 TradeEventKind = Literal["signal", "entry", "exit", "stop"]
 OpenTradeStatus = Literal["watching", "building", "open"]
 """watching: a look-to decision, no slice yet; building: slices being added; open: the exits."""
@@ -91,12 +93,26 @@ class IndicatorData(_Model):
     swing: SwingKind | None
 
 
+class DiskData(_Model):
+    """The free space of the data volume (#240), read by the monitor on its own mount.
+
+    `state`: "ok" at 10 GB or more, "low" under 10 GB (the top bar warns), "critical" under 5 GB
+    (the retention service then deletes the oldest raw flow days, never anything else). In GB of
+    10^9 bytes, as `df -H` prints them.
+    """
+
+    free_gb: float
+    total_gb: float
+    state: DiskState
+
+
 class FreshnessData(_Model):
     """The age in seconds of each feed C10 reads (None: never seen), and the stream's state.
 
     The browser shows these ages as they are: it never computes an age from its own clock.
     `flow_feed` (#102): which channels feed Times & Trades and the DOM, "raw" or "100ms" (the
     data-age card says "flow: 100 ms"); None when the monitor has no flow stream.
+    `disk` (#240): the data volume's free space; None when the monitor cannot read it.
     """
 
     candles_30s: float | None
@@ -105,6 +121,7 @@ class FreshnessData(_Model):
     stream: StreamState
     since: UtcTime
     flow_feed: FlowFeed | None = None
+    disk: DiskData | None = None
 
 
 class RankedWallData(_Model):
@@ -498,6 +515,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     CandleData,
     IndicatorData,
     FreshnessData,
+    DiskData,
     RankedWallData,
     WallsData,
     SigmaData,

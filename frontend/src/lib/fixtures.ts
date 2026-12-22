@@ -54,7 +54,7 @@ export function freshness(over: Partial<FreshnessData> = {}, ts = T0): MarketMes
     type: "freshness",
     asset: "BTC",
     ts,
-    data: { candles_30s: 12, walls: 30, flow: 0.4, stream: "live", since: T0, flow_feed: "100ms", ...over },
+    data: { candles_30s: 12, walls: 30, flow: 0.4, stream: "live", since: T0, flow_feed: "100ms", disk: null, ...over },
   };
 }
 

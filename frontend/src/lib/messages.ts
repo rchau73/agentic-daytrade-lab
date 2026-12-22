@@ -105,7 +105,18 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
     ["candles_30s", "walls", "flow"].every((k) => numOrNull(d[k])) &&
     (d.stream === "live" || d.stream === "reconnecting" || d.stream === "closed") &&
     typeof d.since === "string" &&
-    (d.flow_feed === undefined || d.flow_feed === null || d.flow_feed === "raw" || d.flow_feed === "100ms")
+    (d.flow_feed === undefined || d.flow_feed === null || d.flow_feed === "raw" || d.flow_feed === "100ms") &&
+    (d.disk === undefined || d.disk === null || isDisk(d.disk))
+  );
+}
+
+/** `freshness.disk` (#240); an older server sends none. */
+function isDisk(d: unknown): boolean {
+  return (
+    isObject(d) &&
+    num(d.free_gb) &&
+    num(d.total_gb) &&
+    (d.state === "ok" || d.state === "low" || d.state === "critical")
   );
 }
 

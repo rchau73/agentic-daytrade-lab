@@ -12,6 +12,7 @@ export type SizeReason = "weekend" | "holiday" | "year-end";
 export type TradingMode = "counted" | "test";
 export type ModeSource = "file" | "default";
 export type FlowFeed = "raw" | "100ms";
+export type DiskState = "ok" | "low" | "critical";
 export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
 export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed";
@@ -78,6 +79,14 @@ export interface FreshnessData {
   stream: StreamState;
   since: string;
   flow_feed: FlowFeed | null;
+  disk: DiskData | null;
+}
+
+/** The free space of the data volume (#240), read by the monitor on its own mount. */
+export interface DiskData {
+  free_gb: number;
+  total_gb: number;
+  state: DiskState;
 }
 
 /** One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high]. */

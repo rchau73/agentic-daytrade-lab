@@ -450,6 +450,11 @@ class FlowStore:
         found = self._dir(instrument, kind, None).glob("date=*")
         return sorted(date.fromisoformat(p.name.removeprefix("date=")) for p in found)
 
+    def day_size(self, instrument: str, kind: str, day: date) -> int:
+        """The bytes of one day's files (0 for a missing day): what deleting it frees (#240)."""
+        folder = self._dir(instrument, kind, day)
+        return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
     def delete_day(self, instrument: str, kind: str, day: date) -> None:
         """Remove one day (a missing day is fine); refuses a path outside `<root>/flow/<kind>`."""
         target = self._dir(instrument, kind, day).resolve()

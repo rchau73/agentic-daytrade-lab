@@ -370,7 +370,22 @@ case "$*" in
       echo "sha256:4e3000000000000000000000"
     fi ;;
   *"{{.Config.Image}}"*) echo "ghcr.io/rchau73/agentic-daytrade-lab:${ADL_IMAGE_TAG:-local}" ;;
+  *"org.opencontainers.image.source"*)
+    # An image's source label, from $FAKE_LABELS ("id label" lines); none: no label.
+    [ -n "${FAKE_LABELS:-}" ] && awk -v id="${*: -1}" '$1 == id { print $2 }' "$FAKE_LABELS" ;;
+  "image inspect -f {{.Id}} "*)
+    # With $FAKE_TAGS ("ref id" lines, `docker tag` appends), a ref not in it is no image.
+    if [ -n "${FAKE_TAGS:-}" ]; then
+      found="$(awk -v ref="${*: -1}" '$1 == ref { id = $2 } END { print id }' "$FAKE_TAGS")"
+      [ -n "$found" ] || exit 1
+      echo "$found"
+    else
+      echo "sha256:4e3000000000000000000000"
+    fi ;;
   "image inspect"*) echo "sha256:4e3000000000000000000000" ;;
+  "tag "*)
+    [ -n "${FAKE_TAGS:-}" ] && echo "$3 $2" >> "$FAKE_TAGS" ;;
+  "images "*) [ -n "${FAKE_IMAGES:-}" ] && cat "$FAKE_IMAGES" ;;
   inspect*) echo "${FAKE_STATE:-running healthy}" ;;
 esac
 exit 0
@@ -415,6 +430,11 @@ def run_deploy(
     return result.returncode, result.stdout + result.stderr, calls.read_text().splitlines()
 
 
+def actions(calls: list[str]) -> list[str]:
+    """The calls that change something: not the reads (`ps`, `inspect`) of the stack's state."""
+    return [c for c in calls if " ps " not in c and " inspect " not in c]
+
+
 def restarts(calls: list[str]) -> list[str]:
     """The calls that start or restart services."""
     return [c for c in calls if " up -d " in c]
@@ -447,7 +467,9 @@ def test_help_exits_0(tmp_path: Path) -> None:
 def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
     code, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
     assert code == 0, out
-    assert calls[0] == "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"
+    assert actions(calls)[0] == (
+        "ADL_IMAGE_TAG=local ADL_ASSET=BTC docker compose -p adl-btc build recorder"
+    )
     assert "up -d --no-build" in restarts(calls)[0]
     assert "healthy: recorder walls monitor" in out
 
@@ -455,7 +477,7 @@ def test_up_builds_starts_and_waits_for_the_recorders(tmp_path: Path) -> None:
 def test_up_with_a_tag_pulls_that_image_and_does_not_build(tmp_path: Path) -> None:
     code, out, calls = run_deploy(tmp_path, "up", "--tag", "abc1234", ADL_ASSET="BTC")
     assert code == 0, out
-    assert calls[0].endswith("docker compose -p adl-btc pull")
+    assert actions(calls)[0].endswith("docker compose -p adl-btc pull")
     assert restarts(calls)[0].startswith("ADL_IMAGE_TAG=abc1234 ")
     assert "up -d --no-build" in restarts(calls)[0]
 
@@ -470,7 +492,7 @@ def test_no_deploy_at_the_wall(tmp_path: Path) -> None:
     assert code == 1
     assert "busy: price 45,300.0 inside the call range" in out
     assert "nothing restarted" in out
-    assert calls[0].endswith("build recorder")  # the build is allowed while busy
+    assert actions(calls)[0].endswith("build recorder")  # the build is allowed while busy
     assert restarts(calls) == []
 
 
@@ -691,6 +713,163 @@ def test_status_shows_every_service(tmp_path: Path) -> None:
     assert code == 0
     for service in ("recorder", "walls", "flow", "retention"):
         assert service in out
+
+
+# --- the images: rollback-1, rollback-2 and pruning this project's older ones (#240) -----------
+
+REPO = "ghcr.io/rchau73/agentic-daytrade-lab"
+SOURCE = "https://github.com/rchau73/agentic-daytrade-lab"
+NEW = "sha256:4e3000000000000000000000"  # what :local names after the build
+PREVIOUS = "sha256:01d0000000000000000000"  # what the stack ran before (FAKE_OLD="recorder")
+RB1, RB2 = "sha256:7b1000000000", "sha256:7b2000000000"
+
+# `docker images` after the deploy tagged PREVIOUS rollback-1 and RB1 rollback-2: RB2 lost its
+# tag. Then this project's older images, and another project's (optionsBot), and base images.
+IMAGES = f"""\
+{NEW} {REPO} local
+{PREVIOUS} {REPO} rollback-1
+{RB1} {REPO} rollback-2
+{RB2} <none> <none>
+sha256:5a5000000000 {REPO} abc1234
+sha256:d4d000000000 {REPO} <none>
+sha256:0dd000000000 <none> <none>
+sha256:0b1000000000 ghcr.io/rchau73/optionsbot latest
+sha256:0b2000000000 ghcr.io/rchau73/optionsbot rollback-1
+sha256:0b3000000000 optionsbot-api local
+sha256:0b4000000000 <none> <none>
+sha256:0b5000000000 <none> <none>
+sha256:0b6000000000 ghcr.io/rchau73/agentic-daytrade-lab-fork local
+sha256:9f9000000000 python 3.13-slim
+"""
+LABELS = f"""\
+{RB2} {SOURCE}
+sha256:0dd000000000 {SOURCE}
+sha256:0b4000000000 https://github.com/rchau73/optionsbot
+sha256:0b6000000000 {SOURCE}-fork
+"""
+
+
+def deploy_with_images(tmp_path: Path, *args: str, **env: str) -> tuple[int, str, list[str]]:
+    tags = tmp_path / "tags"
+    tags.write_text(f"{REPO}:local {NEW}\n{REPO}:rollback-1 {RB1}\n{REPO}:rollback-2 {RB2}\n")
+    (tmp_path / "images").write_text(IMAGES)
+    (tmp_path / "labels").write_text(LABELS)
+    return run_deploy(
+        tmp_path,
+        *args,
+        FAKE_TAGS=str(tags),
+        FAKE_IMAGES=str(tmp_path / "images"),
+        FAKE_LABELS=str(tmp_path / "labels"),
+        ADL_ASSET="BTC",
+        **env,
+    )
+
+
+def docker_calls(calls: list[str], verb: str) -> list[str]:
+    return [c.split(" docker ", 1)[1] for c in calls if f" docker {verb} " in c]
+
+
+def test_a_deploy_keeps_local_and_two_rollbacks_and_removes_only_this_project_s_older_images(
+    tmp_path: Path,
+) -> None:
+    """Given a deploy succeeds, then :local, :rollback-1, :rollback-2 remain and older images of
+    this project are removed; an optionsBot image is never removed."""
+    code, out, calls = deploy_with_images(tmp_path, "up", FAKE_OLD="recorder")
+    assert code == 0, out
+    # the old rollback-1 shifts to rollback-2 first, then the previous image becomes rollback-1
+    assert docker_calls(calls, "tag") == [
+        f"tag {RB1} {REPO}:rollback-2",
+        f"tag {PREVIOUS} {REPO}:rollback-1",
+    ]
+    assert calls.index(next(c for c in calls if " tag " in c)) > calls.index(restarts(calls)[0])
+    removed = docker_calls(calls, "rmi")
+    assert removed == [
+        f"rmi {RB2}",  # the old rollback-2, untagged now, built here (its label)
+        f"rmi {REPO}:abc1234",  # an older pulled sha
+        "rmi sha256:d4d000000000",  # this repository, untagged
+        "rmi sha256:0dd000000000",  # untagged, built from this repo's Dockerfile
+    ]
+    for image in ("sha256:0b", "optionsbot", "python", NEW, PREVIOUS, RB1, "-fork"):
+        assert not any(image in r for r in removed), image
+    assert "removed 4 older image(s) of this project" in out
+    # one by one, never forced, never a prune of the machine
+    assert not any("prune" in c for c in calls)
+    assert not any("-f" in r.split() or "--force" in r for r in removed)
+
+
+def test_a_deploy_of_the_same_image_moves_no_tag(tmp_path: Path) -> None:
+    code, out, calls = deploy_with_images(tmp_path, "up")
+    assert code == 0, out
+    assert docker_calls(calls, "tag") == []
+
+
+def test_an_unhealthy_deploy_keeps_every_image_and_points_to_rollback(tmp_path: Path) -> None:
+    code, out, calls = deploy_with_images(
+        tmp_path, "up", FAKE_OLD="recorder", FAKE_STATE="running unhealthy"
+    )
+    assert code == 1
+    assert docker_calls(calls, "rmi") == [] and docker_calls(calls, "images") == []
+    # the image that ran before is rollback-1 already, so the owner can go back to it
+    assert docker_calls(calls, "tag")[-1] == f"tag {PREVIOUS} {REPO}:rollback-1"
+    assert "scripts/deploy.sh rollback runs rollback-1" in out
+
+
+def test_a_refused_deploy_touches_no_image(tmp_path: Path) -> None:
+    code, _, calls = deploy_with_images(tmp_path, "up", guard=(1,), FAKE_OLD="recorder")
+    assert code == 1
+    assert docker_calls(calls, "tag") == [] and docker_calls(calls, "rmi") == []
+
+
+def test_another_image_name_is_never_pruned(tmp_path: Path) -> None:
+    """ADL_IMAGE set to another repository: nothing is tagged or removed."""
+    code, out, calls = deploy_with_images(
+        tmp_path, "up", FAKE_OLD="recorder", ADL_IMAGE="ghcr.io/someone/else"
+    )
+    assert code == 0, out
+    assert docker_calls(calls, "tag") == [] and docker_calls(calls, "rmi") == []
+
+
+def test_rollback_runs_rollback_1_behind_the_guard_and_removes_nothing(tmp_path: Path) -> None:
+    code, out, calls = deploy_with_images(tmp_path, "rollback")
+    assert code == 0, out
+    assert "rolling stack adl-btc back to" in out
+    assert not any(" build " in c or c.endswith(" pull") for c in calls)
+    assert restarts(calls)[0].startswith("ADL_IMAGE_TAG=rollback-1 ")
+    assert calls.index(guard_calls(calls)[0]) < calls.index(restarts(calls)[0])
+    assert docker_calls(calls, "tag") == [] and docker_calls(calls, "rmi") == []
+    code, _, calls = deploy_with_images(tmp_path, "rollback", guard=(1,))
+    assert code == 1 and restarts(calls) == []
+    code, _, _ = deploy_with_images(tmp_path, "rollback", "--tag", "abc")
+    assert code == 2
+
+
+def test_rollback_without_a_rollback_image_restarts_nothing(tmp_path: Path) -> None:
+    tags = tmp_path / "tags"
+    tags.write_text(f"{REPO}:local {NEW}\n")
+    code, out, calls = run_deploy(tmp_path, "rollback", FAKE_TAGS=str(tags), ADL_ASSET="BTC")
+    assert code == 1 and "nothing to roll back to" in out
+    assert restarts(calls) == []
+
+
+def test_the_script_never_prunes_the_machine() -> None:
+    """Another project's containers run here: no machine-wide prune, no forced removal."""
+    text = DEPLOY.read_text()
+    for forbidden in ("image prune", "system prune", "rmi -f", "rmi --force", "prune -a"):
+        assert forbidden not in text
+    assert 'PROJECT_REPO="ghcr.io/rchau73/agentic-daytrade-lab"' in text
+
+
+def test_the_dockerfile_labels_the_image_with_this_repo() -> None:
+    """The label `deploy.sh` reads to know an untagged image is this project's."""
+    text = (ROOT / "Dockerfile").read_text()
+    final = text[text.rindex("FROM ") :]
+    assert f'org.opencontainers.image.source="{SOURCE}"' in final
+    assert f'PROJECT_SOURCE="{SOURCE}"' in DEPLOY.read_text()
+
+
+def test_retention_gets_the_raw_flow_days_setting() -> None:
+    retention = compose()["services"]["retention"]
+    assert "ADL_RAW_FLOW_DAYS" in retention["environment"]
 
 
 def test_a_strange_asset_is_refused(tmp_path: Path) -> None:

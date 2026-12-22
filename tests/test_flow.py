@@ -166,16 +166,16 @@ def test_stale_features() -> None:
     assert isinstance(entry(flow_age(None, now)), Refused)
 
 
-def test_raw_flow_is_kept_5_days(tmp_path: Path) -> None:
-    """Given raw day files aged 5 and 6 days, when the daily cleanup runs,
-    then the 6-day-old raw file is deleted and the 5-day-old one is kept."""
+def test_raw_flow_is_kept_90_days(tmp_path: Path) -> None:
+    """Given raw day files aged 90 and 91 days, when the daily cleanup runs,
+    then the 91-day-old raw file is deleted and the 90-day-old one is kept (#240)."""
     today = date(2026, 12, 18)
     store = FlowStore(tmp_path)
-    for age in (5, 6):
+    for age in (90, 91):
         received = datetime.combine(today - timedelta(days=age), datetime.min.time(), UTC)
         store.write_raw(INSTRUMENT, [RawMessage(received, "trades.x", "[]")])
-    assert retain(CandleStore(tmp_path), today, dry_run=False) == 0
-    assert store.days(INSTRUMENT, "raw") == [today - timedelta(days=5)]
+    assert retain(CandleStore(tmp_path), today, dry_run=False, free=lambda: 100 * 10**9) == 0
+    assert store.days(INSTRUMENT, "raw") == [today - timedelta(days=90)]
 
 
 # --- Times & Trades --------------------------------------------------------------------------

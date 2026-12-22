@@ -5,6 +5,7 @@
 #   scripts/deploy.sh up --tag <sha>     run an image CI pushed to GHCR instead (rollback: an older sha)
 #   scripts/deploy.sh up --wait          when the guard says busy, retry every 30 s for up to 30 min
 #   scripts/deploy.sh up --force         restart even when busy (a warning is printed)
+#   scripts/deploy.sh rollback [--wait|--force]  run the image before the last deploy (rollback-1)
 #   scripts/deploy.sh build              build the image only (allowed while busy: nothing restarts)
 #   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, a trade)
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
@@ -26,15 +27,27 @@
 # 30 / 1800) set the --wait loop.
 # `ranges` (#139, #166) runs adl-walls in the walls container; it writes the settings volume, which
 # the recorder rereads each minute (also the monitor's Settings page). Nothing restarts: no guard.
+# Images (#240): once `up` has started the new image, the one the stack ran before is tagged
+# rollback-1 (the old rollback-1 becomes rollback-2); once the stack is healthy, this project's
+# older images are removed. :local, :rollback-1, :rollback-2 and the image running stay. Only
+# this project's images are ever removed (repository ghcr.io/rchau73/agentic-daytrade-lab, or an
+# untagged image whose org.opencontainers.image.source label is this repo), one by one, never
+# forced: another project's images on this machine are never touched. `rollback` runs rollback-1
+# (no build, no pull, the same guard) and removes nothing.
 set -euo pipefail
 
 SERVICES="recorder walls flow retention monitor books bot"
 # The ones `up` waits for: flow reads the day's trades history first and can take many minutes.
 MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
+# This project's images and nothing else (#240): the repository, and the Dockerfile's label for an
+# image that lost its tag. Fixed here, never from the environment.
+PROJECT_REPO="ghcr.io/rchau73/agentic-daytrade-lab"
+PROJECT_SOURCE="https://github.com/rchau73/agentic-daytrade-lab"
+SOURCE_LABEL="org.opencontainers.image.source"
 
 usage() {
-    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -215,29 +228,143 @@ guard_before_restart() {
     done
 }
 
+# --- images: rollback tags and pruning (#240) -------------------------------------------------
+
+# The id ("sha256:...") an image reference names, or "" when there is no such image.
+image_id() {
+    docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true
+}
+
+# The id of the image the stack runs now (its recorder), else the one :local names.
+stack_image() {
+    local id running=""
+    id="$(container_of recorder)"
+    if [ -n "$id" ]; then
+        running="$(docker inspect -f '{{.Image}}' "$id" 2>/dev/null || true)"
+    fi
+    if [ -n "$running" ]; then
+        printf '%s' "$running"
+    else
+        image_id "$PROJECT_REPO:local"
+    fi
+}
+
+# Was this untagged image built from this repo's Dockerfile? Its label says so; no label, or
+# another project's, is a no.
+built_here() {
+    local source
+    source="$(docker image inspect -f "{{index .Config.Labels \"$SOURCE_LABEL\"}}" "$1" 2>/dev/null || true)"
+    [ "$source" = "$PROJECT_SOURCE" ]
+}
+
+# The previous image becomes rollback-1, the old rollback-1 rollback-2 (the old rollback-2 is left
+# untagged, and pruned). Nothing when the image did not change.
+rotate_rollback() {
+    local previous="$1" current="$2" rollback1
+    if [ -z "$previous" ] || [ "$previous" = "$current" ]; then
+        return 0
+    fi
+    rollback1="$(image_id "$PROJECT_REPO:rollback-1")"
+    if [ "$rollback1" = "$previous" ]; then
+        return 0
+    fi
+    if [ -n "$rollback1" ]; then
+        docker tag "$rollback1" "$PROJECT_REPO:rollback-2"
+    fi
+    docker tag "$previous" "$PROJECT_REPO:rollback-1"
+    echo "rollback-1: $(short_id "$previous") (the image before this deploy; scripts/deploy.sh rollback)"
+}
+
+# Reads `docker images` rows "ID REPOSITORY TAG" on stdin and prints what to remove, one a line:
+# "repository:tag" for a tagged image of this project, the id for an untagged one. Arguments: the
+# ids to keep, then "--", then the tags to keep. A row is this project's only when its repository
+# is PROJECT_REPO exactly, or it is untagged ("<none>") and `built_here` says so; anything else
+# (another project's image, a base image) is never printed.
+select_prunable() {
+    local keep_ids=" " keep_tags=" " id repo tag
+    while [ $# -gt 0 ] && [ "$1" != "--" ]; do
+        keep_ids="$keep_ids$1 "
+        shift
+    done
+    [ $# -gt 0 ] && shift
+    while [ $# -gt 0 ]; do
+        keep_tags="$keep_tags$1 "
+        shift
+    done
+    while read -r id repo tag _; do
+        [ -n "$id" ] || continue
+        case "$keep_ids" in *" $id "*) continue ;; esac
+        if [ "$repo" = "$PROJECT_REPO" ]; then
+            case "$keep_tags" in *" $tag "*) continue ;; esac
+            if [ "$tag" = "<none>" ]; then
+                printf '%s\n' "$id"
+            else
+                printf '%s\n' "$repo:$tag"
+            fi
+        elif [ "$repo" = "<none>" ] && built_here "$id"; then
+            printf '%s\n' "$id"
+        fi
+    done
+}
+
+# Remove this project's images older than the ones kept: :local, :rollback-1, :rollback-2, the
+# tag the stack runs and the image it runs. `docker rmi` without --force: an image a container
+# (of any stack) still uses is refused by Docker, and kept.
+prune_old_images() {
+    local running="$1" keep=() tag ref removed=0
+    for tag in local rollback-1 rollback-2 "$ADL_IMAGE_TAG"; do
+        keep+=("$(image_id "$PROJECT_REPO:$tag")")
+    done
+    keep+=("$running")
+    while read -r ref; do
+        [ -n "$ref" ] || continue
+        if docker rmi "$ref" >/dev/null 2>&1; then
+            echo "removed old image $ref"
+            removed=$((removed + 1))
+        else
+            echo "kept $ref (in use, or already gone)"
+        fi
+    done < <(docker images --no-trunc --format '{{.ID}} {{.Repository}} {{.Tag}}' \
+        | select_prunable "${keep[@]}" -- local rollback-1 rollback-2 "$ADL_IMAGE_TAG")
+    echo "images: kept :local, :rollback-1, :rollback-2; removed $removed older image(s) of this project"
+}
+
 command -v docker >/dev/null 2>&1 || die "docker is not installed or not on PATH"
 
 cmd="${1:-}"
 [ $# -gt 0 ] && shift
 
 case "$cmd" in
-    up)
+    up | rollback)
         tag="${ADL_IMAGE_TAG:-}"
         wait_quiet=0
         force=0
         while [ $# -gt 0 ]; do
             case "$1" in
                 --tag)
+                    [ "$cmd" = up ] || die "rollback takes no --tag: it runs rollback-1" 2
                     [ $# -ge 2 ] && [ -n "$2" ] || die "--tag needs a value (a commit sha)" 2
                     tag="$2"
                     shift 2
                     ;;
                 --wait) wait_quiet=1; shift ;;
                 --force) force=1; shift ;;
-                *) usage >&2; die "unknown option for up: $1" 2 ;;
+                *) usage >&2; die "unknown option for $cmd: $1" 2 ;;
             esac
         done
-        if [ -n "$tag" ] && [ "$tag" != "local" ]; then
+        # The image the stack runs before this deploy: rollback-1 once the new one runs (#240).
+        # Read before the build, which moves :local to the new image.
+        previous=""
+        if [ "$cmd" = up ]; then
+            previous="$(stack_image)"
+        fi
+        if [ "$cmd" = rollback ]; then
+            [ "$IMAGE" = "$PROJECT_REPO" ] || die "rollback works on $PROJECT_REPO only (ADL_IMAGE is $IMAGE)" 2
+            [ -n "$(image_id "$PROJECT_REPO:rollback-1")" ] \
+                || die "no $PROJECT_REPO:rollback-1 image here: nothing to roll back to"
+            export ADL_IMAGE_TAG=rollback-1
+            echo "rolling stack $project back to $IMAGE:rollback-1 ($(short_id "$(image_id "$PROJECT_REPO:rollback-1")"))"
+        elif [ -n "$tag" ] && [ "$tag" != "local" ]; then
             export ADL_IMAGE_TAG="$tag"
             echo "pulling $IMAGE:$tag for stack $project"
             compose pull
@@ -263,8 +390,20 @@ case "$cmd" in
             echo "recreating the running bot on the new image"
             compose --profile bot up -d --no-build --no-deps bot
         fi
+        # The images (#240), this project's only: a rollback changes no tag and removes nothing.
+        current="$(image_id "$IMAGE:$ADL_IMAGE_TAG")"
+        manage_images=0
+        if [ "$cmd" = up ] && [ "$IMAGE" = "$PROJECT_REPO" ]; then
+            manage_images=1
+            rotate_rollback "$previous" "$current"
+        fi
         status=0
         wait_healthy || status=1
+        if [ "$status" = 0 ] && [ "$manage_images" = 1 ]; then
+            prune_old_images "$current"
+        elif [ "$status" != 0 ] && [ "$manage_images" = 1 ]; then
+            echo "deploy.sh: not healthy: no image removed; scripts/deploy.sh rollback runs rollback-1" >&2
+        fi
         echo
         print_status
         exit "$status"

@@ -101,7 +101,12 @@ def main(argv: list[str] | None = None) -> int:
     import uvicorn  # the monitor extra; imported here so --help works without it
 
     from agentic_daytrade_lab.analyst.report import ReportStore
-    from agentic_daytrade_lab.monitor.app import FlowService, MarketService, create_app
+    from agentic_daytrade_lab.monitor.app import (
+        FlowService,
+        MarketService,
+        create_app,
+        disk_reader,
+    )
     from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
     from agentic_daytrade_lab.monitor.cases import CasesPage
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
@@ -149,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         levels=Levels(root, asset),
         flow_feed=lambda: source.kind,
         trades=TradeJournal(journal_root, asset),
+        disk=disk_reader(root),
     )
     reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
     if isinstance(reader, str):

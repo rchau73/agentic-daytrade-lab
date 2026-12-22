@@ -2,7 +2,7 @@
 // Ages come from the server's `freshness` (ADR 0008: never from this device's wall clock, which
 // on a phone can be minutes off); between messages they grow by the time elapsed on this page's
 // monotonic clock, so a page cut off from the server still shows the age growing.
-import type { FlowFeed } from "../schema";
+import type { DiskData, FlowFeed } from "../schema";
 import type { Freshness, Link } from "./market";
 import { clock, utcExact, ZONE_LABEL } from "./time";
 
@@ -33,6 +33,37 @@ export interface StreamView {
   /** The server's clock at its last `freshness`, "10:05:07 BRT", and the exact UTC time for the
    * tooltip (#114); null before the first one. Never this device's clock. */
   asOf: { text: string; utc: string } | null;
+  /** The data volume's free space (#240), only when it is low: null when ok or unknown. */
+  disk: DiskView | null;
+}
+
+/** The disk chip of the data-age card: "! Disk 8.2 GB free" under 10 GB, "×" under 5 GB. */
+export interface DiskView {
+  state: "low" | "critical";
+  text: string;
+  title: string;
+}
+
+export function diskView(disk: DiskData | null | undefined): DiskView | null {
+  if (!disk || disk.state === "ok") return null;
+  const free = `${disk.free_gb.toFixed(1)} GB free`;
+  if (disk.state === "critical") {
+    return {
+      state: "critical",
+      text: `× Disk ${free}`,
+      title:
+        `Under 5 GB free on the data volume (${disk.total_gb.toFixed(0)} GB). The retention service ` +
+        "deletes the oldest raw flow days (Times & Trades and the DOM) at its next daily run, " +
+        "never candles, walls or the journal. Free space on this machine.",
+    };
+  }
+  return {
+    state: "low",
+    text: `! Disk ${free}`,
+    title:
+      `Under 10 GB free on the data volume (${disk.total_gb.toFixed(0)} GB). Under 5 GB the ` +
+      "retention service deletes the oldest raw flow days, nothing else.",
+  };
 }
 
 export function flowFeedLabel(feed: FlowFeed | null | undefined): string | null {
@@ -54,6 +85,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
   });
   const flowFeed = flowFeedLabel(fresh?.data.flow_feed);
   const asOf = fresh ? { text: `${clock(fresh.ts)} ${ZONE_LABEL}`, utc: utcExact(fresh.ts) } : null;
+  const disk = diskView(fresh?.data.disk);
 
   if (link.refused) {
     return {
@@ -63,6 +95,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       chips,
       flowFeed,
       asOf,
+      disk,
     };
   }
   if (link.state === "lost") {
@@ -79,6 +112,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       chips,
       flowFeed,
       asOf,
+      disk,
     };
   }
   if (fresh && serverLost) {
@@ -96,9 +130,10 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       chips,
       flowFeed,
       asOf,
+      disk,
     };
   }
-  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf };
+  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf, disk };
 }
 
 function chip(feed: Feed, age: number | null, lost: boolean): Chip {
