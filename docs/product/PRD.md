@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.26 (draft) · 2026-12-20 · owner: PM · status: approved on merge
+Version 3.27 (draft) · 2026-12-22 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -106,7 +106,7 @@ Win rate is reported for context only.
 
 | Data | Kept as | For |
 |---|---|---|
-| DOM and Times & Trades (millisecond book snapshots and aggressions, raw) | raw | the last 5 days |
+| DOM and Times & Trades (millisecond book snapshots and aggressions, raw) | raw | the last **90 days** (decided 2026-12-22, `decisions/2026-12-22-raw-flow-90-days.md`; was 5 days), with a disk guard: alert under 10 GB free, oldest raw flow deleted first under 5 GB |
 | Candles | 30 seconds | the last 90 days |
 | Candles | 5 minutes (rolled up from 30 s) | from 90 days to 6 months old |
 | Candles | 15 minutes (rolled up from 5 min) | from 6 months to 1 year old |
