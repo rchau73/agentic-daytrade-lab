@@ -8,6 +8,6 @@ E5 M3 (flow confirmation, a sequence model on second-by-second trades and book) 
 
 ## Decision
 
-1. **Raw DOM and Times & Trades are kept 90 days** (was 5). The flow features follow the same 90 days. Older raw is deleted as stale; candles keep their roll-up schedule.
+1. **Raw DOM and Times & Trades are kept 90 days** (was 5). The per-second flow features stay as they are (2 years). Older raw is deleted as stale; candles keep their roll-up schedule.
 2. **A disk guard:** the retention service checks the free space; below **10 GB** it alerts on the monitor, and below **5 GB** it deletes the oldest raw flow first (never candles, walls, the journal or the books) and journals what it deleted.
 3. **Images:** the deploy keeps the **current image plus two previous ones** for rollback (tagged `rollback-1`, `rollback-2`) and removes this project's older images. Other projects' images are never touched.
