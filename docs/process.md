@@ -1,7 +1,8 @@
 # How the agents work
 
 The agents run the delivery by themselves.
-The owner is needed only for policy: rule changes, secrets and legal questions.
+The owner is needed only for policy: trading-rule decisions, secrets and legal questions.
+Everything else (the UI, improvements, tests, backtests, studies, analyses, merges and deploys, starting and stopping the testnet bot around a deploy) the agents run by themselves (the owner, 2026-12-23).
 
 ## Who does what
 
@@ -14,17 +15,18 @@ The owner is needed only for policy: rule changes, secrets and legal questions.
 
 ## What waits for the owner
 
-- **Tier 1 and tier 2 rules** (the constitution, E3, and the playbook, E4) and the PRD decisions behind them: the owner merges those pull requests. The policy gate (ADR 0006) sends them to the owner.
+- **Tier 1 and tier 2 rule decisions** (the constitution, E3, and the playbook, E4): the PRD and its decision files (`docs/product/`). The owner merges those pull requests: that merge is the approval.
+- **The code that implements an approved decision** (`src/agentic_daytrade_lab/trading/`) is merged by the product manager (the main Claude session) after its review, green CI and, for a rule change, a replay. A choice the PRD does not cover goes back to the owner as a question, not into the code (the owner, 2026-12-23).
 - **Secrets only the owner can create**, such as GitHub repository secrets or API keys.
 - **Legal questions.**
-- **Deploying anything that places orders** (see [Deploying](#deploying)).
+- **Mainnet:** anything that would trade real money (see [Deploying](#deploying)).
 
 ## The board
 
 [Project board](https://github.com/users/rchau73/projects/2): Backlog → Ready → In progress → In review → Done, plus **Blocked**.
 
 - A card moves on every state change: In progress at the first commit, In review when its pull request opens, Done at the merge.
-- **Blocked means the owner is needed.**
+- **Blocked means the owner is needed** (a trading-rule decision, a secret or a legal question).
   The agent writes the question on the issue: what to decide, the options and its recommendation.
   The owner answers on the issue and moves the card back to Ready, and the agents pick it up again.
 - A story waiting for another story stays in Backlog with "Depends on #N" in its body. It is not Blocked, because no person is needed.
@@ -93,9 +95,10 @@ CI builds the image on every pull request and pushes `ghcr.io/rchau73/agentic-da
 |---|---|
 | The recorders (`recorder`, `walls`, `flow`, `retention`): public market data, no keys | Any agent: `scripts/deploy.sh up`, or `up --tag <sha>` to roll back |
 | The monitor (E9), read-only | Any agent, once it exists |
-| Anything that places orders (the bot trading, even on testnet; the orchestrator once it can act on an exchange) | **The owner only.** An agent prepares the pull request and the commands; the owner runs them |
+| The bot on **testnet** (it places orders) | The product manager (the main Claude session): deploys it, pauses it (`stop-bot`) before a deploy and starts it again (`start-bot`) afterwards, restoring the state it had. A bot the owner paused stays paused. Developer agents never deploy or start it (the owner, 2026-12-23) |
+| Anything that would trade on **mainnet** | **The owner only.** No mainnet trading key is configured |
 | Exchange API keys and other secrets | The owner, in `.env` on the host; never in the image, `compose.yaml`, a log or the repository |
 
-No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of any ranked wall range (ranks 1-3, #164), the bot has a trade open or the data is stale. An agent waits (`up --wait`) or reports; only the owner uses `--force`. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
+No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of any ranked wall range (ranks 1-3, #164), the bot has a trade open or the data is stale. An agent waits (`up --wait`) or reports. The product manager may use `--force` only with the account flat (read with the read-only key) and the bot paused, or to restore a bot that is down; the owner may always. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
 An agent that deploys checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
 Rollback is `scripts/deploy.sh rollback` (the image before the last deploy, kept as `:rollback-1`; `:rollback-2` is the one before) or `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script, and it removes only this project's older images (#240), never another project's.

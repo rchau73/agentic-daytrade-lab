@@ -11,7 +11,7 @@
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
 #   scripts/deploy.sh status             containers, health, image ids (an old one flagged), data age
 #   scripts/deploy.sh logs [service] [--follow]
-#   scripts/deploy.sh start-bot          the OWNER ONLY: allow entries and start the bot (testnet)
+#   scripts/deploy.sh start-bot          allow entries and start the bot (testnet; the owner or the PM, docs/process.md)
 #   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
 #   scripts/deploy.sh stop-bot --flatten the kill switch (C11): cancel, flatten, stay idle
 #   scripts/deploy.sh ranges show|reset [--side call|put]  the wall ranges' widths, their source
@@ -377,7 +377,7 @@ case "$cmd" in
         guard_before_restart "$wait_quiet" "$force"
         # A running bot follows the deploy (#133): left alone it keeps the old image and can crash
         # on what the new one writes. The guard refused while it had a trade open; a stopped bot
-        # stays stopped (only the owner's start-bot starts it).
+        # stays stopped (only start-bot starts it: the owner, or the PM after its own deploy).
         bot_follows=0
         if bot_running; then
             bot_follows=1
@@ -425,7 +425,7 @@ case "$cmd" in
         echo "stack $project stopped; its data volume is kept"
         ;;
     start-bot)
-        # Placing orders, even on testnet, is the owner's to start (docs/process.md).
+        # Placing orders on testnet: the owner, or the PM restoring the bot after a deploy (docs/process.md).
         [ $# -eq 0 ] || die "start-bot takes no arguments" 2
         export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
         echo "starting the bot of stack $project on Deribit testnet: it places orders"
