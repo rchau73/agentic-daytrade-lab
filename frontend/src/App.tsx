@@ -253,7 +253,8 @@ function Overview({
     });
   }, []);
   const { day: shadow, failedAt: shadowFailedAt } = useShadow(switches.shadow);
-  const profile = useVolumeProfile(switches.vpvr); // #247: the 5 min chart's VPVR
+  // #247, #257: the VPVR, one read for the 5 min and 30 s charts (PriceChart draws it on those only)
+  const profile = useVolumeProfile(switches.vpvr);
   const phone = breakpoint === null;
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
@@ -322,7 +323,7 @@ function Overview({
       cases={caseList}
       casesWritable={cases.list?.writable ?? true}
       onCaseSaved={cases.reload}
-      profile={tf === "5m" ? profile : undefined}
+      profile={profile}
       wallSet={tf === "5m" ? wallSet : undefined}
       onWallSet={tf === "5m" ? onWallSet : undefined}
     />

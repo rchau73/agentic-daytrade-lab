@@ -52,3 +52,16 @@ export function buildProfile(data: VolumeProfileData | null, show: boolean): Pro
     tooltip: profileTooltip(data),
   };
 }
+
+/** Where the anchor's dotted line goes on a chart's time axis (#257): at `x` inside the pane;
+ * "left" when the anchor is older than the view (the 30 s chart opens on one hour, and the swing
+ * may be hours back), so only an "◂ VPVR anchor" tag at the left edge says it is earlier; "right"
+ * past the pane; null when the chart cannot place it (no bars yet). */
+export type AnchorMark = { x: number } | "left" | "right" | null;
+
+export function anchorMark(x: number | null, width: number): AnchorMark {
+  if (x === null || !Number.isFinite(x)) return null;
+  if (x < 0) return "left";
+  if (x > width) return "right";
+  return { x };
+}

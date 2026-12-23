@@ -4,7 +4,7 @@
 // move started, else the UTC day's open), with the same module the bot journals it with: the bins,
 // the POC, the 70 % value area and the high-volume node (ADR 0008: no trading arithmetic in the
 // browser). This file fetches it and turns it into words; `chart/volumeProfile.ts` turns it into
-// the 5 min chart's drawing. Recorded and drawn only: no rule reads it.
+// the 5 min and 30 s charts' drawing (#257). Recorded and drawn only: no rule reads it.
 import type { VolumeProfileData, VpAnchorKind, VpPosition } from "../schema";
 import { price } from "./journal";
 import { hhmm, ZONE_LABEL } from "./time";
