@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.27 (draft) · 2026-12-22 · owner: PM · status: approved on merge
+Version 3.28 (draft) · 2026-12-23 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -225,6 +225,9 @@ Win rate is reported for context only.
   - The levels (EMA 9, SMA 20, VWAP, the swing) are re-read at each 5-minute close, and the resting orders move with them.
   - X5 keeps its 30-second signal inside the next wall range.
 
+- **No exit inside the entry range** (decided 2026-12-23, `decisions/2026-12-23-exits-beyond-the-range.md`; live after a quick replay): an exit level (X1–X4) inside the wall range the trade was entered in, or not yet past that range's far edge on the target side, does not fire: the breakout has not happened. The first exit is the first level beyond the edge that pays the trade's fees (§6); with none, X5.
+- **The anchored volume profile (a hypothesis, recorded):** a VPVR anchored at the swing where the move started (often 1–3 ranges back), with its POC, value area and the high-volume node near the entry range, is recorded with every decision and exit and drawn on the monitor. In the owner's words, "it is the node that rules the breakout": if the study (E5) shows the node's edge marks the breakout better than the range's edge, the node replaces the range in the rule above (a later owner decision).
+
 **6. Exit steps**
 
 | Step | When | Size |
@@ -236,12 +239,16 @@ Win rate is reported for context only.
 | 5 | **The surprise:** the market is strong in our favour and passed the last wall target. Target the next wall, trail the stop at the **open of the last impulsive candle** (its volume confirms), never at a small candle. | 25 % |
 
 **One exit per slice** (decided 2026-12-20, `decisions/2026-12-20-one-exit-per-slice.md`; replaces the shares above and "every trade has all 5 steps", 2026-12-17): **x slices entered = x exits**, each closing one whole slice; a re-entered slice adds one exit back (1 = 1).
-- **First exit:** the first ladder level (§5, merge rule included) that pays at least the fees of the whole trade (every slice entered).
+- **First exit:** the first ladder level (§5, merge rule included) beyond the entry range's edge (§5, decided 2026-12-23) that pays at least the fees of the whole trade (every slice entered).
 - **Middle exits:** the following levels in order.
 - **Last exit:** the final target, the next wall range (X5).
 - **The runner** (step 5 above) exists only when all 5 slices were entered.
 - **One slice targets X4.** If its price leaves the wall range in the trade's favour, on a 30-second close outside it the bot adds a second slice with a tiny stop at the previous 30-second candle's low (high for a short), and the trade's last target becomes X5 (an exception to the DCA rule: it buys strength).
 - Example: 2 slices → the first fee-paying level, then X5.
+
+**The last target follows the flow; exit on reversal** (decided 2026-12-23, `decisions/2026-12-23-exits-beyond-the-range.md`; **shadow** until the owner promotes it):
+- **Flow-trailed target** (not the runner, which keeps its own rule): while the aggression is on the trade's side and the price does not return to EMA 9, the last target's resting exit steps outward as the price nears it. For a long: range low → the wall → range top → the next wall's range low, and on. A short mirrors it.
+- **Exit on reversal (exit only, no reversal trade):** at a 5-minute close, a strong aggression balance against the trade, with the price stretched from EMA 9 and SMA 20 and near a daily σ level from the 00:00 UTC open, closes the trade. The three conditions are needed together: a single strong opposing candle came mid-move on 2026-12-22 and the move went on. The replay calibrates the thresholds.
 
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
