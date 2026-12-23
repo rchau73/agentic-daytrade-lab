@@ -16,8 +16,8 @@ switch `<journal-root>/control/<ASSET>/stop`. Their defaults are `ADL_DATA_ROOT`
 <bot> adl-bot status` reads the bot's own journal, #135), else `data` and `--root`.
 
 The trading key is the bot's sub-account's, DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET with
-DERIBIT_ENV=testnet; the order client refuses anything else. Placing orders, even on testnet, is
-the owner's to start (docs/process.md).
+DERIBIT_ENV=testnet; the order client refuses anything else. Who starts it on testnet (the owner,
+or the PM after a deploy) is in docs/process.md.
 
 Exit codes of `run`: 2 no usable key or not testnet, 3 the account holds what the journal does
 not name (refused, nothing sent).
