@@ -118,7 +118,7 @@ def test_a_level_moves_out_of_the_range() -> None:
     9 lies beyond the far edge, then an exit rests at EMA 9: the resting exit 1 moves there."""
     p = position(n=2, price=46_450.0)
     before = market(46_500.0, ema9=46_600.0)
-    now = market(46_720.0, ema9=46_700.0, at=T0 + timedelta(minutes=5))
+    now = market(46_690.0, ema9=46_700.0, at=T0 + timedelta(minutes=5))
     assert plan(p, before) == [(1, ("X5",), 47_600.0), (2, ("X5",), 47_600.0)]
     assert [k.levels for k in on_close_5m(p, before).skipped] == [("X1",)]
     assert plan(p, now)[0] == (1, ("X1",), 46_700.0)

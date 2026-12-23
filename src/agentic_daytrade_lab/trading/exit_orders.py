@@ -10,6 +10,13 @@ resting but no longer planned (its level went behind the entry, its slice was st
 signal took the exits) is cancelled. An order that already rests as
 planned sends nothing, so a restart that finds its orders resting places none twice.
 
+**The guard (#262).** Given the trade's side and the last price, a planned exit on the wrong side
+of it (`exits.wrong_side`: a long's sell limit at or below the last price, a short's buy limit at
+or above it) is neither placed nor moved there: that reduce-only limit would fill at once as a
+taker (trade 5993443, 2026-12-23: a buy limit at "X1 46,834.2" with the market at 46,694.5). It
+comes back as a `Skip`, for the journal, whatever level produced it; an order already resting
+under its label is left as it is (it rests on the right side, or it would have filled).
+
 **Decisions** (`calls`), in the order the PRD gives (E4 §4: the stops move *after* the exit):
 
 1. each exit step with a size and allocations: one reduce-only market order for its slices'
@@ -25,7 +32,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from agentic_daytrade_lab.trading.exits import EPSILON, ExitDecision, RestingExit
+from agentic_daytrade_lab.trading.exits import EPSILON, ExitDecision, RestingExit, Side, wrong_side
+
+GUARD_REASON = "on the wrong side of the market: it would fill at once as a taker"
+"""The journal's reason for an exit the guard keeps from being placed or moved (#262)."""
 
 
 class ExitClient(Protocol):
@@ -68,33 +78,55 @@ class Cancel:
     label: str
 
 
-RestCall = Rest | Cancel
+@dataclass(frozen=True)
+class Skip:
+    """A planned exit the guard did not place or move (#262): journaled, nothing sent."""
+
+    label: str
+    order: RestingExit
+    last: float  # the last price it was on the wrong side of
+    reason: str = GUARD_REASON
+
+
+RestCall = Rest | Cancel | Skip
 
 
 def rest_calls(
     plan: Sequence[RestingExit],
     resting: Mapping[str, Resting],
     label_of: Callable[[int], str],
+    side: Side | None = None,
+    last: float | None = None,
 ) -> list[RestCall]:
-    """What to send so that exactly the plan rests: cancels first, then places and moves."""
+    """What to send so that exactly the plan rests: cancels first, then places and moves.
+
+    With `side` and `last` (the last price), the guard: a place or a move on the wrong side of
+    `last` is a `Skip` instead, and what rests under its label stays."""
     wanted = {label_of(order.step): order for order in plan if order.size > EPSILON}
     out: list[RestCall] = [Cancel(label) for label in sorted(resting) if label not in wanted]
     for label, order in wanted.items():
         now = resting.get(label)
+        action = None
         if now is None:
-            out.append(Rest(label, "place", order))
+            action = "place"
         elif abs(now.price - order.price) > EPSILON or abs(now.remaining - order.size) > EPSILON:
-            out.append(Rest(label, "move", order))
+            action = "move"
+        if action is None:
+            continue
+        if side is not None and last is not None and wrong_side(side, order.price, last):
+            out.append(Skip(label, order, last))
+        else:
+            out.append(Rest(label, action, order))
     return out
 
 
 async def execute_rests(client: ExitClient, rests: Sequence[RestCall]) -> None:
-    """Send the resting exits' calls in order. An error is raised as it is (the next plan
-    re-reads what rests and asks again)."""
+    """Send the resting exits' calls in order (a `Skip` sends nothing). An error is raised as
+    it is (the next plan re-reads what rests and asks again)."""
     for call in rests:
         if isinstance(call, Cancel):
             await client.cancel_exit(call.label)
-        else:
+        elif isinstance(call, Rest):
             await client.rest_exit(call.label, call.allocations, call.order.price)
 
 

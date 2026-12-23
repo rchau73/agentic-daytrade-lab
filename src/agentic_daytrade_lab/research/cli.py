@@ -16,6 +16,8 @@
     adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md  # #222
     adl-research playbook-replay --exits-beyond-range --report docs/research/exits-beyond-range.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #246
+    adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
+                                 [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -38,6 +40,7 @@ from pathlib import Path
 
 from agentic_daytrade_lab.data.deribit import DeribitPublic
 from agentic_daytrade_lab.research import (
+    averages_pullbacks,
     cross_asset,
     cycle,
     defended_levels,
@@ -159,6 +162,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="#246: only the comparison of the exits with and without the entry-range filter "
         "(2 replays, C3-C5 out of the way), from --first to --last",
+    )
+    pr.add_argument(
+        "--averages-pullbacks",
+        action="store_true",
+        help="#262: only the comparison of the averages as pullbacks (PRD v3.30: X1-X3 on the "
+        "target side, the guard, the re-entries) with the rules before (2 replays, C3-C5 out of "
+        "the way), from --first to --last",
     )
     pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
@@ -319,6 +329,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and args.averages_pullbacks:
+        return averages_pullbacks.run(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.exits_beyond_range:
         return exits_beyond_range.run(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.pullback_slices:

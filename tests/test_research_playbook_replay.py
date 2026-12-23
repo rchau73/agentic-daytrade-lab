@@ -72,8 +72,12 @@ def run(
 DIP_CLOSE = START + timedelta(minutes=125)  # the 5-minute candle 02:00-02:05 closes at 45,550
 
 
+BEFORE_262 = ReplayConfig(averages_pullbacks=False)
+"""The rules before PRD v3.30 (#262): a long's averages below the price were still exits."""
+
+
 def test_a_buy_at_the_put_range_with_the_bots_entry_stop_and_exits() -> None:
-    out = run(scenario(), START)
+    out = run(scenario(), START, config=BEFORE_262)
     trades = out.filled
     assert trades, "the dip into the put range is a look-to-buy"
     t = trades[0]
@@ -179,7 +183,7 @@ def breakout() -> Bars:
 
 
 def test_the_breakout_add_in_the_replay() -> None:
-    out = run(breakout(), START)
+    out = run(breakout(), START, config=BEFORE_262)
     [t] = out.filled
     assert t.add == "filled" and len(t.entries) == 2
     first, added = t.entries
@@ -206,7 +210,7 @@ def test_the_exits_comparison_report() -> None:
     from agentic_daytrade_lab.research.exits_per_slice import render
 
     today = run(scenario(), START, config=ReplayConfig(exits="steps_v3_23"))
-    per_slice = run(breakout(), START)
+    per_slice = run(breakout(), START, config=BEFORE_262)
     text, sidecar = render({"steps_v3_23": (today, today), "per_slice": (per_slice, per_slice)}, {})
     assert "One exit per slice vs today's exits" in text
     assert "**The breakout add**" in text and "fired on 1 trades" in text

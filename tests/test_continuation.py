@@ -208,7 +208,8 @@ def test_a_touch_of_the_average_is_a_pullback() -> None:
     """Given continuation confirmed and a later 5-minute candle whose low touches EMA 9 with the
     RSI filter passing: a buy-stop at that candle's close, the stop at the confirming candle's
     low. The 15:35 BRT candle's low 45,730.5 touched EMA 9 (45,769.7) and closed above it, at
-    45,787; its RSI (60.9) is set to 34 here so the §7 filter (RSI <= 35) passes."""
+    45,787; its RSI (60.9) is set to 67 here so the §7 filter (RSI >= 65 for a buy, the trend's,
+    #262) passes."""
     watch = confirmed_at_1500()
     i = index("15:35")
     ind = indicator_set(upto("15:35"), FRACTAL_143)
@@ -216,13 +217,13 @@ def test_a_touch_of_the_average_is_a_pullback() -> None:
     assert (candle.low, candle.close) == (45_730.5, 45_787.0)
     assert candle.low < (ind.ema9[i] or 0) < candle.close  # a touch, not a close below
     rsi = list(ind.rsi14)
-    rsi[i] = 34.0
+    rsi[i] = 67.0
     step, decision = at("15:35", watch, ind=replace(ind, rsi14=rsi))
 
     assert step.pullback is not None and step.pullback.level == "EMA 9"
     assert (decision.action, decision.rule) == (Action.LOOK_TO_BUY, Rule.PULLBACK)
     assert decision.reason == (
-        "trend continuation pullback: low 45,730.5 ≤ EMA 9 45,769.7, RSI 34.0 (≤ 35 at EMA 9); "
+        "trend continuation pullback: low 45,730.5 ≤ EMA 9 45,769.7, RSI 67.0 (≥ 65 at EMA 9); "
         "buy-stop at the close 45,787.0, stop 45,612.5"
     )
     build = ct.start_build(watch, decision, trade=1)
@@ -332,11 +333,11 @@ def test_the_put_range_mirrors_it() -> None:
     _, after = at("15:05", step.watch, candles=candles, walls=walls, side=SELLERS)
     assert after.action is Action.NOTHING  # not bought while the continuation stands
 
-    # a high touching EMA 9 with the RSI filter passing (>= 65 for a sell) is the pullback
+    # a high touching EMA 9 with the RSI filter passing (<= 35 for a sell, #262) is the pullback
     i = index("15:35")
     ind = indicator_set(upto("15:35", candles), FRACTAL_143)
     rsi = list(ind.rsi14)
-    rsi[i] = 66.0
+    rsi[i] = 33.0
     pulled, entry = at(
         "15:35", step.watch, candles=candles, walls=walls, side=SELLERS, ind=replace(ind, rsi14=rsi)
     )
@@ -366,12 +367,13 @@ def test_a_touch_counts_and_a_close_below_is_not_needed() -> None:
 
 
 def test_the_rsi_filter_applies_to_the_continuation_entry() -> None:
-    """On 2026-12-18 the 15:35 BRT low touched EMA 9 at RSI 60.9: §7 asks RSI <= 35 at EMA 9 for
-    a buy, so there is no entry there; at SMA 20 the RSI must be 40-60; VWAP has no filter."""
+    """On 2026-12-18 the 15:35 BRT low touched EMA 9 at RSI 60.9: §7 asks RSI >= 65 at EMA 9 for
+    a buy (#262), so there is no entry there; at SMA 20 the RSI must be 40-60; VWAP has no
+    filter."""
     watch = confirmed_at_1500()
     step, decision = at("15:35", watch)
     assert step.pullback is None and decision.rule is not Rule.PULLBACK
-    assert step.notes == ("low 45,730.5 ≤ EMA 9 45,769.7, but RSI 60.9 (≤ 35 at EMA 9)",)
+    assert step.notes == ("low 45,730.5 ≤ EMA 9 45,769.7, but RSI 60.9 (≥ 65 at EMA 9)",)
 
     i = index("15:35")
     ind = indicator_set(upto("15:35"), FRACTAL_143)

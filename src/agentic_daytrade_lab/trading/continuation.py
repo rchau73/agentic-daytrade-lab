@@ -18,6 +18,11 @@ for the call range; the put range mirrors every line:
     Answers: any gamma regime (5); targets and exits unchanged (6); an open trade on the other
     side closes at once (7); the re-entry RSI filter (§7) applies, and a touch counts (8).
 
+PRD v3.30 (2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`, #262) corrected
+that RSI filter, which the 2026-12-18 decision had copied, inverted, from the old X1 exit rule: it
+follows the trend (a buy at EMA 9 needs RSI >= 65, a sell RSI <= 35). The table is the re-entries'
+(`reentry.rsi_filter`), so the two cannot drift apart.
+
 **How each condition is computed** (a buy at the call range; a sell at the put range mirrors):
 
 - **Where:** the 5-minute close is in the call range or its edge, [bottom - half-width, top],
@@ -42,9 +47,9 @@ the range and both its edges, EMA 9 stops being above SMA 20 (below, a sell), or
 passes. While it stands the opposite look-to decision is not taken (no sell at the call range),
 and each later 5-minute close is a pullback candidate:
 
-| Average | Touched (a buy: low <= it; a sell: high >= it) | RSI filter (§7)                       |
+| Average | Touched (a buy: low <= it; a sell: high >= it) | RSI filter (§7, the trend's, #262)    |
 |---------|------------------------------------------------|---------------------------------------|
-| EMA 9   | yes                                            | a buy: RSI <= 35; a sell: RSI >= 65   |
+| EMA 9   | yes                                            | a buy: RSI >= 65; a sell: RSI <= 35   |
 | SMA 20  | yes                                            | 40 <= RSI <= 60                       |
 | VWAP    | yes                                            | none                                  |
 
@@ -86,6 +91,7 @@ from agentic_daytrade_lab.trading.playbook import (
     nearest,
     ranked_walls,
 )
+from agentic_daytrade_lab.trading.reentry import rsi_filter
 
 REASON = "trend continuation"
 """The journal's reason when an open trade on the other side closes at once (answer 7)."""
@@ -109,10 +115,10 @@ class ContinuationSettings(BaseModel, frozen=True):
     """The aggression is summed since the price entered the range, clamped to this window."""
     flow_min_net: float = Field(default=0.0, ge=0)
     """Our side's summed aggression must beat the other's by more than this (USD)."""
-    ema9_buy_rsi_max: float = 35.0
-    """§7: a pullback to EMA 9 counts for a buy when RSI <= this."""
-    ema9_sell_rsi_min: float = 65.0
-    """§7: a pullback to EMA 9 counts for a sell when RSI >= this."""
+    ema9_buy_rsi_min: float = 65.0
+    """§7 (corrected 2026-12-23, #262): a pullback to EMA 9 counts for a buy when RSI >= this."""
+    ema9_sell_rsi_max: float = 35.0
+    """§7 (corrected 2026-12-23, #262): a pullback to EMA 9 counts for a sell when RSI <= this."""
     sma20_rsi: tuple[float, float] = (40.0, 60.0)
     """§7: a pullback to SMA 20 counts when the RSI is within these bounds."""
     max_wait: timedelta = timedelta(hours=1)
@@ -499,18 +505,15 @@ def _pullback(
 def _rsi_filter(
     name: str, buy: bool, rsi: float | None, settings: ContinuationSettings
 ) -> tuple[bool, str]:
-    if name == "VWAP":
-        return True, "no RSI filter at VWAP"
-    shown = "none" if rsi is None else f"{rsi:.1f}"
-    if name == "EMA 9":
-        if buy:
-            bound = settings.ema9_buy_rsi_max
-            return rsi is not None and rsi <= bound, f"RSI {shown} (≤ {bound:g} at EMA 9)"
-        bound = settings.ema9_sell_rsi_min
-        return rsi is not None and rsi >= bound, f"RSI {shown} (≥ {bound:g} at EMA 9)"
-    low, high = settings.sma20_rsi
-    ok = rsi is not None and low <= rsi <= high
-    return ok, f"RSI {shown} ({low:g}-{high:g} at SMA 20)"
+    """The re-entries' RSI table (§7, `reentry.rsi_filter`) with this setting's values."""
+    return rsi_filter(
+        name,
+        buy,
+        rsi,
+        ema9_buy_min=settings.ema9_buy_rsi_min,
+        ema9_sell_max=settings.ema9_sell_rsi_max,
+        sma20_band=settings.sma20_rsi,
+    )
 
 
 def _flow_minutes(
