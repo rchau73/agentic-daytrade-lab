@@ -219,6 +219,13 @@ services:
       # The defended levels' shadow thresholds (#178), reread each minute: read only here.
       - ADL_SETTINGS_DIR=/app/settings
     stop_signal: SIGINT
+    healthcheck:                # healthy: the order client was connected under 5 minutes ago (#242)
+      test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "bot", "${ADL_ASSET:-BTC}", "--root", "/app/bot"]
+      interval: 30s
+      timeout: 30s
+      retries: 1                # the 5 minutes are in the check itself
+      start_period: 120s        # it reads 2 days of candles and reconciles before it connects
+      start_interval: 5s
     volumes:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot
