@@ -23,6 +23,18 @@ jobs:
       # ADR 0008: frontend/src/schema.ts is generated from monitor/schema.py; fail on drift.
       - name: The TypeScript schema matches the Pydantic one
         run: python -m agentic_daytrade_lab.monitor.schema_ts --check
+  # E5's models (#237): the optional `ml` extra (LightGBM, scikit-learn, SHAP), never in the image.
+  # The check job above runs without it (the model tests skip there); this one installs it and
+  # runs the model's tests.
+  ml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,ml]"
+      - run: pytest -q tests/test_research_pays_fees.py
   # The monitor's page (#27, ADR 0008): types, lint, unit tests, the build, and the browser tests
   # on a phone and a desktop viewport (against a mocked API: no back end, no network).
   frontend:

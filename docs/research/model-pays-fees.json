@@ -1,0 +1,1347 @@
+{
+  "updated": "2026-12-22",
+  "doc": "/Users/rchau/dev/python/agentic-daytrade-lab/.claude/worktrees/agent-aeeb3773a94538f16/docs/research/model-pays-fees.md",
+  "study": "model-pays-fees",
+  "title": "Will this trade pay its fees? LightGBM walk-forward vs today's rule (#237)",
+  "status": "does not beat the baseline",
+  "summary": "walls: LightGBM AUC 0.584 vs logistic 0.554; replayed with its filter -7.6 bp a trade (n = 465) vs today's rule -7.3 (n = 564) and the logistic -7.4 (n = 525); does not beat the baselines; still does not pay its fees | pct: LightGBM AUC 0.570 vs logistic 0.557; replayed with its filter -5.0 bp a trade (n = 795) vs today's rule -7.3 (n = 2549) and the logistic -6.2 (n = 756); does not beat the baselines; still does not pay its fees",
+  "findings": [
+    {
+      "name": "walls: LightGBM AUC out of sample",
+      "value": 0.5839,
+      "unit": "AUC",
+      "n": 564,
+      "low": 0.5356,
+      "high": 0.6321,
+      "note": null
+    },
+    {
+      "name": "walls: logistic AUC out of sample",
+      "value": 0.5538,
+      "unit": "AUC",
+      "n": 564,
+      "low": 0.5052,
+      "high": 0.6024,
+      "note": null
+    },
+    {
+      "name": "walls: today's rule, net bp per trade",
+      "value": -7.2541,
+      "unit": "bp",
+      "n": 564,
+      "low": -10.0974,
+      "high": -4.4108,
+      "note": null
+    },
+    {
+      "name": "walls: LightGBM filter replayed, net bp per trade",
+      "value": -7.5801,
+      "unit": "bp",
+      "n": 465,
+      "low": -10.8964,
+      "high": -4.2638,
+      "note": null
+    },
+    {
+      "name": "walls: logistic filter replayed, net bp per trade",
+      "value": -7.3637,
+      "unit": "bp",
+      "n": 525,
+      "low": -10.3861,
+      "high": -4.3412,
+      "note": null
+    },
+    {
+      "name": "pct: LightGBM AUC out of sample",
+      "value": 0.5698,
+      "unit": "AUC",
+      "n": 2549,
+      "low": 0.5476,
+      "high": 0.592,
+      "note": null
+    },
+    {
+      "name": "pct: logistic AUC out of sample",
+      "value": 0.5569,
+      "unit": "AUC",
+      "n": 2549,
+      "low": 0.5346,
+      "high": 0.5792,
+      "note": null
+    },
+    {
+      "name": "pct: today's rule, net bp per trade",
+      "value": -7.3305,
+      "unit": "bp",
+      "n": 2549,
+      "low": -8.7997,
+      "high": -5.8614,
+      "note": null
+    },
+    {
+      "name": "pct: LightGBM filter replayed, net bp per trade",
+      "value": -5.044,
+      "unit": "bp",
+      "n": 795,
+      "low": -8.2224,
+      "high": -1.8656,
+      "note": null
+    },
+    {
+      "name": "pct: logistic filter replayed, net bp per trade",
+      "value": -6.2198,
+      "unit": "bp",
+      "n": 756,
+      "low": -9.1607,
+      "high": -3.2788,
+      "note": null
+    }
+  ],
+  "sets": {
+    "walls": {
+      "months": [
+        "2026-11",
+        "2026-12"
+      ],
+      "n": 564,
+      "base_rate": 0.404255,
+      "rule": {
+        "static": {
+          "n": 564,
+          "win": 0.404255,
+          "bp": -7.25412,
+          "bp_lo": -10.097419,
+          "bp_hi": -4.410822,
+          "total_bp": -4091.323862,
+          "r": -0.257521
+        },
+        "replay": {
+          "n": 564,
+          "win": 0.404255,
+          "bp": -7.25412,
+          "bp_lo": -10.097419,
+          "bp_hi": -4.410822,
+          "total_bp": -4091.323862,
+          "r": -0.257521
+        },
+        "account": {
+          "days": 49,
+          "mean_pct_b": -0.170479,
+          "days_up": 8,
+          "at_c3": 17,
+          "c4": 0,
+          "c5_locked": 7,
+          "total_btc": -0.117205,
+          "trades": 314
+        }
+      },
+      "models": {
+        "logistic": {
+          "auc": 0.55378,
+          "auc_ci": [
+            0.505203,
+            0.602358
+          ],
+          "brier": 0.288581,
+          "brier_base": 0.240833,
+          "reliability": [
+            {
+              "from": 0.001186,
+              "to": 0.073836,
+              "n": 113,
+              "predicted": 0.036879,
+              "observed": 0.345133
+            },
+            {
+              "from": 0.073836,
+              "to": 0.161793,
+              "n": 113,
+              "predicted": 0.114833,
+              "observed": 0.362832
+            },
+            {
+              "from": 0.161793,
+              "to": 0.253509,
+              "n": 112,
+              "predicted": 0.205826,
+              "observed": 0.410714
+            },
+            {
+              "from": 0.253509,
+              "to": 0.416015,
+              "n": 113,
+              "predicted": 0.324401,
+              "observed": 0.477876
+            },
+            {
+              "from": 0.416015,
+              "to": 0.933101,
+              "n": 113,
+              "predicted": 0.560817,
+              "observed": 0.424779
+            }
+          ],
+          "static": {
+            "n": 510,
+            "win": 0.4,
+            "bp": -7.783366,
+            "bp_lo": -10.82062,
+            "bp_hi": -4.746111,
+            "total_bp": -3969.516604,
+            "r": -0.260223
+          },
+          "static_vs_rule": [
+            -0.529246,
+            -1.341608,
+            0.240329
+          ],
+          "replay": {
+            "n": 525,
+            "win": 0.401905,
+            "bp": -7.363659,
+            "bp_lo": -10.386091,
+            "bp_hi": -4.341227,
+            "total_bp": -3865.921058,
+            "r": -0.25189
+          },
+          "account": {
+            "days": 49,
+            "mean_pct_b": -0.144366,
+            "days_up": 8,
+            "at_c3": 17,
+            "c4": 1,
+            "c5_locked": 7,
+            "total_btc": -0.109498,
+            "trades": 276
+          },
+          "by_quintile": [
+            {
+              "quintile": 1,
+              "n": 113,
+              "bp": -6.254656,
+              "win": 0.345133
+            },
+            {
+              "quintile": 2,
+              "n": 113,
+              "bp": -9.058002,
+              "win": 0.362832
+            },
+            {
+              "quintile": 3,
+              "n": 113,
+              "bp": -5.83002,
+              "win": 0.40708
+            },
+            {
+              "quintile": 4,
+              "n": 113,
+              "bp": -4.568954,
+              "win": 0.477876
+            },
+            {
+              "quintile": 5,
+              "n": 112,
+              "bp": -10.588478,
+              "win": 0.428571
+            }
+          ],
+          "months": [
+            {
+              "month": "2026-11",
+              "n_train": 296,
+              "n_test": 306,
+              "auc": 0.503291,
+              "keep": 0.8,
+              "inner_bp": -6.843857,
+              "kept": 252,
+              "kept_bp": -9.603211,
+              "all_bp": -8.30659
+            },
+            {
+              "month": "2026-12",
+              "n_train": 603,
+              "n_test": 258,
+              "auc": 0.620209,
+              "keep": 1.0,
+              "inner_bp": -7.121548,
+              "kept": 258,
+              "kept_bp": -6.005843,
+              "all_bp": -6.005843
+            }
+          ]
+        },
+        "lightgbm": {
+          "auc": 0.583882,
+          "auc_ci": [
+            0.535617,
+            0.632146
+          ],
+          "brier": 0.251854,
+          "brier_base": 0.240833,
+          "reliability": [
+            {
+              "from": 0.026586,
+              "to": 0.211385,
+              "n": 113,
+              "predicted": 0.129105,
+              "observed": 0.256637
+            },
+            {
+              "from": 0.211385,
+              "to": 0.333175,
+              "n": 113,
+              "predicted": 0.274009,
+              "observed": 0.371681
+            },
+            {
+              "from": 0.333175,
+              "to": 0.444586,
+              "n": 112,
+              "predicted": 0.391645,
+              "observed": 0.482143
+            },
+            {
+              "from": 0.444586,
+              "to": 0.572376,
+              "n": 113,
+              "predicted": 0.508559,
+              "observed": 0.442478
+            },
+            {
+              "from": 0.572376,
+              "to": 0.859777,
+              "n": 113,
+              "predicted": 0.676213,
+              "observed": 0.469027
+            }
+          ],
+          "static": {
+            "n": 437,
+            "win": 0.439359,
+            "bp": -7.419015,
+            "bp_lo": -10.902556,
+            "bp_hi": -3.935475,
+            "total_bp": -3242.109704,
+            "r": -0.201442
+          },
+          "static_vs_rule": [
+            -0.164895,
+            -1.448103,
+            1.011081
+          ],
+          "replay": {
+            "n": 465,
+            "win": 0.425806,
+            "bp": -7.580136,
+            "bp_lo": -10.89644,
+            "bp_hi": -4.263832,
+            "total_bp": -3524.763321,
+            "r": -0.220135
+          },
+          "account": {
+            "days": 49,
+            "mean_pct_b": -0.166784,
+            "days_up": 9,
+            "at_c3": 16,
+            "c4": 1,
+            "c5_locked": 6,
+            "total_btc": -0.114074,
+            "trades": 274
+          },
+          "by_quintile": [
+            {
+              "quintile": 1,
+              "n": 113,
+              "bp": -9.211341,
+              "win": 0.256637
+            },
+            {
+              "quintile": 2,
+              "n": 113,
+              "bp": -2.724954,
+              "win": 0.371681
+            },
+            {
+              "quintile": 3,
+              "n": 113,
+              "bp": -5.60832,
+              "win": 0.477876
+            },
+            {
+              "quintile": 4,
+              "n": 113,
+              "bp": -8.287766,
+              "win": 0.442478
+            },
+            {
+              "quintile": 5,
+              "n": 112,
+              "bp": -10.46665,
+              "win": 0.473214
+            }
+          ],
+          "months": [
+            {
+              "month": "2026-11",
+              "n_train": 296,
+              "n_test": 306,
+              "auc": 0.591507,
+              "keep": 0.3,
+              "inner_bp": -0.87735,
+              "kept": 227,
+              "kept_bp": -8.824768,
+              "all_bp": -8.30659
+            },
+            {
+              "month": "2026-12",
+              "n_train": 603,
+              "n_test": 258,
+              "auc": 0.588821,
+              "keep": 0.8,
+              "inner_bp": -6.95611,
+              "kept": 210,
+              "kept_bp": -5.899464,
+              "all_bp": -6.005843
+            }
+          ]
+        }
+      },
+      "regression_r": {
+        "spearman": 0.157631,
+        "pred_positive": {
+          "n": 89,
+          "win": 0.426966,
+          "bp": -9.548355,
+          "bp_lo": -17.045072,
+          "bp_hi": -2.051638,
+          "total_bp": -849.803632,
+          "r": -0.2167
+        },
+        "by_quintile": [
+          {
+            "quintile": 1,
+            "n": 113,
+            "bp": -8.284011,
+            "win": 0.274336
+          },
+          {
+            "quintile": 2,
+            "n": 113,
+            "bp": -3.502715,
+            "win": 0.469027
+          },
+          {
+            "quintile": 3,
+            "n": 113,
+            "bp": -7.748931,
+            "win": 0.362832
+          },
+          {
+            "quintile": 4,
+            "n": 113,
+            "bp": -8.100984,
+            "win": 0.460177
+          },
+          {
+            "quintile": 5,
+            "n": 112,
+            "bp": -8.646281,
+            "win": 0.455357
+          }
+        ]
+      },
+      "importance": [
+        {
+          "feature": "stop_bp",
+          "gain_share": 0.198116,
+          "shap": 0.506841
+        },
+        {
+          "feature": "body5_bp",
+          "gain_share": 0.06502,
+          "shap": 0.224621
+        },
+        {
+          "feature": "target_wall_bp",
+          "gain_share": 0.079808,
+          "shap": 0.195213
+        },
+        {
+          "feature": "dvol",
+          "gain_share": 0.030421,
+          "shap": 0.169138
+        },
+        {
+          "feature": "rsi14",
+          "gain_share": 0.048178,
+          "shap": 0.141432
+        },
+        {
+          "feature": "wall_dist_bp",
+          "gain_share": 0.057517,
+          "shap": 0.115389
+        },
+        {
+          "feature": "ema9_bp",
+          "gain_share": 0.04411,
+          "shap": 0.112373
+        },
+        {
+          "feature": "hour",
+          "gain_share": 0.041471,
+          "shap": 0.098212
+        },
+        {
+          "feature": "flow_share",
+          "gain_share": 0.046783,
+          "shap": 0.088155
+        },
+        {
+          "feature": "trend_gap_bodies",
+          "gain_share": 0.034768,
+          "shap": 0.086416
+        },
+        {
+          "feature": "vwap_bp",
+          "gain_share": 0.033976,
+          "shap": 0.085813
+        },
+        {
+          "feature": "range_half_bp",
+          "gain_share": 0.041747,
+          "shap": 0.085252
+        },
+        {
+          "feature": "delta_btc",
+          "gain_share": 0.038634,
+          "shap": 0.083718
+        },
+        {
+          "feature": "from_open_pct",
+          "gain_share": 0.035407,
+          "shap": 0.076785
+        },
+        {
+          "feature": "beyond_sigma",
+          "gain_share": 0.00855,
+          "shap": 0.071403
+        },
+        {
+          "feature": "volume_ratio",
+          "gain_share": 0.032657,
+          "shap": 0.060212
+        },
+        {
+          "feature": "from_open_sigma",
+          "gain_share": 0.021272,
+          "shap": 0.040987
+        },
+        {
+          "feature": "cycle_sma_gap_pct",
+          "gain_share": 0.007923,
+          "shap": 0.039318
+        },
+        {
+          "feature": "sma20_bp",
+          "gain_share": 0.018929,
+          "shap": 0.037888
+        },
+        {
+          "feature": "rank",
+          "gain_share": 0.014901,
+          "shap": 0.034064
+        },
+        {
+          "feature": "sigma_pct",
+          "gain_share": 0.014755,
+          "shap": 0.032819
+        },
+        {
+          "feature": "flip_dist_bp",
+          "gain_share": 0.02013,
+          "shap": 0.031055
+        },
+        {
+          "feature": "cycle_drawdown_pct",
+          "gain_share": 0.012173,
+          "shap": 0.03007
+        },
+        {
+          "feature": "weekday",
+          "gain_share": 0.004452,
+          "shap": 0.025145
+        },
+        {
+          "feature": "crossings12",
+          "gain_share": 0.008097,
+          "shap": 0.024625
+        },
+        {
+          "feature": "nasdaq_corr30",
+          "gain_share": 0.016248,
+          "shap": 0.018377
+        },
+        {
+          "feature": "rule",
+          "gain_share": 0.004643,
+          "shap": 0.017494
+        },
+        {
+          "feature": "sweep_bars",
+          "gain_share": 0.005667,
+          "shap": 0.012659
+        },
+        {
+          "feature": "sweep_depth_bp",
+          "gain_share": 0.007998,
+          "shap": 0.011055
+        },
+        {
+          "feature": "session",
+          "gain_share": 0.002079,
+          "shap": 0.00969
+        },
+        {
+          "feature": "side",
+          "gain_share": 0.001599,
+          "shap": 0.007032
+        },
+        {
+          "feature": "regime",
+          "gain_share": 0.001971,
+          "shap": 0.003393
+        },
+        {
+          "feature": "sweep_kind",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "quiet_day",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "cycle_phase",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "nasdaq_regime",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "has_flow",
+          "gain_share": 0.0,
+          "shap": 0.0
+        }
+      ]
+    },
+    "pct": {
+      "months": [
+        "2026-07",
+        "2026-08",
+        "2026-09",
+        "2026-10",
+        "2026-11",
+        "2026-12"
+      ],
+      "n": 2549,
+      "base_rate": 0.477834,
+      "rule": {
+        "static": {
+          "n": 2549,
+          "win": 0.477834,
+          "bp": -7.33054,
+          "bp_lo": -8.799657,
+          "bp_hi": -5.861424,
+          "total_bp": -18685.547427,
+          "r": -0.176534
+        },
+        "replay": {
+          "n": 2549,
+          "win": 0.477834,
+          "bp": -7.33054,
+          "bp_lo": -8.799657,
+          "bp_hi": -5.861424,
+          "total_bp": -18685.547427,
+          "r": -0.176534
+        },
+        "account": {
+          "days": 172,
+          "mean_pct_b": -0.213679,
+          "days_up": 12,
+          "at_c3": 77,
+          "c4": 7,
+          "c5_locked": 36,
+          "total_btc": -0.279363,
+          "trades": 1079
+        }
+      },
+      "models": {
+        "logistic": {
+          "auc": 0.55689,
+          "auc_ci": [
+            0.53459,
+            0.57919
+          ],
+          "brier": 0.259644,
+          "brier_base": 0.249509,
+          "reliability": [
+            {
+              "from": 0.097397,
+              "to": 0.405088,
+              "n": 510,
+              "predicted": 0.335228,
+              "observed": 0.4
+            },
+            {
+              "from": 0.405088,
+              "to": 0.492972,
+              "n": 510,
+              "predicted": 0.451414,
+              "observed": 0.476471
+            },
+            {
+              "from": 0.492972,
+              "to": 0.572323,
+              "n": 509,
+              "predicted": 0.532788,
+              "observed": 0.46169
+            },
+            {
+              "from": 0.572323,
+              "to": 0.660738,
+              "n": 510,
+              "predicted": 0.614322,
+              "observed": 0.488235
+            },
+            {
+              "from": 0.660738,
+              "to": 0.991078,
+              "n": 510,
+              "predicted": 0.744507,
+              "observed": 0.562745
+            }
+          ],
+          "static": {
+            "n": 570,
+            "win": 0.564912,
+            "bp": -5.348549,
+            "bp_lo": -8.671053,
+            "bp_hi": -2.026046,
+            "total_bp": -3048.673177,
+            "r": -0.112537
+          },
+          "static_vs_rule": [
+            1.981991,
+            -0.818728,
+            4.817857
+          ],
+          "replay": {
+            "n": 756,
+            "win": 0.556878,
+            "bp": -6.219795,
+            "bp_lo": -9.160741,
+            "bp_hi": -3.278848,
+            "total_bp": -4702.16486,
+            "r": -0.121399
+          },
+          "account": {
+            "days": 172,
+            "mean_pct_b": -0.096714,
+            "days_up": 39,
+            "at_c3": 35,
+            "c4": 4,
+            "c5_locked": 15,
+            "total_btc": -0.165696,
+            "trades": 461
+          },
+          "by_quintile": [
+            {
+              "quintile": 1,
+              "n": 510,
+              "bp": -8.55976,
+              "win": 0.4
+            },
+            {
+              "quintile": 2,
+              "n": 510,
+              "bp": -5.86228,
+              "win": 0.476471
+            },
+            {
+              "quintile": 3,
+              "n": 510,
+              "bp": -8.95163,
+              "win": 0.462745
+            },
+            {
+              "quintile": 4,
+              "n": 510,
+              "bp": -7.23073,
+              "win": 0.486275
+            },
+            {
+              "quintile": 5,
+              "n": 509,
+              "bp": -6.045783,
+              "win": 0.563851
+            }
+          ],
+          "months": [
+            {
+              "month": "2026-07",
+              "n_train": 663,
+              "n_test": 316,
+              "auc": 0.564907,
+              "keep": 1.0,
+              "inner_bp": -8.64462,
+              "kept": 316,
+              "kept_bp": -5.067454,
+              "all_bp": -5.067454
+            },
+            {
+              "month": "2026-08",
+              "n_train": 981,
+              "n_test": 299,
+              "auc": 0.598726,
+              "keep": 0.1,
+              "inner_bp": 1.797224,
+              "kept": 111,
+              "kept_bp": -1.755549,
+              "all_bp": -5.3527
+            },
+            {
+              "month": "2026-09",
+              "n_train": 1278,
+              "n_test": 374,
+              "auc": 0.596045,
+              "keep": 0.1,
+              "inner_bp": 1.357975,
+              "kept": 31,
+              "kept_bp": 10.714471,
+              "all_bp": -7.774885
+            },
+            {
+              "month": "2026-10",
+              "n_train": 1650,
+              "n_test": 420,
+              "auc": 0.540616,
+              "keep": 0.1,
+              "inner_bp": 3.691919,
+              "kept": 2,
+              "kept_bp": -3.708558,
+              "all_bp": -6.267752
+            },
+            {
+              "month": "2026-11",
+              "n_train": 2078,
+              "n_test": 607,
+              "auc": 0.540644,
+              "keep": 0.1,
+              "inner_bp": -1.374545,
+              "kept": 45,
+              "kept_bp": -9.367339,
+              "all_bp": -8.249523
+            },
+            {
+              "month": "2026-12",
+              "n_train": 2655,
+              "n_test": 533,
+              "auc": 0.542687,
+              "keep": 0.1,
+              "inner_bp": -0.644576,
+              "kept": 65,
+              "kept_bp": -17.779893,
+              "all_bp": -9.260884
+            }
+          ]
+        },
+        "lightgbm": {
+          "auc": 0.569808,
+          "auc_ci": [
+            0.54759,
+            0.592026
+          ],
+          "brier": 0.251373,
+          "brier_base": 0.249509,
+          "reliability": [
+            {
+              "from": 0.128176,
+              "to": 0.359052,
+              "n": 510,
+              "predicted": 0.300658,
+              "observed": 0.423529
+            },
+            {
+              "from": 0.359052,
+              "to": 0.439949,
+              "n": 510,
+              "predicted": 0.399427,
+              "observed": 0.433333
+            },
+            {
+              "from": 0.439949,
+              "to": 0.521982,
+              "n": 509,
+              "predicted": 0.481166,
+              "observed": 0.428291
+            },
+            {
+              "from": 0.521982,
+              "to": 0.610956,
+              "n": 510,
+              "predicted": 0.565338,
+              "observed": 0.513725
+            },
+            {
+              "from": 0.610956,
+              "to": 0.864384,
+              "n": 510,
+              "predicted": 0.681007,
+              "observed": 0.590196
+            }
+          ],
+          "static": {
+            "n": 376,
+            "win": 0.609043,
+            "bp": -5.110544,
+            "bp_lo": -9.644144,
+            "bp_hi": -0.576945,
+            "total_bp": -1921.564676,
+            "r": -0.072681
+          },
+          "static_vs_rule": [
+            2.219996,
+            -1.684578,
+            6.262176
+          ],
+          "replay": {
+            "n": 795,
+            "win": 0.598742,
+            "bp": -5.043988,
+            "bp_lo": -8.222408,
+            "bp_hi": -1.865568,
+            "total_bp": -4009.970465,
+            "r": -0.082684
+          },
+          "account": {
+            "days": 172,
+            "mean_pct_b": -0.104514,
+            "days_up": 40,
+            "at_c3": 49,
+            "c4": 7,
+            "c5_locked": 15,
+            "total_btc": -0.192853,
+            "trades": 551
+          },
+          "by_quintile": [
+            {
+              "quintile": 1,
+              "n": 510,
+              "bp": -7.703505,
+              "win": 0.423529
+            },
+            {
+              "quintile": 2,
+              "n": 510,
+              "bp": -7.819782,
+              "win": 0.433333
+            },
+            {
+              "quintile": 3,
+              "n": 510,
+              "bp": -9.438141,
+              "win": 0.427451
+            },
+            {
+              "quintile": 4,
+              "n": 510,
+              "bp": -6.409898,
+              "win": 0.515686
+            },
+            {
+              "quintile": 5,
+              "n": 509,
+              "bp": -5.27735,
+              "win": 0.589391
+            }
+          ],
+          "months": [
+            {
+              "month": "2026-07",
+              "n_train": 663,
+              "n_test": 316,
+              "auc": 0.556688,
+              "keep": 0.1,
+              "inner_bp": -5.011547,
+              "kept": 22,
+              "kept_bp": 10.81201,
+              "all_bp": -5.067454
+            },
+            {
+              "month": "2026-08",
+              "n_train": 981,
+              "n_test": 299,
+              "auc": 0.606037,
+              "keep": 0.2,
+              "inner_bp": -2.505444,
+              "kept": 82,
+              "kept_bp": 3.940419,
+              "all_bp": -5.3527
+            },
+            {
+              "month": "2026-09",
+              "n_train": 1278,
+              "n_test": 374,
+              "auc": 0.553189,
+              "keep": 0.1,
+              "inner_bp": 3.812388,
+              "kept": 46,
+              "kept_bp": -2.548243,
+              "all_bp": -7.774885
+            },
+            {
+              "month": "2026-10",
+              "n_train": 1650,
+              "n_test": 420,
+              "auc": 0.573396,
+              "keep": 0.1,
+              "inner_bp": 2.800054,
+              "kept": 7,
+              "kept_bp": -2.134818,
+              "all_bp": -6.267752
+            },
+            {
+              "month": "2026-11",
+              "n_train": 2078,
+              "n_test": 607,
+              "auc": 0.567158,
+              "keep": 0.2,
+              "inner_bp": -0.636368,
+              "kept": 145,
+              "kept_bp": -13.521268,
+              "all_bp": -8.249523
+            },
+            {
+              "month": "2026-12",
+              "n_train": 2655,
+              "n_test": 533,
+              "auc": 0.587316,
+              "keep": 0.1,
+              "inner_bp": -0.229963,
+              "kept": 74,
+              "kept_bp": -5.267521,
+              "all_bp": -9.260884
+            }
+          ]
+        }
+      },
+      "regression_r": {
+        "spearman": 0.086341,
+        "pred_positive": {
+          "n": 327,
+          "win": 0.565749,
+          "bp": -5.924407,
+          "bp_lo": -10.548136,
+          "bp_hi": -1.300679,
+          "total_bp": -1937.281156,
+          "r": -0.096647
+        },
+        "by_quintile": [
+          {
+            "quintile": 1,
+            "n": 510,
+            "bp": -8.211938,
+            "win": 0.437255
+          },
+          {
+            "quintile": 2,
+            "n": 510,
+            "bp": -8.214935,
+            "win": 0.439216
+          },
+          {
+            "quintile": 3,
+            "n": 510,
+            "bp": -8.454406,
+            "win": 0.439216
+          },
+          {
+            "quintile": 4,
+            "n": 510,
+            "bp": -6.835898,
+            "win": 0.517647
+          },
+          {
+            "quintile": 5,
+            "n": 509,
+            "bp": -4.930819,
+            "win": 0.555992
+          }
+        ]
+      },
+      "importance": [
+        {
+          "feature": "stop_bp",
+          "gain_share": 0.148171,
+          "shap": 0.350333
+        },
+        {
+          "feature": "rsi14",
+          "gain_share": 0.053414,
+          "shap": 0.089846
+        },
+        {
+          "feature": "dvol",
+          "gain_share": 0.05346,
+          "shap": 0.08561
+        },
+        {
+          "feature": "volume_ratio",
+          "gain_share": 0.05832,
+          "shap": 0.077684
+        },
+        {
+          "feature": "range_half_bp",
+          "gain_share": 0.051344,
+          "shap": 0.070321
+        },
+        {
+          "feature": "body5_bp",
+          "gain_share": 0.069006,
+          "shap": 0.06741
+        },
+        {
+          "feature": "nasdaq_corr30",
+          "gain_share": 0.029274,
+          "shap": 0.057538
+        },
+        {
+          "feature": "target_wall_bp",
+          "gain_share": 0.052724,
+          "shap": 0.05634
+        },
+        {
+          "feature": "sma20_bp",
+          "gain_share": 0.032977,
+          "shap": 0.056166
+        },
+        {
+          "feature": "ema9_bp",
+          "gain_share": 0.049288,
+          "shap": 0.052308
+        },
+        {
+          "feature": "cycle_drawdown_pct",
+          "gain_share": 0.030822,
+          "shap": 0.051347
+        },
+        {
+          "feature": "delta_btc",
+          "gain_share": 0.011314,
+          "shap": 0.050052
+        },
+        {
+          "feature": "wall_dist_bp",
+          "gain_share": 0.039965,
+          "shap": 0.045483
+        },
+        {
+          "feature": "vwap_bp",
+          "gain_share": 0.044654,
+          "shap": 0.040811
+        },
+        {
+          "feature": "trend_gap_bodies",
+          "gain_share": 0.042255,
+          "shap": 0.039425
+        },
+        {
+          "feature": "hour",
+          "gain_share": 0.040266,
+          "shap": 0.038437
+        },
+        {
+          "feature": "sigma_pct",
+          "gain_share": 0.024643,
+          "shap": 0.038283
+        },
+        {
+          "feature": "sweep_depth_bp",
+          "gain_share": 0.02639,
+          "shap": 0.035459
+        },
+        {
+          "feature": "from_open_sigma",
+          "gain_share": 0.03297,
+          "shap": 0.034708
+        },
+        {
+          "feature": "cycle_sma_gap_pct",
+          "gain_share": 0.028318,
+          "shap": 0.034333
+        },
+        {
+          "feature": "from_open_pct",
+          "gain_share": 0.034561,
+          "shap": 0.030709
+        },
+        {
+          "feature": "flow_share",
+          "gain_share": 0.009733,
+          "shap": 0.026044
+        },
+        {
+          "feature": "weekday",
+          "gain_share": 0.012372,
+          "shap": 0.022647
+        },
+        {
+          "feature": "side",
+          "gain_share": 0.005041,
+          "shap": 0.016249
+        },
+        {
+          "feature": "sweep_bars",
+          "gain_share": 0.007244,
+          "shap": 0.012756
+        },
+        {
+          "feature": "crossings12",
+          "gain_share": 0.004653,
+          "shap": 0.011507
+        },
+        {
+          "feature": "session",
+          "gain_share": 0.002798,
+          "shap": 0.007589
+        },
+        {
+          "feature": "quiet_day",
+          "gain_share": 0.00086,
+          "shap": 0.002984
+        },
+        {
+          "feature": "beyond_sigma",
+          "gain_share": 0.00203,
+          "shap": 0.002564
+        },
+        {
+          "feature": "sweep_kind",
+          "gain_share": 0.000542,
+          "shap": 0.001371
+        },
+        {
+          "feature": "nasdaq_regime",
+          "gain_share": 0.000313,
+          "shap": 0.000729
+        },
+        {
+          "feature": "rule",
+          "gain_share": 0.000278,
+          "shap": 0.000557
+        },
+        {
+          "feature": "rank",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "regime",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "flip_dist_bp",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "cycle_phase",
+          "gain_share": 0.0,
+          "shap": 0.0
+        },
+        {
+          "feature": "has_flow",
+          "gain_share": 0.0,
+          "shap": 0.0
+        }
+      ]
+    }
+  },
+  "settings": {
+    "lightgbm": {
+      "max_depth": 4,
+      "num_leaves": 15,
+      "n_estimators": 200,
+      "learning_rate": 0.03,
+      "min_child_samples": 30,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "reg_lambda": 1.0,
+      "class_weight": "balanced",
+      "n_jobs": 1,
+      "random_state": 237,
+      "verbose": -1
+    },
+    "purge_days": 1,
+    "min_train": 150,
+    "inner_blocks": 4,
+    "keep_fractions": [
+      1.0,
+      0.8,
+      0.6,
+      0.5,
+      0.4,
+      0.3,
+      0.2,
+      0.1
+    ],
+    "min_keep": 30,
+    "features": [
+      "side",
+      "rule",
+      "rank",
+      "regime",
+      "wall_dist_bp",
+      "range_half_bp",
+      "target_wall_bp",
+      "flip_dist_bp",
+      "stop_bp",
+      "from_open_pct",
+      "from_open_sigma",
+      "beyond_sigma",
+      "sweep_kind",
+      "sweep_depth_bp",
+      "sweep_bars",
+      "flow_share",
+      "delta_btc",
+      "volume_ratio",
+      "ema9_bp",
+      "sma20_bp",
+      "vwap_bp",
+      "trend_gap_bodies",
+      "body5_bp",
+      "crossings12",
+      "rsi14",
+      "hour",
+      "session",
+      "weekday",
+      "quiet_day",
+      "dvol",
+      "sigma_pct",
+      "cycle_phase",
+      "cycle_drawdown_pct",
+      "cycle_sma_gap_pct",
+      "nasdaq_corr30",
+      "nasdaq_regime",
+      "has_flow"
+    ],
+    "run": "2026-12-22T19:06:55+00:00"
+  }
+}

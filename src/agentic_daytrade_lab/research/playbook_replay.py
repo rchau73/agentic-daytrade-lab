@@ -543,6 +543,14 @@ class _Open:
         return 0.0 if self.position is None else self.position.size
 
 
+class Admit(Protocol):
+    """A research filter on the decisions that would open a trade (#237): called at the 5-minute
+    close with the decision, its build (the stop is known) and the walls row known then; False
+    leaves the decision unopened (recorded with `opened` False). Never the bot's rule."""
+
+    def __call__(self, k: int, decision: Decision, build: Build, row: WallRow | None) -> bool: ...
+
+
 class Replay:
     def __init__(
         self,
@@ -552,8 +560,10 @@ class Replay:
         dvol: np.ndarray,
         config: ReplayConfig | None = None,
         constitution: ConstitutionConfig | None = None,
+        admit: Admit | None = None,
     ) -> None:
         self.s = series
+        self.admit = admit
         self.walls = walls
         self.dvol_t = dvol_t
         self.dvol = dvol
@@ -1213,9 +1223,8 @@ class Replay:
             self._maybe_finish(op, now)
         if not look:
             return
-        opened = self.open is None
-        self._record(decision, opened)
-        if not opened:
+        if self.open is not None:
+            self._record(decision, False)
             return
         number = int(decision.time.timestamp()) // 300
         if decision.rule is Rule.PULLBACK and self.watch is not None:
@@ -1224,6 +1233,10 @@ class Replay:
             assert ind is not None
             build = entries.start_build(decision, number, swings=ind.swings)
         build = self._floor_stop(build, decision.snapshot.close)
+        if self.admit is not None and not self.admit(k, decision, build, row):
+            self._record(decision, False)
+            return
+        self._record(decision, True)
         snap = decision.snapshot
         wall = snap.wall
         trade = ReplayTrade(

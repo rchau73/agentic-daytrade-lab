@@ -56,6 +56,14 @@ rag-embed = [
 rag-eval = [
     "ragas>=0.4",
 ]
+# E5's models (#237): research only, never a runtime dependency of the image. CI installs it in
+# its own job (the `ml` tests); the other tests skip the models without it. On macOS LightGBM
+# also needs an OpenMP runtime (`brew install libomp`).
+ml = [
+    "lightgbm>=4.5",
+    "scikit-learn>=1.5",
+    "shap>=0.46",
+]
 # Langfuse traces of the orchestrator's runs (#32): optional, off unless ADL_LANGFUSE_* keys are
 # set. Not installed in CI: the tests check that nothing is sent without it.
 langfuse = [
