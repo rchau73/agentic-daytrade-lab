@@ -951,6 +951,7 @@ class Bot:
             x5=trade.x5,
             beyond_x5=trade.beyond_x5,
             added=meta.added,
+            entry_range=(trade.build.range_low, trade.build.range_high),  # #246
         )
 
     @property
@@ -1427,11 +1428,11 @@ class Bot:
     async def _apply_exits(self, decision: exits.ExitDecision, now: datetime) -> None:
         trade = self.trade
         assert trade is not None
-        if not decision.steps and not decision.stop_moves:
-            return
-        for line in exits.journal_lines(decision, self.asset):
+        for line in exits.journal_lines(decision, self.asset):  # skipped levels too (#246)
             record = {**_loads(line), "trade": trade.trade, "run": trade.run}
             self.journal.write_line(now, bj.dumps(record))
+        if not decision.steps and not decision.stop_moves:
+            return
         trade.meta = ExitMeta.of(decision.position)
         self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
         state = self.client.state
