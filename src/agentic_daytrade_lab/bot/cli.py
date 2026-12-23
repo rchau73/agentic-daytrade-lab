@@ -5,6 +5,9 @@ adl-bot stop                # the owner's stop: no new entries, the open positio
 adl-bot stop --flatten      # the kill switch (C11): cancel, flatten, stay idle
 adl-bot start               # entries allowed again (the running bot sees it within a second)
 adl-bot status              # stopped or not, the journal read, and the open trade it holds
+adl-bot backfill-fill --day D --label L [--write]
+                            # #256: journal an order's fills a restart replayed but never wrote,
+                            # read with the READ-ONLY key (bot/backfill.py); a dry run by default
 
 `--root` is where the recorders' stores are (read only: candles, walls, flow, books);
 `--journal-root` is the bot's own: `<journal-root>/journal/<ASSET>/<day>.jsonl` and the owner's
@@ -24,9 +27,10 @@ import argparse
 import asyncio
 import contextlib
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+from agentic_daytrade_lab.bot.backfill import run_backfill
 from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BOT, BotJournal, default_roots, read_open_trade
 from agentic_daytrade_lab.bot.stores import Stores
@@ -61,6 +65,13 @@ def main(argv: list[str] | None = None) -> int:
     stop.add_argument("--flatten", action="store_true", help="the kill switch: cancel, flatten")
     sub.add_parser("start", help="entries allowed again")
     sub.add_parser("status", help="stopped or not, and the open trade")
+    fill = sub.add_parser(
+        "backfill-fill",
+        help="journal an order's fills a restart missed (#256), read with the read-only key",
+    )
+    fill.add_argument("--day", required=True, type=date.fromisoformat, help="the UTC day's file")
+    fill.add_argument("--label", required=True, help="the order's label, as on the exchange")
+    fill.add_argument("--write", action="store_true", help="append (default: print only)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -81,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "status":
         return status(journal_root, asset, control, datetime.now(UTC))
+    if args.command == "backfill-fill":
+        return asyncio.run(run_backfill(settings, journal, args.day, args.label, args.write))
     return asyncio.run(run(settings, root, journal, control))
 
 

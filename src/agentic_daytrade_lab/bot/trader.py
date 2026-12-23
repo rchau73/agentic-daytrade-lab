@@ -1559,7 +1559,10 @@ class Bot:
         self._journal_card(trade, now)
 
     async def _finish(self, trade: OpenTrade, reason: str, now: datetime) -> None:
-        """The trade is flat: leftover orders cancelled, the card emptied, `trade closed`."""
+        """The trade is flat: its fills not yet journaled written (#256: a stop that filled
+        while the bot was down, replayed by `resume`), leftover orders cancelled, the card
+        emptied, then `trade closed`. A fill the journal already holds is not written again."""
+        self._journal_fills(trade, now)
         if self._resting_orders():
             with contextlib.suppress(*ERRORS):
                 await self.client.cancel_all()  # a stop or an exit left over once flat
