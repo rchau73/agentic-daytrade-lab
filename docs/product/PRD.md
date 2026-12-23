@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.29 (draft) · 2026-12-23 · owner: PM · status: approved on merge
+Version 3.30 (draft) · 2026-12-23 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -188,7 +188,7 @@ Win rate is reported for context only.
 - **Negative gamma:** price tends to break through the put wall to the next level, so there are **no buys at the put range for now** (decided). Sells keep the normal rules.
 - **Neutral gamma** follows the positive rules (decided 2026-12-18).
 - A close exactly on a range edge is inside. When the put and call ranges overlap, the bot does nothing, and the volatility is still recorded (decided 2026-12-18).
-- **Trend continuation instead of defence** (decided 2026-12-18, `decisions/2026-12-18-trend-continuation.md`): when, on a 5-minute close, EMA 9 is above SMA 20 by at least the average body of the last 5 candles, the RSI moves within 50–70, the candle closes above the last swing high, and the flow confirms, the bot **buys at the call range instead of selling** (mirrored at the put range). It applies in either gamma regime. The entry uses the re-entry mechanics, RSI filter included: after a candle touches or closes below EMA 9, SMA 20 or VWAP (the average defended), a buy-stop at that candle's close. The initial stop is the low of the buying candle. The targets and exits are unchanged. A trade open on the other side closes at once, and the bot looks for a re-entry in the new trend.
+- **Trend continuation instead of defence** (decided 2026-12-18, `decisions/2026-12-18-trend-continuation.md`): when, on a 5-minute close, EMA 9 is above SMA 20 by at least the average body of the last 5 candles, the RSI moves within 50–70, the candle closes above the last swing high, and the flow confirms, the bot **buys at the call range instead of selling** (mirrored at the put range). It applies in either gamma regime. The entry uses the re-entry mechanics, RSI filter included (the trend-following table of §7, corrected 2026-12-23): after a candle touches or closes below EMA 9, SMA 20 or VWAP (the average defended), a buy-stop at that candle's close. The initial stop is the low of the buying candle. The targets and exits are unchanged. A trade open on the other side closes at once, and the bot looks for a re-entry in the new trend.
 - **Later, confluence:** once the correlation and flow studies mature (E5 M10), a buy in negative gamma may be allowed when the playbook rules, the macro picture, money flow and price flow all converge and the measured probability supports it. That is a playbook change the owner approves, based on M10's evidence.
 - **Higher timeframes weigh the decision (E5 M11, a hypothesis to prove):** the 15-minute and 1-hour swing highs and lows and SMA 20 act as strong resistance and support for the 5-minute trade.
   - **Stronger:** a sell at the call range near a 15-minute or 1-hour swing high or SMA 20 (mirrored: a buy at the put range near a swing low or SMA 20).
@@ -219,6 +219,7 @@ Win rate is reported for context only.
 | X4 | Previous swing high | Previous swing low |
 | X5 | The next wall range (call range). **The one 30-second exception:** inside that range, a 30-second sell signal triggers the exit. | The next wall range (put range), mirrored |
 
+- **Only on the trade's favourable side** (decided 2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`): at each 5-minute close, X1–X3 (EMA 9, SMA 20, VWAP) are exits only if they lie on the target side of the price (below it for a short, above it for a long). When the price is on the trend side of a level (a short below it), the level is not an exit: a touch is a pullback and a re-entry (§7). An exit order is never placed on the wrong side of the market (a reduce-only limit that would fill at once).
 - **Close levels merge:** when EMA 9, SMA 20 and VWAP are "close" to each other, they count as one target, and the next exit moves to the following level.
 - What "close" means is calibrated in E5. It starts as 0.25 × the 5-minute ATR.
 - **Exits execute on touch, with no RSI filter** (decided 2026-12-18; the RSI applies to entries only): the exit order rests on the exchange at the level (a reduce-only limit) and fills when the price reaches it; it never waits for the 5-minute close.
@@ -253,7 +254,7 @@ Win rate is reported for context only.
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.
 - When price **pulls back** after an intermediate exit, the bot **re-enters one slice** (B ÷ 5) at any of these levels:
-  - EMA 9, when RSI ≤ 35 for a long (≥ 65 for a short);
+  - EMA 9, when RSI ≥ 65 for a long (≤ 35 for a short): the RSI follows the trend (corrected 2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`; the 2026-12-18 values were inverted);
   - SMA 20, when 40 ≤ RSI ≤ 60;
   (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
   - VWAP, when price comes back to it.
@@ -263,7 +264,7 @@ Win rate is reported for context only.
   - it is timed with the §3 mechanics (the stop at the last 30-second close, the continuous flow gate);
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
-- **The re-entered slice's stop** follows the trade's current protection: at break-even once exit 2 has happened. Before that, it goes under the pullback's 30-second low, mirrored for sells (decided).
+- **The re-entered slice's stop:** one tick beyond the previous 5-minute candle's high for a short (low for a long) (decided 2026-12-23; replaces "under the pullback's 30-second low, break-even after exit 2").
 - **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
 **Always exit:** stop hit · a high-impact release approaching (C9) · daily loss limit · kill switch.
@@ -395,7 +396,7 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
-| Q6 | ✅ A re-entered slice's stop before exit 2: under the pullback's 30-second low (mirrored for sells) | Decided |
+| Q6 | ✅ A re-entered slice's stop: one tick beyond the previous 5-minute candle's high for a short (low for a long) (2026-12-23; replaced the pullback's 30-second low) | Decided |
 | Q7 | ✅ No re-entries after the daily target (+1 % of B since 2026-12-19) | Decided |
 | Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
 | Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |
