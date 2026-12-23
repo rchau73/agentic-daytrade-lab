@@ -24,6 +24,14 @@ PRD v3.28, E4 §5 (`docs/product/decisions/2026-12-23-exits-beyond-the-range.md`
     breakout has not happened. The first exit is the first level beyond the edge that pays the
     trade's fees (§6); with none, X5.
 
+PRD v3.30, E4 §5 (`docs/product/decisions/2026-12-23-averages-are-pullbacks-in-trend.md`, #262):
+
+    Only on the trade's favourable side: at each 5-minute close, X1-X3 (EMA 9, SMA 20, VWAP)
+    are exits only if they lie on the target side of the price (below it for a short, above it
+    for a long). When the price is on the trend side of a level (a short below it), the level is
+    not an exit: a touch is a pullback and a re-entry (§7). An exit order is never placed on the
+    wrong side of the market (a reduce-only limit that would fill at once).
+
 PRD v3.24, E4 §4 and §6 (`docs/product/decisions/2026-12-20-one-exit-per-slice.md`, #210):
 
     x slices entered = x exits, each closing one whole slice; a re-entered slice adds one exit
@@ -51,6 +59,18 @@ The rules as implemented (a long; a short mirrors every comparison):
   skips merges with nothing. The levels are re-read at each 5-minute close, so a level that
   moves out past the edge becomes a target, and its exit rests there. A trade with no entry
   range is unchanged. X5 is beyond the trade's range by construction (`x5_range`).
+- **On the trend side: a pullback, not an exit** (#262, `ExitSettings.trend_side`): X1-X3 are
+  targets only when they lie strictly on the target side of the 5-minute close: above it for a
+  long, below it for a short. A level on the other side (a short's EMA 9 above the price) is
+  where the trend pulls back to: a re-entry (`trading/reentry.py`), never an exit. It is
+  skipped (`skipped_levels`, the reason `on the trend side: a pullback, not an exit`), with
+  #246's filter and before the merge rule. X4 and X5 are not filtered; the guard below holds
+  for them. The remainder of an exit filled in part at such a level does not keep resting
+  there: it takes the next target as the other slices do.
+- **The guard** (`wrong_side`): an exit is never placed or moved to the wrong side of the last
+  price (a long's sell limit at or below it, a short's buy limit at or above it): that limit
+  fills at once as a taker, a market exit in disguise (trade 5993443, 2026-12-23). The bot
+  checks it before each order (`exit_orders.rest_calls`); `on_touch` takes `last` for the same.
 - **Merge.** EMA 9, SMA 20 and VWAP that sit
   within `merge_atr` * the 5-minute ATR of each other (a chain: each within the distance of the
   next) are ONE target; using it uses all of them, and a later group holding a used level is
@@ -77,7 +97,9 @@ The rules as implemented (a long; a short mirrors every comparison):
   A, moved so a stop-out there nets `break_even_profit` (0.05 %) after the taker fee on both
   sides: A (1 + f) / (1 - f - p) for a long, A (1 - f) / (1 + f + p) for a short, on the tick
   away from the entry. Made at every exit fill, and again at each 5-minute close once the first
-  exit is taken (a re-entered slice, or a move the price did not allow before).
+  exit is taken (a move the price did not allow before). A re-entered slice (§7, #262,
+  `Position.own_stops`) keeps its own stop, one tick beyond the touch candle: it is neither
+  moved nor counted in that average.
 - **X5's 30-second exception** (`on_close_30s`): inside the next wall range a 30-second sell
   signal (the entries' trigger mirrored) closes every open slice but the runner at market.
 - **The runner** exists only when `runner_slices` (5) slices were entered: the last slice in
@@ -166,6 +188,9 @@ class ExitSettings:
     beyond_entry_range: bool = True
     """§5 (2026-12-23, #246): an exit level X1-X4 fires only beyond the entry range's far edge.
     False: the rule before it (a research switch for the replay's comparison)."""
+    trend_side: bool = True
+    """§5 (2026-12-23, #262): X1-X3 are exits only on the target side of the 5-minute close.
+    False: the rule before it (a research switch for the replay's comparison)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
 
@@ -214,6 +239,9 @@ class Position:
     entry_range: tuple[float, float] | None = None
     """(low, high) of the wall range the trade was entered in: its decision's range (#246).
     None: no exit level is filtered by it."""
+    own_stops: frozenset[str] = frozenset()
+    """The labels of the re-entered slices (§7, #262): each keeps its own stop, one tick beyond
+    its touch candle; the break-even moves leave them out."""
 
     @property
     def size(self) -> float:
@@ -287,15 +315,19 @@ class Target:
 
 SKIPPED_REASON = "inside the entry range"
 """The journal's reason for a level `beyond_entry_range` keeps from firing (#246)."""
+TREND_SIDE_REASON = "on the trend side: a pullback, not an exit"
+"""The journal's reason for X1-X3 on the trend side of the 5-minute close (#262)."""
 
 
 @dataclass(frozen=True)
 class SkippedLevel:
-    """An exit level that would be a target but is not past the entry range's far edge."""
+    """An exit level that would be a target but is not past the entry range's far edge (#246),
+    or lies on the trend side of the 5-minute close (#262)."""
 
     levels: tuple[str, ...]  # one level ("X1"), as the ladder names it
     price: float
-    edge: float  # the entry range's far edge on the target side (its top for a long)
+    edge: float  # what it did not pass: the entry range's far edge on the target side (its top
+    # for a long, #246), or the 5-minute close (#262)
     reason: str = SKIPPED_REASON
 
 
@@ -499,8 +531,13 @@ def resting_exits(
         s = by_label.get(label)
         if s is None:
             continue
-        held.add(label)
         prices = [found[n] for n in names if n in found]
+        if settings.trend_side:
+            # an average on the trend side is no exit (#262): the remainder takes the next one
+            prices = [found[n] for n in names if n in found and _is_exit(n, found[n], side, market)]
+            if not prices:
+                continue
+        held.add(label)
         if not prices:
             continue
         level = min(prices) if side == "long" else max(prices)
@@ -593,10 +630,17 @@ def on_close_5m(
     if position.steps_taken >= 1:
         position, moves = _to_break_even(position, market.close, settings, notes)
     skipped = skipped_levels(position, market, settings)
-    if skipped:
+    inside = [k for k in skipped if k.reason == SKIPPED_REASON]
+    if inside:
         notes.append(
-            f"{', '.join(_name(k.levels) for k in skipped)} {SKIPPED_REASON} (its far edge "
-            f"{skipped[0].edge:g}): no exit rests there"
+            f"{', '.join(_name(k.levels) for k in inside)} {SKIPPED_REASON} (its far edge "
+            f"{inside[0].edge:g}): no exit rests there"
+        )
+    trend = [k for k in skipped if k.reason == TREND_SIDE_REASON]
+    if trend:
+        notes.append(
+            f"{', '.join(f'{_name(k.levels)} {k.price:g}' for k in trend)} {TREND_SIDE_REASON} "
+            f"(the close {market.close:g}): no exit rests there"
         )
     notes.append("the exits rest on the exchange: a touch fills them")
     return ExitDecision(market.time, side, (), tuple(moves), position, tuple(notes), skipped)
@@ -665,14 +709,20 @@ def on_touch(
     price: float,
     time: datetime,
     settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
+    last: float | None = None,
 ) -> ExitDecision:
     """Research and tests: the price trades at `price`; every resting exit it reaches fills
-    completely at its limit, nearest first (what the exchange does with `resting_exits`)."""
+    completely at its limit, nearest first (what the exchange does with `resting_exits`).
+
+    `last`: the price when the exits were placed; an exit on its wrong side (`wrong_side`) is
+    not placed (the guard, #262), so it does not fill."""
     side = position.side
     steps: list[ExitStep] = []
     moves: list[StopMove] = []
     notes: list[str] = []
     plan = resting_exits(position, market, settings)
+    if last is not None:
+        plan = tuple(o for o in plan if not wrong_side(side, o.price, last))
     for order in sorted(plan, key=lambda o: o.price if side == "long" else -o.price):
         if order.size <= EPSILON or not _at_or_beyond(side, price, order.price):
             continue
@@ -686,6 +736,13 @@ def on_touch(
         moves += d.stop_moves
         notes += d.notes
     return ExitDecision(time, side, tuple(steps), tuple(moves), position, tuple(notes))
+
+
+def wrong_side(side: Side, price: float, last: float) -> bool:
+    """The guard (#262): an exit limit at `price` on the wrong side of the last price, one that
+    would fill at once as a taker: a long's sell limit at or below it, a short's buy limit at or
+    above it."""
+    return not _beyond(side, price, last)
 
 
 def _reduce(position: Position, allocations: Sequence[tuple[str, float]]) -> Position:
@@ -732,31 +789,57 @@ def _past_edge(
     return past, {n: p for n, p in found.items() if n not in past}
 
 
+def _is_exit(name: str, price: float, side: Side, market: Market5m) -> bool:
+    """#262: X1-X3 only strictly on the target side of the 5-minute close (above it for a
+    long); the other levels are not filtered here."""
+    return name not in MERGEABLE or _beyond(side, price, market.close)
+
+
+def _target_side(
+    position: Position, market: Market5m, found: dict[str, float], settings: ExitSettings
+) -> tuple[dict[str, float], dict[str, float]]:
+    """The levels split by the 5-minute close: (exits, X1-X3 on the trend side) (#262)."""
+    if not settings.trend_side:
+        return dict(found), {}
+    side = position.side
+    kept = {n: p for n, p in found.items() if _is_exit(n, p, side, market)}
+    return kept, {n: p for n, p in found.items() if n not in kept}
+
+
 def skipped_levels(
     position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> tuple[SkippedLevel, ...]:
     """The levels X1-X4 that would be targets (beyond the entry, unused) but are not past the
-    entry range's far edge, in the ladder's order (#246): no exit rests there."""
-    edge = entry_edge(position, settings)
-    if edge is None or position.size <= EPSILON:
+    entry range's far edge (#246), or lie on the trend side of the 5-minute close (#262), in the
+    ladder's order: no exit rests there. A level both filters skip is journaled for #246."""
+    if position.size <= EPSILON:
         return ()
-    _, inside = _past_edge(position, _level_prices(position, market), settings)
+    past, inside = _past_edge(position, _level_prices(position, market), settings)
+    _, trend = _target_side(position, market, past, settings)
+    edge = entry_edge(position, settings)
     entry = position.average_entry
-    return tuple(
+    out = [
         SkippedLevel((n,), inside[n], edge)
-        for n in sorted(inside, key=LADDER.index)
-        if n not in position.used and _beyond(position.side, inside[n], entry)
-    )
+        for n in inside
+        if edge is not None and n not in position.used and _beyond(position.side, inside[n], entry)
+    ]
+    out += [
+        SkippedLevel((n,), trend[n], market.close, TREND_SIDE_REASON)
+        for n in trend
+        if n not in position.used and _beyond(position.side, trend[n], entry)
+    ]
+    return tuple(sorted(out, key=lambda k: LADDER.index(k.levels[0])))
 
 
 def targets(
     position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> list[Target]:
     """The close's ladder targets, in the ladder's order: past the entry range's far edge (#246),
-    then merged, beyond the entry, unused."""
+    on the target side of the close (#262), then merged, beyond the entry, unused."""
     side = position.side
     entry = position.average_entry
     found, _ = _past_edge(position, _level_prices(position, market), settings)
+    found, _ = _target_side(position, market, found, settings)
     groups = _merge({n: p for n, p in found.items() if n in MERGEABLE}, market.atr, settings)
     groups += [(n,) for n in found if n not in MERGEABLE]
     out = []
@@ -1020,19 +1103,24 @@ def _to_break_even(
     position: Position, close: float, settings: ExitSettings, notes: list[str]
 ) -> tuple[Position, list[StopMove]]:
     """§4 (2026-12-20): every open stop to the break-even that pays its fees."""
-    if position.size <= EPSILON:
-        return position, []
-    stop = break_even_stop(position, settings)
+    moving = tuple(s for s in position.slices if s.label not in position.own_stops)
+    if sum(s.size for s in moving) <= EPSILON:
+        return position, []  # nothing open, or only re-entered slices: they keep their own stops
+    stop = break_even_stop(replace(position, slices=moving), settings)
     fee, profit = settings.taker_fee, settings.break_even_profit
     reason = (
         f"after the first exit: every stop to break-even that pays its fees, the open average "
-        f"{position.open_average:.1f} + fees {2 * fee:.2%} + {profit:.2%}"
+        f"{_open_average(position, moving):.1f} + fees {2 * fee:.2%} + {profit:.2%}"
         if position.side == "long"
         else f"after the first exit: every stop to break-even that pays its fees, the open "
-        f"average {position.open_average:.1f} - fees {2 * fee:.2%} - {profit:.2%}"
+        f"average {_open_average(position, moving):.1f} - fees {2 * fee:.2%} - {profit:.2%}"
     )
-    labels = [s.label for s in position.open_slices]
+    labels = [s.label for s in moving if s.size > EPSILON]
     return _move_stops(position, labels, stop, close, reason, notes)
+
+
+def _open_average(position: Position, slices: tuple[Slice, ...]) -> float:
+    return replace(position, slices=slices).open_average
 
 
 def _move_stops(

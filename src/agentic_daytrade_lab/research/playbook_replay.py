@@ -26,6 +26,13 @@ way `bot/trader.py` calls it, bar by bar:
   a slice's does, is moved to each next 30 s close while the gate is go (cancelled while it is
   no-go), and an unfilled one is cancelled at the next 5-minute close. A filled one is one more
   slice for the exits (1 = 1) and the build's C2 cap counts it to its own stop;
+- **the averages as pullbacks** (#262, `averages_pullbacks`, PRD v3.30, the bot's rules): X1-X3
+  only on the target side of the 5-minute close (`ExitSettings.trend_side`), the guard (a resting
+  exit on the wrong side of the last close is not placed: `exits.on_touch(last=...)`), and the
+  §7 re-entries (`reentry.assess` at each 5-minute close, before the pullback slices; its entry
+  is the pullback slice's, one working entry, so one slice on a candle where both fire; its stop
+  `Signal.stop`, kept out of the break-even moves, `Position.own_stops`). False: the rules before
+  it, for the comparison. The continuation's RSI table is the corrected one in both;
 - **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
   `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
   breakout add), for the comparison;
@@ -41,16 +48,18 @@ The replay only plays the exchange and the clock. **Its assumptions** (each in t
 - *Entry:* the stop-limit fills at its trigger + one tick (at the open + one tick on a gap), never
   past its limit (4 ticks); a gap past the limit does not fill in that bar. Taker fee.
 - *Resting exits* (reduce-only limits) fill when the price trades one tick through them, at their
-  limit, maker fee (0 %). Stops, X5, the runner's exit and close-alls are market: the bar's close
-  (a stop: its trigger or the gapped open) minus one tick, taker fee 0.05 %.
+  limit, maker fee (0 %). One placed on the wrong side of the market (a buy limit above the last
+  close for a short) fills at once, as the exchange does: at the last close less one tick, taker
+  (`ReplayTrade.taker_exits`); with the guard (#262) it is not placed (`guarded`). Stops, X5,
+  the runner's exit and close-alls are market: the bar's close (a stop: its trigger or the
+  gapped open) minus one tick, taker fee 0.05 %.
 - *The flow gate* is read at the 30 s closes only (the bot reads it every second), from the 30 s
   bar's buy and sell aggression as one flow row (the decay over 15 s half-lives then weighs the
   bars before at 1/4, 1/16...). Where the bars have no aggressor side (Binance spot) the gate and
   the continuation cannot be evaluated: the gate is taken as go and the continuation is off.
 - *C10:* the 30 s candles and the flow are fresh by construction; the walls count as fresh up to
   `walls_max_age` (the live limit is 2 minutes, the rebuilt walls are hourly). No macro calendar
-  (C9), no kill switch, no re-entries (§7: the bot does not do them yet), and `check_order` sees
-  a healthy connection.
+  (C9), no kill switch, and `check_order` sees a healthy connection.
 - *Sizing:* B = the DVOL band x a fixed collateral / a fixed initial-margin rate (the PRD's
   example: 22,979 USD, 3.09 %): 37-112 K USD notional. P&L is measured in BTC; the collateral
   does not compound.
@@ -73,7 +82,7 @@ from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.research import exits_v3_23
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
-from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback
+from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback, reentry
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -145,6 +154,9 @@ class ReplayConfig:
     beyond_range: bool = True
     """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
     levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
+    averages_pullbacks: bool = True
+    """PRD v3.30 (#262), the bot's rules: X1-X3 only on the target side of the close, the guard
+    on wrong-side exits and the §7 re-entries; False: the rules before it (the comparison)."""
     min_stop_bp: float | None = None
     """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
     the decision's close (moved away from the price when the swing or the edge is nearer).
@@ -401,6 +413,19 @@ class ReplayTrade:
     """A close across SMA 20 ended the setup in this trade."""
     skipped_closes: int = 0
     """5-minute closes before the first exit at which a level was inside the entry range (#246)."""
+    trend_skipped: int = 0
+    """X1-X3 skipped on the trend side (#262), one per level per 5-minute close."""
+    guarded: int = 0
+    """Resting exits the guard did not place (#262), one per exit and price."""
+    taker_exits: int = 0
+    """Resting exits placed on the wrong side of the market: filled at once, as takers."""
+    re_signals: int = 0
+    """§7 re-entries (#262) signalled, filled, refused, not filled by the next 5-minute close."""
+    re_fills: int = 0
+    re_refused: int = 0
+    re_unfilled: int = 0
+    re_stops: dict[str, float] = field(default_factory=dict)
+    """Each filled re-entry's label -> its own stop (one tick beyond its touch candle)."""
 
     @property
     def side(self) -> int:
@@ -445,8 +470,9 @@ class ReplayTrade:
         if not legs:
             return math.nan
         fee = config.taker_fee
-        own = [  # a pullback slice counts to its own stop (#222)
-            worst_case_loss([Leg(f.usd, f.price)], None, self.pb_stops.get(f.label, self.stop),
+        own_stops = {**self.pb_stops, **self.re_stops}
+        own = [  # a pullback slice (#222) and a re-entry (#262) count to their own stops
+            worst_case_loss([Leg(f.usd, f.price)], None, own_stops.get(f.label, self.stop),
                             config)
             for f in self.entries
         ]  # fmt: skip
@@ -537,8 +563,11 @@ class _Open:
     fills_by_label: dict[str, float] = field(default_factory=dict)
     add: entries.Slice | None = None  # the breakout add while it works (one bar)
     pb_state: pullback.State = field(default_factory=pullback.State)  # #222
-    pb_check: pullback.Check | None = None  # a pullback signal until the next 5-minute close
+    pb_check: pullback.Check | reentry.Signal | None = None
+    """A pullback slice's or a re-entry's signal (#262) until the next 5-minute close."""
     pb: entries.Slice | None = None  # its working entry
+    re_state: reentry.State = field(default_factory=reentry.State)  # #262
+    guarded: set[tuple[int, float]] = field(default_factory=set)  # (exit step, price) kept
 
     @property
     def side(self) -> exits.Side:
@@ -584,11 +613,15 @@ class Replay:
                 exits.DEFAULT_EXIT_SETTINGS,
                 taker_fee=self.cfg.taker_fee,
                 beyond_entry_range=self.cfg.beyond_range,
+                trend_side=self.cfg.averages_pullbacks,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
         )
         self.cont_settings = continuation.DEFAULT_CONTINUATION
+        self.re_settings = reentry.ReentrySettings(
+            enabled=self.cfg.averages_pullbacks and self.per_slice
+        )
         b = series.bars
         self.t = [int(x) for x in b.t]
         self.o = b.o.tolist()
@@ -688,7 +721,7 @@ class Replay:
             held = tuple(
                 (Leg(s.size, s.fill_price), s.stop)
                 for s in op.position.slices
-                if s.size > EPS and ("-pb" in s.label or s.label.endswith("-add"))
+                if s.size > EPS and any(x in s.label for x in ("-pb", "-re", "-add"))
             )
         return entries.Context(state, size, self.entry_settings, self.const, None, held)
 
@@ -796,7 +829,7 @@ class Replay:
                     self._x5(op, k, now, row)
                 if self.per_slice and op.size > EPS and candle.end > op.build.decided_at:
                     self._breakout_add(op, k, now, row)
-                if self.cfg.pullback and op.pb_check is not None and self.open is op:
+                if op.pb_check is not None and self.open is op:
                     self._pb_entry(op, k, now, row)
             five = self.s.closing.get(k)
             if five is not None:
@@ -856,13 +889,13 @@ class Replay:
         pos = op.position
         if pos is not None and pos.size > EPS:
             if self.cfg.optimistic:
-                stepped = self._resting(op, pos, fav, now)
+                stepped = self._resting(op, pos, fav, now, None)
                 stopped = self._stops(op, k, now)
             else:
                 stopped = self._stops(op, k, now)
                 pos = op.position
                 if not stopped and pos is not None and pos.size > EPS:
-                    stepped = self._resting(op, pos, fav, now)
+                    stepped = self._resting(op, pos, fav, now, self.c[k - 1] if k else None)
         if op.add is not None:
             stopped = self._add_fill(op, k, now) or stopped
         if op.pb is not None:
@@ -924,18 +957,46 @@ class Replay:
         op.position = replace(pos, slices=tuple(slices))
         return stopped
 
-    def _resting(self, op: _Open, pos: exits.Position, fav: float, now: datetime) -> bool:
+    def _resting(self, op: _Open, pos: exits.Position, fav: float, now: datetime,
+                 last: float | None) -> bool:  # fmt: skip
         """The resting exits (`exits.on_touch`): filled when the price trades one tick through
-        them (on a touch with `optimistic`), at their limit, maker."""
+        them (on a touch with `optimistic`), at their limit, maker. `last` is the close they
+        were placed at: one on its wrong side fills at once at it less a tick, taker (the
+        exchange), or, with the guard (#262), is not placed."""
         if self.market is None:
             return False
         side = 1 if op.side == "long" else -1
+        stepped = False
+        if self.per_slice and last is not None:
+            if self.cfg.averages_pullbacks:
+                for o in exits.resting_exits(pos, self.market, self.exit_settings):
+                    if (
+                        exits.wrong_side(op.side, o.price, last)
+                        and (o.step, o.price) not in op.guarded
+                    ):
+                        op.guarded.add((o.step, o.price))
+                        op.trade.guarded += 1
+            else:
+                for _ in range(len(pos.slices) + 1):  # each new plan may place another one
+                    d = exits.on_touch(pos, self.market, last, now, self.exit_settings)
+                    if not d.steps:
+                        break
+                    op.trade.taker_exits += sum(len(st.allocations) for st in d.steps)
+                    self._exit_fills(op, d, now, last - side * self.cfg.tick, False)
+                    op.position = pos = d.position
+                    stepped = True
+                    if pos.size <= EPS:
+                        return True
         through = fav if self.cfg.optimistic else fav - side * self.cfg.tick
-        d = self.X.on_touch(pos, self.market, through, now, self.exit_settings)
+        guard = last if self.per_slice and self.cfg.averages_pullbacks else None
+        if self.per_slice:
+            d = exits.on_touch(pos, self.market, through, now, self.exit_settings, guard)
+        else:
+            d = self.X.on_touch(pos, self.market, through, now, self.exit_settings)
         if d.steps:
             self._exit_fills(op, d, now, None, True)
         op.position = d.position
-        return bool(d.steps)
+        return stepped or bool(d.steps)
 
     def _x5(self, op: _Open, k: int, now: datetime, row: WallRow) -> None:
         pos = op.position
@@ -1042,10 +1103,16 @@ class Replay:
         if op is None:
             return
         if op.pb is not None:
-            op.trade.pb_unfilled += 1
+            if isinstance(op.pb_check, reentry.Signal):
+                op.trade.re_unfilled += 1
+            else:
+                op.trade.pb_unfilled += 1
         op.pb, op.pb_check = None, None
         pos = op.position
         if pos is None or not ind.candles:
+            return
+        armed = self._re_5m(op, ind, k, now, row)
+        if not self.cfg.pullback:
             return
         i = len(ind.candles) - 1
         inside = pullback.in_a_wall_range(ind.candles[i].close, row)
@@ -1063,8 +1130,32 @@ class Replay:
         if not check.fired:
             return
         op.trade.pb_signals += 1
+        if armed:  # one slice, not two: the re-entry takes it (#262)
+            return
         op.pb_check = check
         self._pb_entry(op, k, now, row)
+
+    def _re_5m(self, op: _Open, ind: IndicatorSet, k: int, now: datetime,
+               row: WallRow | None) -> bool:  # fmt: skip
+        """§7 (#262) at a 5-minute close: `reentry.assess`; a signal places its entry at the
+        close (`_pb_entry`, as the bot's). True when it is armed."""
+        pos = op.position
+        if not self.re_settings.enabled or pos is None or pos.size <= EPS:
+            return False
+        direction = op.trade.direction
+        gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
+        working = 1 if op.build.pending is not None and op.build.ended is None else 0
+        op.re_state, check = reentry.assess(
+            op.re_state, ind, len(ind.candles) - 1, direction, since=op.build.decided_at,
+            open_slices=len(pos.open_slices), working=working, gate=gate.go,
+            settings=self.re_settings,
+        )  # fmt: skip
+        if check.signal is None:
+            return False
+        op.trade.re_signals += 1
+        op.pb_check = check.signal
+        self._pb_entry(op, k, now, row)
+        return op.pb_check is not None
 
     def _pb_entry(self, op: _Open, k: int, now: datetime, row: WallRow | None) -> None:
         """The pullback entry at the close of bar k: placed, moved, or cancelled (gate no-go,
@@ -1077,26 +1168,36 @@ class Replay:
         price = self.c[k]
         side = 1 if direction == "buy" else -1
         limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
-        stop = pullback.pullback_stop(direction, check.extreme, price)
+        again = isinstance(check, reentry.Signal)  # a re-entry (#262): its stop is fixed
+        if isinstance(check, reentry.Signal):
+            stop = check.stop
+        else:
+            stop = pullback.pullback_stop(direction, check.extreme, price)
         working = 1 if op.build.pending is not None and op.build.ended is None else 0
-        open_n = len(pos.entered)
+        open_n = len(pos.open_slices if again else pos.entered)
+        most = self.re_settings.max_slices if again else pullback.DEFAULT_PULLBACK.max_slices
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
         if (
-            open_n + working >= pullback.DEFAULT_PULLBACK.max_slices
+            open_n + working >= most
             or not gate.go
             or not pullback.within_bounds(direction, price, pos.x5)
+            or (again and not reentry.safe_trigger(direction, price, stop))
         ):
             op.pb = None  # cancelled; the signal stands until the next 5-minute close
             return
         context = self.context(now, price, row)
         held = tuple((Leg(s.size, s.fill_price), s.stop) for s in pos.slices if s.size > EPS)
         size = context.size.amount
+        intent = Intent.REENTRY if again else Intent.ENTRY
         amount, refused = pullback.slice_amount(
-            context.account, held, price, stop, size, self.const, None, now
+            context.account, held, price, stop, size, self.const, None, now, intent
         )
         if refused is not None:
             if op.pb is None:
-                op.trade.pb_refused += 1
+                if again:
+                    op.trade.re_refused += 1
+                else:
+                    op.trade.pb_refused += 1
                 op.pb_check = None  # a refusal spends the signal
             op.pb = None
             return
@@ -1124,13 +1225,21 @@ class Replay:
             if side * (adverse - pb.limit) > 0:
                 return False  # gapped past its limit: no fill
             price = pb.limit
-        label = f"{op.trade.number}-pb{len(op.trade.pb_stops) + 1}"
+        again = isinstance(op.pb_check, reentry.Signal)
+        if again:
+            op.trade.re_fills += 1
+            label = f"{op.trade.number}-re{op.trade.re_fills}"
+        else:
+            label = f"{op.trade.number}-pb{len(op.trade.pb_stops) + 1}"
         op.pb, op.pb_check = None, None
         op.fills_by_label[label] = price
-        op.trade.pb_stops[label] = pb.stop
+        (op.trade.re_stops if again else op.trade.pb_stops)[label] = pb.stop  # for 1 R
         self._fill(op, now, "entry", price, pb.amount, None, False, "", label)
+        own = pos.own_stops | {label} if again else pos.own_stops
         op.position = pos = replace(
-            pos, slices=(*pos.slices, exits.Slice(label, price, pb.amount, pb.amount, pb.stop))
+            pos,
+            slices=(*pos.slices, exits.Slice(label, price, pb.amount, pb.amount, pb.stop)),
+            own_stops=own,
         )
         if not self.cfg.optimistic and side * (adverse - pb.stop) <= 0:
             self._fill(op, now, "stop", pb.stop - side * tick, pb.amount, price, False, "", label)
@@ -1169,8 +1278,10 @@ class Replay:
         if op is not None and op.size > EPS and self.market is not None:
             assert op.position is not None
             d = self.X.on_close_5m(op.position, self.market, self.exit_settings)
-            if getattr(d, "skipped", ()) and not op.trade.steps:
+            skipped = getattr(d, "skipped", ())
+            if any(x.reason == exits.SKIPPED_REASON for x in skipped) and not op.trade.steps:
                 op.trade.skipped_closes += 1  # #246: a level inside the entry range, no exit yet
+            op.trade.trend_skipped += sum(x.reason == exits.TREND_SIDE_REASON for x in skipped)
             side = 1 if op.side == "long" else -1
             self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
             op.position = d.position
@@ -1194,7 +1305,7 @@ class Replay:
             self.watch = None
         decision = self._filter(decision)
         self._on_decision(decision, ind, k, now, row)
-        if self.cfg.pullback and ind is not None:
+        if (self.cfg.pullback or self.cfg.averages_pullbacks) and ind is not None:
             self._pb_5m(ind, k, now, row)
 
     def _filter(self, d: Decision) -> Decision:

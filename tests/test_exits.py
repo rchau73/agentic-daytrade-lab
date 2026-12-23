@@ -142,9 +142,13 @@ def buy_signal(at: float = 36_000.0) -> list[Candle]:
 
 def touch(p: Position, m: Market5m) -> ExitDecision:
     """The 5-minute close (its break-even catch-up), then the price trades up to `m.close`:
-    every resting exit it reaches fills at its limit."""
+    every resting exit it reaches fills at its limit.
+
+    The exits rest where a close at the average entry put them (#262: X1-X3 rest only on the
+    target side of the close they were planned at), then the price moves to `m.close`."""
     closed = on_close_5m(p, m)
-    touched = on_touch(closed.position, m, m.close, m.time)
+    before = replace(m, close=p.average_entry)
+    touched = on_touch(closed.position, before, m.close, m.time)
     return ExitDecision(
         m.time,
         p.side,
@@ -371,7 +375,7 @@ def test_short_first_exit_moves_the_stops_down_to_break_even_that_pays() -> None
 
 def test_close_levels_merge() -> None:
     """EMA 9 and SMA 20 within 0.25 x ATR are one target: exit 1 uses both, exit 2 VWAP."""
-    m = market(40_300.0, ema9=40_200.0, sma20=40_220.0, vwap=40_500.0)
+    m = market(40_150.0, ema9=40_200.0, sma20=40_220.0, vwap=40_500.0)
     assert [(o[0], o[1], o[2]) for o in plan(position(n=3), m)] == [
         (1, ("X1", "X2"), 40_200.0),
         (2, ("X3",), 40_500.0),
@@ -388,13 +392,13 @@ def test_a_level_behind_the_entry_is_not_a_target() -> None:
 def test_x1_and_x2_rest_whatever_the_rsi() -> None:
     """#130, the owner's correction: the RSI filters do not apply to exits at all."""
     for rsi in (None, 20.0, 33.0, 50.0, 64.3, 80.0):
-        [x1, _] = plan(position(n=2), market(40_300.0, ema9=40_200.0, rsi=rsi))
-        [x2, _] = plan(position(n=2), market(40_300.0, sma20=40_200.0, rsi=rsi))
+        [x1, _] = plan(position(n=2), market(40_150.0, ema9=40_200.0, rsi=rsi))
+        [x2, _] = plan(position(n=2), market(40_150.0, sma20=40_200.0, rsi=rsi))
         assert (x1[1], x2[1]) == (("X1",), ("X2",))
 
 
 def test_without_an_atr_nothing_merges() -> None:
-    m = market(40_300.0, ema9=40_200.0, sma20=40_210.0, vwap=40_250.0, atr=None)
+    m = market(40_150.0, ema9=40_200.0, sma20=40_210.0, vwap=40_250.0, atr=None)
     assert [o[1] for o in plan(position(n=4), m)] == [("X1",), ("X2",), ("X3",), ("X5",)]
 
 
@@ -411,7 +415,7 @@ def test_one_slice_with_x4_short_of_the_fees_targets_x5() -> None:
 def test_with_no_wall_range_ahead_the_last_exit_waits() -> None:
     p = position(n=2, ranges=[])
     assert p.x5 is None
-    assert plan(p, market(40_300.0, ema9=40_200.0)) == [(1, ("X1",), 40_200.0, 1_000.0, label(2))]
+    assert plan(p, market(40_150.0, ema9=40_200.0)) == [(1, ("X1",), 40_200.0, 1_000.0, label(2))]
 
 
 def test_a_partial_fill_keeps_its_rest_at_the_same_exit() -> None:

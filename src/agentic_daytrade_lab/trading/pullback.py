@@ -328,14 +328,14 @@ def slice_amount(
     config: ConstitutionConfig,
     taker_fee: float | None,
     now: datetime,
+    intent: Intent = Intent.ENTRY,
 ) -> tuple[float, str | None]:
     """One slice of B / 5 after `check_order` and C2's drawdown cap, every open slice in `held`
-    counted to its own stop and this one to `stop`: the amount, or 0 and why."""
+    counted to its own stop and this one to `stop`: the amount, or 0 and why. A re-entry (§7,
+    #262) passes `Intent.REENTRY`: C4 refuses it once the day's target is reached."""
     if size < config.contract_usd:
         return 0.0, "refused by C2: B / 5 is below one contract"
-    verdict = check_order(
-        account, Order(Intent.ENTRY, slices=1, amount=size, has_stop=True), now, config
-    )
+    verdict = check_order(account, Order(intent, slices=1, amount=size, has_stop=True), now, config)
     if isinstance(verdict, Refused):
         return 0.0, f"refused by {verdict.rule}: {verdict.detail}"
     cap = cap_slice(account, [], Leg(size, trigger), stop, config, taker_fee, held)

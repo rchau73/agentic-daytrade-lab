@@ -1,0 +1,65 @@
+{
+  "updated": "2026-12-23",
+  "doc": "docs/research/averages-pullbacks.md",
+  "window": [
+    "2026-12-06",
+    "2026-12-19"
+  ],
+  "with": {
+    "n": 153,
+    "bp": -11.746999423314312,
+    "gross_bp": -2.488956058941787,
+    "fees_bp": 9.258043364372524,
+    "fee_share": 0.6121603969722672,
+    "r": -0.36710630231192243,
+    "r_ci": [
+      -0.4907464747306647,
+      -0.24346612989318017
+    ],
+    "win": 0.28104575163398693,
+    "exited": 55,
+    "stopped": 145
+  },
+  "without": {
+    "n": 180,
+    "bp": -8.639115447144672,
+    "gross_bp": 0.5098235225105215,
+    "fees_bp": 9.148938969655195,
+    "fee_share": 0.5808263339088666,
+    "r": -0.2791115688914029,
+    "r_ci": [
+      -0.40973936011768575,
+      -0.14848377766511997
+    ],
+    "win": 0.36666666666666664,
+    "exited": 71,
+    "stopped": 167
+  },
+  "counts_with": {
+    "trend_skipped": 920,
+    "trades_skipped": 53,
+    "guarded": 2,
+    "taker_exits": 0,
+    "re_signals": 136,
+    "re_fills": 132,
+    "re_refused": 3,
+    "re_unfilled": 0,
+    "trades_reentered": 46
+  },
+  "counts_without": {
+    "trend_skipped": 0,
+    "trades_skipped": 0,
+    "guarded": 0,
+    "taker_exits": 11,
+    "re_signals": 0,
+    "re_fills": 0,
+    "re_refused": 0,
+    "re_unfilled": 0,
+    "trades_reentered": 0
+  },
+  "reentries": {
+    "filled": 132,
+    "stopped": 106,
+    "own_bp": -6.401233113688677
+  }
+}

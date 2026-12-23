@@ -71,6 +71,15 @@ live: the signal stands until the next 5-minute close, its entry (a stop at the 
 each 30 s close while the gate is go) is sent with its own stop, sized by `check_order` and C2
 with every open slice to its own stop, and the build's next slice counts it too (`_held`).
 
+**Re-entries and the averages on the trend side (#262, `trading/reentry.py`, PRD v3.30).** At
+each 5-minute close of an open trade, before the pullback slices, `reentry.assess` reads the close:
+a trend-side pullback to EMA 9 or SMA 20 (the RSI follows the trend) or a VWAP retest re-enters
+one slice, before the first exit too, through the same live entry as a pullback slice (one working
+entry: on the same candle one slice, not two), its stop one tick beyond the touch candle, kept out
+of the break-even moves (`ExitMeta.own_stops`). The resting exits pass the guard
+(`exit_orders.rest_calls` with the last 30 s close): none is placed or moved on the wrong side of
+the market; a skipped one is journaled once per price.
+
 **The anchored volume profile (#247, `data/volume_profile.py`).** At each 5-minute close the
 bot computes the profile anchored at the swing where the move started, journals it (`volume
 profile`, after the decision line, with the close's position against the node) and adds its
@@ -125,6 +134,7 @@ from agentic_daytrade_lab.trading import (
     exits,
     playbook,
     pullback,
+    reentry,
 )
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
@@ -208,6 +218,8 @@ class ExitMeta:
     """Slices an exit filled in part: their remainder rests at that exit (#210)."""
     added: bool = False
     """The breakout add was placed (#210: once per trade)."""
+    own_stops: frozenset[str] = frozenset()
+    """The re-entered slices' entry labels (#262): each keeps its own stop."""
 
     @classmethod
     def of(cls, position: exits.Position) -> "ExitMeta":
@@ -220,6 +232,7 @@ class ExitMeta:
             position.current,
             position.closing,
             position.added,
+            position.own_stops,
         )
 
     @classmethod
@@ -239,6 +252,7 @@ class ExitMeta:
                 for c in record.get("closing") or ()
             ),
             added=bool(record.get("added")),
+            own_stops=frozenset(record.get("own_stops") or ()),
         )
 
 
@@ -262,9 +276,12 @@ class OpenTrade:
     add_label: str | None = None  # the breakout add's entry while it works (#210)
     test: bool = False  # a test trade (#227): fixed when it opened
     pb_state: pullback.State = field(default_factory=pullback.State)  # #222: its setup
-    pb_arm: pullback.Check | None = None  # live: a pullback signal until the next 5 min close
+    pb_arm: pullback.Check | reentry.Signal | None = None
+    """Live: a pullback slice's or a re-entry's signal (#262) until the next 5 min close."""
     pb_label: str | None = None  # live: the pullback slice's working entry
     pb_shadow: list[pullback.ShadowSlice] = field(default_factory=list)  # shadow mode
+    re_state: reentry.State = field(default_factory=reentry.State)  # #262: its re-entries
+    guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
 
     @property
     def side(self) -> exits.Side:
@@ -289,6 +306,7 @@ class Bot:
         trading_mode: RuntimeMode | None = None,
         pullback_settings: PullbackSettings | None = None,
         flow_exits: FlowExitShadow | None = None,
+        reentry_settings: reentry.ReentrySettings | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -339,6 +357,10 @@ class Bot:
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
         self.pullback_settings = pullback_settings or pullback.DEFAULT_PULLBACK
         """Pullback slices (#222): off, shadow (journalled, never an order) or live."""
+        self.reentry_settings = reentry_settings or reentry.DEFAULT_REENTRY
+        """Re-entries (#262, §7): the trend-following RSI, the VWAP retest."""
+        self.last_price: float | None = None
+        """The last 30 s close: the guard keeps the resting exits on the right side of it."""
         """Defended levels in shadow mode (#178): built without the order client, it only
         journals hypothetical trades; it runs after the bot's own work and never raises."""
 
@@ -685,6 +707,7 @@ class Bot:
 
     async def _on_30s(self, candle: Candle, now: datetime) -> None:
         self.last_30s = candle.end
+        self.last_price = candle.close
         trade = self.trade
         if trade is not None:
             await self._take_exit_fills(trade, now)  # an exit touched first ends the build
@@ -988,6 +1011,7 @@ class Bot:
             beyond_x5=trade.beyond_x5,
             added=meta.added,
             entry_range=(trade.build.range_low, trade.build.range_high),  # #246
+            own_stops=meta.own_stops,  # #262: the re-entered slices keep their own stops
         )
 
     @property
@@ -1164,10 +1188,13 @@ class Bot:
         placed at this close."""
         settings = self.pullback_settings
         trade = self.trade
-        if settings.mode == "off" or trade is None or not ind.candles:
+        if trade is None or not ind.candles:
             return
         await self._pullback_cancel(trade, "not filled by the next 5-minute close", now)
         trade.pb_arm = None
+        armed = await self._reentry_5m(trade, ind, now)
+        if settings.mode == "off":
+            return
         i = len(ind.candles) - 1
         walls = self.stores.walls_at(now)
         inside = pullback.in_a_wall_range(ind.candles[i].close, walls)
@@ -1192,11 +1219,47 @@ class Bot:
             self._pullback_shadow_signal(trade, check, now)
             return
         status = "signal" if check.fired else "ended"
+        reason = check.reason
+        if check.fired and armed:
+            status, reason = "skipped", f"one slice, not two: the re-entry takes it ({reason})"
         self.journal.write(now, pullback.LIVE_EVENT, trade=trade.trade, status=status,
-                           reason=check.reason, **check.data())  # fmt: skip
-        if check.fired and self.mode is None:
+                           reason=reason, **check.data())  # fmt: skip
+        if check.fired and not armed and self.mode is None:
             trade.pb_arm = check
             await self._pullback_place(trade, check.reading.close, now)
+
+    async def _reentry_5m(self, trade: OpenTrade, ind: IndicatorSet, now: datetime) -> bool:
+        """§7 (#262): the re-entry test at this close (`reentry.assess`); a signal is journaled
+        and its entry placed at the close, as a live pullback slice's. True when it is armed."""
+        position = self.position()
+        if position is None or position.size <= EPSILON or self.mode is not None:
+            return False
+        gate = entries.flow_gate(
+            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
+        )
+        working = 1 if trade.build.pending is not None else 0
+        trade.re_state, check = reentry.assess(
+            trade.re_state,
+            ind,
+            len(ind.candles) - 1,
+            trade.direction,
+            since=trade.build.decided_at,
+            open_slices=len(position.open_slices),
+            working=working,
+            gate=gate.go,
+            settings=self.reentry_settings,
+        )
+        if check.signal is None:
+            if check.notes:
+                self.journal.write(now, reentry.EVENT, trade=trade.trade, status="skipped",
+                                   reason=check.reason, notes=list(check.notes))  # fmt: skip
+            return False
+        signal = check.signal
+        self.journal.write(now, reentry.EVENT, trade=trade.trade, status="signal",
+                           reason=signal.reason, **signal.data())  # fmt: skip
+        trade.pb_arm = signal
+        await self._pullback_place(trade, signal.close, now)
+        return trade.pb_arm is not None
 
     def _pullback_shadow_signal(
         self, trade: OpenTrade, check: pullback.Check, now: datetime
@@ -1235,7 +1298,7 @@ class Bot:
                 )  # fmt: skip
                 for line in lines:
                     self._write_shadow(line, now)
-        if trade.pb_arm is None or candle.end <= trade.pb_arm.reading.time:
+        if trade.pb_arm is None or candle.end <= _arm_time(trade.pb_arm):
             return
         label = trade.pb_label
         entry = self.client.state.entries.get(label) if label else None
@@ -1263,13 +1326,24 @@ class Bot:
         settings = self.entry_settings
         offset = settings.limit_offset_ticks * settings.tick
         limit = price + offset if trade.direction == "buy" else price - offset
-        stop = pullback.pullback_stop(trade.direction, check.extreme, price, self.pullback_settings)
+        again = isinstance(check, reentry.Signal)  # a re-entry (#262): its stop is fixed
+        if isinstance(check, reentry.Signal):
+            stop = check.stop
+        else:
+            stop = pullback.pullback_stop(
+                trade.direction, check.extreme, price, self.pullback_settings
+            )
         position = self.position()
         if position is None or position.size <= EPSILON:
             return limit, stop, 0.0, "no slice open: a pullback only adds"
         working = 1 if trade.build.pending is not None else 0
-        if len(position.entered) + working >= self.pullback_settings.max_slices:
-            return limit, stop, 0.0, f"{self.pullback_settings.max_slices} slices"
+        # a pullback slice counts the slices entered (#222); a re-entry the slices open (C2)
+        count = len(position.open_slices if again else position.entered)
+        most = self.reentry_settings.max_slices if again else self.pullback_settings.max_slices
+        if count + working >= most:
+            return limit, stop, 0.0, f"{most} slices"
+        if again and not reentry.safe_trigger(trade.direction, price, stop):
+            return limit, stop, 0.0, f"the price {price:g} is past its stop {stop:g}"
         gate = entries.flow_gate(
             self.stores.flow_rows(now), trade.direction, now, self.entry_settings
         )
@@ -1279,9 +1353,10 @@ class Bot:
             return limit, stop, 0.0, f"beyond the next wall range {trade.x5}"
         context = self._context(now)
         held = tuple((Leg(s.size, s.fill_price), s.stop) for s in position.open_slices)
+        intent = Intent.REENTRY if again else Intent.ENTRY  # C4: no re-entries after the target
         amount, refused = pullback.slice_amount(
             context.account, held, price, stop, context.size.amount, self.config,
-            self.taker_fee, now,
+            self.taker_fee, now, intent,
         )  # fmt: skip
         return limit, stop, amount, refused
 
@@ -1289,9 +1364,10 @@ class Bot:
         limit, stop, amount, why = self._pullback_order(trade, price, now)
         if why is not None:
             if why.startswith("refused"):  # C2-C5 or check_order: the signal is spent
-                self._entry_event(trade, now, entries.REFUSED, f"pullback slice: {why}",
-                                  trade.build.orders + 1, rule="pullback slice", detail=why,
-                                  pullback=True)  # fmt: skip
+                what = _arm_name(trade.pb_arm)
+                self._entry_event(trade, now, entries.REFUSED, f"{what}: {why}",
+                                  trade.build.orders + 1, rule=what, detail=why,
+                                  **_arm_flag(trade.pb_arm))  # fmt: skip
                 trade.pb_arm = None
             return
         number = trade.build.orders + 1
@@ -1301,7 +1377,7 @@ class Bot:
         self._entry_event(trade, now, entries.SLICE,
                           f"{check.reason}: stop entry at {price:g}, limit {limit:g}, its own "
                           f"stop {stop:g}", number, amount=amount, trigger=price, limit=limit,
-                          stop=stop, pullback=True)  # fmt: skip
+                          stop=stop, **_arm_flag(check))  # fmt: skip
         request = EntryRequest(
             trade=trade.trade,
             slice=number,
@@ -1315,12 +1391,15 @@ class Bot:
             entry = await self.client.place_entry(request)
         except ERRORS as error:
             self._entry_event(trade, now, entries.REFUSED,
-                              f"pullback slice not sent: the order client refused ({error})",
+                              f"{_arm_name(check)} not sent: the order client refused ({error})",
                               number, rule="order client", detail=str(error),
-                              pullback=True)  # fmt: skip
+                              **_arm_flag(check))  # fmt: skip
             return
         self.entry_orders.labels[(trade.trade, number)] = entry.label
         trade.pb_label = entry.label
+        if isinstance(check, reentry.Signal):  # its own stop: no break-even move (#262)
+            trade.meta = replace(trade.meta, own_stops=trade.meta.own_stops | {entry.label})
+            self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
         self._journal_late(trade, now)
 
     async def _pullback_move(
@@ -1342,9 +1421,9 @@ class Bot:
             log.info("pullback entry %s not moved: %s", label, error)
         if moved:
             self._entry_event(trade, now, entries.MOVED,
-                              f"pullback slice: the working stop moves to {price:g}, limit "
-                              f"{limit:g}, its own stop {stop:g}", number, trigger=price,
-                              limit=limit, stop=stop, pullback=True)  # fmt: skip
+                              f"{_arm_name(trade.pb_arm)}: the working stop moves to {price:g}, "
+                              f"limit {limit:g}, its own stop {stop:g}", number, trigger=price,
+                              limit=limit, stop=stop, **_arm_flag(trade.pb_arm))  # fmt: skip
 
     async def _pullback_cancel(self, trade: OpenTrade, reason: str, now: datetime) -> None:
         """Cancel the pullback entry still working and unfilled (a part fill is the slice)."""
@@ -1356,9 +1435,10 @@ class Bot:
         with contextlib.suppress(*ERRORS):
             await self.client.cancel_entry(entry.label)
         if entry.filled <= EPSILON:
+            what = _arm_name(trade.pb_arm)
             self._entry_event(trade, now, entries.CANCELLED,
-                              f"pullback slice: {reason}: the working stop is cancelled",
-                              entry.request.slice, pullback=True)  # fmt: skip
+                              f"{what}: {reason}: the working stop is cancelled",
+                              entry.request.slice, **_arm_flag(trade.pb_arm))  # fmt: skip
 
     def _entry_event(
         self, trade: OpenTrade, now: datetime, kind: str, reason: str, number: int, **data: Any
@@ -1391,10 +1471,25 @@ class Bot:
         if position is not None and position.size > EPSILON and self.market is not None:
             plan = exits.resting_exits(position, self.market, self.exit_rules)
         state = self.client.state
+        last = self.last_price  # a restart before its first 30 s close: the last 5 min close
+        if last is None and self.market is not None:
+            last = self.market.close
         calls = exit_orders.rest_calls(
-            plan, self._my_resting_exits(trade), lambda step: state.exit_label(trade.trade, step)
-        )
+            plan, self._my_resting_exits(trade), lambda step: state.exit_label(trade.trade, step),
+            trade.side, last,
+        )  # fmt: skip
         for call in calls:
+            if isinstance(call, exit_orders.Skip):  # the guard (#262): nothing is sent
+                order = call.order
+                if trade.guarded.get(call.label) != order.price:
+                    trade.guarded[call.label] = order.price
+                    self._journal_rest(
+                        trade, now, "skip", call.label, reason=call.reason, plan=order.reason,
+                        levels=list(order.levels), level=order.level, price=order.price,
+                        last=call.last,
+                    )  # fmt: skip
+                continue
+            trade.guarded.pop(call.label, None)
             if isinstance(call, exit_orders.Cancel):
                 self._journal_rest(trade, now, "cancel", call.label, reason="no longer a target")
             else:
@@ -1803,6 +1898,22 @@ class Bot:
             trade=trade,
             **fields,
         )
+
+
+def _arm_time(arm: pullback.Check | reentry.Signal) -> datetime:
+    """The 5-minute close a live signal was decided at."""
+    return arm.time if isinstance(arm, reentry.Signal) else arm.reading.time
+
+
+def _arm_name(arm: pullback.Check | reentry.Signal | None) -> str:
+    return "re-entry" if isinstance(arm, reentry.Signal) else "pullback slice"
+
+
+def _arm_flag(arm: pullback.Check | reentry.Signal | None) -> dict[str, Any]:
+    """The entry lines' flag: `reentry` (#262, with its level) or `pullback` (#222)."""
+    if isinstance(arm, reentry.Signal):
+        return {"reentry": True, "level": arm.level}
+    return {"pullback": True}
 
 
 def adoption(journaled: JournaledTrade, instrument: str) -> Adoption:
