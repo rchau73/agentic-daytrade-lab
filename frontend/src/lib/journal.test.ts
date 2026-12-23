@@ -49,6 +49,16 @@ describe("Scenario: the decision's evidence", () => {
     expect(shown["B · slice · drawdown left"]).toBe("39,550 · 7,910 · 197.75 USD"); // a line from before #168
   });
 
+  it("#247: the signal's evidence shows the anchored volume profile, older rows read not journaled", () => {
+    expect(items("Look to buy")["Volume profile"]).toBe(
+      "POC 45,584.8 · node 45,546.5–45,641.5 · inside the node · from the swing high 46,180.0 · 15:40 BRT · 1 range back",
+    );
+    expect(evidenceItems(row("Look to buy").evidence!).find((i) => i.label === "Volume profile")?.title).toMatch(
+      /^value area \(70 %\) 45,518.0–45,689.0/,
+    );
+    expect(items("E2")["Volume profile"]).toBe("not journaled"); // a line from before #247
+  });
+
   it("since #168 the drawdown left is in BTC, its USD at the index beside it", () => {
     const evidence = { ...row("Look to buy").evidence!, drawdown_left_btc: 0.00433457, drawdown_left: 197.75 };
     const shown = Object.fromEntries(evidenceItems(evidence).map((i) => [i.label, i.value]));

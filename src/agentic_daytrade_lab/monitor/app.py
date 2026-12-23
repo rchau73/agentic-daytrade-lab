@@ -69,12 +69,15 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowDay,
     ShadowLiveMessage,
     Timeframe,
+    VolumeProfileData,
     WallsHistory,
 )
 from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
 from agentic_daytrade_lab.monitor.shadow_live import POLL as SHADOW_POLL
 from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
 from agentic_daytrade_lab.monitor.trades import TradeJournal
+from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
+from agentic_daytrade_lab.monitor.volume_profile import empty as no_profile
 from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, read_markets
 
 log = logging.getLogger(__name__)
@@ -272,6 +275,7 @@ def create_app(
     cases: CasesPage | None = None,
     markets: CrossAssetStore | None = None,
     settings_root: Path | None = None,
+    profile: VolumeProfileReader | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -280,7 +284,8 @@ def create_app(
     (#180), none without it. `shadow` reads the shadow lines of the same journal (#178).
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
     BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
-    whose settings folder holds the test-mode switch (#227), none without it."""
+    whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
+    the anchored volume profile from the stores (#247); without it, an empty one."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -389,6 +394,18 @@ def create_app(
                 **settings_fields(),
             )
         return shadow.day(day, now)
+
+    @app.get("/api/volume-profile")
+    def volume_profile() -> VolumeProfileData:
+        """The anchored volume profile now (#247): the anchor, the bins of the closed 30 s
+        candles since it, the POC, the value area and the node. Drawn only.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        now = service.clock()
+        if profile is None:
+            return no_profile(service.market.asset, now)
+        return profile.read(now)
 
     @app.get("/api/performance")
     def performance_period(

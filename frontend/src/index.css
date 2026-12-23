@@ -32,6 +32,8 @@
   --color-case: #bef264;
   /* #227: test mode (C12): the banner, the switch and test trades' markers */
   --color-test: #e879f9;
+  /* #247: the anchored volume profile */
+  --color-profile: #818cf8;
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 10px;
   --radius-chart: 6px;

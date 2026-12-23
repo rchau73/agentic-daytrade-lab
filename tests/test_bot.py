@@ -793,6 +793,34 @@ def test_the_marks_carry_their_evidence_for_the_detail_page(tmp_path: Path) -> N
     run(scenario)
 
 
+def test_each_decision_and_mark_records_the_volume_profile(tmp_path: Path) -> None:
+    """#247: each 5-minute decision is followed by a `volume profile` line (the anchor, the POC,
+    the value area, the node and the close's position against it), and every mark's evidence
+    carries the same `vp_...` fields; the Detail page reads them back. Recorded only."""
+
+    async def scenario() -> None:
+        world = World.at_noon(tmp_path)
+        await open_trade(world)
+        [profile] = world.events("volume profile")
+        assert profile["decision_time"] == NOON.isoformat()
+        assert profile["vp_anchor_kind"] in ("swing high", "swing low", "day open")
+        assert profile["vp_position"] in ("inside", "above", "below")
+        assert profile["vp_node_low"] <= profile["vp_poc"] <= profile["vp_node_high"]
+        assert profile["vp_va_low"] <= profile["vp_poc"] <= profile["vp_va_high"]
+        marks = {m["label"]: m for m in world.events("mark") if m["kind"] != "stop"}
+        for label in ("Look to buy", "E1"):
+            evidence = marks[label]["evidence"]
+            assert evidence["vp_poc"] == profile["vp_poc"]
+            assert evidence["vp_position"] == profile["vp_position"]
+        day = JournalReader(tmp_path, "BTC").day(DAY, NOON + timedelta(minutes=2))
+        [trade] = day.trades
+        [row] = [e for e in trade.events if e.label == "E1"]
+        assert row.evidence is not None and row.evidence.vp_poc == profile["vp_poc"]
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
 # --- exits on touch (#130) ----------------------------------------------------------------------
 
 

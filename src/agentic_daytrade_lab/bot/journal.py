@@ -24,6 +24,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `continuation` | a trend continuation confirmed, its pullback, or its end (#143), and the |
 |                | continuation standing after it (`watch`): what a restart takes back      |
 | `trade closed` | the trade is flat: its last line                                         |
+| `volume profile` | each 5-minute decision (#247, `data/volume_profile.py`): its `decision_time` |
+|                | and close, the anchor (time, price, kind, ranges crossed), the POC, the  |
+|                | value area, the node and the close's `vp_position` (inside, above, below |
+|                | the node). The same `vp_...` fields ride on every mark's `evidence`      |
+|                | (signals, entries, exits). Recorded only: no rule reads them             |
 | `error`        | an order the client refused or could not send                            |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
@@ -80,6 +85,7 @@ OPEN_TRADE = "open trade"
 CLOSE_ALL = "close all"
 CLOSE = "close"
 CONTINUATION = "continuation"
+VOLUME_PROFILE = "volume profile"
 BOT = "bot"
 ERROR = "error"
 STOP_SUFFIX = "-stop"

@@ -69,7 +69,17 @@
             "b": 39550.0,
             "slice_usd": 7910.0,
             "drawdown_left": 197.75,
-            "drawdown_left_btc": null
+            "drawdown_left_btc": null,
+            "vp_anchor_time": "2026-12-18T18:40:00.000Z",
+            "vp_anchor_price": 46180.0,
+            "vp_anchor_kind": "swing high",
+            "vp_ranges_crossed": 1,
+            "vp_poc": 45584.75,
+            "vp_va_low": 45518.0,
+            "vp_va_high": 45689.0,
+            "vp_node_low": 45546.5,
+            "vp_node_high": 45641.5,
+            "vp_position": "inside"
           }
         },
         {
@@ -114,7 +124,17 @@
             "b": 39550.0,
             "slice_usd": 7910.0,
             "drawdown_left": 197.75,
-            "drawdown_left_btc": null
+            "drawdown_left_btc": null,
+            "vp_anchor_time": null,
+            "vp_anchor_price": null,
+            "vp_anchor_kind": null,
+            "vp_ranges_crossed": null,
+            "vp_poc": null,
+            "vp_va_low": null,
+            "vp_va_high": null,
+            "vp_node_low": null,
+            "vp_node_high": null,
+            "vp_position": null
           }
         },
         {
@@ -185,7 +205,17 @@
             "b": 39550.0,
             "slice_usd": 7910.0,
             "drawdown_left": 169.15,
-            "drawdown_left_btc": null
+            "drawdown_left_btc": null,
+            "vp_anchor_time": null,
+            "vp_anchor_price": null,
+            "vp_anchor_kind": null,
+            "vp_ranges_crossed": null,
+            "vp_poc": null,
+            "vp_va_low": null,
+            "vp_va_high": null,
+            "vp_node_low": null,
+            "vp_node_high": null,
+            "vp_position": null
           }
         },
         {
@@ -256,7 +286,17 @@
             "b": 39550.0,
             "slice_usd": 7910.0,
             "drawdown_left": 169.15,
-            "drawdown_left_btc": null
+            "drawdown_left_btc": null,
+            "vp_anchor_time": null,
+            "vp_anchor_price": null,
+            "vp_anchor_kind": null,
+            "vp_ranges_crossed": null,
+            "vp_poc": null,
+            "vp_va_low": null,
+            "vp_va_high": null,
+            "vp_node_low": null,
+            "vp_node_high": null,
+            "vp_position": null
           }
         },
         {
@@ -324,7 +364,17 @@
         "b": 39550.0,
         "slice_usd": 7910.0,
         "drawdown_left": 197.75,
-        "drawdown_left_btc": null
+        "drawdown_left_btc": null,
+        "vp_anchor_time": null,
+        "vp_anchor_price": null,
+        "vp_anchor_kind": null,
+        "vp_ranges_crossed": null,
+        "vp_poc": null,
+        "vp_va_low": null,
+        "vp_va_high": null,
+        "vp_node_low": null,
+        "vp_node_high": null,
+        "vp_position": null
       }
     }
   ],
