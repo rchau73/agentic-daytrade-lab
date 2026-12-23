@@ -49,11 +49,20 @@ from agentic_daytrade_lab.trading.reentry import (
     VWAP,
     ReentrySettings,
     State,
-    assess,
     reentry_stop,
     rsi_filter,
     vwap_cross,
 )
+
+ON = ReentrySettings(enabled=True)
+"""The rule under test: re-entries are off live by default until the full replay (#262)."""
+
+
+def assess(
+    *args: object, settings: ReentrySettings = ON, **kw: object
+) -> tuple[State, reentry.Check]:
+    return reentry.assess(*args, settings=settings, **kw)  # type: ignore[arg-type]
+
 
 FIVE = timedelta(minutes=5)
 BRT = timedelta(hours=3)  # BRT = UTC - 3
@@ -324,7 +333,7 @@ def test_a_vwap_retest_re_enters_a_short() -> None:
     _, again = assess(state, ind, 4, "sell", since=ind.candles[0].end, open_slices=2, gate=True)
     assert again.signal is None and "already re-entered" in again.notes[0]
     # a time limit from the cross, when set
-    limited = ReentrySettings(vwap_retest_max_candles=1)
+    limited = ReentrySettings(enabled=True, vwap_retest_max_candles=1)
     _, late = short_at(3, ind, settings=limited)
     assert late.signal is None and "limit 1" in late.notes[0]
 

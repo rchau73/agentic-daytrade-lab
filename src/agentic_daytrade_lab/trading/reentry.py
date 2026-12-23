@@ -77,8 +77,10 @@ class ReentrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook, PRD v3.30 §7). E5 (M7) calibrates them; the owner approves."""
 
     version: str = "2026-12-23-averages-are-pullbacks"
-    enabled: bool = True
-    """False: no re-entry (the rules before #262, a research switch and the owner's off)."""
+    enabled: bool = False
+    """Off live for now (2026-12-23): the quick replay (2026-12-06 to 12-19) had re-entries
+    at -11.7 bp a trade against -8.6 without them. The full-history replay decides, and the
+    owner approves turning them on. The replay's `--averages-pullbacks` runs them on."""
     ema9_buy_rsi_min: float = Field(default=65.0, ge=0, le=100)
     """A long's re-entry at EMA 9 needs RSI >= this (in a buy trend)."""
     ema9_sell_rsi_max: float = Field(default=35.0, ge=0, le=100)
