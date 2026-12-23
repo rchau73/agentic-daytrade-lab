@@ -14,7 +14,8 @@ way `bot/trader.py` calls it, bar by bar:
 - **between closes**, the exchange: the working stop-limit fills, each slice's stop fires, and
   the resting exits fill (`exits.on_touch`, which plans them with `exits.resting_exits` and takes
   each fill with `exits.on_exit_fill`: one exit per slice, the first one paying the fees, the
-  last at X5, the merge rule, the break-even that pays its fees after the first exit, #210);
+  last at X5, the merge rule, the break-even that pays its fees after the first exit, #210;
+  no exit level inside the entry range, #246, `beyond_range`);
 - **the breakout add** (#210): at a 30 s close, a 1-slice trade's close outside its range in its
   favour (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that
   close with its stop at the candle's extreme; it fills in the next bar or is cancelled;
@@ -141,6 +142,9 @@ class ReplayConfig:
     holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
     pullback: bool = False
     """Pullback slices (#222) as live mode would place them (needs the per-slice exits)."""
+    beyond_range: bool = True
+    """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
+    levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
     min_stop_bp: float | None = None
     """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
     the decision's close (moved away from the price when the swing or the edge is nearer).
@@ -395,6 +399,8 @@ class ReplayTrade:
     """Each filled pullback slice's label -> its own stop."""
     pb_ended: bool = False
     """A close across SMA 20 ended the setup in this trade."""
+    skipped_closes: int = 0
+    """5-minute closes before the first exit at which a level was inside the entry range (#246)."""
 
     @property
     def side(self) -> int:
@@ -574,7 +580,11 @@ class Replay:
         self.X: Any = exits if self.per_slice else exits_v3_23
         """The exits' module: the bot's (#210), or today's before it (the comparison)."""
         self.exit_settings: Any = (
-            replace(exits.DEFAULT_EXIT_SETTINGS, taker_fee=self.cfg.taker_fee)
+            replace(
+                exits.DEFAULT_EXIT_SETTINGS,
+                taker_fee=self.cfg.taker_fee,
+                beyond_entry_range=self.cfg.beyond_range,
+            )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
         )
@@ -870,7 +880,10 @@ class Replay:
                     new = self.X.Slice(label, price, usd, usd, pending.stop)
                     op.fills_by_label[label] = price
                     self._fill(op, now, "entry", price, usd, None, False, "", label)
-                    if op.position is None:
+                    if op.position is None and self.per_slice:  # the entry range (#246)
+                        own = (op.build.range_low, op.build.range_high)
+                        op.position = exits.Position(op.side, (new,), entry_range=own)
+                    elif op.position is None:
                         op.position = self.X.Position(side=op.side, slices=(new,))
                     else:
                         op.position = replace(op.position, slices=(*op.position.slices, new))
@@ -1156,6 +1169,8 @@ class Replay:
         if op is not None and op.size > EPS and self.market is not None:
             assert op.position is not None
             d = self.X.on_close_5m(op.position, self.market, self.exit_settings)
+            if getattr(d, "skipped", ()) and not op.trade.steps:
+                op.trade.skipped_closes += 1  # #246: a level inside the entry range, no exit yet
             side = 1 if op.side == "long" else -1
             self._exit_fills(op, d, now, self.c[k] - side * self.cfg.tick, False)
             op.position = d.position
