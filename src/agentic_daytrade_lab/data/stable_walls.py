@@ -304,6 +304,12 @@ class StableShadow:
             for name, rule in (rules or SHADOW_RULES).items()
         }
 
+    def reset(self) -> None:
+        """Every ranker starts fresh (after a failed minute: no half-updated state is kept)."""
+        for call, put in self.rankers.values():
+            call.reset()
+            put.reset()
+
     def update(
         self,
         time: datetime,

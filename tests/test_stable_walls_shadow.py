@@ -307,3 +307,18 @@ def test_the_monitor_serves_the_stable_walls(tmp_path: Path) -> None:
     for name in ("stable_strong", "stable_safe"):
         assert [w["wall"] for w in new[name]["call"]] == [47_000.0]
         assert [w["wall"] for w in new[name]["put"]] == [38_000.0]
+
+
+def test_a_failing_stable_ranker_never_stops_todays_walls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shadow only: an error in the stable walls leaves the row with today's walls (C10)."""
+
+    def boom(*_: object, **__: object) -> None:
+        raise RuntimeError("boom")
+
+    shadow = StableShadow()
+    monkeypatch.setattr(shadow, "update", boom)
+    plain = snapshot("BTC", NOW, fake_get())
+    row = snapshot("BTC", NOW, fake_get(), DEFAULT_RANGE_RULE, shadow)
+    assert row.call_walls == plain.call_walls and row.put_walls == plain.put_walls
+    assert row.call_walls
+    assert row.stable_strong_call_walls == [] and row.stable_safe_put_walls == []

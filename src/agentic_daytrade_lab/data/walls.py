@@ -12,6 +12,7 @@ same shape, under `stable_strong_*` and `stable_safe_*`. Nothing the bot trades 
 files written before #249 have none (they read as empty lists).
 """
 
+import logging
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -36,6 +37,8 @@ if TYPE_CHECKING:  # stable_walls imports this module
     from agentic_daytrade_lab.data.stable_walls import StableShadow
 
 NO_CHAIN = "no 0DTE chain"
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -268,9 +271,14 @@ def snapshot(
     call_walls, put_walls = with_ranges(ranked.call, call_width), with_ranges(ranked.put, put_width)
     sets: dict[str, StableWalls] = {}
     if stable is not None:
-        sets = stable.update(
-            now, expiry, spot, strikes, (call_walls, put_walls), (call_width, put_width)
-        )
+        try:
+            sets = stable.update(
+                now, expiry, spot, strikes, (call_walls, put_walls), (call_width, put_width)
+            )
+        except Exception:  # shadow only: today's walls are written whatever happens here
+            log.exception("stable walls (shadow): not computed this minute")
+            stable.reset()
+            sets = {}
     none = StableWalls(call=[], put=[])
     strong, safe = sets.get("strong", none), sets.get("safe", none)
     return WallRow(
