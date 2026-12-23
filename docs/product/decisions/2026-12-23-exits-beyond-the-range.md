@@ -43,3 +43,10 @@ Their examples are from 2026-12-22 (BRT). The bot was offline from 15:23 UTC tha
 
 - On 22/12 the reversal came at +3.3σ, not near +1σ: where reversals sit in σ is part of the study.
 - "Strong flow" and "stretched" need measured thresholds: the decayed aggression (E5 M3), and the distance from EMA 9 and SMA 20 in 5-minute ATR.
+
+## Clarification (2026-12-23, the owner, PRD v3.29)
+
+> "In #248, when we say it is not the runner, it means the runner will go even further. However, as in #245, it may be necessary to end the trade, with every open slice, if there are any."
+
+- The **flow-trailed last target** is not the runner: the runner keeps its own rule and can go further.
+- The **exit on reversal** closes the **whole trade**: every open slice, the runner included.

@@ -1,0 +1,630 @@
+{
+  "updated": "2026-12-23",
+  "doc": "docs/research/stable-walls.md",
+  "study": "stable-walls",
+  "title": "Stable rank-1 walls (#249)",
+  "samples": {
+    "recorded": {
+      "first": "2026-12-18",
+      "last": "2026-12-23",
+      "minutes": 6679,
+      "best": "buffer 0.25 % + hyst 20 % + held 5",
+      "candidates": {
+        "today (GEX leader)": {
+          "switches_per_day_call": 70.9328,
+          "switches_per_day_put": 36.6522,
+          "aba": 0.9142,
+          "life_min": 3.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hysteresis 10 %": {
+          "switches_per_day_call": 46.1386,
+          "switches_per_day_put": 31.0466,
+          "aba": 0.905,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.039,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hysteresis 20 %": {
+          "switches_per_day_call": 41.3954,
+          "switches_per_day_put": 30.3998,
+          "aba": 0.8978,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.1039,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hysteresis 30 %": {
+          "switches_per_day_call": 33.6338,
+          "switches_per_day_put": 29.5374,
+          "aba": 0.886,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.1169,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "held 3 min": {
+          "switches_per_day_call": 40.7486,
+          "switches_per_day_put": 25.0097,
+          "aba": 0.8693,
+          "life_min": 6.0,
+          "lag_min": 2.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "held 5 min": {
+          "switches_per_day_call": 32.1246,
+          "switches_per_day_put": 20.9133,
+          "aba": 0.8444,
+          "life_min": 9.0,
+          "lag_min": 4.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "held 10 min": {
+          "switches_per_day_call": 22.2069,
+          "switches_per_day_put": 15.9545,
+          "aba": 0.7707,
+          "life_min": 12.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "EMA 5 min": {
+          "switches_per_day_call": 51.5287,
+          "switches_per_day_put": 32.3402,
+          "aba": 0.8886,
+          "life_min": 5.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "EMA 15 min": {
+          "switches_per_day_call": 44.6294,
+          "switches_per_day_put": 31.0466,
+          "aba": 0.8848,
+          "life_min": 5.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "EMA 30 min": {
+          "switches_per_day_call": 48.0791,
+          "switches_per_day_put": 30.6154,
+          "aba": 0.8895,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "OI floor 3 %": {
+          "switches_per_day_call": 70.9328,
+          "switches_per_day_put": 36.8678,
+          "aba": 0.9123,
+          "life_min": 3.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "OI floor 5 %": {
+          "switches_per_day_call": 70.9328,
+          "switches_per_day_put": 36.8678,
+          "aba": 0.9123,
+          "life_min": 3.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "OI floor 10 %": {
+          "switches_per_day_call": 70.9328,
+          "switches_per_day_put": 36.0054,
+          "aba": 0.9137,
+          "life_min": 3.0,
+          "lag_min": 0.0,
+          "missed": 0.026,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "OI ranking": {
+          "switches_per_day_call": 42.4734,
+          "switches_per_day_put": 36.6522,
+          "aba": 0.8596,
+          "life_min": 3.0,
+          "lag_min": 0.0,
+          "missed": 0.5065,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hyst 10 % + held 3": {
+          "switches_per_day_call": 31.6934,
+          "switches_per_day_put": 22.8537,
+          "aba": 0.8658,
+          "life_min": 6.0,
+          "lag_min": 0.0,
+          "missed": 0.039,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hyst 20 % + held 5": {
+          "switches_per_day_call": 23.7161,
+          "switches_per_day_put": 18.9729,
+          "aba": 0.8315,
+          "life_min": 8.0,
+          "lag_min": 0.0,
+          "missed": 0.1169,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "EMA 5 + hyst 10 %": {
+          "switches_per_day_call": 38.1614,
+          "switches_per_day_put": 29.753,
+          "aba": 0.8912,
+          "life_min": 6.0,
+          "lag_min": 0.0,
+          "missed": 0.039,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "EMA 15 + held 3": {
+          "switches_per_day_call": 32.7714,
+          "switches_per_day_put": 23.0693,
+          "aba": 0.8439,
+          "life_min": 8.0,
+          "lag_min": 2.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "hyst 20 % + held 5 + OI 5 %": {
+          "switches_per_day_call": 23.7161,
+          "switches_per_day_put": 18.9729,
+          "aba": 0.8315,
+          "life_min": 8.0,
+          "lag_min": 0.0,
+          "missed": 0.1169,
+          "trades": 94,
+          "bp": -10.0023,
+          "decisions": 635
+        },
+        "buffer 0.1 %": {
+          "switches_per_day_call": 41.1798,
+          "switches_per_day_put": 23.2849,
+          "aba": 0.8638,
+          "life_min": 5.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 96,
+          "bp": -9.8089,
+          "decisions": 608
+        },
+        "buffer 0.25 %": {
+          "switches_per_day_call": 35.143,
+          "switches_per_day_put": 16.8169,
+          "aba": 0.8462,
+          "life_min": 5.0,
+          "lag_min": 0.0,
+          "missed": 0.026,
+          "trades": 96,
+          "bp": -8.8772,
+          "decisions": 566
+        },
+        "buffer 0.25 % + hyst 20 %": {
+          "switches_per_day_call": 12.7205,
+          "switches_per_day_put": 10.3489,
+          "aba": 0.7273,
+          "life_min": 16.0,
+          "lag_min": 0.0,
+          "missed": 0.1169,
+          "trades": 95,
+          "bp": -8.8952,
+          "decisions": 562
+        },
+        "buffer 0.25 % + held 3": {
+          "switches_per_day_call": 17.4637,
+          "switches_per_day_put": 12.7205,
+          "aba": 0.7479,
+          "life_min": 14.5,
+          "lag_min": 1.0,
+          "missed": 0.013,
+          "trades": 96,
+          "bp": -8.7376,
+          "decisions": 587
+        },
+        "buffer 0.25 % + hyst 10 % + held 3": {
+          "switches_per_day_call": 12.2893,
+          "switches_per_day_put": 10.5645,
+          "aba": 0.7176,
+          "life_min": 21.0,
+          "lag_min": 1.0,
+          "missed": 0.0519,
+          "trades": 96,
+          "bp": -8.7376,
+          "decisions": 586
+        },
+        "buffer 0.25 % + hyst 20 % + held 5": {
+          "switches_per_day_call": 9.9177,
+          "switches_per_day_put": 9.7021,
+          "aba": 0.6849,
+          "life_min": 27.0,
+          "lag_min": 0.0,
+          "missed": 0.1039,
+          "trades": 95,
+          "bp": -8.9285,
+          "decisions": 596
+        }
+      }
+    },
+    "rebuilt": {
+      "first": "2026-12-13",
+      "last": "2026-12-19",
+      "minutes": 9504,
+      "best": "buffer 0.25 % + hyst 20 % + held 5",
+      "candidates": {
+        "today (GEX leader)": {
+          "switches_per_day_call": 55.6061,
+          "switches_per_day_put": 30.303,
+          "aba": 0.8782,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "hysteresis 10 %": {
+          "switches_per_day_call": 34.2424,
+          "switches_per_day_put": 22.1212,
+          "aba": 0.8992,
+          "life_min": 6.0,
+          "lag_min": 0.0,
+          "missed": 0.0909,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "hysteresis 20 %": {
+          "switches_per_day_call": 32.7273,
+          "switches_per_day_put": 20.7576,
+          "aba": 0.8964,
+          "life_min": 6.0,
+          "lag_min": 0.0,
+          "missed": 0.125,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "hysteresis 30 %": {
+          "switches_per_day_call": 29.8485,
+          "switches_per_day_put": 20.0,
+          "aba": 0.8889,
+          "life_min": 7.0,
+          "lag_min": 0.0,
+          "missed": 0.1364,
+          "trades": 101,
+          "bp": -8.006,
+          "decisions": 419
+        },
+        "held 3 min": {
+          "switches_per_day_call": 30.0,
+          "switches_per_day_put": 17.2727,
+          "aba": 0.8373,
+          "life_min": 13.0,
+          "lag_min": 2.0,
+          "missed": 0.0,
+          "trades": 101,
+          "bp": -8.021,
+          "decisions": 415
+        },
+        "held 5 min": {
+          "switches_per_day_call": 23.0303,
+          "switches_per_day_put": 13.6364,
+          "aba": 0.8044,
+          "life_min": 24.0,
+          "lag_min": 4.0,
+          "missed": 0.0,
+          "trades": 101,
+          "bp": -8.1734,
+          "decisions": 413
+        },
+        "held 10 min": {
+          "switches_per_day_call": 15.0,
+          "switches_per_day_put": 9.2424,
+          "aba": 0.7361,
+          "life_min": 41.0,
+          "lag_min": 9.0,
+          "missed": 0.0,
+          "trades": 101,
+          "bp": -8.1734,
+          "decisions": 412
+        },
+        "EMA 5 min": {
+          "switches_per_day_call": 38.4848,
+          "switches_per_day_put": 23.7879,
+          "aba": 0.8579,
+          "life_min": 8.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "EMA 15 min": {
+          "switches_per_day_call": 36.2121,
+          "switches_per_day_put": 22.7273,
+          "aba": 0.8499,
+          "life_min": 7.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "EMA 30 min": {
+          "switches_per_day_call": 35.7576,
+          "switches_per_day_put": 22.2727,
+          "aba": 0.8638,
+          "life_min": 7.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "OI floor 3 %": {
+          "switches_per_day_call": 42.2727,
+          "switches_per_day_put": 27.1212,
+          "aba": 0.8957,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.2273,
+          "trades": 100,
+          "bp": -8.8078,
+          "decisions": 410
+        },
+        "OI floor 5 %": {
+          "switches_per_day_call": 37.2727,
+          "switches_per_day_put": 25.7576,
+          "aba": 0.9,
+          "life_min": 4.0,
+          "lag_min": 0.0,
+          "missed": 0.2955,
+          "trades": 98,
+          "bp": -10.5605,
+          "decisions": 395
+        },
+        "OI floor 10 %": {
+          "switches_per_day_call": 22.5758,
+          "switches_per_day_put": 10.7576,
+          "aba": 0.9095,
+          "life_min": 5.0,
+          "lag_min": 0.0,
+          "missed": 0.5,
+          "trades": 97,
+          "bp": -10.789,
+          "decisions": 394
+        },
+        "OI ranking": {
+          "switches_per_day_call": 12.4242,
+          "switches_per_day_put": 9.0909,
+          "aba": 0.9389,
+          "life_min": 6.0,
+          "lag_min": 0.0,
+          "missed": 0.7386,
+          "trades": 94,
+          "bp": -10.9205,
+          "decisions": 385
+        },
+        "hyst 10 % + held 3": {
+          "switches_per_day_call": 22.8788,
+          "switches_per_day_put": 15.1515,
+          "aba": 0.8475,
+          "life_min": 14.0,
+          "lag_min": 2.0,
+          "missed": 0.0795,
+          "trades": 101,
+          "bp": -8.021,
+          "decisions": 415
+        },
+        "hyst 20 % + held 5": {
+          "switches_per_day_call": 17.2727,
+          "switches_per_day_put": 11.5152,
+          "aba": 0.8295,
+          "life_min": 25.0,
+          "lag_min": 4.0,
+          "missed": 0.1477,
+          "trades": 100,
+          "bp": -7.7502,
+          "decisions": 412
+        },
+        "EMA 5 + hyst 10 %": {
+          "switches_per_day_call": 29.3939,
+          "switches_per_day_put": 20.1515,
+          "aba": 0.8942,
+          "life_min": 9.0,
+          "lag_min": 0.0,
+          "missed": 0.0909,
+          "trades": 102,
+          "bp": -8.4226,
+          "decisions": 420
+        },
+        "EMA 15 + held 3": {
+          "switches_per_day_call": 25.303,
+          "switches_per_day_put": 16.2121,
+          "aba": 0.8101,
+          "life_min": 15.5,
+          "lag_min": 2.0,
+          "missed": 0.0,
+          "trades": 101,
+          "bp": -8.021,
+          "decisions": 415
+        },
+        "hyst 20 % + held 5 + OI 5 %": {
+          "switches_per_day_call": 10.0,
+          "switches_per_day_put": 10.1515,
+          "aba": 0.8417,
+          "life_min": 25.0,
+          "lag_min": 0.0,
+          "missed": 0.4091,
+          "trades": 97,
+          "bp": -10.3231,
+          "decisions": 388
+        },
+        "buffer 0.1 %": {
+          "switches_per_day_call": 40.7576,
+          "switches_per_day_put": 21.9697,
+          "aba": 0.8388,
+          "life_min": 8.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 97,
+          "bp": -7.6914,
+          "decisions": 413
+        },
+        "buffer 0.25 %": {
+          "switches_per_day_call": 32.1212,
+          "switches_per_day_put": 16.5152,
+          "aba": 0.8191,
+          "life_min": 10.0,
+          "lag_min": 0.0,
+          "missed": 0.0,
+          "trades": 94,
+          "bp": -9.5921,
+          "decisions": 389
+        },
+        "buffer 0.25 % + hyst 20 %": {
+          "switches_per_day_call": 11.8182,
+          "switches_per_day_put": 7.8788,
+          "aba": 0.7739,
+          "life_min": 46.5,
+          "lag_min": 0.0,
+          "missed": 0.125,
+          "trades": 94,
+          "bp": -9.5921,
+          "decisions": 388
+        },
+        "buffer 0.25 % + held 3": {
+          "switches_per_day_call": 17.7273,
+          "switches_per_day_put": 9.3939,
+          "aba": 0.7531,
+          "life_min": 32.0,
+          "lag_min": 2.0,
+          "missed": 0.0,
+          "trades": 95,
+          "bp": -9.9186,
+          "decisions": 390
+        },
+        "buffer 0.25 % + hyst 10 % + held 3": {
+          "switches_per_day_call": 11.5152,
+          "switches_per_day_put": 6.8182,
+          "aba": 0.7453,
+          "life_min": 53.0,
+          "lag_min": 2.0,
+          "missed": 0.0795,
+          "trades": 95,
+          "bp": -9.9186,
+          "decisions": 390
+        },
+        "buffer 0.25 % + hyst 20 % + held 5": {
+          "switches_per_day_call": 9.8485,
+          "switches_per_day_put": 5.9091,
+          "aba": 0.7333,
+          "life_min": 58.0,
+          "lag_min": 1.5,
+          "missed": 0.1364,
+          "trades": 95,
+          "bp": -9.5349,
+          "decisions": 385
+        }
+      }
+    }
+  },
+  "findings": [
+    {
+      "name": "recorded: today's call switches a day",
+      "value": 70.9328,
+      "unit": "switches",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "recorded: today's A → B → A share",
+      "value": 0.9142,
+      "unit": "share",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "recorded: best (buffer 0.25 % + hyst 20 % + held 5) fewer switches",
+      "value": 0.8176,
+      "unit": "share",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "rebuilt: today's call switches a day",
+      "value": 55.6061,
+      "unit": "switches",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "rebuilt: today's A → B → A share",
+      "value": 0.8782,
+      "unit": "share",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    },
+    {
+      "name": "rebuilt: best (buffer 0.25 % + hyst 20 % + held 5) fewer switches",
+      "value": 0.8166,
+      "unit": "share",
+      "n": null,
+      "low": null,
+      "high": null,
+      "note": null
+    }
+  ]
+}

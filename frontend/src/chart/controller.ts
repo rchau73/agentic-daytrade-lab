@@ -10,6 +10,8 @@
 //   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
 //   5. #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), the
 //      `ShadowPrimitive` in the "top" layer
+// #247: on the 5 min chart, the anchored volume profile (`VolumeProfilePrimitive`, "bottom" layer,
+// under the candles): the histogram at the right edge, the POC line, the node band.
 // #203: the owner's cases are markers too (a ★ at the candle, every chart, the "My cases"
 // switch), and a click on the chart picks a candle for "I'd take this".
 // #218: the zoom (bar spacing, live edge or parked times, price scale) is remembered per chart
@@ -36,7 +38,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Levels, Series, Trades } from "../lib/market";
-import type { CaseData, ShadowDay } from "../schema";
+import type { CaseData, ShadowDay, VolumeProfileData } from "../schema";
 import { caseMarkers, caseTooltips } from "../lib/cases";
 import type { Switches } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
@@ -46,6 +48,8 @@ import { buildLevels, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
+import { buildProfile, type ProfileModel } from "./volumeProfile";
+import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 import { debounce } from "../lib/debounce";
 import {
@@ -70,6 +74,8 @@ export interface ChartSetup {
   openSpan: number;
   /** The bar interval, in seconds. */
   step: number;
+  /** The anchored volume profile (#247): the 5 min chart only. */
+  profile?: boolean;
   /** A name for the browser tests' hook (`window.__adlCharts[name]`), and the key its zoom is
    * remembered under (#218). */
   name: string;
@@ -118,6 +124,8 @@ export interface ChartProbe {
   pick(time: number): void;
   /** The chart's zoom as it would be saved (#218): bar spacing, live edge or parked, price scale. */
   view(): ChartView | null;
+  /** The anchored volume profile as drawn (#247); empty off the 5 min chart or with its switch off. */
+  volumeProfile(): ProfileModel;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -186,6 +194,8 @@ export class ChartController {
   private readonly shadow: ShadowPrimitive;
   private shadowData: ShadowDay | null = null;
   private shadowTips = new Map<string, string>();
+  private readonly profile: VolumeProfilePrimitive | null = null;
+  private profileData: VolumeProfileData | null = null;
   private levelsData: Levels | null = null;
   private tradesData: Trades | null = null;
   private readonly stopSeries: ISeriesApi<"Line">[] = [];
@@ -255,6 +265,11 @@ export class ChartController {
     );
     this.levels = new LevelsPrimitive(setup.step);
     this.candles.attachPrimitive(this.levels);
+    // #247: the volume profile, under the candles too, placed on x as the levels are
+    if (setup.profile) {
+      this.profile = new VolumeProfilePrimitive((time) => this.levels.xOf(time));
+      this.candles.attachPrimitive(this.profile);
+    }
     // 3. the lines over them
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
@@ -462,10 +477,12 @@ export class ChartController {
           })),
       pick: (time) => this.onPick?.(time),
       view: () => this.currentView(),
+      volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
     };
   }
 
   private tooltipOf(id: string): string | undefined {
+    if (id === PROFILE_ID) return this.profile?.drawn().tooltip || undefined;
     return this.tooltips.get(id) ?? this.shadowTips.get(id) ?? this.caseTips.get(id);
   }
 
@@ -534,6 +551,7 @@ export class ChartController {
     this.drawMarkers();
     this.drawStops();
     this.drawShadow();
+    if (this.profile && this.profile.drawn().bars.length === 0) this.drawProfile();
     if (!this.framed && series.loaded) {
       this.framed = true;
       // #218: the saved zoom, else the opening span
@@ -581,6 +599,18 @@ export class ChartController {
     this.drawMarkers();
     this.drawStops();
     this.drawShadow();
+    this.drawProfile();
+  }
+
+  /** The anchored volume profile (#247), as the "Volume profile" switch says. */
+  syncVolumeProfile(data: VolumeProfileData | null): void {
+    if (data === this.profileData) return;
+    this.profileData = data;
+    this.drawProfile();
+  }
+
+  private drawProfile(): void {
+    this.profile?.setModel(buildProfile(this.profileData, (this.switches?.vpvr ?? true) && this.bars.length > 0));
   }
 
   /** The day's defended levels and shadow trades (#179), as the "Shadow" switch says. */

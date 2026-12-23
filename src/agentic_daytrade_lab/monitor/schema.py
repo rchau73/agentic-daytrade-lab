@@ -693,6 +693,11 @@ stop: a stop placed or moved; build: the build ended; refused: a slice refused o
 drawdown left; continuation: a trend continuation confirmed, its pullback or its end; close: a
 close-all or a playbook close ordered; closed: the trade is flat."""
 TradeStatus = Literal["open", "closed"]
+VpAnchorKind = Literal["swing high", "swing low", "day open"]
+"""Where the anchored volume profile starts (#247): the swing where the move started, or the UTC
+day's open when no swing qualifies."""
+VpPosition = Literal["inside", "above", "below"]
+"""A price against the volume profile's high-volume node (#247), edges inside."""
 FeeSource = Literal["exchange", "estimated", "mixed"]
 """Where a trade's fees came from (#215): every fill's from the exchange (`fee` on its `fill`
 line), every fill's estimated (rate x amount / price: taker, maker on a fill marked "M"), or some
@@ -710,7 +715,9 @@ class JournalEvidence(_Model):
     at a 5-minute swing, whose pivot candle started at `stop_swing_time`, at the edge, or another
     rule's, e.g. a continuation's); B and the slice before the drawdown cap (USD), and the
     drawdown left: in BTC since #168 (`drawdown_left_btc`), in USD in older lines
-    (`drawdown_left`).
+    (`drawdown_left`). Since #247 the anchored volume profile at the last 5-minute close
+    (`vp_...`): the anchor (time, price, kind, wall ranges crossed), the POC, the value area, the
+    high-volume node and the close's position against the node (recorded only).
     """
 
     candle_time: UtcTime | None = None
@@ -744,6 +751,16 @@ class JournalEvidence(_Model):
     slice_usd: float | None = None
     drawdown_left: float | None = None
     drawdown_left_btc: float | None = None
+    vp_anchor_time: UtcTime | None = None
+    vp_anchor_price: float | None = None
+    vp_anchor_kind: VpAnchorKind | None = None
+    vp_ranges_crossed: int | None = None
+    vp_poc: float | None = None
+    vp_va_low: float | None = None
+    vp_va_high: float | None = None
+    vp_node_low: float | None = None
+    vp_node_high: float | None = None
+    vp_position: VpPosition | None = None
 
 
 class JournalEventData(_Model):
@@ -1948,3 +1965,51 @@ SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (
     ShadowDay,
 )
 """The shadow signals and trades (#178, the monitor's #179), declared after `ANALYST_EXPORTED`."""
+
+
+# --- GET /api/volume-profile (#247): the anchored VPVR on the 5-minute chart ----------------
+
+
+class VolumeBinData(_Model):
+    """One price bin of the volume profile: its bounds, the aggressors' buy and sell volume
+    (USD, each 30 s candle's spread evenly across its high-low) and buy minus sell."""
+
+    low: float
+    high: float
+    buy: float
+    sell: float
+    delta: float
+
+
+class VolumeProfileData(_Model):
+    """`GET /api/volume-profile`: the anchored volume profile now (#247), from the closed 30 s
+    candles since the anchor (no look-ahead), recomputed on each request from the same stores
+    and the same pure module the bot journals it with (`data/volume_profile.py`).
+
+    `found` false: no closed 5-minute candle yet (every other field null or empty). The anchor is
+    the 5/5 swing where the move started (`anchor_kind`, the wall ranges crossed since), or the
+    UTC day's open. `poc` is the bin with the most volume (its middle), `va_low`-`va_high` the 70 %
+    value area, `node_low`-`node_high` the high-volume node nearest the entry range, `position`
+    the last close against it. Recorded and drawn only: no rule reads it.
+    """
+
+    asset: str
+    as_of: UtcTime
+    found: bool
+    anchor_time: UtcTime | None
+    anchor_price: float | None
+    anchor_kind: VpAnchorKind | None
+    ranges_crossed: int | None
+    close: float | None
+    bin: float | None
+    poc: float | None
+    va_low: float | None
+    va_high: float | None
+    node_low: float | None
+    node_high: float | None
+    position: VpPosition | None
+    bins: list[VolumeBinData]
+
+
+VOLUME_PROFILE_EXPORTED: tuple[type[BaseModel], ...] = (VolumeBinData, VolumeProfileData)
+"""The volume profile's models (#247), declared after `SHADOW_EXPORTED`."""

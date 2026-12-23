@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.28 (draft) · 2026-12-23 · owner: PM · status: approved on merge
+Version 3.29 (draft) · 2026-12-23 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -247,8 +247,8 @@ Win rate is reported for context only.
 - Example: 2 slices → the first fee-paying level, then X5.
 
 **The last target follows the flow; exit on reversal** (decided 2026-12-23, `decisions/2026-12-23-exits-beyond-the-range.md`; **shadow** until the owner promotes it):
-- **Flow-trailed target** (not the runner, which keeps its own rule): while the aggression is on the trade's side and the price does not return to EMA 9, the last target's resting exit steps outward as the price nears it. For a long: range low → the wall → range top → the next wall's range low, and on. A short mirrors it.
-- **Exit on reversal (exit only, no reversal trade):** at a 5-minute close, a strong aggression balance against the trade, with the price stretched from EMA 9 and SMA 20 and near a daily σ level from the 00:00 UTC open, closes the trade. The three conditions are needed together: a single strong opposing candle came mid-move on 2026-12-22 and the move went on. The replay calibrates the thresholds.
+- **Flow-trailed target** (not the runner, which keeps its own rule and goes even further): while the aggression is on the trade's side and the price does not return to EMA 9, the last target's resting exit steps outward as the price nears it. For a long: range low → the wall → range top → the next wall's range low, and on. A short mirrors it.
+- **Exit on reversal (exit only, no reversal trade):** at a 5-minute close, a strong aggression balance against the trade, with the price stretched from EMA 9 and SMA 20 and near a daily σ level from the 00:00 UTC open, closes the **whole trade: every open slice and the runner** (clarified 2026-12-23). The runner's "run far" gives way to the reversal. The three conditions are needed together: a single strong opposing candle came mid-move on 2026-12-22 and the move went on. The replay calibrates the thresholds.
 
 **7. Re-entries: the goal is always the wall range** (decided 2026-12-17)
 - Exits 1, 2 and 3 are **intermediate**: they lock in profit, but the trade's real target is the next wall range.

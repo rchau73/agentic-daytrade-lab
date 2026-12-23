@@ -58,6 +58,8 @@ ALIASES: dict[str, Any] = {
     "ShadowExitLabel": schema.ShadowExitLabel,
     "ShadowLiveKind": schema.ShadowLiveKind,
     "ShadowDirection": schema.ShadowDirection,
+    "VpAnchorKind": schema.VpAnchorKind,
+    "VpPosition": schema.VpPosition,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -89,6 +91,7 @@ def render() -> str:
         *schema.SETTINGS_EXPORTED,
         *schema.ANALYST_EXPORTED,
         *schema.SHADOW_EXPORTED,
+        *schema.VOLUME_PROFILE_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")
