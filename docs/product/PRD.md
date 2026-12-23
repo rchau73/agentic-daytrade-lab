@@ -264,7 +264,8 @@ Win rate is reported for context only.
   - it is timed with the §3 mechanics (the stop at the last 30-second close, the continuous flow gate);
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
-- **The re-entered slice's stop:** one tick beyond the previous 5-minute candle's high for a short (low for a long) (decided 2026-12-23; replaces "under the pullback's 30-second low, break-even after exit 2").
+- **The re-entered slice's stop:** one tick beyond the high (for a short; the low for a long) of the 5-minute candle that touched the average, the candle whose close decides the re-entry (decided 2026-12-23; replaces "under the pullback's 30-second low, break-even after exit 2").
+- **Before the first exit too** (decided 2026-12-23): with the price on the trend side of EMA 9, SMA 20 or VWAP, a pullback to it re-enters one slice even while the trade is still building, before any exit. It is an exception to the DCA order (§3), still within C2, and it adds one exit. On the same candle as a pullback slice (§3, #222, shadow), one slice is added, not two.
 - **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
 **Always exit:** stop hit · a high-impact release approaching (C9) · daily loss limit · kill switch.
@@ -396,7 +397,7 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
-| Q6 | ✅ A re-entered slice's stop: one tick beyond the previous 5-minute candle's high for a short (low for a long) (2026-12-23; replaced the pullback's 30-second low) | Decided |
+| Q6 | ✅ A re-entered slice's stop: one tick beyond the high (short) or low (long) of the 5-minute candle that touched the average (2026-12-23; replaced the pullback's 30-second low) | Decided |
 | Q7 | ✅ No re-entries after the daily target (+1 % of B since 2026-12-19) | Decided |
 | Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
 | Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |

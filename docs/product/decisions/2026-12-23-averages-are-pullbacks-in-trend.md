@@ -29,7 +29,8 @@ The owner, in their words (translated from Portuguese):
    | VWAP | no RSI filter | no RSI filter |
 
    The same table applies to the trend-continuation entry (§2), which uses the re-entry mechanics.
-3. **The re-entered slice's stop** is one tick beyond the **previous 5-minute candle's** high for a short (low for a long), chosen by the owner. It replaces "under the pullback's 30-second low, or break-even after exit 2".
+3. **The re-entered slice's stop** is one tick beyond the high (for a short; the low for a long) of the **5-minute candle that touched the average**. That candle is the one whose close decides the re-entry, so it is the previous candle when the entry is timed. This was chosen by the owner, and it replaces "under the pullback's 30-second low, or break-even after exit 2".
+   - Example: a short, with the 12:00 BRT candle reaching SMA 20 (46,753) with a high of 46,887.5. The re-entry is decided at its close (12:05), and the stop goes at 46,888.
 4. **Unchanged:** a re-entry still needs the 5-minute decision, the §3 timing, the flow confirmation and C2 (at most 5 slices open). It is still one slice, and it adds one exit back (one exit per slice). Re-entries stop after C4. X4, X5, the runner, the stops of the other slices and #246 (no exit inside the entry range) are unchanged.
 5. **Rollout:** all live after a quick replay, chosen by the owner. The code is in `trading/`, so the owner merges.
 
@@ -39,6 +40,17 @@ The owner, in their words (translated from Portuguese):
 - **RSI:** the trend-following table above, chosen by the owner. Over keeping the 2026-12-18 filters (inverted) and the #222 trend filter only.
 - **Rollout:** all live after a quick replay, chosen by the owner. Over live at once, and a live bug fix with the re-entry in shadow.
 
-## Open point
+## Clarification (2026-12-23, the owner)
 
-- Before the first exit, a pullback touch in the trend adds a slice only through the pullback slices (#222), which are in shadow. §7 re-entries follow an intermediate exit. The replay reports both.
+> "Yes to both: it applies before the first exit, remembering that we are talking about the re-entry and not the exit."
+
+- **The pullback re-entry applies before the first exit too.** A trade still building, with no exit yet, adds one slice on a pullback to EMA 9, SMA 20 or VWAP on the trend side, with the RSI table above. Example: trade 5993455, a short at 46,308.5, at the 12:00 BRT candle, if its stop had not filled first.
+- It is an exception to the DCA order (§3, "E2 to E5 below the previous fill"), as the pullback slices are. It still counts toward C2 (at most 5 slices open), and each slice adds one exit.
+- When the pullback slices (#222, shadow) would fire on the same candle, one slice is added, not two. #222 keeps being journaled in shadow.
+- This is about the **re-entry** only. The exits are rule 1: an average on the trend side is never an exit.
+
+### Checked on 2026-12-23 (5-minute candles, the bot's indicators, BRT)
+
+- **11:25:** the high 46,762 was below EMA 9 (46,834), so there was no touch. Exit 2 of 5993443 at 11:30 was only the wrong-side order (rule 1). With the rule, there is no exit and no re-entry there.
+- **11:45:** the high 46,666 touched EMA 9 (46,646), but the RSI was 40.5, above 35: no re-entry.
+- **12:00:** the high 46,887.5 passed SMA 20 (46,753), the close of 46,685 was back below it, and the RSI was 45.1, inside 40–60: a re-entry at SMA 20, with its stop at 46,888. 5993455's stop (46,779) filled first, at 12:00:44.
