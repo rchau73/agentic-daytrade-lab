@@ -208,6 +208,20 @@ def default_run() -> str:
     return datetime.now(UTC).strftime("%m%d%H%M%S")
 
 
+def adopted_prefixes(adoption: Adoption) -> tuple[str, ...]:
+    """The label prefixes of the adopted trade, `adl-<run>-<trade>-`, from its entries and exits.
+
+    A restart replays the account's trades from a minute before the trade was decided; an exit
+    of the run's previous trade can fall in that minute. Its label is the bot's (`is_ours`) but
+    not the adopted trade's, and it must not refuse the start."""
+    prefixes: set[str] = set()
+    for label in [label for label, _ in adoption.entries] + [label for label, _ in adoption.exits]:
+        parts = label.split("-")
+        if len(parts) >= 3:
+            prefixes.add("-".join(parts[:3]) + "-")
+    return tuple(sorted(prefixes))
+
+
 class DeribitOrderClient:
     """Orders, fills and protective stops on one instrument of the bot's testnet sub-account."""
 
@@ -308,7 +322,16 @@ class DeribitOrderClient:
         await self._open()
         try:
             self.state.adopt(adoption)
+            adopted = adopted_prefixes(adoption)
             for trade in await self.trades_since(adoption.since_ms):
+                if self.state.is_ours(trade.get("label")) and not str(trade["label"]).startswith(
+                    adopted
+                ):
+                    # The bot's own fill of an earlier trade of this run, closed in the journal
+                    # (its exit filled just before the adopted trade was decided): not this
+                    # trade's, and not foreign either. The position check still sees the account.
+                    log.info("resume: trade %s belongs to an earlier trade", trade["trade_id"])
+                    continue
                 self.state.on_trade(trade)  # replayed: the stops are decided with the orders
             actions = self.state.adopt_orders(await self.open_orders())
             refusal = self.state.halted
