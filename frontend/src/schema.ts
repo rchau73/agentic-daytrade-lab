@@ -36,7 +36,7 @@ export type MarketReturns = "log" | "change";
 export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
-export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4";
+export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4" | "trailed target" | "reversal exit" | "live exit";
 export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
 export type ShadowDirection = "up" | "down";
 
@@ -1175,7 +1175,7 @@ export interface ShadowSignalData {
   time: string;
   status: ShadowSignalStatus;
   why: string | null;
-  setup: "defended level" | "sweep reclaim" | "pullback slice";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit";
   sweep: ShadowSweep | null;
   side: TradeSide;
   kind: LevelKind;
@@ -1211,7 +1211,7 @@ export interface ShadowExitData {
 /** A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode). */
 export interface ShadowTradeData {
   id: string;
-  setup: "defended level" | "sweep reclaim" | "pullback slice";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit";
   side: TradeSide;
   status: TradeStatus;
   signal_time: string;

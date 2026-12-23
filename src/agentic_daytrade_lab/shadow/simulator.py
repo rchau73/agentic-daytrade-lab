@@ -56,8 +56,12 @@ ExitLabel = Literal[
     "exit 2",
     "exit 3",
     "exit 4",
+    "trailed target",
+    "reversal exit",
+    "live exit",
 ]
-"""The defended level's exits, then the sweep reclaim's ladder steps 1-4 (`ladder.py`, #204)."""
+"""The defended level's exits, then the sweep reclaim's ladder steps 1-4 (`ladder.py`, #204), then
+the flow exits' (`flow_exits.py`, #248: the trailed last target, the reversal, the live exits)."""
 DEFENDED = "defended level"
 FIVE_MIN = timedelta(minutes=5)
 EPSILON = 1e-9

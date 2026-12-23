@@ -110,6 +110,7 @@ from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryReq
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
+from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.trading import (
     continuation,
@@ -281,6 +282,7 @@ class Bot:
         shadow: ShadowRunner | None = None,
         trading_mode: RuntimeMode | None = None,
         pullback_settings: PullbackSettings | None = None,
+        flow_exits: FlowExitShadow | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -325,6 +327,8 @@ class Bot:
         self.health_at: datetime | None = None
         """When the bot last stamped its order client connected (#242)."""
         self.shadow = shadow
+        self.flow_exits = flow_exits
+        """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
         self.pullback_settings = pullback_settings or pullback.DEFAULT_PULLBACK
         """Pullback slices (#222): off, shadow (journalled, never an order) or live."""
         """Defended levels in shadow mode (#178): built without the order client, it only
@@ -490,6 +494,8 @@ class Bot:
         await self._sync(now)
         if self.shadow is not None:
             self.shadow.tick(now)
+        if self.flow_exits is not None:
+            self.flow_exits.tick(now, self.trade, self.position)
 
     def _watch_connection(self, now: datetime) -> None:
         """A long disconnect is loud (#242): the order client not ready for more than two

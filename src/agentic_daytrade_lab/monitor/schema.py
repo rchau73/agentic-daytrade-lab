@@ -1784,11 +1784,17 @@ ShadowExitLabel = Literal[
     "exit 2",
     "exit 3",
     "exit 4",
+    "trailed target",
+    "reversal exit",
+    "live exit",
 ]
-"""A defended level's exits, then the sweep reclaim's ladder steps 1-4 (#204, E4 §6)."""
-ShadowSetup = Literal["defended level", "sweep reclaim", "pullback slice"]
-"""Which shadow hypothesis made the signal: a defended level (#178), a sweep reclaim (#204), or
-a pullback slice added to the live trade (#222: trades only, no signal listed)."""
+"""A defended level's exits, then the sweep reclaim's ladder steps 1-4 (#204, E4 §6), then the
+flow exits' (#248): the trailed last target, the reversal (every slice and the runner), and the
+slices that followed the live exits."""
+ShadowSetup = Literal["defended level", "sweep reclaim", "pullback slice", "flow exit"]
+"""Which shadow hypothesis made the signal: a defended level (#178), a sweep reclaim (#204), a
+pullback slice added to the live trade (#222: trades only, no signal listed), or the flow exits
+on the live trade (#248: the flow-trailed last target and the exit on reversal; trades only)."""
 ShadowExtremeType = Literal["day extreme", "open %", "sigma", "wall edge", "previous day"]
 """The extremes a sweep may take (#204, `shadow/sweep.py`)."""
 

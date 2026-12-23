@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exitsText, levelBadge, levelTooltip, nextShadowRead, resultText, resultTone, signalsSummary } from "./shadow";
+import { entryText, exitsText, levelBadge, levelTooltip, nextShadowRead, resultText, resultTone, signalsSummary } from "./shadow";
 import { SHADOW_DAY, shadowSignal, shadowTrade, sweepSignal } from "./shadow.fixture";
 
 describe("the shadow day in words (#179)", () => {
@@ -23,6 +23,14 @@ describe("the shadow day in words (#179)", () => {
     expect(resultTone(shadowTrade({ result_r: -1, result_btc: -0.00001 }))).toBe("loss");
     expect(resultText(shadowTrade({ status: "open", result_r: null }))).toBe("open");
     expect(exitsText(shadowTrade())).toBe("partial 50 % at 98,625.0 (+2.00 R) · break-even 50 % at 98,600.0 (+1.00 R)");
+  });
+
+  it("names the flow exits on the live trade (#248) and never an order", () => {
+    const t = shadowTrade({ setup: "flow exit", target: 47_642, amount_usd: 50_000, entry: 47_000 });
+    const text = entryText(t);
+    expect(text).toContain("Shadow flow exits");
+    expect(text).toContain("the last target follows the flow (now 47,642.0)");
+    expect(text).toContain("a reversal closes every slice and the runner · not an order");
   });
 
   it("sums up the day's levels by status", () => {

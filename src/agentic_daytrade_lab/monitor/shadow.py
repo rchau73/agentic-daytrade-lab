@@ -5,7 +5,9 @@ Two setups (#204): the defended levels and the sweep reclaim; each signal and tr
 pullback slices in shadow mode (#222, `trading/pullback.py`) are shown as trades too, `setup`
 "pullback slice": a hypothetical slice added to the live trade (`shadow pullback slice` lines
 with `status` entry or update, then its `shadow pullback exit`); their signals are journalled
-but not listed here.
+but not listed here. The flow exits on the live trade (#248, `shadow/flow_exits_live.py`) are a
+trade too, `setup` "flow exit": the live trade's slices followed in shadow, the trailed last
+target's steps as updates, and its exits (`trailed target`, `reversal exit`, `stop`, `live exit`).
 
 Read only from the bot's journal: the `shadow signal`, `shadow entry`, `shadow update` and
 `shadow exit` lines `shadow/runner.py` writes (`shadow: true`). The figures are the runner's, as
@@ -33,6 +35,7 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowSweep,
     ShadowTradeData,
 )
+from agentic_daytrade_lab.shadow.flow_exits import SETUP as FLOW_EXIT
 from agentic_daytrade_lab.shadow.runner import (
     ENTRY,
     EXIT,
@@ -231,4 +234,6 @@ def _setup(record: dict[str, Any]) -> ShadowSetup:
     setup = setup_of(record)
     if setup == pullback.SETUP:
         return "pullback slice"
+    if setup == FLOW_EXIT:
+        return "flow exit"
     return "sweep reclaim" if setup == SWEEP else "defended level"
