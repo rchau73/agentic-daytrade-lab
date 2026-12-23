@@ -252,3 +252,19 @@ def test_the_replay_applies_the_rule_through_the_same_function() -> None:
     text, sidecar = render(on, off, START.date(), START.date())
     assert "No exit inside the entry range" in text and "First exits moved" in text
     assert sidecar["with"]["n"] == len(on.filled)
+
+
+def test_the_report_keeps_its_prose_and_one_block_per_window(tmp_path: Path) -> None:
+    from datetime import date
+
+    from agentic_daytrade_lab.research.exits_beyond_range import write_block
+
+    doc = tmp_path / "exits-beyond-range.md"
+    doc.write_text("# Prose\n\nkept\n")
+    write_block(doc, "sample v1", date(2026, 12, 6), date(2026, 12, 19))
+    write_block(doc, "full", date(2026, 10, 7), date(2026, 12, 19))
+    write_block(doc, "sample v2", date(2026, 12, 6), date(2026, 12, 19))
+    text = doc.read_text()
+    assert text.startswith("# Prose\n\nkept\n")
+    assert "sample v2" in text and "sample v1" not in text and "full" in text
+    assert text.index("sample v2") < text.index("full")

@@ -7,7 +7,8 @@ it) and without it. The window is a command-line choice: the quick sample is the
 the full history is #198's 2026-10-07 → 2026-12-19.
 
 Reported per run: trades, net bp per trade, gross bp, fees bp, the fee share (Σ fees / Σ gross
-P&L), E[R] with its 95 % CI, win rate, how many trades took an exit and how many were stopped.
+gains: the gross P&L of the trades that grossed a gain), E[R] with its 95 % CI, win rate, how
+many trades took an exit and how many were stopped.
 And the first exits the filter moved: the trades both runs opened at the same decision whose
 first exit (the level or its price) differs, and the trades with a level skipped before their
 first exit.
@@ -27,7 +28,6 @@ from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research.playbook_replay import ReplayConfig, ReplayTrade, Run
 from agentic_daytrade_lab.research.store import ResearchStore
 
-SIDECAR = "exits-beyond-range.json"
 WITH = ReplayConfig(name="with the filter (v3.28)", exits="per_slice", beyond_range=True)
 WITHOUT = replace(WITH, name="without it (v3.27)", beyond_range=False)
 
@@ -43,10 +43,29 @@ def run(store: ResearchStore, report: Path | None, first: date, last: date) -> i
     text, sidecar = render(runs[WITH.name], runs[WITHOUT.name], first, last)
     print(text)
     if report is not None:
-        write_text(report, text + "\n")
+        write_block(report, text, first, last)
         body = {"updated": date.today().isoformat(), "doc": str(report), **sidecar}
-        write_text(report.with_name(SIDECAR), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
+        name = f"exits-beyond-range-{first}-{last}.json"
+        write_text(report.with_name(name), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
     return 0
+
+
+def markers(first: date, last: date) -> tuple[str, str]:
+    """One block per window, so the sample and the full history sit side by side."""
+    key = f"exits-beyond-range:{first}:{last}"
+    return f"<!-- {key}:start -->", f"<!-- {key}:end -->"
+
+
+def write_block(report: Path, text: str, first: date, last: date) -> None:
+    """The window's result between its own markers in `report` (added at the end the first
+    time): the prose around it is kept."""
+    start, end = markers(first, last)
+    doc = report.read_text() if report.exists() else ""
+    if start not in doc:
+        doc = f"{doc.rstrip()}\n\n{start}\n{end}\n".lstrip()
+    head, rest = doc.split(start, 1)
+    tail = rest.split(end, 1)[1]
+    write_text(report, f"{head}{start}\n{text}\n{end}{tail}")
 
 
 # --------------------------------------------------------------------------- the numbers
@@ -58,7 +77,7 @@ class Summary:
     bp: float
     gross_bp: float
     fees_bp: float
-    fee_share: float  # Σ fees / Σ gross P&L (nan when the gross is not positive)
+    fee_share: float  # Σ fees / Σ gross P&L of the trades that grossed a gain (nan: none)
     r: float
     r_ci: tuple[float, float]
     win: float
@@ -71,7 +90,7 @@ def summary(trades: Sequence[ReplayTrade]) -> Summary | None:
     if not ts:
         return None
     notional = [sum(f.usd / f.price for f in t.entries) for t in ts]
-    gross = sum(t.gross_btc for t in ts)
+    gross = sum(max(t.gross_btc, 0.0) for t in ts)
     fees = sum(t.fees_btc for t in ts)
     rs = [t.r(ps.CONST) for t in ts]
     return Summary(
@@ -137,7 +156,7 @@ def render(with_: Run, without: Run, first: date, last: date) -> tuple[str, dict
         "",
         "The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge): the "
         "bot's exits with the filter of PRD v3.28 E4 §5 and without it. bp and R net of fees; "
-        "fee share = Σ fees / Σ gross P&L.",
+        "fee share = Σ fees / Σ gross P&L of the trades that grossed a gain.",
         "",
         "| exits | trades | net bp / trade | gross bp | fees bp | fee share | E[R] (95 % CI) "
         "| win | took an exit | a slice stopped |",
