@@ -85,8 +85,14 @@ export function exitSide(trade: ShadowTradeData): "buy" | "sell" {
 /** A pullback slice (#222): a hypothetical slice added to the live trade, not a trade of its own. */
 export const isPullback = (t: ShadowTradeData) => t.setup === "pullback slice";
 
+/** The flow exits (#248): the live trade's slices followed in shadow, the last target trailed by
+ * the flow and a reversal that closes every slice and the runner. */
+export const isFlowExit = (t: ShadowTradeData) => t.setup === "flow exit";
+
 export function entryText(t: ShadowTradeData): string {
   const side = t.side === "buy" ? "buy" : "sell";
+  if (isFlowExit(t))
+    return `Shadow flow exits · the live trade's ${side} slices, ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · the last target follows the flow${t.target === null ? "" : ` (now ${price(t.target)})`} · a reversal closes every slice and the runner · not an order`;
   if (isPullback(t))
     return `Shadow pullback slice · ${side} ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · its own stop ${price(t.initial_stop)} · added to the live trade · not an order`;
   return `Shadow entry · ${side} ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · stop ${price(t.initial_stop)} · score ${Math.round(t.score)} · not an order`;

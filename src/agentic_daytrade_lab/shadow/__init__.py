@@ -16,6 +16,10 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
 - `runner.py`: reads the recorders' stores and writes `shadow signal`, `shadow entry` and
   `shadow exit` lines (`shadow: true`) into the bot's journal. It is built from the stores and
   the journal only: it holds no order client, and nothing it imports can reach one.
+- `flow_exits.py` (#248): the flow-trailed last target and the exit on reversal (E4 §6), pure;
+  `flow_exits_live.py` follows the live trade in shadow from the bot's tick and journals
+  `shadow entry`/`update`/`exit` lines with `setup` "flow exit" (the reversal closes every slice
+  and the runner). Never an order.
 
 Shadow lines never count in the books: their `trade` is a string id, never a live trade's int
 number, and the books, the Detail page and the restart read only their own events. The AI

@@ -20,6 +20,8 @@
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
     adl-research pays-fees --report docs/research/model-pays-fees.md         # #237 (ml extra)
+    adl-research binance-taker --from 2020-12 --to 2026-11     # #248: taker-buy volume, public
+    adl-research flow-exits --case-root /tmp/adl-case --report docs/research/flow-trailed-exits.md
     adl-research stable-walls --live-walls /tmp/walls --live-candles /tmp/candles30 \
         --first 2026-10-07 --report docs/research/stable-walls.md               # #249
 
@@ -42,6 +44,7 @@ from agentic_daytrade_lab.research import (
     exit_merge,
     exits_beyond_range,
     exits_per_slice,
+    flow_exits,
     maker_orders,
     open_grid,
     open_ranges,
@@ -184,6 +187,29 @@ def _parser() -> argparse.ArgumentParser:
         "--refresh", action="store_true", help="ask FRED again for every series (one request each)"
     )
     cy.add_argument("--no-fetch", action="store_true", help="never ask FRED: the stored closes")
+    fe = sub.add_parser(
+        "flow-exits", help="#248: the flow-trailed last target and the reversal exit, replayed"
+    )
+    fe.add_argument("--report", type=Path)
+    fe.add_argument("--replay-from", type=date.fromisoformat, default=date(2026, 10, 7))
+    fe.add_argument("--replay-split", type=date.fromisoformat, default=date(2026, 11, 26))
+    fe.add_argument("--replay-to", type=date.fromisoformat, default=date(2026, 12, 19))
+    fe.add_argument("--binance-from", default="2020-12", help="first month, YYYY-MM")
+    fe.add_argument("--binance-split", default="2024-12", help="held out from this month")
+    fe.add_argument("--binance-to", default="2026-11", help="last month, YYYY-MM")
+    fe.add_argument(
+        "--case-root",
+        type=Path,
+        default=None,
+        help="a copy of the bot's data/ (candles, sigma, walls) for 2026-12-22's walkthrough",
+    )
+    fe.add_argument("--sample", action="store_true", help="label the results a sample")
+    fe.add_argument("--no-download", action="store_true", help="the stored taker months only")
+    bt = sub.add_parser(
+        "binance-taker", help="#248: Binance 5 min klines with the taker-buy volume (public)"
+    )
+    bt.add_argument("--from", dest="first", default="2020-12", help="first month, YYYY-MM")
+    bt.add_argument("--to", dest="last", default="2026-11", help="last month, YYYY-MM")
     pf = sub.add_parser(
         "pays-fees", help="#237: will this trade pay its fees? LightGBM walk-forward (ml extra)"
     )
@@ -244,6 +270,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "cycle":
         fetch = None if args.no_fetch else cross_asset.http_fetch()
         return cycle.run(store, args.report, fetch, refresh=args.refresh)
+    if args.command == "binance-taker":
+        n = flow_exits.download_taker(store, flow_exits.months(args.first, args.last))
+        print(f"{n} days of Binance taker volume written")
+        return 0
+    if args.command == "flow-exits":
+        plan = flow_exits.Plan(
+            args.replay_from,
+            args.replay_split,
+            args.replay_to,
+            args.binance_from,
+            args.binance_split,
+            args.binance_to,
+            args.case_root,
+            args.sample,
+            download=not args.no_download,
+        )
+        return flow_exits.run(store, plan, args.report)
     if args.command == "pays-fees":
         # imported here: the models need the optional `ml` extra, the rest of the CLI does not
         from agentic_daytrade_lab.research import pays_fees_model
