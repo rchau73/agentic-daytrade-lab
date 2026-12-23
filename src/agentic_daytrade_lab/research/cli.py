@@ -18,6 +18,8 @@
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
     adl-research pays-fees --report docs/research/model-pays-fees.md         # #237 (ml extra)
+    adl-research stable-walls --live-walls /tmp/walls --live-candles /tmp/candles30 \
+        --first 2026-10-07 --report docs/research/stable-walls.md               # #249
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -27,7 +29,7 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from agentic_daytrade_lab.data.deribit import DeribitPublic
@@ -42,6 +44,7 @@ from agentic_daytrade_lab.research import (
     open_ranges,
     playbook_study,
     pullback_slices,
+    stable_walls_study,
     sweep_reclaim,
     volatility,
     walls_history,
@@ -170,6 +173,28 @@ def _parser() -> argparse.ArgumentParser:
         "pays-fees", help="#237: will this trade pay its fees? LightGBM walk-forward (ml extra)"
     )
     pf.add_argument("--report", type=Path)
+    st = sub.add_parser("stable-walls", help="#249: stable rank-1 walls vs today's ranking")
+    st.add_argument("--report", type=Path)
+    st.add_argument(
+        "--live-walls",
+        type=Path,
+        help="a read-only copy of the recorder's walls (/app/data/walls/BTC, `docker cp`)",
+    )
+    st.add_argument(
+        "--live-candles",
+        type=Path,
+        help="a read-only copy of the recorder's 30 s candles (/app/data/candles/interval=30s)",
+    )
+    st.add_argument(
+        "--first", type=date.fromisoformat, help="the rebuilt walls from this day (none: skip)"
+    )
+    st.add_argument(
+        "--last", type=date.fromisoformat, help="the rebuilt walls to this day (default: the last)"
+    )
+    st.add_argument("--no-replay", action="store_true", help="only the switches and the lag")
+    st.add_argument(
+        "--fresh", action="store_true", help="forget the replays kept from an earlier run"
+    )
     return p
 
 
@@ -209,6 +234,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         from agentic_daytrade_lab.research import pays_fees_model
 
         return pays_fees_model.run(store, args.report)
+    if args.command == "stable-walls":
+        return stable_walls_study.run(
+            store,
+            args.report,
+            args.live_walls,
+            args.live_candles,
+            args.first,
+            args.last,
+            replay=not args.no_replay,
+            command="adl-research " + " ".join(argv if argv is not None else sys.argv[1:]),
+            fresh=args.fresh,
+        )
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
