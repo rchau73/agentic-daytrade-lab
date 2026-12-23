@@ -1471,9 +1471,12 @@ class Bot:
         if position is not None and position.size > EPSILON and self.market is not None:
             plan = exits.resting_exits(position, self.market, self.exit_rules)
         state = self.client.state
+        last = self.last_price  # a restart before its first 30 s close: the last 5 min close
+        if last is None and self.market is not None:
+            last = self.market.close
         calls = exit_orders.rest_calls(
             plan, self._my_resting_exits(trade), lambda step: state.exit_label(trade.trade, step),
-            trade.side, self.last_price,
+            trade.side, last,
         )  # fmt: skip
         for call in calls:
             if isinstance(call, exit_orders.Skip):  # the guard (#262): nothing is sent
