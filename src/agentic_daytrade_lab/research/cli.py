@@ -14,6 +14,8 @@
     adl-research playbook-replay --report docs/research/playbook-replay.md   # #198
     adl-research playbook-replay --exits-per-slice --report docs/research/playbook-replay.md  # #210
     adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md  # #222
+    adl-research playbook-replay --exits-beyond-range --report docs/research/exits-beyond-range.md
+                                 [--first 2026-10-07 --last 2026-12-19]                  # #246
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -40,6 +42,7 @@ from agentic_daytrade_lab.research import (
     cycle,
     defended_levels,
     exit_merge,
+    exits_beyond_range,
     exits_per_slice,
     flow_exits,
     maker_orders,
@@ -150,6 +153,18 @@ def _parser() -> argparse.ArgumentParser:
         "--pullback-slices",
         action="store_true",
         help="#222: only the comparison of pullback slices with today's rules (4 replays)",
+    )
+    pr.add_argument(
+        "--exits-beyond-range",
+        action="store_true",
+        help="#246: only the comparison of the exits with and without the entry-range filter "
+        "(2 replays, C3-C5 out of the way), from --first to --last",
+    )
+    pr.add_argument(
+        "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
+    )
+    pr.add_argument(
+        "--last", type=date.fromisoformat, default=playbook_study.LAST, help="YYYY-MM-DD"
     )
     mk = sub.add_parser(
         "markets",
@@ -304,6 +319,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and args.exits_beyond_range:
+        return exits_beyond_range.run(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.pullback_slices:
         return pullback_slices.run(store, args.report)
     if args.command == "playbook-replay" and args.exits_per_slice:

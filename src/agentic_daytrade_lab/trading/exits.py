@@ -17,6 +17,13 @@ corrected it on 2026-12-18 (#130: "the RSI filters do NOT apply to exits at all"
       limit) and fills when the price reaches it; it never waits for the 5-minute close. The
       levels are re-read at each 5-minute close, and the resting orders move with them.
 
+PRD v3.28, E4 §5 (`docs/product/decisions/2026-12-23-exits-beyond-the-range.md`, #246):
+
+    No exit inside the entry range: an exit level (X1-X4) inside the wall range the trade was
+    entered in, or not yet past that range's far edge on the target side, does not fire: the
+    breakout has not happened. The first exit is the first level beyond the edge that pays the
+    trade's fees (§6); with none, X5.
+
 PRD v3.24, E4 §4 and §6 (`docs/product/decisions/2026-12-20-one-exit-per-slice.md`, #210):
 
     x slices entered = x exits, each closing one whole slice; a re-entered slice adds one exit
@@ -34,7 +41,17 @@ The rules as implemented (a long; a short mirrors every comparison):
 
 - **Targets.** On each 5-minute close the levels are read from closed candles only. A level is a
   target when it is above the average entry (it would lock in a profit); no RSI condition (#130).
-  X4 is the latest known swing high above the average entry. EMA 9, SMA 20 and VWAP that sit
+  X4 is the latest known swing high above the average entry.
+- **No exit inside the entry range** (#246, `ExitSettings.beyond_entry_range`): when the trade
+  carries the range it was entered in (`Position.entry_range`, the decision's range: the put
+  range for a long at the walls, the call range for a trend continuation), a level X1-X4 is a
+  target only if it lies strictly beyond the range's far edge on the target side: above its top
+  for a long, below its bottom for a short. The others are skipped (`skipped_levels`, journaled
+  with the reason `inside the entry range`). The filter comes before the merge rule: a level it
+  skips merges with nothing. The levels are re-read at each 5-minute close, so a level that
+  moves out past the edge becomes a target, and its exit rests there. A trade with no entry
+  range is unchanged. X5 is beyond the trade's range by construction (`x5_range`).
+- **Merge.** EMA 9, SMA 20 and VWAP that sit
   within `merge_atr` * the 5-minute ATR of each other (a chain: each within the distance of the
   next) are ONE target; using it uses all of them, and a later group holding a used level is
   that target again, not a new one. Its price is the member price meets first. X5 is the next
@@ -102,6 +119,8 @@ LADDER = (X1, X2, X3, X4)
 MERGEABLE = (X1, X2, X3)
 """EMA 9, SMA 20 and VWAP: the levels that merge when close (PRD §5)."""
 RUNNER = "runner"
+EXIT_SKIPPED = "exit skipped"
+"""The journal's event for a level inside the entry range (#246)."""
 
 
 @dataclass(frozen=True)
@@ -144,6 +163,9 @@ class ExitSettings:
     """What a stop-out at the break-even stop nets after fees, of the price (0.05 %; E5)."""
     runner_slices: int = 5
     """The runner exists only when this many slices were entered (§6, 2026-12-20)."""
+    beyond_entry_range: bool = True
+    """§5 (2026-12-23, #246): an exit level X1-X4 fires only beyond the entry range's far edge.
+    False: the rule before it (a research switch for the replay's comparison)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
 
@@ -189,6 +211,9 @@ class Position:
     """The wall range after X5's (`aim`): the runner's target once X5 is taken."""
     added: bool = False
     """The breakout add was placed (once per trade)."""
+    entry_range: tuple[float, float] | None = None
+    """(low, high) of the wall range the trade was entered in: its decision's range (#246).
+    None: no exit level is filtered by it."""
 
     @property
     def size(self) -> float:
@@ -260,6 +285,20 @@ class Target:
     price: float
 
 
+SKIPPED_REASON = "inside the entry range"
+"""The journal's reason for a level `beyond_entry_range` keeps from firing (#246)."""
+
+
+@dataclass(frozen=True)
+class SkippedLevel:
+    """An exit level that would be a target but is not past the entry range's far edge."""
+
+    levels: tuple[str, ...]  # one level ("X1"), as the ladder names it
+    price: float
+    edge: float  # the entry range's far edge on the target side (its top for a long)
+    reason: str = SKIPPED_REASON
+
+
 @dataclass(frozen=True)
 class RestingExit:
     """One reduce-only limit exit to keep resting on the exchange (#130): one slice (#210)."""
@@ -299,6 +338,7 @@ class ExitDecision:
     stop_moves: tuple[StopMove, ...]
     position: Position  # after the steps and the moves
     notes: tuple[str, ...] = ()  # what was considered and not done, in plain words
+    skipped: tuple[SkippedLevel, ...] = ()  # levels inside the entry range at this close (#246)
 
 
 @dataclass(frozen=True)
@@ -552,8 +592,14 @@ def on_close_5m(
     moves: list[StopMove] = []
     if position.steps_taken >= 1:
         position, moves = _to_break_even(position, market.close, settings, notes)
+    skipped = skipped_levels(position, market, settings)
+    if skipped:
+        notes.append(
+            f"{', '.join(_name(k.levels) for k in skipped)} {SKIPPED_REASON} (its far edge "
+            f"{skipped[0].edge:g}): no exit rests there"
+        )
     notes.append("the exits rest on the exchange: a touch fills them")
-    return ExitDecision(market.time, side, (), tuple(moves), position, tuple(notes))
+    return ExitDecision(market.time, side, (), tuple(moves), position, tuple(notes), skipped)
 
 
 def on_exit_fill(
@@ -667,13 +713,50 @@ def levels(market: Market5m) -> dict[str, float]:
     return found
 
 
+def entry_edge(position: Position, settings: ExitSettings = DEFAULT_EXIT_SETTINGS) -> float | None:
+    """The entry range's far edge on the target side (its top for a long), when the rule
+    applies (#246); None: no filter."""
+    if not settings.beyond_entry_range or position.entry_range is None:
+        return None
+    return _far(position.side, position.entry_range)
+
+
+def _past_edge(
+    position: Position, found: dict[str, float], settings: ExitSettings
+) -> tuple[dict[str, float], dict[str, float]]:
+    """The levels split by the entry range's far edge: (past it, not past it) (#246)."""
+    edge = entry_edge(position, settings)
+    if edge is None:
+        return dict(found), {}
+    past = {n: p for n, p in found.items() if _beyond(position.side, p, edge)}
+    return past, {n: p for n, p in found.items() if n not in past}
+
+
+def skipped_levels(
+    position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
+) -> tuple[SkippedLevel, ...]:
+    """The levels X1-X4 that would be targets (beyond the entry, unused) but are not past the
+    entry range's far edge, in the ladder's order (#246): no exit rests there."""
+    edge = entry_edge(position, settings)
+    if edge is None or position.size <= EPSILON:
+        return ()
+    _, inside = _past_edge(position, _level_prices(position, market), settings)
+    entry = position.average_entry
+    return tuple(
+        SkippedLevel((n,), inside[n], edge)
+        for n in sorted(inside, key=LADDER.index)
+        if n not in position.used and _beyond(position.side, inside[n], entry)
+    )
+
+
 def targets(
     position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> list[Target]:
-    """The close's ladder targets, in the ladder's order: merged, beyond the entry, unused."""
+    """The close's ladder targets, in the ladder's order: past the entry range's far edge (#246),
+    then merged, beyond the entry, unused."""
     side = position.side
     entry = position.average_entry
-    found = _level_prices(position, market)
+    found, _ = _past_edge(position, _level_prices(position, market), settings)
     groups = _merge({n: p for n, p in found.items() if n in MERGEABLE}, market.atr, settings)
     groups += [(n,) for n in found if n not in MERGEABLE]
     out = []
@@ -994,9 +1077,12 @@ def _name(levels: Sequence[str]) -> str:
 
 
 def journal_lines(decision: ExitDecision, asset: str | None = None) -> list[str]:
-    """One JSON line per exit and per stop move (PRD E4: everything journaled).
+    """One JSON line per exit, per stop move and per skipped level (PRD E4: everything
+    journaled).
 
-    `event` is "exit" or "stop"; times are ISO 8601 UTC. A decision with neither writes nothing.
+    `event` is "exit", "stop" or "exit skipped" (a level inside the entry range, #246, its
+    `reason` "inside the entry range"); times are ISO 8601 UTC. A decision with none writes
+    nothing.
     """
     lines = []
     for step in decision.steps:
@@ -1016,6 +1102,15 @@ def journal_lines(decision: ExitDecision, asset: str | None = None) -> list[str]
             "event": "stop",
             "side": decision.side,
             **asdict(move),
+        }
+        lines.append(_dumps(record))
+    for skipped in decision.skipped:
+        record = {
+            "time": decision.time,
+            "asset": asset,
+            "event": EXIT_SKIPPED,
+            "side": decision.side,
+            **asdict(skipped),
         }
         lines.append(_dumps(record))
     return lines
