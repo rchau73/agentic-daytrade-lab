@@ -1,9 +1,9 @@
-// The anchored volume profile on the 5 min chart (#247): the model the primitive paints, and its
+// The anchored volume profile on the 5 min and 30 s charts (#247, #257): the model the primitive paints, and its
 // words (the header's legend and the tooltip).
 import { describe, expect, it } from "vitest";
 import type { VolumeProfileData } from "../schema";
 import { anchorText, positionText, profileLegend, profileTooltip } from "../lib/volumeProfile";
-import { buildProfile, EMPTY_PROFILE } from "./volumeProfile";
+import { anchorMark, buildProfile, EMPTY_PROFILE } from "./volumeProfile";
 
 const PROFILE: VolumeProfileData = {
   asset: "BTC",
@@ -31,7 +31,7 @@ const PROFILE: VolumeProfileData = {
   ],
 };
 
-describe("the anchored volume profile on the 5 min chart (#247)", () => {
+describe("the anchored volume profile on the 5 min and 30 s charts (#247)", () => {
   it("draws each bin as a bar sized by its share of the busiest bin, the value area's stronger", () => {
     const model = buildProfile(PROFILE, true);
     expect(model.bars.map((b) => b.share)).toEqual([0.2, 0.5, 0.75, 1, 0.5, 0]);
@@ -72,5 +72,24 @@ describe("the anchored volume profile on the 5 min chart (#247)", () => {
       "Last close 47,520.0: inside the node",
       "Recorded and drawn only: no rule reads it yet",
     ]);
+  });
+});
+
+describe("the anchor's line on a chart's time axis (#257)", () => {
+  it("draws it inside the pane, at its x", () => {
+    expect(anchorMark(0, 800)).toEqual({ x: 0 });
+    expect(anchorMark(412.5, 800)).toEqual({ x: 412.5 });
+    expect(anchorMark(800, 800)).toEqual({ x: 800 });
+  });
+
+  it("an anchor older than the 30 s chart's view falls off the left edge: a tag, no line", () => {
+    expect(anchorMark(-0.5, 800)).toBe("left");
+    expect(anchorMark(-12_000, 800)).toBe("left");
+  });
+
+  it("past the right edge, or not placeable (no bars yet), draws nothing", () => {
+    expect(anchorMark(801, 800)).toBe("right");
+    expect(anchorMark(null, 800)).toBeNull();
+    expect(anchorMark(Number.NaN, 800)).toBeNull();
   });
 });

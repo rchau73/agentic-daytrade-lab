@@ -10,8 +10,8 @@
 //   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
 //   5. #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), the
 //      `ShadowPrimitive` in the "top" layer
-// #247: on the 5 min chart, the anchored volume profile (`VolumeProfilePrimitive`, "bottom" layer,
-// under the candles): the histogram at the right edge, the POC line, the node band.
+// #247, #257: on the 5 min and 30 s charts, the anchored volume profile (`VolumeProfilePrimitive`,
+// "bottom" layer, under the candles): the histogram at the right edge, the POC line, the node band.
 // #203: the owner's cases are markers too (a ★ at the candle, every chart, the "My cases"
 // switch), and a click on the chart picks a candle for "I'd take this".
 // #218: the zoom (bar spacing, live edge or parked times, price scale) is remembered per chart
@@ -48,7 +48,7 @@ import { buildLevels, wallsOf, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
-import { buildProfile, type ProfileModel } from "./volumeProfile";
+import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfile";
 import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 import { debounce } from "../lib/debounce";
@@ -74,7 +74,7 @@ export interface ChartSetup {
   openSpan: number;
   /** The bar interval, in seconds. */
   step: number;
-  /** The anchored volume profile (#247): the 5 min chart only. */
+  /** The anchored volume profile (#247): the 5 min and 30 s charts only (#257, `setup.ts`). */
   profile?: boolean;
   /** A name for the browser tests' hook (`window.__adlCharts[name]`), and the key its zoom is
    * remembered under (#218). */
@@ -124,8 +124,12 @@ export interface ChartProbe {
   pick(time: number): void;
   /** The chart's zoom as it would be saved (#218): bar spacing, live edge or parked, price scale. */
   view(): ChartView | null;
-  /** The anchored volume profile as drawn (#247); empty off the 5 min chart or with its switch off. */
+  /** The anchored volume profile as drawn (#247); empty on the 15 min and 1 h charts (#257) or
+   * with its switch off. */
   volumeProfile(): ProfileModel;
+  /** Where the profile's anchor line was last drawn (#257): at x, off the "left" or "right" edge,
+   * or null (nothing drawn). */
+  volumeProfileAnchor(): AnchorMark;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -479,6 +483,7 @@ export class ChartController {
       pick: (time) => this.onPick?.(time),
       view: () => this.currentView(),
       volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
+      volumeProfileAnchor: () => this.profile?.drawnAnchor() ?? null,
     };
   }
 

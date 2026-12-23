@@ -3,6 +3,7 @@ import type { CandleData, CaseData, ShadowDay, Timeframe, VolumeProfileData } fr
 import type { MarketStore } from "../lib/market";
 import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
+import { chartSetup, drawsProfile as profileOn } from "./setup";
 import { formatPrice } from "./chartData";
 import { shadowNote, wallsOf } from "./levels";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
@@ -14,13 +15,6 @@ import { CaseDialog } from "../components/CaseForm";
 import { profileLegend, profileTooltip } from "../lib/volumeProfile";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
-const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
-const OPEN_SPAN: Record<Timeframe, number> = {
-  "30s": 3600,
-  "5m": 6 * 3600,
-  "15m": 24 * 3600,
-  "1h": 5 * 24 * 3600,
-};
 
 interface Props {
   store: MarketStore;
@@ -44,7 +38,8 @@ interface Props {
   casesWritable?: boolean;
   /** A case was saved: read the journal again. */
   onCaseSaved?: (saved: CaseData) => void;
-  /** The anchored volume profile (#247): the 5 min chart draws it; undefined elsewhere. */
+  /** The anchored volume profile (#247): the 5 min and 30 s charts draw it (#257, `setup.ts`);
+   * the 15 min and 1 h charts ignore it. */
   profile?: VolumeProfileData | null;
   /** #249: which walls this chart draws, and its "Walls" selector (the 5 min chart only). */
   wallSet?: WallSet;
@@ -67,11 +62,12 @@ export function PriceChart({
   cases = NO_CASES,
   casesWritable = true,
   onCaseSaved,
-  profile,
+  profile: profileData,
   wallSet = "today",
   onWallSet,
 }: Props) {
-  const drawsProfile = profile !== undefined;
+  const drawsProfile = profileOn(tf);
+  const profile = drawsProfile ? (profileData ?? null) : null;
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -83,15 +79,7 @@ export function PriceChart({
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const chart = new ChartController(element, {
-      panes,
-      seconds: tf === "30s",
-      signals,
-      openSpan: OPEN_SPAN[tf],
-      step: STEP[tf],
-      name: tf,
-      profile: drawsProfile,
-    });
+    const chart = new ChartController(element, chartSetup(tf, panes, signals));
     controller.current = chart;
     chart.setOnPick((time) => setPicked((current) => (current === time ? null : time)));
     const sync = () => {
@@ -111,7 +99,7 @@ export function PriceChart({
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals, drawsProfile]);
   useEffect(() => controller.current?.setWallSet(wallSet), [wallSet, tf, panes, signals, drawsProfile]);
   useEffect(
-    () => controller.current?.syncVolumeProfile(profile ?? null),
+    () => controller.current?.syncVolumeProfile(profile),
     [profile, tf, panes, signals, drawsProfile],
   );
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
@@ -160,7 +148,7 @@ export function PriceChart({
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
     switches.vpvr && profile?.found && "the anchored volume profile at the right edge, its POC line and its node band",
   ].filter(Boolean);
-  const legend = switches.vpvr ? profileLegend(profile ?? null) : null;
+  const legend = switches.vpvr && drawsProfile ? profileLegend(profile) : null;
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +
     (drawn.length ? `, ${drawn.join(", ")}` : "") +

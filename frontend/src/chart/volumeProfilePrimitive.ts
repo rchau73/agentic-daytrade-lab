@@ -1,7 +1,8 @@
-// Paints `volumeProfile.ts`'s model (#247) on the 5 min chart's price pane: the node band across
-// the pane, the histogram at the right edge (at most `MAX_SHARE` of the pane's width, the value
-// area's bins stronger, the buyers' part of each bin brighter), the POC line with its tag, and a
-// dotted line at the anchor's time. In the "bottom" layer, under the candles, so they stay
+// Paints `volumeProfile.ts`'s model (#247) on the 5 min and 30 s charts' price panes (#257): the
+// node band across the pane, the histogram at the right edge (at most `MAX_SHARE` of the pane's
+// width, the value area's bins stronger, the buyers' part of each bin brighter), the POC line with
+// its tag, and a dotted line at the anchor's time, placed on each chart's own time axis (an anchor
+// older than the view gets a tag at the left edge instead). In the "bottom" layer, under the candles, so they stay
 // readable; it never widens the price scale. `hitTest` names the histogram and the POC line, so the
 // chart's crosshair handler shows the profile's tooltip.
 import type {
@@ -17,7 +18,7 @@ import type {
 } from "lightweight-charts";
 import { tokens, withAlpha } from "../lib/tokens";
 import { formatPrice } from "./chartData";
-import { EMPTY_PROFILE, type ProfileModel } from "./volumeProfile";
+import { anchorMark, EMPTY_PROFILE, type AnchorMark, type ProfileModel } from "./volumeProfile";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -36,6 +37,8 @@ export class VolumeProfilePrimitive implements ISeriesPrimitive<Time> {
   private model: ProfileModel = EMPTY_PROFILE;
   /** The histogram's box and the POC line as last drawn, for `hitTest`. */
   private box: { x0: number; y0: number; y1: number; poc: number | null } | null = null;
+  /** The anchor as last drawn (#257), for the browser tests. */
+  private anchorDrawn: AnchorMark = null;
   private readonly views: IPrimitivePaneView[];
 
   constructor(private readonly xOf: (time: number) => number | null) {
@@ -61,6 +64,11 @@ export class VolumeProfilePrimitive implements ISeriesPrimitive<Time> {
     return this.model;
   }
 
+  /** Where the anchor's line was last drawn: at x, off the "left" or "right" edge, or null. */
+  drawnAnchor(): AnchorMark {
+    return this.model.bars.length === 0 ? null : this.anchorDrawn;
+  }
+
   paneViews(): readonly IPrimitivePaneView[] {
     return this.views;
   }
@@ -78,6 +86,7 @@ export class VolumeProfilePrimitive implements ISeriesPrimitive<Time> {
     const series = this.series;
     const model = this.model;
     this.box = null;
+    this.anchorDrawn = null;
     if (!series || model.bars.length === 0) return;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const width = mediaSize.width;
@@ -145,9 +154,15 @@ export class VolumeProfilePrimitive implements ISeriesPrimitive<Time> {
         }
       }
 
-      const anchor = model.anchor;
-      const ax = anchor ? this.xOf(anchor.time) : null;
-      if (ax !== null && ax >= 0 && ax <= width) {
+      const mark = model.anchor ? anchorMark(this.xOf(model.anchor.time), width) : null;
+      this.anchorDrawn = mark;
+      if (mark === "left") {
+        ctx.font = FONT;
+        ctx.textBaseline = "top";
+        ctx.fillStyle = tokens.profile;
+        ctx.fillText("◂ VPVR anchor", 4, 4);
+      } else if (mark !== null && mark !== "right") {
+        const ax = mark.x;
         ctx.setLineDash([2, 4]);
         ctx.strokeStyle = withAlpha(tokens.profile, 0.7);
         ctx.lineWidth = 1;

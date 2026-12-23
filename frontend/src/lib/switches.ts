@@ -46,7 +46,8 @@ export const SWITCHES: readonly SwitchDef[] = [
   { id: "shadow", label: "Shadow", built: true },
   // #203: the owner's own cases ("I'd take this"), a ★ at the candle on every chart, on by default.
   { id: "cases", label: "My cases", built: true },
-  // #247: the anchored volume profile on the 5 min chart (histogram, POC, node), on by default.
+  // #247, #257: the anchored volume profile on the 5 min and 30 s charts (histogram, POC, node), on
+  // by default; one switch for both.
   { id: "vpvr", label: "Volume profile", built: true },
 ];
 
