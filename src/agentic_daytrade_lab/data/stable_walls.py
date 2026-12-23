@@ -25,6 +25,11 @@ the next day's): a new expiry resets the side, and the new chain's leader takes 
 with no hysteresis, hold, smoothing or buffer carried across the roll.
 
 Pure: no clock, no I/O. The caller feeds one observation a minute per side, oldest first.
+
+**The shadow record** (`StableShadow`): the walls recorder keeps one ranker per side for each of
+the study's two finalists (`SHADOW_RULES`: `strong` and `safe`), feeds them every strike of the
+live chain each minute, and writes their walls beside today's (`stable_strong_call_walls`, ...).
+Nothing the bot trades reads them.
 """
 
 from collections.abc import Sequence
@@ -32,8 +37,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Literal
 
+from agentic_daytrade_lab.data.gexlevels import StrikeRow
 from agentic_daytrade_lab.data.wall_range import wall_range
-from agentic_daytrade_lab.data.walls import RankedWall
+from agentic_daytrade_lab.data.walls import RankedWall, StableWalls
 
 RankBy = Literal["gex", "oi"]
 Side = Literal["call", "put"]
@@ -263,3 +269,61 @@ def candidates_of(ranked: Sequence[RankedWall]) -> list[Candidate]:
         for w in ranked
         if w.gex is not None
     ]
+
+
+STRONG = StableRule(
+    "buffer 0.25 % + hyst 20 % + held 5", cross_buffer_pct=0.25, hysteresis_pct=20, min_hold_min=5
+)
+"""The study's best (82 % fewer switches on both samples; misses 10-14 % of lasting changes)."""
+SAFE = StableRule("buffer 0.25 % + held 3", cross_buffer_pct=0.25, min_hold_min=3)
+"""The study's runner-up (68-72 % fewer switches, lag p90 4-8 min, misses <= 1 %)."""
+SHADOW_RULES: dict[str, StableRule] = {"strong": STRONG, "safe": SAFE}
+
+
+def chain_candidates(strikes: Sequence[StrikeRow], side: Side) -> list[Candidate]:
+    """Every strike of the chain as a candidate of `side` (its side's GEX and OI): the ranker
+    keeps those on the side's side of the price itself."""
+    if side == "call":
+        return [Candidate(s.strike, s.gex_call, s.call_oi) for s in strikes]
+    return [Candidate(s.strike, s.gex_put, s.put_oi) for s in strikes]
+
+
+class StableShadow:
+    """The walls recorder's stable walls in shadow (#249): a `StableRanker` per side for each of
+    `rules` (by default `strong` and `safe`), fed the whole live chain once a minute.
+
+    The rankers' state lives in memory only. **On a restart they start fresh**: the first minute
+    takes each side's leader at once (no hysteresis or hold yet), as after the expiry roll, which
+    resets them too (`StableRanker.update`). So the shadow walls of the minutes after a restart
+    can differ from what an uninterrupted recorder would have written.
+    """
+
+    def __init__(self, rules: dict[str, StableRule] | None = None) -> None:
+        self.rankers = {
+            name: (StableRanker(rule, "call"), StableRanker(rule, "put"))
+            for name, rule in (rules or SHADOW_RULES).items()
+        }
+
+    def update(
+        self,
+        time: datetime,
+        expiry: datetime | None,
+        spot: float,
+        strikes: Sequence[StrikeRow],
+        today: tuple[Sequence[RankedWall], Sequence[RankedWall]],
+        widths: tuple[float, float],
+    ) -> dict[str, StableWalls]:
+        """Each rule's (call walls, put walls) after this minute: its holder as rank 1, then
+        today's others (`stable_ranked`), with the ranges as wide as today's (`widths`: the call
+        and put half-widths)."""
+        calls, puts = chain_candidates(strikes, "call"), chain_candidates(strikes, "put")
+        call_oi, put_oi = sum(c.oi for c in calls), sum(c.oi for c in puts)
+        out: dict[str, StableWalls] = {}
+        for name, (call, put) in self.rankers.items():
+            call_holder = call.update(time, expiry, calls, call_oi, spot)
+            put_holder = put.update(time, expiry, puts, put_oi, spot)
+            out[name] = StableWalls(
+                call=stable_ranked(today[0], call_holder, calls, widths[0]),
+                put=stable_ranked(today[1], put_holder, puts, widths[1]),
+            )
+        return out

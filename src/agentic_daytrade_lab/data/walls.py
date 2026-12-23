@@ -6,11 +6,15 @@ ranges (#84). The walls are ranked by gamma exposure on each side of the price (
 and the put ranges may have their own widths (#166); the row records each side's. Every
 step already exists on its own; this module only joins them, so the recorder and later the
 strategy see exactly the numbers the tested parts give.
+
+Beside today's walls the recorder writes the stable walls in shadow (#249, `stable_walls`): the
+same shape, under `stable_strong_*` and `stable_safe_*`. Nothing the bot trades reads them, and
+files written before #249 have none (they read as empty lists).
 """
 
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 
@@ -27,6 +31,9 @@ from agentic_daytrade_lab.data.wall_range import (
     wall_range,
 )
 from agentic_daytrade_lab.data.zero_dte import ChainRow, Get, zero_dte_chain
+
+if TYPE_CHECKING:  # stable_walls imports this module
+    from agentic_daytrade_lab.data.stable_walls import StableShadow
 
 NO_CHAIN = "no 0DTE chain"
 
@@ -51,6 +58,23 @@ class RankedWall:
         """A wall as read from Parquet; an old file's extra `dominance` (#84) is dropped."""
         known = {f.name for f in fields(cls)}
         return cls(**{key: value for key, value in raw.items() if key in known})
+
+
+@dataclass(frozen=True)
+class StableWalls:
+    """One stable rule's walls of a minute (#249): ranked like today's, in shadow."""
+
+    call: list[RankedWall]
+    put: list[RankedWall]
+
+
+STABLE_SETS = ("strong", "safe")
+"""The stable rules recorded in shadow (#249); their columns are `stable_<set>_call_walls`..."""
+RANKED_KEYS = (
+    "call_walls",
+    "put_walls",
+    *(f"stable_{name}_{side}_walls" for name in STABLE_SETS for side in ("call", "put")),
+)
 
 
 @dataclass(frozen=True)
@@ -81,6 +105,21 @@ class WallRow:
     half_width_pct: float | None = None
     call_half_width_pct: float | None = None
     put_half_width_pct: float | None = None
+    # The stable walls in shadow (#249), ranked as above; empty in files written before #249,
+    # with no chain, and when the recorder kept no stable rankers. Never traded.
+    stable_strong_call_walls: list[RankedWall] = field(default_factory=list)
+    stable_strong_put_walls: list[RankedWall] = field(default_factory=list)
+    stable_safe_call_walls: list[RankedWall] = field(default_factory=list)
+    stable_safe_put_walls: list[RankedWall] = field(default_factory=list)
+
+    def stable(self, name: str) -> StableWalls:
+        """One stable rule's walls (`strong` or `safe`); empty lists when not recorded."""
+        if name not in STABLE_SETS:
+            raise ValueError(f"no stable walls named {name!r}")
+        return StableWalls(
+            call=getattr(self, f"stable_{name}_call_walls"),
+            put=getattr(self, f"stable_{name}_put_walls"),
+        )
 
     def width_pct(self, side: RangeSide) -> float | None:
         """The half-width one side's ranges used: its own (#166), else the row's one width."""
@@ -89,10 +128,10 @@ class WallRow:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "WallRow":
-        """A row as read from Parquet: the ranked walls come back as dicts, or are missing."""
+        """A row as read from Parquet: the ranked walls come back as dicts, or are missing (before
+        #84 for today's, before #249 for the stable ones)."""
         ranked = {
-            key: [RankedWall.from_dict(wall) for wall in raw.get(key) or []]
-            for key in ("call_walls", "put_walls")
+            key: [RankedWall.from_dict(wall) for wall in raw.get(key) or []] for key in RANKED_KEYS
         }
         return cls(**{**raw, **ranked})
 
@@ -133,6 +172,10 @@ WALL_SCHEMA = pa.schema(
         ("half_width_pct", pa.float64()),
         ("call_half_width_pct", pa.float64()),
         ("put_half_width_pct", pa.float64()),
+        ("stable_strong_call_walls", RANKED_WALL_TYPE),
+        ("stable_strong_put_walls", RANKED_WALL_TYPE),
+        ("stable_safe_call_walls", RANKED_WALL_TYPE),
+        ("stable_safe_put_walls", RANKED_WALL_TYPE),
     ]
 )
 
@@ -173,6 +216,7 @@ def snapshot(
     now: datetime,
     get: Get,
     rule: RangeSettings | PerSide = DEFAULT_RANGE_RULE,
+    stable: "StableShadow | None" = None,
 ) -> WallRow:
     """The asset's walls at `now`. Pure apart from `get`, which fetches the chain.
 
@@ -183,6 +227,10 @@ def snapshot(
     A chain that cannot be built (nothing expires after `now`) is not an error: the row says so in
     `reason`, so the history shows the gap. A failed fetch (network, API error) is raised for the
     caller to retry, because that is a missing minute, not a market state.
+
+    With `stable` (the recorder's, #249), its rankers see every strike of the chain and the row
+    carries their walls in shadow; a minute with no chain does not move them. Without it the
+    stable columns are empty. Today's walls are the same either way.
     """
     day = now.astimezone(UTC).date()
     call_rule, put_rule = side_rule(rule, "call"), side_rule(rule, "put")
@@ -217,6 +265,14 @@ def snapshot(
     ranked = walls(strikes, spot)
     call_low, call_high = _range(found.call_wall, call_width)
     put_low, put_high = _range(found.put_wall, put_width)
+    call_walls, put_walls = with_ranges(ranked.call, call_width), with_ranges(ranked.put, put_width)
+    sets: dict[str, StableWalls] = {}
+    if stable is not None:
+        sets = stable.update(
+            now, expiry, spot, strikes, (call_walls, put_walls), (call_width, put_width)
+        )
+    none = StableWalls(call=[], put=[])
+    strong, safe = sets.get("strong", none), sets.get("safe", none)
     return WallRow(
         time=now,
         asset=asset,
@@ -231,12 +287,16 @@ def snapshot(
         flip=found.flip,
         regime=found.regime,
         score=found.score,
-        call_walls=with_ranges(ranked.call, call_width),
-        put_walls=with_ranges(ranked.put, put_width),
+        call_walls=call_walls,
+        put_walls=put_walls,
         day_type=kind,
         half_width_pct=shared,
         call_half_width_pct=call_width,
         put_half_width_pct=put_width,
+        stable_strong_call_walls=strong.call,
+        stable_strong_put_walls=strong.put,
+        stable_safe_call_walls=safe.call,
+        stable_safe_put_walls=safe.put,
     )
 
 

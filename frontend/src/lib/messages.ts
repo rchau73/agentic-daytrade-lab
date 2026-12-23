@@ -50,7 +50,7 @@ export function parseMessage(text: string): Parsed {
       return { ok: true, message: { v: 1, type: "freshness", asset: raw.asset, ts: raw.ts, data } };
     case "walls":
       if (!isWalls(data)) return bad("walls");
-      return { ok: true, message: { v: 1, type: "walls", asset: raw.asset, ts: raw.ts, data } };
+      return { ok: true, message: { v: 1, type: "walls", asset: raw.asset, ts: raw.ts, data: withStable(data) } };
     case "sigma":
       if (nullData) return { ok: true, message: { v: 1, type: "sigma", asset: raw.asset, ts: raw.ts, data: null } };
       if (!isSigma(data)) return bad("sigma");
@@ -129,8 +129,25 @@ function isRankedWall(w: unknown): w is RankedWallData {
   );
 }
 
+/** #249: a stable set is null (none recorded) or the same shape as the row's own walls; a
+ * server from before #249 does not send the field. */
+function isStableOrNone(s: unknown): boolean {
+  return (
+    s === undefined ||
+    s === null ||
+    (isObject(s) && Array.isArray(s.put) && s.put.every(isRankedWall) && Array.isArray(s.call) && s.call.every(isRankedWall))
+  );
+}
+
+/** A walls row with both stable sets present (null when not sent). */
+export function withStable(d: WallsData): WallsData {
+  return { ...d, stable_strong: d.stable_strong ?? null, stable_safe: d.stable_safe ?? null };
+}
+
 function isWalls(d: Record<string, unknown>): d is Record<string, unknown> & WallsData {
   return (
+    isStableOrNone(d.stable_strong) &&
+    isStableOrNone(d.stable_safe) &&
     typeof d.computed_at === "string" &&
     (d.expiry === null || typeof d.expiry === "string") &&
     (d.regime === null || d.regime === "positive" || d.regime === "negative" || d.regime === "neutral") &&

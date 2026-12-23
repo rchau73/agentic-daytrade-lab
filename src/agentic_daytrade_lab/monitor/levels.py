@@ -16,12 +16,13 @@ from pathlib import Path
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE, NEUTRAL, POSITIVE
 from agentic_daytrade_lab.data.sigma import SigmaRow, open_pct_levels, pct_key
 from agentic_daytrade_lab.data.store import SigmaStore, WallStore
-from agentic_daytrade_lab.data.walls import RankedWall, WallRow
+from agentic_daytrade_lab.data.walls import RankedWall, StableWalls, WallRow
 from agentic_daytrade_lab.monitor.schema import (
     RankedWallData,
     Regime,
     SigmaData,
     SigmaMessage,
+    StableWallsData,
     WallsData,
     WallsMessage,
 )
@@ -39,6 +40,17 @@ def walls_data(row: WallRow) -> WallsData:
         flip=row.flip,
         put=[_ranked(w) for w in row.put_walls],
         call=[_ranked(w) for w in row.call_walls],
+        stable_strong=_stable(row.stable("strong")),
+        stable_safe=_stable(row.stable("safe")),
+    )
+
+
+def _stable(walls: StableWalls) -> StableWallsData | None:
+    """A stable rule's walls (#249), or None when the row has none (before #249, no chain)."""
+    if not walls.call and not walls.put:
+        return None
+    return StableWallsData(
+        put=[_ranked(w) for w in walls.put], call=[_ranked(w) for w in walls.call]
     )
 
 

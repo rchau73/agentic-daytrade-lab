@@ -39,7 +39,16 @@ const CANDLE: CandleData = {
 function walls(at: string, call: number[], put: number[]): WallsData {
   const ranked = (strikes: number[]) =>
     strikes.map((wall, i) => ({ rank: i + 1, wall, low: wall - 50, high: wall + 50, oi: null, gex: null }));
-  return { computed_at: at, expiry: null, regime: "negative", flip: null, call: ranked(call), put: ranked(put) };
+  return {
+    computed_at: at,
+    expiry: null,
+    regime: "negative",
+    flip: null,
+    call: ranked(call),
+    put: ranked(put),
+    stable_strong: null,
+    stable_safe: null,
+  };
 }
 
 const WALLS = [

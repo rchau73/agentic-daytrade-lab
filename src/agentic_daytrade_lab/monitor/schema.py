@@ -141,11 +141,25 @@ class RankedWallData(_Model):
     gex: float | None
 
 
+class StableWallsData(_Model):
+    """One stable rule's walls of the row (#249), in shadow: never traded.
+
+    The same shape as the row's own `put` and `call`.
+    """
+
+    put: list[RankedWallData]
+    call: list[RankedWallData]
+
+
 class WallsData(_Model):
     """The 0DTE walls computed at `computed_at` (the walls recorder's minute row).
 
     Empty `put` and `call` mean "no walls yet" (no 0DTE chain); `expiry` and `regime` are then
     None. `flip` is None when the gamma profile never crosses zero.
+
+    `stable_strong` and `stable_safe` (#249): the stable walls the recorder writes in shadow
+    beside today's (the study's two rules, `docs/research/stable-walls.md`), for the chart's
+    "Walls" selector. Not traded. None for a row with none (written before #249, or no chain).
     """
 
     computed_at: UtcTime
@@ -154,6 +168,8 @@ class WallsData(_Model):
     flip: float | None
     put: list[RankedWallData]
     call: list[RankedWallData]
+    stable_strong: StableWallsData | None = None
+    stable_safe: StableWallsData | None = None
 
 
 class SigmaData(_Model):
@@ -517,6 +533,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     FreshnessData,
     DiskData,
     RankedWallData,
+    StableWallsData,
     WallsData,
     SigmaData,
     TradeStopData,

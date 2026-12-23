@@ -12,8 +12,10 @@ import {
   NEAR_PCT,
   noWallsYet,
   pctLabel,
+  shadowNote,
   WALL_ROW_S,
   wallLabel,
+  wallsOf,
 } from "./levels";
 
 const ALL = defaultSwitches();
@@ -316,5 +318,36 @@ describe("Scenario: a far wall does not squash the candles", () => {
       { side: "Put", wall: 40_000, color: tokens.bg, background: withAlpha(tokens.wall, 0.55) },
     ]);
     expect(buildLevels([walls()], null, toggle(ALL, "walls")).edges).toEqual([]);
+  });
+});
+
+describe("Scenario: the owner compares the stable walls (#249)", () => {
+  const stable = { put: [ranked(1, 39_500)], call: [ranked(1, 44_500)] };
+  const rows = [walls({ stable_strong: stable }), walls({ computed_at: NEXT })];
+
+  it("today draws the rows as they are: the traded walls", () => {
+    expect(wallsOf(rows, "today")).toBe(rows);
+    expect(shadowNote("today")).toBeNull();
+  });
+
+  it("a stable set draws its shadow walls with the same drawing, and none where none was recorded", () => {
+    const [first, second] = wallsOf(rows, "strong");
+    expect(first?.put.map((w) => w.wall)).toEqual([39_500]);
+    expect(first?.call.map((w) => w.wall)).toEqual([44_500]);
+    expect(second?.put).toEqual([]); // recorded before #249
+    expect(wallsOf(rows, "safe").every((r) => r.put.length === 0 && r.call.length === 0)).toBe(true);
+    const today = buildLevels([rows[0]!], null, ALL).segments[0]!;
+    const shadow = buildLevels([first!], null, ALL, "strong").segments[0]!;
+    expect(shadow.lines[0]).toEqual({ ...today.lines[0], price: 44_500 });
+    expect(shadow.bands[0]).toEqual({ ...today.bands[0], low: 44_000, high: 45_000 });
+  });
+
+  it("labels a stable wall as shadow, not traded", () => {
+    const [first] = wallsOf(rows, "strong");
+    const texts = buildLevels([first!], null, ALL, "strong").tags.map((t) => t.text);
+    expect(texts).toContain("Call 1 · stable (strong), not traded · 2,140 BTC OI · $277M γ");
+    expect(texts).toContain("Put 1 · stable (strong), not traded · 2,140 BTC OI · $277M γ");
+    const todays = buildLevels([rows[0]!], null, ALL).tags.map((t) => t.text);
+    expect(todays).toContain("Call 1 · 2,140 BTC OI · $277M γ");
   });
 });

@@ -93,3 +93,42 @@ export function saveSwitches(storage: Pick<Storage, "setItem"> | undefined, s: S
 export function toggle(s: Switches, id: SwitchId): Switches {
   return { ...s, [id]: !s[id] };
 }
+
+// #249: which walls the 5 min chart draws. "today" are the walls the bot trades; the stable sets
+// are recorded in shadow beside them (the study's two rules) and are never traded. Remembered on
+// this device with the switches (its own key, so a choice saved before still loads, #218).
+export type WallSet = "today" | "strong" | "safe";
+
+export interface WallSetDef {
+  id: WallSet;
+  label: string;
+  /** The longer name the chart's legend and labels use for a shadow set. */
+  name: string;
+}
+
+export const WALL_SETS: readonly WallSetDef[] = [
+  { id: "today", label: "today", name: "today's walls" },
+  { id: "strong", label: "stable (strong)", name: "stable (strong)" },
+  { id: "safe", label: "stable (safe)", name: "stable (safe)" },
+];
+
+export const WALL_SET_KEY = "adl.monitor.wallSet.v1";
+
+/** The saved wall set; anything else (nothing saved, unreadable, unknown) is "today". */
+export function loadWallSet(storage: Pick<Storage, "getItem"> | undefined): WallSet {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(storage?.getItem(WALL_SET_KEY) ?? "null");
+  } catch {
+    return "today";
+  }
+  return WALL_SETS.some((s) => s.id === saved) ? (saved as WallSet) : "today";
+}
+
+export function saveWallSet(storage: Pick<Storage, "setItem"> | undefined, set: WallSet): void {
+  try {
+    storage?.setItem(WALL_SET_KEY, JSON.stringify(set));
+  } catch {
+    // Private mode or a full storage: the choice lasts until the page closes.
+  }
+}

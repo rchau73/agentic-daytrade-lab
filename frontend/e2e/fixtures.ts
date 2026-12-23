@@ -145,6 +145,12 @@ export function wallsRow(minutesAgo: number, put = 98_560, call = 98_800): Walls
     flip: 98_700,
     put: [ranked(1, put), ranked(2, put - 260), ranked(3, put - 360)],
     call: [ranked(1, call), ranked(2, call + 200), ranked(3, call + 300)],
+    // #249: the stable walls in shadow; the strong set's rank 1 a strike away from today's
+    stable_strong: {
+      put: [ranked(1, put - 100), ranked(2, put)],
+      call: [ranked(1, call + 100), ranked(2, call)],
+    },
+    stable_safe: null,
   };
 }
 
@@ -155,6 +161,8 @@ export const NO_WALLS: WallsData = {
   flip: null,
   put: [],
   call: [],
+  stable_strong: null,
+  stable_safe: null,
 };
 
 /** Today's σ: the open at 98,600 and 1σ of 20 USD, so the σ lines cross the candles. */

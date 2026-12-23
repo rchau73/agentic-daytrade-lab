@@ -83,6 +83,7 @@ from agentic_daytrade_lab.data.sigma import (
     midnight_of,
     sigma_at,
 )
+from agentic_daytrade_lab.data.stable_walls import StableShadow
 from agentic_daytrade_lab.data.store import (
     ONE_MINUTE,
     AccountStore,
@@ -479,14 +480,19 @@ def record_walls(
 
     With `RuntimeRanges` as the `rule`, the half-widths are reread every minute (#139): a change
     the owner makes applies from the next minute's row, with no restart.
+
+    Beside today's walls each row carries the stable walls in shadow (#249, `StableShadow`: the
+    `strong` and `safe` rules fed every strike of the chain). Their rankers live in this loop's
+    memory only: after a restart they start fresh and take each side's leader at once.
     """
+    stable = StableShadow()
     done = 0
     sigma_day: date | None = None  # the day whose sigma is settled (recorded, or known to be none)
     while ticks is None or done < ticks:
         now = clock().replace(second=0, microsecond=0)
         try:
             minute_rule = rule.current() if isinstance(rule, RuntimeRanges) else rule
-            store.append(snapshot(asset, now, get, minute_rule))
+            store.append(snapshot(asset, now, get, minute_rule, stable))
         except Exception:
             logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
         if sigmas is not None and sigma_day != now.date():

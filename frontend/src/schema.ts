@@ -101,6 +101,12 @@ export interface RankedWallData {
   gex: number | null;
 }
 
+/** One stable rule's walls of the row (#249), in shadow: never traded. */
+export interface StableWallsData {
+  put: RankedWallData[];
+  call: RankedWallData[];
+}
+
 /** The 0DTE walls computed at `computed_at` (the walls recorder's minute row). */
 export interface WallsData {
   computed_at: string;
@@ -109,6 +115,8 @@ export interface WallsData {
   flip: number | null;
   put: RankedWallData[];
   call: RankedWallData[];
+  stable_strong: StableWallsData | null;
+  stable_safe: StableWallsData | null;
 }
 
 /** The day's implied range (#85): `levels` maps "-2"..."2" to a price, "0" being the open. */

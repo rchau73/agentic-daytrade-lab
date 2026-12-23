@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { CandleData, CaseData, ShadowDay, Timeframe, VolumeProfileData } from "../schema";
 import type { MarketStore } from "../lib/market";
-import type { Switches } from "../lib/switches";
+import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
 import { formatPrice } from "./chartData";
+import { shadowNote, wallsOf } from "./levels";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
 import { lateIv, lateNote } from "../lib/dayRange";
 import { selectionText, type StripEntry } from "../lib/shadowMarks";
@@ -45,6 +46,9 @@ interface Props {
   onCaseSaved?: (saved: CaseData) => void;
   /** The anchored volume profile (#247): the 5 min chart draws it; undefined elsewhere. */
   profile?: VolumeProfileData | null;
+  /** #249: which walls this chart draws, and its "Walls" selector (the 5 min chart only). */
+  wallSet?: WallSet;
+  onWallSet?: (set: WallSet) => void;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
@@ -64,6 +68,8 @@ export function PriceChart({
   casesWritable = true,
   onCaseSaved,
   profile,
+  wallSet = "today",
+  onWallSet,
 }: Props) {
   const drawsProfile = profile !== undefined;
   const box = useRef<HTMLDivElement>(null);
@@ -103,6 +109,7 @@ export function PriceChart({
   }, [store, tf, panes, signals, drawsProfile]);
 
   useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals, drawsProfile]);
+  useEffect(() => controller.current?.setWallSet(wallSet), [wallSet, tf, panes, signals, drawsProfile]);
   useEffect(
     () => controller.current?.syncVolumeProfile(profile ?? null),
     [profile, tf, panes, signals, drawsProfile],
@@ -126,7 +133,11 @@ export function PriceChart({
   const target: CandleData | null = pickedCandle ?? lastClosed;
   const openForm = () => target && setDraft(newDraft("long", target, levels.walls));
 
-  const hasWalls = levels.walls.some((w) => w.put.length > 0 || w.call.length > 0);
+  const drawnWalls = useMemo(() => wallsOf(levels.walls, wallSet), [levels.walls, wallSet]);
+  const hasWalls = drawnWalls.some((w) => w.put.length > 0 || w.call.length > 0);
+  const note = shadowNote(wallSet); // #249: a stable set is shadow, never traded
+  const setName = WALL_SETS.find((s) => s.id === wallSet)?.name ?? wallSet;
+  const wallsName = note ? `the ${setName} call and put walls (shadow, not traded)` : "the call and put walls";
   const hasFlip = levels.walls.some((w) => w.flip !== null);
   const last = series.bars.at(-1);
   const sigmaShown = switches.daySigma ? levels.sigma : null;
@@ -139,7 +150,7 @@ export function PriceChart({
     switches.vwapBands && "VWAP σ bands",
     sigmaShown && (late ? `the day σ lines (${late})` : "the day σ lines"),
     switches.openPct && levels.sigma && "the open's ±0.5 to 2 % levels",
-    hasWalls && switches.walls && "the call and put walls",
+    hasWalls && switches.walls && wallsName,
     hasWalls && switches.wallRanges && "their ranges",
     hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
@@ -197,6 +208,39 @@ export function PriceChart({
         {legend && profile && (
           <span className="text-profile" data-testid={`vpvr-${tf}`} title={profileTooltip(profile)}>
             {legend}
+          </span>
+        )}
+        {onWallSet && (
+          <span className="flex items-center gap-1" role="group" aria-label="Walls" data-testid={`wall-set-${tf}`}>
+            <span className="text-muted">Walls:</span>
+            {WALL_SETS.map((set, i) => (
+              <span key={set.id} className="flex items-center gap-1">
+                {i > 0 && (
+                  <span className="text-muted" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-pressed={wallSet === set.id}
+                  onClick={() => onWallSet(set.id)}
+                  className={`rounded-full border px-1.5 py-0 text-[12px] ${
+                    wallSet === set.id ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
+                  }`}
+                >
+                  {set.label}
+                </button>
+              </span>
+            ))}
+          </span>
+        )}
+        {note && (
+          <span
+            className="rounded-full border border-shadow/60 px-1.5 text-shadow"
+            data-testid={`wall-set-note-${tf}`}
+            title="Shadow walls (#249): recorded beside today's walls to compare them. The bot trades today's walls only."
+          >
+            Shadow · not traded{hasWalls ? "" : " · none recorded in this window"}
           </span>
         )}
         {selected && (

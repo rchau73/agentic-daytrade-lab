@@ -83,6 +83,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/adl-monitor                      # GET /api/candles?tf=30s|5m|15m|1h, GET /api/walls, WS /ws/market, WS /ws/flow, WS /ws/account
 # pages (#154): / Overview, /detail the bot's journal (GET /api/journal?date=YYYY-MM-DD, --journal-root), /performance the accumulated P&L and BTC balance by period (GET /api/performance?period=8h&unit=btc, #155), /settings the wall ranges' widths per side (#166, /api/settings/ranges)
 # anchored volume profile (#247, GET /api/volume-profile): on the 5 min chart, a histogram at the right edge from the 5/5 swing where the move started (else 00:00 UTC), its POC line and its node band; the "Volume profile" switch, remembered on the device. The bot journals it with each decision and on every mark's evidence (Detail page). Drawn and recorded only: no rule reads it
+# stable walls in shadow (#249): the walls recorder also writes two stable rankings beside today's walls (stable_strong_*, stable_safe_*); the 5 min chart's "Walls: today · stable (strong) · stable (safe)" selector draws one, labelled "not traded", remembered on the device (default today). The bot trades today's walls only; see docs/research/stable-walls.md
 (cd frontend && npm run dev)               # or: the page on Vite with hot reload, talking to :8000
 (cd frontend && npm test && npm run e2e)   # unit tests; browser tests on a phone and a desktop
 

@@ -29,7 +29,15 @@ import { useLocation } from "./lib/route";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
-import { loadSwitches, saveSwitches, toggle, type SwitchId } from "./lib/switches";
+import {
+  loadSwitches,
+  loadWallSet,
+  saveSwitches,
+  saveWallSet,
+  toggle,
+  type SwitchId,
+  type WallSet,
+} from "./lib/switches";
 import {
   aggressionMin,
   formatThreshold,
@@ -222,6 +230,12 @@ function Overview({
       return next;
     });
   }, []);
+  // #249: the 5 min chart's "Walls" selector, remembered with the switches
+  const [wallSet, setWallSet] = useState(() => loadWallSet(window.localStorage));
+  const onWallSet = useCallback((set: WallSet) => {
+    saveWallSet(window.localStorage, set);
+    setWallSet(set);
+  }, []);
   const [filters, setFilters] = useState(() => loadFilters(window.localStorage));
   const onFilter = useCallback((id: TapeId, btc: number) => {
     setFilters((current) => {
@@ -309,6 +323,8 @@ function Overview({
       casesWritable={cases.list?.writable ?? true}
       onCaseSaved={cases.reload}
       profile={tf === "5m" ? profile : undefined}
+      wallSet={tf === "5m" ? wallSet : undefined}
+      onWallSet={tf === "5m" ? onWallSet : undefined}
     />
   );
   const aggression = (grip?: ReactNode) => (

@@ -6,6 +6,7 @@ import {
   message,
   openTrade,
   openTradeMessage,
+  ranked,
   sigma,
   sigmaMessage,
   tradeEvent,
@@ -14,6 +15,7 @@ import {
   wallsMessage,
 } from "./fixtures";
 import { parseMessage, toTime } from "./messages";
+import type { WallsData } from "../schema";
 
 describe("parseMessage", () => {
   it("reads a candle, an indicator and the data's age", () => {
@@ -55,6 +57,20 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(badWall))).toMatchObject({ ok: false, reason: "malformed" });
     const nullWalls = { ...wallsMessage(walls()), data: null };
     expect(parseMessage(JSON.stringify(nullWalls))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
+  it("reads the stable walls in shadow (#249), and a row without them", () => {
+    const stable = { put: [ranked(1, 39_000)], call: [ranked(1, 45_000)] };
+    const m = wallsMessage(walls({ stable_strong: stable, stable_safe: null }));
+    expect(parseMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+    // a server from before #249 sends no stable fields: they read as null
+    const old: Partial<WallsData> = walls();
+    delete old.stable_strong;
+    delete old.stable_safe;
+    const parsed = parseMessage(JSON.stringify({ ...wallsMessage(walls()), data: old }));
+    expect(parsed).toEqual({ ok: true, message: wallsMessage(walls()) });
+    const bad = wallsMessage(walls({ stable_safe: { put: [{ rank: 1 }], call: [] } as never }));
+    expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
   it("reads the bot's trade events and its open trade, or none (#109)", () => {

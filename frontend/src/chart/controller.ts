@@ -40,11 +40,11 @@ import {
 import type { Levels, Series, Trades } from "../lib/market";
 import type { CaseData, ShadowDay, VolumeProfileData } from "../schema";
 import { caseMarkers, caseTooltips } from "../lib/cases";
-import type { Switches } from "../lib/switches";
+import type { Switches, WallSet } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens } from "../lib/tokens";
 import { formatPrice, LINE_KEYS, swingMarkers, toPoint, type LineKey } from "./chartData";
-import { buildLevels, type LevelsModel } from "./levels";
+import { buildLevels, wallsOf, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
@@ -197,6 +197,7 @@ export class ChartController {
   private readonly profile: VolumeProfilePrimitive | null = null;
   private profileData: VolumeProfileData | null = null;
   private levelsData: Levels | null = null;
+  private wallSet: WallSet = "today";
   private tradesData: Trades | null = null;
   private readonly stopSeries: ISeriesApi<"Line">[] = [];
   private drawnMarkers: SeriesMarker<Time>[] = [];
@@ -586,7 +587,15 @@ export class ChartController {
     const levels = this.levelsData;
     if (!levels || !this.switches) return;
     this.levels.setContext(this.price, levels.sigma ?? null);
-    this.levels.setModel(buildLevels(levels.walls, levels.sigma ?? null, this.switches));
+    const rows = wallsOf(levels.walls, this.wallSet);
+    this.levels.setModel(buildLevels(rows, levels.sigma ?? null, this.switches, this.wallSet));
+  }
+
+  /** #249: which walls to draw (the 5 min chart's selector); "today" are the traded ones. */
+  setWallSet(set: WallSet): void {
+    if (set === this.wallSet) return;
+    this.wallSet = set;
+    this.drawLevels();
   }
 
   applySwitches(switches: Switches): void {

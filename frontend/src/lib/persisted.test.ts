@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { FLOW_SETTINGS_KEY, loadFlowSettings } from "./flowSettings";
 import { defaultLayouts, loadLayouts, STORAGE_KEY as LAYOUT_KEY } from "./layout";
-import { loadSwitches, STORAGE_KEY as SWITCHES_KEY } from "./switches";
+import { loadSwitches, loadWallSet, STORAGE_KEY as SWITCHES_KEY } from "./switches";
 import { loadFilters, STORAGE_KEY as TAPES_KEY } from "./tapeFilters";
 import { loadView } from "./zoom";
 
@@ -50,6 +50,7 @@ describe("a saved state from the previous format still loads (#218)", () => {
     expect(switches).toMatchObject({ shadow: true, cases: true, openPct: false }); // new since
     expect(loadFilters(storage)).toEqual({ big: 2, small: 0.2 });
     expect(loadFlowSettings(storage).aggregate).toBe(false);
+    expect(loadWallSet(storage)).toBe("today"); // #249: no wall set saved yet: today's walls
   });
 
   it("has no zoom saved yet: every chart opens on its span", () => {

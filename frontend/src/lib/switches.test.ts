@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   defaultSwitches,
   loadSwitches,
+  loadWallSet,
+  saveWallSet,
+  WALL_SET_KEY,
+  WALL_SETS,
   saveSwitches,
   shownSwitches,
   STORAGE_KEY,
@@ -89,5 +93,25 @@ describe("the Show switches", () => {
     const before = memoryStorage({ [STORAGE_KEY]: JSON.stringify({ trades: false }) });
     expect(loadSwitches(before)).toMatchObject({ trades: false, shadow: true });
     expect(toggle(defaultSwitches(), "shadow").shadow).toBe(false);
+  });
+});
+
+describe("the 5 min chart's Walls selector (#249)", () => {
+  it("offers today and the two stable sets, today first", () => {
+    expect(WALL_SETS.map((s) => s.label)).toEqual(["today", "stable (strong)", "stable (safe)"]);
+  });
+
+  it("is today until the owner picks another, and remembers the pick", () => {
+    const storage = memoryStorage();
+    expect(loadWallSet(storage)).toBe("today");
+    saveWallSet(storage, "strong");
+    expect(storage.data.get(WALL_SET_KEY)).toBe('"strong"');
+    expect(loadWallSet(storage)).toBe("strong");
+  });
+
+  it("reads anything unknown or unreadable as today", () => {
+    expect(loadWallSet(memoryStorage({ [WALL_SET_KEY]: '"loose"' }))).toBe("today");
+    expect(loadWallSet(memoryStorage({ [WALL_SET_KEY]: "{" }))).toBe("today");
+    expect(loadWallSet(undefined)).toBe("today");
   });
 });
