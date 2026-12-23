@@ -289,6 +289,19 @@ def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
     }
 
 
+def test_the_bot_turns_unhealthy_when_not_connected_for_5_minutes(tmp_path: Path) -> None:
+    """#242: the bot stamps its journal volume while its order client is connected; the
+    compose healthcheck reads that stamp, so `docker ps` shows `unhealthy` after 5 minutes."""
+    check = compose()["services"]["bot"]["healthcheck"]
+    module = ["CMD", "python", "-m", "agentic_daytrade_lab.data.health"]
+    assert check["test"] == [*module, "bot", "${ADL_ASSET:-BTC}", "--root", "/app/bot"]
+    assert health.MAX_AGE_S["bot"] == 300.0
+    assert health.check("bot", tmp_path, "BTC", NOW) == 1  # never connected
+    health.write_bot_connected(tmp_path, "BTC", NOW)
+    assert health.check("bot", tmp_path, "BTC", NOW + timedelta(minutes=5)) == 0
+    assert health.check("bot", tmp_path, "BTC", NOW + timedelta(minutes=5, seconds=1)) == 1
+
+
 MONITOR_KEY = (
     "DERIBIT_READ_CLIENT_ID",
     "DERIBIT_READ_CLIENT_SECRET",

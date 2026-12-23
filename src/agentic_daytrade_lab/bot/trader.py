@@ -96,6 +96,7 @@ from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
 from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
+from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import IndicatorSet, Swing, by_timeframe, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
@@ -156,6 +157,16 @@ LATE_ENTRY = "late entry"
 RECONCILE_EVERY = timedelta(seconds=10)
 """How often a trade that should be flat, but is not by the order client's state, asks the
 exchange (#175): only in that state, so a normal tick makes no call."""
+EXCHANGE_FLAT = "exchange flat"
+"""`trade closed`'s reason when trading was halted, the bot's own fills still holding the trade
+open, and the exchange showed it flat (#242): a close the bot never saw, such as a stop fill lost
+during a reconnect."""
+NOT_CONNECTED_ALARM = timedelta(minutes=2)
+"""The order client not ready for longer than this: an ERROR in the log (#242)."""
+NOT_CONNECTED_EVERY = timedelta(minutes=1)
+"""How often that ERROR is repeated while the client stays not ready."""
+HEALTH_EVERY = timedelta(seconds=10)
+"""How often the bot stamps that its order client is connected (the compose healthcheck)."""
 
 
 def perpetual_taker_fee(summary: dict[str, Any]) -> float | None:
@@ -306,6 +317,13 @@ class Bot:
         """The same close as the journal's evidence (#154): its indicators and its swings."""
         self.reconciled_at: datetime | None = None
         """When the exchange was last asked whether a trade that should be flat is (#175)."""
+        self.exchange_flat = False
+        """That ask's answer, kept until the next one (#242)."""
+        self.not_ready_since: datetime | None = None
+        """Since when the order client has not been ready (#242); None while it is."""
+        self.not_ready_alarm_at: datetime | None = None
+        self.health_at: datetime | None = None
+        """When the bot last stamped its order client connected (#242)."""
         self.shadow = shadow
         self.pullback_settings = pullback_settings or pullback.DEFAULT_PULLBACK
         """Pullback slices (#222): off, shadow (journalled, never an order) or live."""
@@ -458,6 +476,7 @@ class Bot:
     # --- the loop ---------------------------------------------------------------------------
 
     async def tick(self, now: datetime) -> None:
+        self._watch_connection(now)
         await self._control(now)
         if self.account_at is None or now - self.account_at >= ACCOUNT_EVERY:
             await self._read_account(now)
@@ -471,6 +490,34 @@ class Bot:
         await self._sync(now)
         if self.shadow is not None:
             self.shadow.tick(now)
+
+    def _watch_connection(self, now: datetime) -> None:
+        """A long disconnect is loud (#242): the order client not ready for more than two
+        minutes logs an ERROR once a minute (`connection_ok` is already false, so no entry), and
+        the stamp the compose healthcheck reads is renewed only while it is ready."""
+        if self.client.ready.is_set():
+            if self.not_ready_since is not None and self.not_ready_alarm_at is not None:
+                log.info("order client connected again after %s", now - self.not_ready_since)
+            self.not_ready_since = self.not_ready_alarm_at = None
+            if self.health_at is None or now - self.health_at >= HEALTH_EVERY:
+                self.health_at = now
+                try:
+                    health.write_bot_connected(self.journal.root, self.asset, now)
+                except OSError as error:
+                    log.warning("health stamp not written: %s", error)
+            return
+        if self.not_ready_since is None:
+            self.not_ready_since = now
+        down = now - self.not_ready_since
+        if down <= NOT_CONNECTED_ALARM:
+            return
+        if self.not_ready_alarm_at is None or now - self.not_ready_alarm_at >= NOT_CONNECTED_EVERY:
+            self.not_ready_alarm_at = now
+            log.error(
+                "order client not connected for %d s: no new entry; %s",
+                down.total_seconds(),
+                f"trading halted: {self.client.halted}" if self.client.halted else "reconnecting",
+            )
 
     def _switch_changed(self, now: datetime) -> ModeReading | None:
         """The owner's test-mode switch when it changed since the last call (#227)."""
@@ -1299,6 +1346,8 @@ class Bot:
         trade = self.trade
         if trade is None:
             return
+        if await self._end_if_halted_flat(now):
+            return  # no exit is sent for a position the exchange no longer holds (#242)
         await self._take_exit_fills(trade, now)
         position = self.position()
         plan: tuple[exits.RestingExit, ...] = ()
@@ -1449,8 +1498,12 @@ class Bot:
         trade = self.trade
         if trade is None:
             return
+        if await self._end_if_halted_flat(now):
+            return
         if await self._take_exit_fills(trade, now):
             await self._rest_exits(now)
+            if self.trade is not trade:
+                return
         self._journal_fills(trade, now)
         state = self.client.state
         mine = [state.entries[lab] for (t, _), lab in self.entry_orders.labels.items()
@@ -1476,6 +1529,28 @@ class Bot:
         self._journal_card(trade, now, closed=True)
         self.journal.write(now, bj.TRADE_CLOSED, trade=trade.trade, reason=reason)
         self.trade = None
+        self.exchange_flat = False
+
+    async def _end_if_halted_flat(self, now: datetime) -> bool:
+        """Trading halted and the exchange flat, with no order there that could open one, while
+        the trade is still open by the bot's own fills (#242): a close the bot never saw (a stop
+        fill lost in a reconnect). No resting exit is sent again (Deribit refuses each one as
+        `invalid_reduce_only_order`): the trade ends by the #175 path, reason `EXCHANGE_FLAT`.
+        Asked only while halted, at most every `RECONCILE_EVERY`. True when the trade ended."""
+        trade = self.trade
+        if trade is None or self.client.halted is None:
+            return False
+        if not await self._flat_on_exchange(now):
+            return False
+        log.warning(
+            "trade %s: the exchange is flat while trading is halted (%s); closing it",
+            trade.trade,
+            self.client.halted,
+        )
+        if trade.build.ended is None:
+            await self._end_build(f"{EXCHANGE_FLAT} while trading is halted", now)
+        await self._finish(trade, EXCHANGE_FLAT, now)
+        return True
 
     def _open_amount(self) -> float:
         """USD of the trade still open by its own fills: entries less exits and stops."""
@@ -1488,8 +1563,9 @@ class Bot:
         reduce-only ones (an exit or a stop left over, which can only close), means the trade is
         closed. What the client thought open and the exchange does not list is marked gone."""
         if self.reconciled_at is not None and now - self.reconciled_at < RECONCILE_EVERY:
-            return False
+            return self.exchange_flat  # the last answer, until the next ask (#242)
         self.reconciled_at = now
+        self.exchange_flat = False
         try:
             size = await self.client.exchange_position()
             if abs(size) > EPSILON:
@@ -1502,6 +1578,7 @@ class Bot:
             return False  # an order that could still open a position: not flat yet
         # flat: a reduce-only order left (an exit, a stop) can only close, and `_finish` cancels it
         self.client.state.mark_gone({str(o["order_id"]) for o in orders})
+        self.exchange_flat = True
         return True
 
     def _has_fills(self, trade: OpenTrade) -> bool:

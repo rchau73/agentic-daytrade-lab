@@ -33,6 +33,10 @@ stops live in the pure `ExecutionState`; this module only talks to Deribit:
   each entry: the exchange position must equal the bot's own fills. After a reconnect: subscribe
   again, replay the account's trades since the connection was lost, re-read the open orders and
   the position, and halt on anything that does not match.
+- **One reconnect, never given up** (#242). A loss while a reconnect runs starts no second one
+  and keeps the earliest loss time, so the replay reaches back to the first gap; any error of a
+  reconnect attempt (an HTTP 502 at the handshake included) is retried with the backoff until
+  the client is closed.
 """
 
 import asyncio
@@ -247,6 +251,8 @@ class DeribitOrderClient:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closing = False
         self._lost_at_ms: int | None = None
+        """When the connection was first lost since the last reconcile (#242): replayed from."""
+        self._reconnecting: asyncio.Task[None] | None = None
         self.ready = asyncio.Event()
         """Set while connected, authenticated, subscribed and reconciled."""
         self.reconnects = 0
@@ -458,28 +464,49 @@ class DeribitOrderClient:
         self._pending.clear()
 
     def _lost(self, conn: Connection) -> None:
+        """The connection closed: one reconnect, from the earliest loss not yet reconciled (#242).
+
+        A loss while a reconnect already runs (its new connection dropped) starts no second
+        one, and the loss time stays the first one's: the replay must reach back to it."""
         self.ready.clear()
         self._conn = None
-        self._lost_at_ms = self._now_ms()
+        if self._lost_at_ms is None:
+            self._lost_at_ms = self._now_ms()
         self._fail_pending(ConnectionLost("the connection closed"))
-        self._spawn(self._reconnect())
+        if self._reconnecting is None or self._reconnecting.done():
+            task = asyncio.create_task(self._reconnect())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            self._reconnecting = task
 
     async def _reconnect(self) -> None:
-        """Connect again with backoff, resubscribe, and reconcile what happened meanwhile."""
+        """Connect again with backoff, resubscribe, and reconcile what happened meanwhile.
+
+        Any error of an attempt is retried (#242): an HTTP 502 at the handshake
+        (`websockets.InvalidStatus`) once ended this task and left the bot offline for hours.
+        Only the client's own `close` (or a cancel) ends it before it reconnects."""
         wait = 0.5
         while not self._closing:
             await asyncio.sleep(wait)
             try:
                 await self._open()
                 await self._reconcile_after_gap()
-            except (OSError, ConnectionError, TimeoutError, DeribitError) as error:
-                log.warning("reconnect failed (%s); retrying in %.1f s", error, wait)
+                if self._conn is None:  # lost again during the reconcile: not reconnected
+                    raise ConnectionLost("the connection closed during the reconcile")
+            except Exception as error:  # never give up (#242); a CancelledError still ends it
+                wait = min(wait * 2, self._max_backoff)
+                log.warning(
+                    "reconnect failed (%s: %s); retrying in %.1f s",
+                    type(error).__name__,
+                    error,
+                    wait,
+                )
                 if self._conn is not None:
                     with contextlib.suppress(Exception):
                         await self._conn.close()
                     self._conn = None
-                wait = min(wait * 2, self._max_backoff)
                 continue
+            self._lost_at_ms = None  # reconciled: the next loss starts a new gap
             self.reconnects += 1
             self.ready.set()
             log.info("reconnected (%d) and reconciled", self.reconnects)
