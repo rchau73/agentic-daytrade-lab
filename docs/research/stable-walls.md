@@ -2,7 +2,7 @@
 
 **The problem.** Today's rank-1 call and put walls (`gexlevels.walls`, #104: the strike with the most gamma exposure on each side of the price) change minute by minute: on the 6 recorded days (2026-12-18 → 12-23, 6,679 minutes) the rank-1 call wall switched **71 times a day** and the put wall **37 times**, and **91 %** of the switches went straight back to the previous wall (A → B → A). Most walls lived **3 minutes** (median).
 
-**Status: a sample result, not a decision.** The study ran on the 6 recorded days and one week of rebuilt walls (2026-12-13 → 12-19) only, to keep the load off the machine the live bot runs on. The full history (2026-10-07 →) is left for a quiet night (the command is below). Nothing the bot trades changes; the shadow columns (`stable_call_walls`, `stable_put_walls`) come in a separate PR once a candidate wins on the full history.
+**Status: a sample result, not a decision.** The study ran on the 6 recorded days and one week of rebuilt walls (2026-12-13 → 12-19) only, to keep the load off the machine the live bot runs on. The full history (2026-10-07 →) is left for a quiet night (the command is below). Nothing the bot trades changes; the shadow columns are recorded since the follow-up PR (see "The shadow record" below), both finalists side by side, so the owner can compare them on the chart.
 
 ## What the sample says
 
@@ -19,6 +19,19 @@
 ## Proposal to the owner (after the full run)
 
 Run the full history (below). If it repeats the sample, record **buffer 0.25 % + hysteresis 20 % + held 5 min** as the shadow walls beside today's, with **buffer 0.25 % + held 3 min** as the fallback if the misses (10-14 % of lasting changes) or the slow tail (p90 10-24 min) look too high on the chart. The walls the bot trades stay as they are until the owner decides (E4 §1).
+
+## The shadow record: where the stable walls are, and how to compare them
+
+Both finalists are now recorded **in shadow, beside today's walls** (nothing the bot trades changes; the bot reads `call_walls`/`put_walls` exactly as before, and a test guards that nothing under `trading/` or `bot/` reads the stable columns).
+
+- **Where.** The walls recorder (`adl-walls record`, `data/cli.py: record_walls`) keeps a `StableShadow` (`data/stable_walls.py`): one `StableRanker` per side for each rule, fed **every strike of the live 0DTE chain** each minute (not only today's top three, unlike the study's recorded sample). Each minute's row in `walls/<ASSET>/<day>.parquet` gets four columns with the same shape as `call_walls`/`put_walls` (rank, strike, low, high, gex, oi; ranges as wide as today's rule for that side): the rule's holder is rank 1, then today's other walls in their order.
+  - `stable_strong_call_walls`, `stable_strong_put_walls`: **strong** = crossing buffer 0.25 % + hysteresis 20 % + held 5 min;
+  - `stable_safe_call_walls`, `stable_safe_put_walls`: **safe** = crossing buffer 0.25 % + held 3 min.
+- **The expiry roll** (08:00 UTC) resets the rankers: the new chain's leader is the wall at once. A minute with no chain does not move them.
+- **A restart** of the recorder starts the rankers fresh (their state is in memory only): the first minute takes each side's leader at once, so the minutes just after a restart can differ from what an uninterrupted recorder would have written.
+- **Old files.** Day files written before #249 have no stable columns; every reader (the bot's stores, the monitor, the research loaders, health, retention) reads them as empty lists. The first minute recorded after the deploy rewrites the day with the new columns (the earlier rows keep empty ones). Retention's 5 / 15 / 60 min roll-ups keep them.
+- **On the monitor.** The 5 min chart has a selector **"Walls: today · stable (strong) · stable (safe)"** (default *today*, remembered on the device with the other switches). A stable set is drawn with the same drawing as today's walls, every label says "stable (…), not traded", and the header shows "Shadow · not traded" (with "none recorded in this window" before the recorder has written any). The other charts always draw today's walls. `GET /api/walls` and the `walls` message carry them as `stable_strong` / `stable_safe` (`{put, call}`, null when the row has none).
+- **How to compare.** Flip the selector on the 5 min chart over a few sessions and watch how often rank 1 moves and whether the stable wall sits where the price actually turned. For numbers, read the day files (a read-only copy, as for the study) and count the rank-1 switches per column, e.g. `WallStore(root).read("BTC", day)` and compare `row.call_walls[0].strike` with `row.stable("strong").call[0].strike` minute by minute. After a few weeks the study can be rerun on these columns, which see the whole chain, instead of the top-three sample.
 
 ## How it is measured
 

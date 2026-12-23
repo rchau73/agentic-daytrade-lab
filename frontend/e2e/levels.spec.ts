@@ -287,3 +287,37 @@ test("Scenario: the open % levels on the chart (#157)", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: "Open % levels" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("Scenario: the owner compares the stable walls in shadow (#249)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.goto("/?test");
+  await loaded(page, "5m");
+  const selector = page.getByTestId("wall-set-5m");
+  // Given the default: today's walls, the ones the bot trades
+  await expect(selector.getByRole("button", { name: "today" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("wall-set-note-5m")).toHaveCount(0);
+  const todays = wallsRow(0);
+  const wallsDrawn = async () =>
+    ((await drawn(page, "5m"))?.segments.filter((s) => s.main.length > 0).at(-1)?.main ?? [])
+      .map((m) => m.wall)
+      .sort((a, b) => a - b);
+  await expect.poll(wallsDrawn).toContain(todays.call[0]!.wall);
+  // When the owner picks "stable (strong)"
+  await selector.getByRole("button", { name: "stable (strong)" }).click();
+  // Then the chart draws the stable walls, labelled as shadow, not traded
+  const strong = todays.stable_strong!;
+  await expect.poll(wallsDrawn).toEqual([...strong.put, ...strong.call].map((w) => w.wall).sort((a, b) => a - b));
+  await expect(page.getByTestId("wall-set-note-5m")).toHaveText("Shadow · not traded");
+  const tags = (await drawn(page, "5m"))?.tags.map((t) => t.text) ?? [];
+  expect(tags.some((t) => t.startsWith("Call 1 · stable (strong), not traded"))).toBe(true);
+  // and the other charts keep today's walls
+  await expect.poll(async () => (await drawn(page, "15m"))?.tags.some((t) => t.text.includes("not traded"))).toBe(false);
+  // and the choice survives a reload
+  await page.reload();
+  await loaded(page, "5m");
+  await expect(selector.getByRole("button", { name: "stable (strong)" })).toHaveAttribute("aria-pressed", "true");
+  // A set with nothing recorded draws no walls and says so
+  await selector.getByRole("button", { name: "stable (safe)" }).click();
+  await expect(page.getByTestId("wall-set-note-5m")).toHaveText("Shadow · not traded · none recorded in this window");
+});

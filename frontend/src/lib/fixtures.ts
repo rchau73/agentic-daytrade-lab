@@ -82,6 +82,8 @@ export function walls(over: Partial<WallsData> = {}): WallsData {
     flip: 42_000,
     put: [ranked(1, 40_000), ranked(2, 39_000, 900), ranked(3, 38_000, 400)],
     call: [ranked(1, 44_000), ranked(2, 45_000, 900), ranked(3, 46_000, 400)],
+    stable_strong: null,
+    stable_safe: null,
     ...over,
   };
 }

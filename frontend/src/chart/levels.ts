@@ -7,7 +7,7 @@
 // in the recording shows as a gap), the newest one to the right edge: when the walls move, the
 // old band stays in the history at its time.
 import type { RankedWallData, SigmaData, WallsData } from "../schema";
-import type { Switches } from "../lib/switches";
+import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { toTime } from "../lib/messages";
 import { hhmm, ZONE_LABEL } from "../lib/time";
 import { lateIv } from "../lib/dayRange";
@@ -87,10 +87,33 @@ const SIDES = [
   ["put", "Put"],
 ] as const;
 
+/**
+ * #249: the rows as the chosen wall set draws them. "today" gives the rows as they are (the walls
+ * the bot trades); a stable set puts its shadow walls in each row's `put` and `call`, so the same
+ * drawing draws them. A row recorded before #249 has none: no walls at its time.
+ */
+export function wallsOf(rows: readonly WallsData[], set: WallSet): readonly WallsData[] {
+  if (set === "today") return rows;
+  return rows.map((row) => {
+    const stable = set === "strong" ? row.stable_strong : row.stable_safe;
+    return { ...row, put: stable?.put ?? [], call: stable?.call ?? [] };
+  });
+}
+
+/** The words a shadow set's labels and legend carry: "stable (strong), not traded"; none for
+ * today's walls. */
+export function shadowNote(set: WallSet): string | null {
+  if (set === "today") return null;
+  const def = WALL_SETS.find((s) => s.id === set);
+  return `${def?.name ?? set}, not traded`;
+}
+
+/** `set` (#249): which walls `walls` holds; a stable set's labels say "not traded". */
 export function buildLevels(
   walls: readonly WallsData[],
   sigma: SigmaData | null,
   shown: Shown,
+  set: WallSet = "today",
 ): LevelsModel {
   const segments: Segment[] = [];
   const tags: LevelTag[] = [];
@@ -102,7 +125,7 @@ export function buildLevels(
     segments.push({ from, to, ...wallsDrawing(row, shown) });
   });
   const latest = walls.at(-1);
-  if (latest) tags.push(...wallsTags(latest, shown));
+  if (latest) tags.push(...wallsTags(latest, shown, shadowNote(set)));
   if (latest && shown.walls) {
     for (const [side, name] of SIDES) {
       const main = latest[side].find((w) => w.rank === 1);
@@ -160,11 +183,11 @@ function wallsDrawing(row: WallsData, shown: Shown): Omit<Segment, "from" | "to"
   return { bands, lines, main };
 }
 
-function wallsTags(row: WallsData, shown: Shown): LevelTag[] {
+function wallsTags(row: WallsData, shown: Shown, note: string | null): LevelTag[] {
   const out: LevelTag[] = [];
   if (shown.walls && shown.wallLabels) {
     for (const [side, name] of SIDES) {
-      for (const wall of row[side]) out.push(wallTag(name, wall));
+      for (const wall of row[side]) out.push(wallTag(name, wall, note));
     }
   }
   if (shown.flip && row.flip !== null) out.push(tag(row.flip, "Gamma flip", tokens.flip));
@@ -174,9 +197,11 @@ function wallsTags(row: WallsData, shown: Shown): LevelTag[] {
 /**
  * "Call 1 · 640 BTC OI · $277M γ": the side's open interest at the strike, in BTC, and its gamma
  * exposure in millions of USD (#104). A wall recorded before #104 has neither: "Call 1".
+ * A shadow set's wall (#249) carries its `note`: "Call 1 · stable (strong), not traded · …".
  */
-export function wallLabel(side: "Call" | "Put", wall: RankedWallData): string {
+export function wallLabel(side: "Call" | "Put", wall: RankedWallData, note: string | null = null): string {
   const parts = [`${side} ${wall.rank}`];
+  if (note) parts.push(note);
   if (wall.oi !== null) parts.push(`${Math.round(wall.oi).toLocaleString("en-US")} BTC OI`);
   if (wall.gex !== null) parts.push(`$${gexMillions(wall.gex)}M γ`);
   return parts.join(" · ");
@@ -188,8 +213,8 @@ function gexMillions(gex: number): string {
   return millions < 10 ? millions.toFixed(1) : Math.round(millions).toLocaleString("en-US");
 }
 
-function wallTag(side: "Call" | "Put", wall: RankedWallData): LevelTag {
-  return tag(wall.wall, wallLabel(side, wall), tokens.wall);
+function wallTag(side: "Call" | "Put", wall: RankedWallData, note: string | null): LevelTag {
+  return tag(wall.wall, wallLabel(side, wall, note), tokens.wall);
 }
 
 function tag(price: number, text: string, color: string): LevelTag {
