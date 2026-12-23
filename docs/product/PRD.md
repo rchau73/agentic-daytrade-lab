@@ -257,7 +257,7 @@ Win rate is reported for context only.
   - EMA 9, when RSI ≥ 65 for a long (≤ 35 for a short): the RSI follows the trend (corrected 2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`; the 2026-12-18 values were inverted);
   - SMA 20, when 40 ≤ RSI ≤ 60;
   (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
-  - VWAP, when price comes back to it.
+  - VWAP, on a **retest**, with no RSI filter (decided 2026-12-23): after a 5-minute close through the VWAP in the trend's direction, a later candle reaches it again and closes back on the trend side (a rejection), with no close back across it in between. A touch with no earlier cross is not a VWAP re-entry. The stop goes one tick beyond the retest candle's high for a short (low for a long).
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
 - **Same entry discipline as any entry:**
   - the pullback is decided on a 5-minute close;

@@ -54,3 +54,16 @@ The owner, in their words (translated from Portuguese):
 - **11:25:** the high 46,762 was below EMA 9 (46,834), so there was no touch. Exit 2 of 5993443 at 11:30 was only the wrong-side order (rule 1). With the rule, there is no exit and no re-entry there.
 - **11:45:** the high 46,666 touched EMA 9 (46,646), but the RSI was 40.5, above 35: no re-entry.
 - **12:00:** the high 46,887.5 passed SMA 20 (46,753), the close of 46,685 was back below it, and the RSI was 45.1, inside 40–60: a re-entry at SMA 20, with its stop at 46,888. 5993455's stop (46,779) filled first, at 12:00:44.
+
+## Clarification: the VWAP re-entry is a retest (2026-12-23, the owner)
+
+> "On the VWAP: no RSI, but it must be a retest. The price passes through the VWAP and comes back to test it, then rejects it and continues the move in the trend's favour. That would be the re-entry at the VWAP. It does not always happen. The stop goes at the high of the retest candle for a short, the low for a long."
+
+- **A VWAP re-entry needs a retest, not just a touch.** For a short:
+  1. **The cross:** a 5-minute close below the VWAP, after closes above it. The price has passed through it in the trend's direction.
+  2. **The retest:** a later 5-minute candle whose high reaches the VWAP (high ≥ VWAP) and that **closes back below it**: the rejection. There is no close above the VWAP between the cross and the retest. A close back across it voids the cross.
+  3. **The re-entry** is decided at the retest candle's close, with the §3 timing and the flow gate. There is no RSI filter.
+
+  A long mirrors it: a close above the VWAP, then a candle whose low reaches it and closes back above.
+- **The stop** is one tick beyond the **retest candle's** high (short) or low (long). That is the same rule as EMA 9 and SMA 20: the candle that touched the level.
+- There is no cross-to-retest time limit for now (a tier 3 parameter the replay may calibrate). A touch with no earlier cross is not a VWAP re-entry.
