@@ -912,3 +912,32 @@ def test_a_restart_refuses_a_label_of_another_run() -> None:
             await make_client(fake).resume(other)
 
     run(scenario)
+
+
+def test_a_restart_skips_the_fills_of_the_runs_earlier_closed_trade() -> None:
+    """2026-12-23 14:36: the previous trade's exit filled at 14:34:30, the next trade was decided
+    at 14:35:00, and a restart replays from 14:34:00. That exit is the bot's, not foreign."""
+
+    async def scenario() -> None:
+        fake = FakeDeribit()
+        fake.trade("E-1", f"adl-{RUN}-7-1", "sell", 10.0, 44_000.0)  # an earlier trade, opened
+        fake.trade("X-1", f"adl-{RUN}-7-x3", "buy", 10.0, 43_900.0)  # and closed by its exit
+        label, _ = await open_with_break_even(fake)
+        again = make_client(fake)
+        await again.resume(adoption(label))
+        assert again.state.halted is None and again.state.position == 10.0
+        assert all(f.label == label for f in again.state.fills)
+        await again.close()
+
+    run(scenario)
+
+
+def test_a_restart_still_refuses_a_foreign_fill_in_the_window() -> None:
+    async def scenario() -> None:
+        fake = FakeDeribit()
+        label, _ = await open_with_break_even(fake)
+        fake.trade("M-1", "manual", "buy", 5.0, 43_000.0)
+        with pytest.raises(StartupRefused, match="was not the bot's"):
+            await make_client(fake).resume(adoption(label))
+
+    run(scenario)
