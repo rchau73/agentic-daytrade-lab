@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { CandleData, CaseData, ShadowDay, Timeframe } from "../schema";
+import type { CandleData, CaseData, ShadowDay, Timeframe, VolumeProfileData } from "../schema";
 import type { MarketStore } from "../lib/market";
 import type { Switches } from "../lib/switches";
 import { ChartController } from "./controller";
@@ -10,6 +10,7 @@ import { selectionText, type StripEntry } from "../lib/shadowMarks";
 import { levelPrice } from "../lib/shadow";
 import { candleTime, newDraft, type CaseDraft } from "../lib/cases";
 import { CaseDialog } from "../components/CaseForm";
+import { profileLegend, profileTooltip } from "../lib/volumeProfile";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 const STEP: Record<Timeframe, number> = { "30s": 30, "5m": 300, "15m": 900, "1h": 3600 };
@@ -42,6 +43,8 @@ interface Props {
   casesWritable?: boolean;
   /** A case was saved: read the journal again. */
   onCaseSaved?: (saved: CaseData) => void;
+  /** The anchored volume profile (#247): the 5 min chart draws it; undefined elsewhere. */
+  profile?: VolumeProfileData | null;
 }
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
@@ -60,7 +63,9 @@ export function PriceChart({
   cases = NO_CASES,
   casesWritable = true,
   onCaseSaved,
+  profile,
 }: Props) {
+  const drawsProfile = profile !== undefined;
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -79,6 +84,7 @@ export function PriceChart({
       openSpan: OPEN_SPAN[tf],
       step: STEP[tf],
       name: tf,
+      profile: drawsProfile,
     });
     controller.current = chart;
     chart.setOnPick((time) => setPicked((current) => (current === time ? null : time)));
@@ -94,9 +100,13 @@ export function PriceChart({
       chart.destroy();
       controller.current = null;
     };
-  }, [store, tf, panes, signals]);
+  }, [store, tf, panes, signals, drawsProfile]);
 
-  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals]);
+  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals, drawsProfile]);
+  useEffect(
+    () => controller.current?.syncVolumeProfile(profile ?? null),
+    [profile, tf, panes, signals, drawsProfile],
+  );
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
   useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals]);
   useEffect(
@@ -137,7 +147,9 @@ export function PriceChart({
     switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
+    switches.vpvr && profile?.found && "the anchored volume profile at the right edge, its POC line and its node band",
   ].filter(Boolean);
+  const legend = switches.vpvr ? profileLegend(profile ?? null) : null;
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +
     (drawn.length ? `, ${drawn.join(", ")}` : "") +
@@ -180,6 +192,11 @@ export function PriceChart({
             <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>
             <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>
             <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
+          </span>
+        )}
+        {legend && profile && (
+          <span className="text-profile" data-testid={`vpvr-${tf}`} title={profileTooltip(profile)}>
+            {legend}
           </span>
         )}
         {selected && (

@@ -42,6 +42,7 @@ import { type TradingModeState, useTradingMode } from "./lib/useTradingMode";
 import { useCases, type CasesRead } from "./lib/useCases";
 import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
+import { useVolumeProfile } from "./lib/useVolumeProfile";
 import { queuedWhilePaused, STRIP_MAX, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
 import { liveEntries, mergeEntries, withLiveTape } from "./lib/shadowLive";
 import { clock, ZONE_LABEL } from "./lib/time";
@@ -238,6 +239,7 @@ function Overview({
     });
   }, []);
   const { day: shadow, failedAt: shadowFailedAt } = useShadow(switches.shadow);
+  const profile = useVolumeProfile(switches.vpvr); // #247: the 5 min chart's VPVR
   const phone = breakpoint === null;
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
@@ -306,6 +308,7 @@ function Overview({
       cases={caseList}
       casesWritable={cases.list?.writable ?? true}
       onCaseSaved={cases.reload}
+      profile={tf === "5m" ? profile : undefined}
     />
   );
   const aggression = (grip?: ReactNode) => (

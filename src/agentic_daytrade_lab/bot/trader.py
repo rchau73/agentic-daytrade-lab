@@ -71,6 +71,11 @@ live: the signal stands until the next 5-minute close, its entry (a stop at the 
 each 30 s close while the gate is go) is sent with its own stop, sized by `check_order` and C2
 with every open slice to its own stop, and the build's next slice counts it too (`_held`).
 
+**The anchored volume profile (#247, `data/volume_profile.py`).** At each 5-minute close the
+bot computes the profile anchored at the swing where the move started, journals it (`volume
+profile`, after the decision line, with the close's position against the node) and adds its
+`vp_...` fields to every mark's evidence. Recorded only: no entry or exit reads it.
+
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
@@ -97,6 +102,7 @@ from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data import health
+from agentic_daytrade_lab.data import volume_profile as vpvr
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import IndicatorSet, Swing, by_timeframe, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
@@ -315,6 +321,8 @@ class Bot:
         """The last 5-minute close's levels: where the resting exits rest (#130)."""
         self.levels_5m: dict[str, Any] = {}
         """The same close as the journal's evidence (#154): its indicators and its swings."""
+        self.profile_5m: dict[str, Any] = {}
+        """The anchored volume profile at the same close (#247, `vp_...`): recorded only."""
         self.reconciled_at: datetime | None = None
         """When the exchange was last asked whether a trade that should be flat is (#175)."""
         self.exchange_flat = False
@@ -804,6 +812,10 @@ class Bot:
         self.continuation = step.watch
         decision = continuation.apply(decision, step)
         self.journal.write_line(now, playbook.journal_line(decision))
+        self.profile_5m = self._volume_profile(ind, walls, candle, now)
+        if self.profile_5m:
+            self.journal.write(now, bj.VOLUME_PROFILE, decision_time=decision.time,
+                               close=candle.close, **self.profile_5m)  # fmt: skip
         if step.changed:
             self.journal.write(
                 now,
@@ -824,6 +836,24 @@ class Bot:
             )
         await self._on_decision(decision, ind.swings, now)
         await self._pullback_5m(ind, now)
+
+    def _volume_profile(
+        self, ind: IndicatorSet, walls: WallRow | None, candle: Candle, now: datetime
+    ) -> dict[str, Any]:
+        """The anchored volume profile at this 5-minute close (#247), as journal fields with the
+        close's position against the node. Recorded only: nothing reads it to decide, and a
+        failure is a warning, never in the way of the decision."""
+        try:
+            trade = self.trade
+            near = None if trade is None else (trade.build.range_low, trade.build.range_high)
+            at = vpvr.anchor(ind.candles, ind.swings, walls, now)
+            since = at.time if at.time > candle.end - HISTORY else candle.end - HISTORY
+            thirty = self.stores.closed(THIRTY_S, since, now)
+            found = vpvr.summarize(ind.candles, ind.swings, thirty, walls, now, near, at=at)
+            return vpvr.journal_fields(found, candle.close)
+        except Exception as error:  # recorded only
+            log.warning("volume profile: not computed (%s)", error)
+            return {}
 
     async def _on_decision(
         self, decision: Decision, swings: Sequence[Swing], now: datetime
@@ -1716,6 +1746,7 @@ class Bot:
         close's indicators and swings, the flow gate now (for `direction`), B, the slice and the
         drawdown left. Recorded only; a value it cannot read is left out, never an error."""
         out = dict(self.levels_5m)
+        out.update(self.profile_5m)  # #247: the anchored volume profile at that close
         try:
             gate = entries.flow_gate(
                 self.stores.flow_rows(now), direction, now, self.entry_settings

@@ -6,6 +6,7 @@
 import type { FeeSource, JournalDay, JournalEventData, JournalEvidence, JournalTradeData, TradeSide } from "../schema";
 import { formatPct, formatPnlUsd, signed } from "./account";
 import { clock, dayTime, hhmm, utcExact, ZONE_LABEL } from "./time";
+import { anchorText, positionText } from "./volumeProfile";
 
 const DASH = "–";
 
@@ -280,6 +281,23 @@ export function evidenceItems(e: JournalEvidence): EvidenceItem[] {
     label: "B · slice · drawdown left",
     value: e.b === null ? no : `${usd(e.b)} · ${usd(e.slice_usd)} · ${left}`,
     title: "B and the slice in USD notional; the drawdown left in BTC, as the constitution counts it (#168)",
+  });
+  // #247: the anchored volume profile at that 5-minute close (recorded only; older lines have none)
+  items.push({
+    label: "Volume profile",
+    value:
+      e.vp_poc === null
+        ? no
+        : `POC ${price(e.vp_poc)}` +
+          (e.vp_node_low !== null && e.vp_node_high !== null ? ` · node ${price(e.vp_node_low)}–${price(e.vp_node_high)}` : "") +
+          (e.vp_position !== null ? ` · ${positionText(e.vp_position)}` : "") +
+          (e.vp_anchor_kind !== null
+            ? ` · from ${anchorText({ anchor_kind: e.vp_anchor_kind, anchor_price: e.vp_anchor_price, anchor_time: e.vp_anchor_time, ranges_crossed: e.vp_ranges_crossed })}`
+            : ""),
+    title:
+      e.vp_va_low !== null && e.vp_va_high !== null
+        ? `value area (70 %) ${price(e.vp_va_low)}–${price(e.vp_va_high)}; the profile is anchored where the move started (recorded only, no rule reads it)`
+        : "the profile is anchored where the move started (recorded only, no rule reads it)",
   });
   return items;
 }

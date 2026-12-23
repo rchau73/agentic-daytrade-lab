@@ -39,6 +39,8 @@ export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
 export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4";
 export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
 export type ShadowDirection = "up" | "down";
+export type VpAnchorKind = "swing high" | "swing low" | "day open";
+export type VpPosition = "inside" | "above" | "below";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -468,6 +470,16 @@ export interface JournalEvidence {
   slice_usd: number | null;
   drawdown_left: number | null;
   drawdown_left_btc: number | null;
+  vp_anchor_time: string | null;
+  vp_anchor_price: number | null;
+  vp_anchor_kind: VpAnchorKind | null;
+  vp_ranges_crossed: number | null;
+  vp_poc: number | null;
+  vp_va_low: number | null;
+  vp_va_high: number | null;
+  vp_node_low: number | null;
+  vp_node_high: number | null;
+  vp_position: VpPosition | null;
 }
 
 /** One row of the Detail page: one journal event (#154). */
@@ -1242,6 +1254,35 @@ export interface ShadowDay {
   touch_pct: number;
   delta_turn_seconds: number;
   absorption_volume_ratio: number;
+}
+
+/** One price bin of the volume profile: its bounds, the aggressors' buy and sell volume */
+export interface VolumeBinData {
+  low: number;
+  high: number;
+  buy: number;
+  sell: number;
+  delta: number;
+}
+
+/** `GET /api/volume-profile`: the anchored volume profile now (#247), from the closed 30 s */
+export interface VolumeProfileData {
+  asset: string;
+  as_of: string;
+  found: boolean;
+  anchor_time: string | null;
+  anchor_price: number | null;
+  anchor_kind: VpAnchorKind | null;
+  ranges_crossed: number | null;
+  close: number | null;
+  bin: number | null;
+  poc: number | null;
+  va_low: number | null;
+  va_high: number | null;
+  node_low: number | null;
+  node_high: number | null;
+  position: VpPosition | null;
+  bins: VolumeBinData[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;

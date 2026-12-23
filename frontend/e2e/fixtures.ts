@@ -338,6 +338,12 @@ export async function fakeServer(
       json: { asset: "BTC", day: iso(NOW).slice(0, 10), journal_found: true, signals: [], trades: [], as_of: iso(NOW), touch_pct: 0.03, delta_turn_seconds: 10, absorption_volume_ratio: 1.5 },
     }),
   );
+  // #247: no volume profile yet unless a test routes its own (a later route wins)
+  await page.route("**/api/volume-profile", (route) =>
+    route.fulfill({
+      json: { asset: "BTC", as_of: iso(NOW), found: false, anchor_time: null, anchor_price: null, anchor_kind: null, ranges_crossed: null, close: null, bin: null, poc: null, va_low: null, va_high: null, node_low: null, node_high: null, position: null, bins: [] },
+    }),
+  );
   // #217: no markets summary unless a test routes its own (a later route wins)
   await page.route("**/api/research/markets", (route) =>
     route.fulfill({ json: { found: false, summary: null, trading_days_old: null, stale: false, problem: null } }),
