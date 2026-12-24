@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.30 (draft) · 2026-12-23 · owner: PM · status: approved on merge
+Version 3.32 (draft) · 2026-12-24 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -165,6 +165,7 @@ Win rate is reported for context only.
 | C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 | C12 | **Test mode** (2026-12-20, `decisions/2026-12-20-test-mode.md`): one owner switch, `counted` or `test`, fixed per trade when it opens. Test trades send real testnet orders but count in no metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, test trades only). The monitor shows a TEST MODE banner and a Test panel. | decided 2026-12-20 |
+| C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size B ÷ 5 a click, ≤ 5 slices (C2); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
 
@@ -257,14 +258,20 @@ Win rate is reported for context only.
   - EMA 9, when RSI ≥ 65 for a long (≤ 35 for a short): the RSI follows the trend (corrected 2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`; the 2026-12-18 values were inverted);
   - SMA 20, when 40 ≤ RSI ≤ 60;
   (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
-  - VWAP, on a **retest**, with no RSI filter (decided 2026-12-23): after a 5-minute close through the VWAP in the trend's direction, a later candle reaches it again and closes back on the trend side (a rejection), with no close back across it in between. A touch with no earlier cross is not a VWAP re-entry. The stop goes one tick beyond the retest candle's high for a short (low for a long).
+  - VWAP, on a **retest**, with no RSI filter (decided 2026-12-23): after a 5-minute close through the VWAP in the trend's direction, a later candle reaches it again and closes back on the trend side (a rejection), with no close back across it in between. A touch with no earlier cross is not a VWAP re-entry. The entry and the stop follow the 30-second rules below (2026-12-24).
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
-- **Same entry discipline as any entry:**
-  - the pullback is decided on a 5-minute close;
-  - it is timed with the §3 mechanics (the stop at the last 30-second close, the continuous flow gate);
+- **Decided on 5 minutes, entered on 30 seconds** (decided 2026-12-24, `decisions/2026-12-24-reentry-on-30s-with-a-time-stop.md`):
+  - the pullback is decided on a 5-minute close, which arms it until the next 5-minute close;
+  - **a strong trend is required** at that close: the close, EMA 9 and SMA 20 in order on the trade's side, with the close below EMA 9 below SMA 20 for a short (mirrored for a long), the close on the trend side of the VWAP, and EMA 9 apart from SMA 20 by at least the average body of the last 5 candles;
+  - the entry is the §3 mechanics on the 30-second candles: a sell-stop at the last 30-second close (a buy-stop for a long), moved to each new 30-second close while it has not filled, with the continuous flow gate. It is never at the 5-minute close;
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
-- **The re-entered slice's stop:** one tick beyond the high (for a short; the low for a long) of the 5-minute candle that touched the average, the candle whose close decides the re-entry (decided 2026-12-23; replaces "under the pullback's 30-second low, break-even after exit 2").
+- **The re-entered slice's stop:** one tick beyond the high (for a short; the low for a long) of the 30-second candle whose close set the entry (decided 2026-12-24; replaces the 5-minute touch candle of 2026-12-23).
+- **The time stop** (decided 2026-12-24): at the third 30-second close after the fill, if that close is not beyond the entry price in the trade's favour, the re-entered slice closes at market.
+- **No re-entry once the trade has reached X5**, and none beyond the trade's X5 (decided 2026-12-24).
+- **No VWAP cross or retest in the first hour of the UTC day** (00:00–01:00 UTC; decided 2026-12-24): the session VWAP has just reset.
+- **Not yet a rule:** the owner also exits on the flow (exhaustion or a strong reversal closes the whole trade; in doubt and in gain, the re-entered slice). It stays a target for the flow models (E5, #248 in shadow).
+- **Live:** re-entries stay off until the owner approves them with the replay of this rule (2026-12-24).
 - **Before the first exit too** (decided 2026-12-23): with the price on the trend side of EMA 9, SMA 20 or VWAP, a pullback to it re-enters one slice even while the trade is still building, before any exit. It is an exception to the DCA order (§3), still within C2, and it adds one exit. On the same candle as a pullback slice (§3, #222, shadow), one slice is added, not two.
 - **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
@@ -365,6 +372,8 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 
 **Prototype:** published by the UX agent on the epic issue; the build follows it without waiting for an approval (`docs/process.md`).
 
+**Manual trading** (decided 2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`; testnet, C13): on the 5-minute and 30-second charts, Shift + click opens a long of one slice and Alt + click a short, at the clicked price. Above the last price a long is a buy-stop ("the move"), and below it a buy limit ("a region"); a short mirrors it. Buttons: Buy and Sell (arm the next click), Buy at market, Sell at market, Flatten (the whole manual trade at market, every order cancelled). Every entry is an OCO bracket: a stop 50 points against, and a target from the bot's exit rules (§5–§6; 50 points in favour only when there is no such level). Both are drawn as lines the owner drags, and releasing the click confirms the move; a dragged target stays where the owner put it. An X on a pending entry cancels it with its bracket. When the trade ends, every order of it is cancelled. Panels show the open orders and the position. Every manual action is journaled with the market as the bot reads it, so the PM can compare the owner's trades with the rules.
+
 ## 10. Design
 
 - **Every number has its reason**, including every "do nothing".
@@ -397,7 +406,7 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 | Q3 | ✅ No buys at the put range in negative gamma for now; confluence (M10) may change it later | Decided |
 | Q4 | ✅ Initial stop at the lower of the lowest 30-second candle and the range bottom (mirrored for sells) | Decided |
 | Q5 | ✅ The payroll scalp (E8) stays parked until its event study is done | Decided |
-| Q6 | ✅ A re-entered slice's stop: one tick beyond the high (short) or low (long) of the 5-minute candle that touched the average (2026-12-23; replaced the pullback's 30-second low) | Decided |
+| Q6 | ✅ A re-entered slice's stop: one tick beyond the high (short) or low (long) of the 30-second candle whose close set the entry, plus a time stop at the third 30-second close (2026-12-24; replaced the 5-minute touch candle) | Decided |
 | Q7 | ✅ No re-entries after the daily target (+1 % of B since 2026-12-19) | Decided |
 | Q8 | ✅ Flow data at most 1 s old; candles 45 s, walls 2 min | Decided |
 | Q9 | ✅ After the target, a trade being built finishes its 5 slices | Decided |
