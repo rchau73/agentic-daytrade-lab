@@ -3,7 +3,10 @@ import type { CandleData, CaseData, ShadowDay, Timeframe, VolumeProfileData } fr
 import type { MarketStore } from "../lib/market";
 import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
-import { chartSetup, drawsProfile as profileOn } from "./setup";
+import { chartSetup, drawsManual, drawsProfile as profileOn } from "./setup";
+import type { ManualDesk } from "../lib/manualDesk";
+import { controls, manualLines } from "../lib/manual";
+import { NO_MANUAL } from "./manualGestures";
 import { formatPrice } from "./chartData";
 import { shadowNote, wallsOf } from "./levels";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
@@ -44,7 +47,14 @@ interface Props {
   /** #249: which walls this chart draws, and its "Walls" selector (the 5 min chart only). */
   wallSet?: WallSet;
   onWallSet?: (set: WallSet) => void;
+  /** #270: the manual desk (the 5 min and 30 s charts draw its lines and take its gestures), and
+   * whether the market stream is live (stale data disables the controls). */
+  desk?: ManualDesk;
+  streamLive?: boolean;
 }
+
+const noSubscribe = () => () => {};
+const noSnapshot = () => null;
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
 const NO_CASES: readonly CaseData[] = [];
@@ -65,13 +75,18 @@ export function PriceChart({
   profile: profileData,
   wallSet = "today",
   onWallSet,
+  desk: deskProp,
+  streamLive = true,
 }: Props) {
+  const desk = drawsManual(tf) ? deskProp : undefined;
   const drawsProfile = profileOn(tf);
   const profile = drawsProfile ? (profileData ?? null) : null;
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
   const levels = useSyncExternalStore(store.subscribe, () => store.levels);
+  const manual = useSyncExternalStore(store.subscribe, () => store.manual);
+  const deskSnap = useSyncExternalStore(desk?.subscribe ?? noSubscribe, desk?.snapshot ?? noSnapshot);
   // #203: the candle a click picked, and the "I'd take this" form
   const [picked, setPicked] = useState<number | null>(null);
   const [draft, setDraft] = useState<CaseDraft | null>(null);
@@ -104,6 +119,33 @@ export function PriceChart({
   );
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
   useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals]);
+  // #270: the manual desk's handlers and lines (the 5 min and 30 s charts)
+  useEffect(() => {
+    controller.current?.setManualHandlers(
+      desk
+        ? {
+            order: (side, price) => void desk.order(side, price),
+            move: (label, from, to) => void desk.move(label, from, to),
+            cancel: (label) => void desk.cancel(label),
+            disarm: () => desk.arm(null),
+          }
+        : null,
+    );
+  }, [desk, tf, panes, signals, drawsProfile]);
+  useEffect(() => {
+    if (!desk || !deskSnap) {
+      controller.current?.syncManual(NO_MANUAL);
+      return;
+    }
+    const allowed = controls(manual, streamLive);
+    controller.current?.syncManual({
+      lines: manualLines(manual, deskSnap.moves, deskSnap.cancelled),
+      last: manual?.last_price ?? null,
+      armed: deskSnap.armed,
+      orders: allowed.orders === null,
+      manage: allowed.manage === null,
+    });
+  }, [desk, deskSnap, manual, streamLive, tf, panes, signals, drawsProfile]);
   useEffect(
     () =>
       controller.current?.selectShadow(
@@ -147,6 +189,9 @@ export function PriceChart({
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
     switches.vpvr && profile?.found && "the anchored volume profile at the right edge, its POC line and its node band",
+    desk &&
+      (manual?.orders.length ?? 0) > 0 &&
+      "your manual orders: entries dashed blue with an X to cancel, stops red, targets green (drag a line to move it)",
   ].filter(Boolean);
   const legend = switches.vpvr && drawsProfile ? profileLegend(profile) : null;
   const label =
@@ -229,6 +274,11 @@ export function PriceChart({
             title="Shadow walls (#249): recorded beside today's walls to compare them. The bot trades today's walls only."
           >
             Shadow · not traded{hasWalls ? "" : " · none recorded in this window"}
+          </span>
+        )}
+        {desk && deskSnap?.armed && (
+          <span className="text-info" data-testid={`armed-${tf}`}>
+            Click the chart to {deskSnap.armed === "buy" ? "buy" : "sell"} one slice · Esc disarms
           </span>
         )}
         {selected && (

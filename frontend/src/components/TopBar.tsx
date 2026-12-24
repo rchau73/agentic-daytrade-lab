@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import {
   balanceView,
   dayMeter,
@@ -242,21 +242,25 @@ export function TopBar({
   view,
   account,
   mode,
+  auto,
 }: {
   asset: string;
   view: StreamView;
   account: AccountStore;
   mode?: TradingModeState;
+  /** #270: the Auto trading switch, beside the trading mode. */
+  auto?: ReactNode;
 }) {
   useSyncExternalStore(account.subscribe, () => account.revision);
   return (
-    <header className="grid grid-cols-2 gap-2 md:grid-cols-3 3xl:grid-cols-7" data-testid="top-bar">
+    <header className="grid grid-cols-2 gap-2 md:grid-cols-3 3xl:grid-cols-8" data-testid="top-bar">
       <InstrumentCard asset={asset} view={view} />
       <Balance store={account} />
       <GammaRegime store={account} />
       <PnlMeter title="Day P&L · counted only" view={dayMeter(account.account)} testId="day-pnl" split={pnlSplit(account.account)} />
       <PnlMeter title="Week P&L · counted only" view={weekMeter(account.account)} testId="week-pnl" />
       {mode && <TradingModeSwitch mode={mode} />}
+      {auto}
       <FreshnessChips view={view} />
     </header>
   );

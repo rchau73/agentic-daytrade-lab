@@ -3,6 +3,8 @@ import {
   candle,
   freshness,
   indicator,
+  manualOrder,
+  manualState,
   message,
   openTrade,
   openTradeMessage,
@@ -15,7 +17,7 @@ import {
   wallsMessage,
 } from "./fixtures";
 import { parseMessage, toTime } from "./messages";
-import type { WallsData } from "../schema";
+import type { MarketMessage, WallsData } from "../schema";
 
 describe("parseMessage", () => {
   it("reads a candle, an indicator and the data's age", () => {
@@ -91,6 +93,16 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(badStops))).toMatchObject({ ok: false, reason: "malformed" });
     const nullEvent = { ...tradeEventMessage(tradeEvent()), data: null };
     expect(parseMessage(JSON.stringify(nullEvent))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
+  it("reads the manual desk (#269, #270), and none (the bot never wrote one)", () => {
+    const desk = manualState({ orders: [manualOrder(), manualOrder({ label: "s", role: "stop", trigger_price: null })] });
+    for (const data of [desk, null]) {
+      const m: MarketMessage = { v: 1, type: "manual_state", asset: "BTC", ts: "2026-12-24T04:10:00Z", data };
+      expect(parseMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+    }
+    const bad = { v: 1, type: "manual_state", asset: "BTC", ts: "x", data: { ...desk, orders: [{ label: "x" }] } };
+    expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
   it("ignores a type it does not know", () => {

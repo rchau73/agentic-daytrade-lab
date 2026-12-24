@@ -16,7 +16,8 @@ export type PanelId =
   | "aggression"
   | "big"
   | "small"
-  | "dom";
+  | "dom"
+  | "manual";
 
 export interface PanelDef {
   id: PanelId;
@@ -38,6 +39,8 @@ export const PANELS: readonly PanelDef[] = [
   { id: "small", name: "Times & Trades", minW: 3, minH: 6 },
   // #182: the Shadow lane takes 40 % of the ladder, so the DOM needs 5 columns.
   { id: "dom", name: "DOM", minW: 5, minH: 8 },
+  // #270: the manual position and open orders, beside the charts
+  { id: "manual", name: "Manual position and orders", minW: 3, minH: 6 },
 ];
 
 const BY_ID = new Map(PANELS.map((p) => [p.id, p]));
@@ -85,6 +88,7 @@ const DEFAULTS: Layouts = {
     item("big", 14, 15, 5, 15),
     item("small", 14, 30, 5, 26),
     item("dom", 19, 0, 5, 56),
+    item("manual", 0, 30, 14, 12),
   ],
   xl: [
     item("chart5m", 0, 0, 9, 19),
@@ -94,8 +98,9 @@ const DEFAULTS: Layouts = {
     item("range", 0, 30, 9, 10),
     item("aggression", 0, 40, 9, 5),
     item("big", 0, 45, 9, 15),
-    item("small", 9, 30, 9, 26),
+    item("small", 9, 30, 9, 20),
     item("dom", 18, 0, 6, 60),
+    item("manual", 9, 50, 9, 10),
   ],
   md: [
     item("chart5m", 0, 0, 12, 19),
@@ -107,6 +112,7 @@ const DEFAULTS: Layouts = {
     item("big", 0, 45, 12, 15),
     item("small", 12, 30, 12, 26),
     item("dom", 0, 60, 24, 34),
+    item("manual", 0, 94, 24, 12),
   ],
 };
 

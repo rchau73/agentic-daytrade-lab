@@ -202,7 +202,7 @@ test("bad day: at the drawdown, flat until 21:00 BRT (00:00 UTC)", async ({ page
   await expect(page.getByTestId("day-pnl")).toHaveAttribute("data-state", "limit");
 });
 
-test("desktop: the top bar's seven cards (the trading mode's, #227) in one row, the range and open-trade cards open the middle column", async ({ page }) => {
+test("desktop: the top bar's eight cards (the trading mode's, #227; the Auto switch, #270) in one row, the range and open-trade cards open the middle column", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
   await page.goto("/");
@@ -211,7 +211,7 @@ test("desktop: the top bar's seven cards (the trading mode's, #227) in one row, 
     .getByTestId("top-bar")
     .locator(":scope > section")
     .evaluateAll((cards) => cards.map((c) => Math.round(c.getBoundingClientRect().top)));
-  expect(tops).toHaveLength(7);
+  expect(tops).toHaveLength(8);
   expect(new Set(tops).size).toBe(1);
   // one range card: #28's, from the `sigma` message; the open trade under it
   await expect(page.getByTestId("day-range")).toHaveCount(1);
