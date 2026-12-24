@@ -87,3 +87,61 @@ The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge):
   - **Re-entries continue after the trade reached X5,** and some are placed beyond the trade's X5, so their last exit is a loss (2026-12-08, trade 5989109).
   - **What does not separate winners from losers:** the trend definitions (EMA 9 vs SMA 20, all three averages on the trend side, EMA/SMA crosses in 12 candles) and the RSI.
 - Next step: calibrate with the owner's real re-entries (tier 2, the owner's decision).
+
+## Re-entries v3.31 (#267): the full replay
+
+PRD v3.31 E4 §7 (`docs/product/decisions/2026-12-24-reentry-on-30s-with-a-time-stop.md`): the
+5-minute close arms the re-entry, and only with a strong trend (for a short, close < EMA 9 <
+SMA 20, close < VWAP, SMA 20 − EMA 9 ≥ the mean body of the last 5 candles); none after an exit
+filled at X5, none beyond the trade's X5, and no VWAP cross or retest in 00:00–01:00 UTC. The entry
+is a stop at each 30-second close after it, its stop one tick beyond that 30-second candle; the
+time stop closes the slice at market at the 3rd 30-second close after the fill unless that close
+is beyond the entry in the trade's favour.
+
+**How it was measured.** The same #198 replay, three times in one process
+(`ReplayConfig.reentries`: `"v3.31"`, `"v3.30"`, `"off"`), all with the trend-side exit filter and
+the guard, C3–C5 out of the way. The v3.30 and no-re-entry rows reproduce the numbers above
+(806 trades at −9.5 bp; 864 at −7.4 bp), so the three rows compare like with like. Run on
+2026-12-24 from 01:07 to 01:10 BRT under `nice -n 19`, one process, one thread per library,
+watched to stop above a load average of 10. Three earlier attempts were stopped by that watch
+(the 1-minute load reached 14.6–24.5 while the machine was swapping); the run that counted peaked
+at 8.6.
+
+```sh
+nice -n 19 .venv/bin/python -m agentic_daytrade_lab.research.cli --root research-data \
+  playbook-replay --reentry-v331 --first 2026-10-07 --last 2026-12-19 \
+  --report docs/research/averages-pullbacks.md
+```
+
+**Reading it.**
+
+- *v3.31 cuts the damage, but the re-entries still lose.* The filters leave 92 signals out of
+  v3.30's 622: the strong-trend test removes most of them. The trade nets −8.0 bp, against −9.5 bp
+  with v3.30 and −7.4 bp with no re-entries (E[R] −0.32, −0.38, −0.30; the v3.31 and no-re-entry
+  intervals overlap). The 87 filled re-entries net −12.2 bp each on their own fills and 2 % win:
+  74 were stopped, 10 time-stopped, 3 ended at an exit.
+- *The 30-second stop is smaller than the fees.* The median stop is 2.7 bp (quartiles 0.9, 2.7
+  and 5.6 bp), and a taker entry and a taker stop cost about 10 bp. Before fees the re-entries'
+  own fills net −2.2 bp. A stop at the 30-second candle's high is often one or two ticks away when
+  the close is at the high.
+- *The replay is pessimistic about these tight stops.* 39 of the 87 fills were stopped in the
+  30-second bar they filled in. With no tick data, the replay assumes the worse order inside a bar
+  (the stop after the fill). With stops of one or two ticks, that assumption weighs more than it
+  did for v3.30's 13.6 bp stops. Tick or 1-second data would settle it. Fees alone still put the
+  median re-entry about 7 bp under water before any adverse move.
+- *For the owner (tier 2):* re-entries stay off live (`ReentrySettings.enabled = False`). Open
+  points: a minimum stop distance (e.g. at least the round-trip fees), a maker entry, or reading
+  the stop from the 5-minute touch while entering on 30 s. These would change the rule, so the
+  owner decides.
+
+<!-- reentry-v331:2026-10-07:2026-12-19:start -->
+### Re-entries v3.31 (#267) against v3.30 and none, 2026-10-07 → 2026-12-19
+
+The #198 replay three times in one process, C3-C5 out of the way (the per-trade edge), all with the trend-side exit filter and the guard of v3.30: the v3.31 re-entries (armed at the 5-minute close with a strong trend, none after or beyond X5, no VWAP in the first UTC hour; a stop at each 30 s close with its stop one tick beyond that bar; the time stop at the 3rd 30 s close), the v3.30 ones (the entry at the 5-minute close, the stop beyond the touch candle) and none (the live config). bp and R net of fees. Re-entries: filled / signalled; ended by: their own stop / the time stop / an exit (a close-all or the end of the data counts as an exit); stop bp: the median distance from the fill to the slice's stop; own bp and win: the re-entered slices' own fills.
+
+| rules | trades | net bp / trade | gross bp | fees bp | fee share | E[R] (95 % CI) | win | took an exit | guarded | re-entries | ended by stop / time stop / exit | stop bp (median) | re-entry own bp | re-entry win | taker exits |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v3.31 re-entries (#267) | 860 | -8.0 | +1.3 | 9.3 | 62 % | -0.32 (-0.37, -0.26) | 35 % | 343 | 5 | 87 / 92 | 74 / 10 / 3 | 2.7 | -12.2 | 2 % | 0 |
+| v3.30 re-entries (#262) | 806 | -9.5 | -0.0 | 9.4 | 66 % | -0.38 (-0.43, -0.33) | 30 % | 307 | 6 | 578 / 622 | 451 / 0 / 127 | 13.6 | -7.0 | 20 % | 0 |
+| no re-entries (live) | 864 | -7.4 | +1.9 | 9.2 | 59 % | -0.30 (-0.36, -0.24) | 36 % | 347 | 4 | 0 / 0 | 0 / 0 / 0 | - | - | - | 0 |
+<!-- reentry-v331:2026-10-07:2026-12-19:end -->

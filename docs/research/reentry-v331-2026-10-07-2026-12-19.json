@@ -1,0 +1,121 @@
+{
+  "updated": "2026-12-24",
+  "doc": "docs/research/averages-pullbacks.md",
+  "window": [
+    "2026-10-07",
+    "2026-12-19"
+  ],
+  "runs": {
+    "v3.31 re-entries (#267)": {
+      "summary": {
+        "n": 860,
+        "bp": -7.964419836940645,
+        "gross_bp": 1.3205389562897352,
+        "fees_bp": 9.28495879323038,
+        "fee_share": 0.6213058974362116,
+        "r": -0.31606028777717304,
+        "r_ci": [
+          -0.3712372746596168,
+          -0.2608833008947293
+        ],
+        "win": 0.35348837209302325,
+        "exited": 343,
+        "stopped": 726
+      },
+      "counts": {
+        "trend_skipped": 3091,
+        "trades_skipped": 264,
+        "guarded": 5,
+        "taker_exits": 0,
+        "re_signals": 92,
+        "re_fills": 87,
+        "re_refused": 4,
+        "re_unfilled": 0,
+        "trades_reentered": 62
+      },
+      "reentries": {
+        "filled": 87,
+        "stopped": 74,
+        "time_stopped": 10,
+        "exited": 3,
+        "median_stop_bp": 2.658976089668855,
+        "net_bp": -12.169765869668236,
+        "win": 0.022988505747126436
+      }
+    },
+    "v3.30 re-entries (#262)": {
+      "summary": {
+        "n": 806,
+        "bp": -9.47486157882424,
+        "gross_bp": -0.04332325499830505,
+        "fees_bp": 9.431538323825936,
+        "fee_share": 0.6554267291910557,
+        "r": -0.3788485259889384,
+        "r_ci": [
+          -0.4314055524705739,
+          -0.32629149950730296
+        ],
+        "win": 0.303970223325062,
+        "exited": 307,
+        "stopped": 703
+      },
+      "counts": {
+        "trend_skipped": 3798,
+        "trades_skipped": 256,
+        "guarded": 6,
+        "taker_exits": 0,
+        "re_signals": 622,
+        "re_fills": 578,
+        "re_refused": 36,
+        "re_unfilled": 0,
+        "trades_reentered": 236
+      },
+      "reentries": {
+        "filled": 578,
+        "stopped": 451,
+        "time_stopped": 0,
+        "exited": 127,
+        "median_stop_bp": 13.571166208367671,
+        "net_bp": -7.040967908470172,
+        "win": 0.19896193771626297
+      }
+    },
+    "no re-entries (live)": {
+      "summary": {
+        "n": 864,
+        "bp": -7.397098989267705,
+        "gross_bp": 1.8511731286421689,
+        "fees_bp": 9.248272117909874,
+        "fee_share": 0.5935573161896447,
+        "r": -0.2996257277973754,
+        "r_ci": [
+          -0.35671909373627264,
+          -0.24253236185847818
+        ],
+        "win": 0.3611111111111111,
+        "exited": 347,
+        "stopped": 718
+      },
+      "counts": {
+        "trend_skipped": 3117,
+        "trades_skipped": 264,
+        "guarded": 4,
+        "taker_exits": 0,
+        "re_signals": 0,
+        "re_fills": 0,
+        "re_refused": 0,
+        "re_unfilled": 0,
+        "trades_reentered": 0
+      },
+      "reentries": {
+        "filled": 0,
+        "stopped": 0,
+        "time_stopped": 0,
+        "exited": 0,
+        "median_stop_bp": null,
+        "net_bp": null,
+        "win": null
+      }
+    }
+  }
+}
