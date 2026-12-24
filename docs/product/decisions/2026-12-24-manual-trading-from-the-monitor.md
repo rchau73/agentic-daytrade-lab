@@ -20,7 +20,7 @@ The owner's answers:
 
 - **The account:** the bot's own sub-account, chosen by the owner over a separate sub-account.
 - **The limits:** a manual book with its own limits, like test mode (C12).
-- **The target:** at first "automatic, by the bot's rules". The owner replaced this in the same exchange with a target 50 points in favour, dragged into place.
+- **The target:** "automatic, by the bot's rules". The owner then confirmed: "I just answered to create the targets automatically, so the 50 points no longer apply, unless there are no clear targets."
 
 ## Decision
 
@@ -35,7 +35,7 @@ The owner's answers:
    - **Short:** a click below the last price is a sell-stop, and a click above it is a sell limit.
 4. **Every entry is an OCO bracket.** The entry carries:
    - a **stop 50 points against it** (USD 50 on BTC);
-   - a **target 50 points in its favour**, a reduce-only limit.
+   - a **target from the bot's exit rules** (§5–§6: X1–X5 on the target side, the merge rule, the first exit paying the fees, one exit per slice), a reduce-only limit re-read at each 5-minute close as the bot's are. Only when no such level exists does the target go **50 points in its favour**. A target the owner has dragged stays where they put it.
 
    When the entry fills, both rest on the exchange: C7, a stop from the moment of the fill. When one of them fills, the other is cancelled. When the trade ends (flattened, stopped or cancelled), every order of it is cancelled.
 5. **Lines on both charts** for each pending entry, stop and target:
@@ -63,9 +63,10 @@ The owner's answers:
 
 - **The account:** the bot's sub-account, chosen by the owner, over a separate sub-account with its own key.
 - **The limits:** a manual book with C12-like limits, chosen by the owner, over a manual book without loss limits, and over counting manual trades with the bot.
-- **The target:** 50 points in favour, dragged by the owner, over the bot's rule targets and no target.
+- **The target:** the bot's rule targets, chosen by the owner, with 50 points in favour as the fallback, over a fixed 50 points and no target.
 
 ## Interpretations by the PM (to confirm)
 
-- Each click is one slice with its **own** OCO bracket, so five slices draw five stop lines and five target lines.
+- Each click is one slice with its **own** OCO bracket, so five slices draw five stop lines and five target lines. Slice n targets the n-th exit of the ladder.
+- A target the owner drags no longer follows the rule's re-reads.
 - The Buy and Sell buttons arm the next click on the chart.
