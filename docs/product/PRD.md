@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.31 (draft) · 2026-12-24 · owner: PM · status: approved on merge
+Version 3.32 (draft) · 2026-12-24 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -165,6 +165,7 @@ Win rate is reported for context only.
 | C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 | C12 | **Test mode** (2026-12-20, `decisions/2026-12-20-test-mode.md`): one owner switch, `counted` or `test`, fixed per trade when it opens. Test trades send real testnet orders but count in no metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, test trades only). The monitor shows a TEST MODE banner and a Test panel. | decided 2026-12-20 |
+| C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size B ÷ 5 a click, ≤ 5 slices (C2); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
 
@@ -370,6 +371,8 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 | Bottom, small | The same candles and indicators on 15 minutes and 1 hour |
 
 **Prototype:** published by the UX agent on the epic issue; the build follows it without waiting for an approval (`docs/process.md`).
+
+**Manual trading** (decided 2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`; testnet, C13): on the 5-minute and 30-second charts, Shift + click opens a long of one slice and Alt + click a short, at the clicked price. Above the last price a long is a buy-stop ("the move"), and below it a buy limit ("a region"); a short mirrors it. Buttons: Buy and Sell (arm the next click), Buy at market, Sell at market, Flatten (the whole manual trade at market, every order cancelled). Every entry is an OCO bracket: a stop 50 points against and a target 50 points in favour, drawn as lines the owner drags; releasing the click confirms the move. An X on a pending entry cancels it with its bracket. When the trade ends, every order of it is cancelled. Panels show the open orders and the position. Every manual action is journaled with the market as the bot reads it, so the PM can compare the owner's trades with the rules.
 
 ## 10. Design
 
