@@ -51,6 +51,8 @@ import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
 import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfile";
 import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
+import { ManualPrimitive, type ManualHit, type ManualModel } from "./manualPrimitive";
+import { ManualGestures, type Keys, type ManualHandlers, type ManualInput } from "./manualGestures";
 import { debounce } from "../lib/debounce";
 import {
   EDGE_OFFSET,
@@ -76,6 +78,9 @@ export interface ChartSetup {
   step: number;
   /** The anchored volume profile (#247): the 5 min and 30 s charts only (#257, `setup.ts`). */
   profile?: boolean;
+  /** #270: the manual desk's lines and gestures (Shift/Alt + click, drag, X): the 5 min and
+   * 30 s charts only (`setup.ts`). */
+  manual?: boolean;
   /** A name for the browser tests' hook (`window.__adlCharts[name]`), and the key its zoom is
    * remembered under (#218). */
   name: string;
@@ -130,6 +135,9 @@ export interface ChartProbe {
   /** Where the profile's anchor line was last drawn (#257): at x, off the "left" or "right" edge,
    * or null (nothing drawn). */
   volumeProfileAnchor(): AnchorMark;
+  /** #270: the manual desk as drawn (lines, the preview, the line dragged), where each line and
+   * X was drawn, and the keys held; null on a chart without manual trading. */
+  manual(): (ManualModel & { hits: ManualHit[]; keys: Keys; dragging: string | null }) | null;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -199,6 +207,8 @@ export class ChartController {
   private shadowData: ShadowDay | null = null;
   private shadowTips = new Map<string, string>();
   private readonly profile: VolumeProfilePrimitive | null = null;
+  private readonly manualLines: ManualPrimitive | null = null;
+  private readonly gestures: ManualGestures | null = null;
   private profileData: VolumeProfileData | null = null;
   private levelsData: Levels | null = null;
   private wallSet: WallSet = "today";
@@ -282,6 +292,14 @@ export class ChartController {
     // 5. the defended levels and shadow trades (#179), placed on x as the levels are
     this.shadow = new ShadowPrimitive((time) => this.levels.xOf(time));
     this.candles.attachPrimitive(this.shadow);
+    // #270: the manual desk's lines over everything, and its gestures
+    if (setup.manual) {
+      this.manualLines = new ManualPrimitive();
+      this.candles.attachPrimitive(this.manualLines);
+      this.gestures = new ManualGestures(container, this.chart, this.candles, this.manualLines, () =>
+        this.chart.paneSize(PRICE_PANE),
+      );
+    }
     // A marker's tooltip while the pointer is on it: a signal's rule (#122), an order's fill (#153),
     // a defended level's reason and a shadow order (#179).
     this.chart.subscribeCrosshairMove((param) => {
@@ -484,6 +502,11 @@ export class ChartController {
       view: () => this.currentView(),
       volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
       volumeProfileAnchor: () => this.profile?.drawnAnchor() ?? null,
+      manual: () => {
+        if (!this.manualLines || !this.gestures) return null;
+        const state = this.gestures.state();
+        return { ...this.manualLines.drawn(), hits: this.manualLines.drawnHits(), keys: state.keys, dragging: state.dragging };
+      },
     };
   }
 
@@ -495,6 +518,15 @@ export class ChartController {
   /** Where a click on the chart reports the candle it picked (#203); null: nowhere. */
   setOnPick(handler: ((time: number) => void) | null): void {
     this.onPick = handler;
+  }
+
+  /** #270: the manual desk's lines and what the gestures may do. */
+  syncManual(input: ManualInput): void {
+    this.gestures?.sync(input);
+  }
+
+  setManualHandlers(handlers: ManualHandlers | null): void {
+    this.gestures?.setHandlers(handlers);
   }
 
   /** The owner's cases (#203): a ★ at each case's bar, as the "My cases" switch says. */
@@ -725,6 +757,7 @@ export class ChartController {
     // A pending save is written now: the chart going away (a tab, a page) keeps the last zoom.
     this.saver.flush();
     this.stopListening();
+    this.gestures?.destroy();
     const name = this.setup.name;
     if (window.__adlCharts) window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
     this.chart.remove();

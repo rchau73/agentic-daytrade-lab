@@ -19,6 +19,14 @@ export function drawsProfile(tf: Timeframe): boolean {
   return PROFILE_TIMEFRAMES.includes(tf);
 }
 
+/** The charts the owner trades on by hand (#270): Shift/Alt + click, the lines to drag, the X;
+ * never the 15 min or 1 h charts. */
+export const MANUAL_TIMEFRAMES: readonly Timeframe[] = ["5m", "30s"];
+
+export function drawsManual(tf: Timeframe): boolean {
+  return MANUAL_TIMEFRAMES.includes(tf);
+}
+
 /** The setup `PriceChart` builds its chart with; `panes` and `signals` come from the page. */
 export function chartSetup(tf: Timeframe, panes: boolean, signals: boolean): ChartSetup {
   return {
@@ -29,5 +37,6 @@ export function chartSetup(tf: Timeframe, panes: boolean, signals: boolean): Cha
     step: STEP[tf],
     name: tf,
     profile: drawsProfile(tf),
+    manual: drawsManual(tf),
   };
 }

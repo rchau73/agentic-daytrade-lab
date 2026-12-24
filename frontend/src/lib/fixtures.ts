@@ -1,6 +1,8 @@
 // Messages for the unit tests, shaped as the server sends them (src/schema.ts).
 import type {
   CandleData,
+  ManualOrderData,
+  ManualStateData,
   FreshnessData,
   IndicatorData,
   MarketMessage,
@@ -163,4 +165,53 @@ export function openTrade(over: Partial<OpenTradeData> = {}): OpenTradeData {
 
 export function openTradeMessage(data: OpenTradeData | null): MarketMessage {
   return { v: 1, type: "open_trade", asset: "BTC", ts: T0, data };
+}
+
+/** #270: one order of the manual desk: by default a pending buy-stop entry at 47,100. */
+export function manualOrder(over: Partial<ManualOrderData> = {}): ManualOrderData {
+  return {
+    label: "adl-r1-m1-1",
+    role: "entry",
+    slice: 1,
+    side: "buy",
+    type: "stop_limit",
+    price: 47_100,
+    trigger_price: 47_100,
+    amount: 200,
+    filled: 0,
+    status: "resting",
+    entry_label: "adl-r1-m1-1",
+    pinned: false,
+    levels: [],
+    reason: null,
+    ...over,
+  };
+}
+
+/** #270: the manual desk as the bot writes it: by default enabled, flat, last price 47,000. */
+export function manualState(over: Partial<ManualStateData> = {}): ManualStateData {
+  return {
+    asset: "BTC",
+    as_of: T0,
+    run: "r1",
+    stale: false,
+    enabled: true,
+    disabled_reason: null,
+    bot_trade_open: false,
+    last_price: 47_000,
+    slice_usd: 200,
+    max_slices: 5,
+    trade: null,
+    orders: [],
+    book: {
+      day_pnl_btc: 0,
+      week_pnl_btc: 0,
+      daily_drawdown_btc: -0.0002,
+      weekly_drawdown_btc: -0.0006,
+      blocked: false,
+      reason: null,
+    },
+    auto: { on: true, switch: "trading", since: null, by: null },
+    ...over,
+  };
 }

@@ -19,6 +19,8 @@ import { AggressionMeter, TapeTable } from "./components/Tape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TestModeBanner } from "./components/TestMode";
 import { TopBar } from "./components/TopBar";
+import { AutoSwitch, ManualPanels, ManualToasts, ManualToolbar } from "./components/Manual";
+import { ManualDesk } from "./lib/manualDesk";
 import { MarketConnection } from "./lib/connection";
 import { debouncedSave } from "./lib/debounce";
 import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
@@ -129,6 +131,17 @@ function useMarket(): MarketStore {
   return store;
 }
 
+/** #270: the page's manual desk, fed each `manual_state` the market stream brings. */
+function useManualDesk(store: MarketStore): ManualDesk {
+  const desk = useMemo(() => new ManualDesk(), []);
+  useEffect(() => {
+    const sync = () => desk.sync(store.manual);
+    sync();
+    return store.subscribe(sync);
+  }, [desk, store]);
+  return desk;
+}
+
 /** The width's layout (#156): md 768–1199 px, xl 1200–1599 px, 3xl from 1600 px; null on a phone. */
 function useBreakpoint(): Breakpoint | null {
   const md = useMediaQuery("(min-width: 768px)");
@@ -217,6 +230,7 @@ function Overview({
   tradingMode: TradingModeState;
 }) {
   const store = useMarket();
+  const desk = useManualDesk(store);
   const flowStore = useFlow();
   const accountStore = useAccount();
   const now = useNow();
@@ -258,6 +272,7 @@ function Overview({
   const phone = breakpoint === null;
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
+  const streamLive = !stale && store.link.state === "open";
 
   // #182: what the shadow sees on the DOM and the tapes, the event strip, its selection, the pause
   const seen = useSeen(shadow);
@@ -326,8 +341,11 @@ function Overview({
       profile={profile}
       wallSet={tf === "5m" ? wallSet : undefined}
       onWallSet={tf === "5m" ? onWallSet : undefined}
+      desk={desk}
+      streamLive={streamLive}
     />
   );
+  const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
   const aggression = (grip?: ReactNode) => (
     <AggressionMeter
       store={flowStore}
@@ -409,17 +427,27 @@ function Overview({
         return oneTape(grip);
       case "dom":
         return ladder(20, undefined, grip);
+      case "manual":
+        return manualPanels(grip);
     }
   };
 
   return (
     <main className="flex min-w-0 flex-col gap-2">
-      <TopBar asset={store.asset} view={view} account={accountStore} mode={tradingMode} />
+      <TopBar
+        asset={store.asset}
+        view={view}
+        account={accountStore}
+        mode={tradingMode}
+        auto={<AutoSwitch desk={desk} store={store} />}
+      />
+      <ManualToasts desk={desk} />
       <StreamBanner view={view} />
       <LevelsBanner store={store} />
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         <IndicatorSwitches switches={switches} onToggle={onToggle} />
         <ShadowLevels day={shadow} />
+        <ManualToolbar desk={desk} store={store} streamLive={streamLive} />
         {pause && (
           <div
             role="status"
@@ -447,6 +475,7 @@ function Overview({
           <>
             {chart("5m", true, "h-[420px]")}
             {chart("30s", true, "h-[420px]")}
+            {manualPanels()}
             {aggression()}
             <PhoneSwitch
               labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}

@@ -6,6 +6,8 @@ import {
   type CandleData,
   type FreshnessData,
   type IndicatorData,
+  type ManualOrderData,
+  type ManualStateData,
   type MarketMessage,
   type OpenTradeData,
   type RankedWallData,
@@ -32,8 +34,10 @@ export function parseMessage(text: string): Parsed {
   if (raw.v !== SCHEMA_VERSION) {
     return { ok: false, reason: "version", detail: `schema version ${String(raw.v)}` };
   }
-  // `sigma` (a day with no IV) and `open_trade` (no open trade) may carry `data: null`.
-  const nullData = (raw.type === "sigma" || raw.type === "open_trade") && raw.data === null;
+  // `sigma` (a day with no IV), `open_trade` (no open trade) and `manual_state` (#269: the bot
+  // never wrote one) may carry `data: null`.
+  const nullData =
+    (raw.type === "sigma" || raw.type === "open_trade" || raw.type === "manual_state") && raw.data === null;
   if (typeof raw.asset !== "string" || typeof raw.ts !== "string" || !(isObject(raw.data) || nullData)) {
     return { ok: false, reason: "malformed", detail: "no asset, ts or data" };
   }
@@ -62,6 +66,10 @@ export function parseMessage(text: string): Parsed {
       if (nullData) return { ok: true, message: { v: 1, type: "open_trade", asset: raw.asset, ts: raw.ts, data: null } };
       if (!isOpenTrade(data)) return bad("open_trade");
       return { ok: true, message: { v: 1, type: "open_trade", asset: raw.asset, ts: raw.ts, data } };
+    case "manual_state":
+      if (nullData) return { ok: true, message: { v: 1, type: "manual_state", asset: raw.asset, ts: raw.ts, data: null } };
+      if (!isManualState(data)) return bad("manual_state");
+      return { ok: true, message: { v: 1, type: "manual_state", asset: raw.asset, ts: raw.ts, data } };
     default:
       // A type this page does not draw: ignored.
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
@@ -204,6 +212,54 @@ function isOpenTrade(d: Record<string, unknown>): d is Record<string, unknown> &
     d.stops.every(isStop) &&
     Array.isArray(d.exits) &&
     d.exits.every(num)
+  );
+}
+
+const ROLES = new Set(["entry", "stop", "target"]);
+const ORDER_STATUS = new Set(["planned", "sending", "resting"]);
+const SWITCHES = new Set(["trading", "pause", "flatten"]);
+
+function isManualOrder(d: unknown): d is ManualOrderData {
+  return (
+    isObject(d) &&
+    typeof d.label === "string" &&
+    ROLES.has(d.role as string) &&
+    SIDES.has(d.side as string) &&
+    typeof d.type === "string" &&
+    ["slice", "price", "amount", "filled"].every((k) => num(d[k])) &&
+    numOrNull(d.trigger_price) &&
+    ORDER_STATUS.has(d.status as string) &&
+    typeof d.entry_label === "string" &&
+    typeof d.pinned === "boolean" &&
+    Array.isArray(d.levels)
+  );
+}
+
+/** #269's manual desk: the lines to draw and drag, the position, the book and the Auto switch. */
+function isManualState(d: Record<string, unknown>): d is Record<string, unknown> & ManualStateData {
+  const trade = d.trade;
+  const book = d.book;
+  const auto = d.auto;
+  return (
+    typeof d.as_of === "string" &&
+    typeof d.stale === "boolean" &&
+    typeof d.enabled === "boolean" &&
+    typeof d.bot_trade_open === "boolean" &&
+    numOrNull(d.last_price) &&
+    numOrNull(d.slice_usd) &&
+    num(d.max_slices) &&
+    (trade === null ||
+      (isObject(trade) &&
+        SIDES.has(trade.side as string) &&
+        ["slices", "filled", "open"].every((k) => num(trade[k])) &&
+        numOrNull(trade.average_entry))) &&
+    Array.isArray(d.orders) &&
+    d.orders.every(isManualOrder) &&
+    isObject(book) &&
+    typeof book.blocked === "boolean" &&
+    isObject(auto) &&
+    typeof auto.on === "boolean" &&
+    SWITCHES.has(auto.switch as string)
   );
 }
 

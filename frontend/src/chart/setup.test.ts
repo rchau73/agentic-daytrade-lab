@@ -2,7 +2,7 @@
 // or 1 h ones.
 import { describe, expect, it } from "vitest";
 import type { Timeframe } from "../schema";
-import { chartSetup, drawsProfile } from "./setup";
+import { chartSetup, drawsManual, drawsProfile } from "./setup";
 
 describe("chartSetup", () => {
   it.each<[Timeframe, boolean]>([
@@ -24,8 +24,20 @@ describe("chartSetup", () => {
       step: 30,
       name: "30s",
       profile: true,
+      manual: true,
     });
     expect(chartSetup("5m", true, true)).toMatchObject({ seconds: false, openSpan: 6 * 3600, step: 300, profile: true });
     expect(chartSetup("1h", false, false)).toMatchObject({ seconds: false, step: 3600, profile: false });
+  });
+
+  // #270: manual trading on the 5 min and 30 s charts only
+  it.each<[Timeframe, boolean]>([
+    ["30s", true],
+    ["5m", true],
+    ["15m", false],
+    ["1h", false],
+  ])("the %s chart takes manual orders: %s", (tf, on) => {
+    expect(chartSetup(tf, true, true).manual).toBe(on);
+    expect(drawsManual(tf)).toBe(on);
   });
 });
