@@ -2,14 +2,14 @@
   "updated": "2026-12-23",
   "doc": "docs/research/flow-trailed-exits.md",
   "study": "flow-trailed-exits",
-  "sample": true,
+  "sample": false,
   "title": "Flow-trailed last target and exit on reversal",
-  "status": "inconclusive (sample)",
-  "summary": "Shadow only: the flow-trailed last target and the reversal exit replayed on the rebuilt walls and on Binance impulses; the findings give the reversal's held-out gain. Sample: two weeks of walls, one year of Binance.",
+  "status": "inconclusive",
+  "summary": "Shadow only: the flow-trailed last target and the reversal exit replayed on the rebuilt walls and on Binance impulses; the findings give the reversal's held-out gain.",
   "findings": [
     {
       "name": "impulses (held out)",
-      "value": 189.0,
+      "value": 942.0,
       "unit": "events",
       "n": null,
       "low": null,
@@ -18,7 +18,7 @@
     },
     {
       "name": "reversal gain over the EMA 9 exit (held out)",
-      "value": 0.9602,
+      "value": -0.0445,
       "unit": "bp",
       "n": null,
       "low": null,
