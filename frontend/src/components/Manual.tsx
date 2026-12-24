@@ -7,6 +7,7 @@ import type { ManualDesk, Toast } from "../lib/manualDesk";
 import {
   autoView,
   bookView,
+  goalText,
   bracketText,
   controls,
   entryType,
@@ -196,6 +197,7 @@ export function ManualPanels({ desk, store, streamLive, grip }: { desk: ManualDe
   const state = useManual(store);
   const position = positionView(state);
   const book = state ? bookView(state) : null;
+  const goal = state ? goalText(state.book) : null;
   const allowed = controls(state, streamLive);
   const orders = state?.orders ?? [];
   return (
@@ -247,6 +249,11 @@ export function ManualPanels({ desk, store, streamLive, grip }: { desk: ManualDe
           </>
         )}
       </dl>
+      {goal && (
+        <p className="text-[12px] tabular-nums text-muted" data-testid="manual-book-goal">
+          {goal}
+        </p>
+      )}
       {state?.book.blocked && (
         <p className="text-[12px] text-down-text" role="status">
           {state.book.reason}

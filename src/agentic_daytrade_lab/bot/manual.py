@@ -5,7 +5,8 @@ owner's clicks through the command channel (`manual_channel.py`); the bot, the o
 holds the trading key and the position check, executes them each tick, on the same order client
 and the same sub-account as its own trades, never at the same time:
 
-- **Commands** (`run_commands`): `order` one slice (the kind from the price: `trading/manual.py`),
+- **Commands** (`run_commands`): `order` one slice (3 x the C2 slice, PRD v3.33: `_slice_amount`;
+  the kind from the price: `trading/manual.py`),
   `move` a pending entry, a stop or a target, `cancel` a pending entry with its bracket, `flatten`
   the manual trade at market with every order of it cancelled, `auto` the bot's automatic trading
   on or off (the same pause switch `deploy.sh stop-bot` writes; off keeps a bot trade open with
@@ -49,7 +50,6 @@ from typing import TYPE_CHECKING, Any, Literal
 from agentic_daytrade_lab.bot import evidence
 from agentic_daytrade_lab.bot.journal import MANUAL, RESUME_DAYS, BotJournal, parse_time
 from agentic_daytrade_lab.bot.manual_channel import COMMAND_TTL, STATE_EVERY, Channel, ManualCommand
-from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.indicators import indicator_set
@@ -84,6 +84,8 @@ from agentic_daytrade_lab.trading.constitution import (
     close_all_due,
     drawdown_room,
     held_loss,
+    manual_goal,
+    manual_slice_amount,
 )
 
 if TYPE_CHECKING:
@@ -384,8 +386,9 @@ class ManualDesk:
         return None
 
     def _slice_amount(self, state: AccountState) -> float:
-        b = state.b if state.b > 0 else None
-        return slice_size(b, self.bot.config, state.size_factor, state.size_reason).amount
+        """One click (C13, PRD v3.33): 3 x the C2 slice, 3 x B / 5 (3 x B / 10 on a quiet day);
+        the drawdown cap may still make it smaller (`_order`)."""
+        return manual_slice_amount(state.b, self.bot.config, state.size_factor)
 
     def _held(
         self, skip: str | None = None, stops: dict[str, float] | None = None
@@ -449,7 +452,7 @@ class ManualDesk:
         if isinstance(decision, Refused):
             raise Refusal(f"{decision.rule}: {decision.detail}")
         if amount <= 0:
-            raise Refusal("C1: no slice: B / 5 is below one contract")
+            raise Refusal("C1: no slice: 3 x B / 5 is below one contract")
         if trade is None:
             trade = self._open_trade(side, now)
         number = max(trade.slices, default=0) + 1
@@ -1190,6 +1193,7 @@ class ManualDesk:
             if isinstance(decision, Refused):
                 reason = f"{decision.rule}: {decision.detail}"
         limits = c13_limits(manual.b_btc, config) if manual.b_btc > 0 else None
+        goal = manual_goal(manual.b_btc, config)  # +1 % of B, shown, not a lock
         book_refusal = None
         if limits is not None:
             if manual.manual_day_pnl_btc <= limits.daily_drawdown:
@@ -1218,6 +1222,8 @@ class ManualDesk:
                 weekly_drawdown_btc=None if limits is None else limits.weekly_drawdown,
                 blocked=book_refusal is not None,
                 reason=book_refusal,
+                goal_btc=goal or None,
+                goal_progress=(round(manual.manual_day_pnl_btc / goal, 4) if goal > 0 else None),
             ),
             auto=BotAutoData(
                 on=(bot.mode or "trading") == "trading",

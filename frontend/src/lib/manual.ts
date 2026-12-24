@@ -388,6 +388,21 @@ export function bookView(state: ManualStateData): { day: string; week: string } 
   };
 }
 
+/** The manual book's daily goal (PRD v3.33): +1 % of B in BTC, not scaled with the 3x size, and
+ * the day's manual P&L against it: "Goal +1 % of B: 0.0153 BTC · today 0.0049 BTC (32 %)". Shown,
+ * not a lock. Null with no goal (no B, or a bot from before the goal). */
+export function goalText(book: ManualStateData["book"]): string | null {
+  const goal = book.goal_btc;
+  if (goal === null || goal === undefined || goal <= 0) return null;
+  const head = `Goal +1 % of B: ${goal.toFixed(4)} BTC`;
+  const day = book.day_pnl_btc;
+  if (day === null) return head;
+  const today = `${Math.abs(day) < 0.00005 ? "0.0000" : `${day < 0 ? MINUS : ""}${Math.abs(day).toFixed(4)}`} BTC`;
+  const progress = book.goal_progress ?? day / goal;
+  const pct = Math.round(progress * 100);
+  return `${head} · today ${today} (${pct < 0 ? MINUS : ""}${Math.abs(pct)} %)`;
+}
+
 /** The Position panel (#270 §3): side, slices (n of 5), USD, average entry, unrealised P&L in
  * USD and bp; null with no manual trade. */
 export function positionView(state: ManualStateData | null | undefined): PositionView | null {

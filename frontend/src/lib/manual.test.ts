@@ -12,6 +12,7 @@ import {
   entryKind,
   fillToasts,
   flattenSummary,
+  goalText,
   lineText,
   manualLines,
   onTick,
@@ -237,6 +238,22 @@ describe("Panels", () => {
     expect(view?.day).toBe("−0.00005 BTC of −0.00020 BTC (−0.5 % of B)");
     expect(view?.week).toBe("0.00000 BTC of −0.00060 BTC (−1.5 % of B)");
     expect(positionView(manualState())).toBeNull();
+  });
+
+  it("the daily goal line: +1 % of B in BTC and today's progress, not a lock (PRD v3.33)", () => {
+    const book = (over: Partial<ReturnType<typeof manualState>["book"]>) => ({ ...manualState().book, ...over });
+    expect(goalText(book({ goal_btc: 0.0153, day_pnl_btc: 0.0049, goal_progress: 0.3203 }))).toBe(
+      "Goal +1 % of B: 0.0153 BTC · today 0.0049 BTC (32 %)",
+    );
+    expect(goalText(book({ goal_btc: 0.0153, day_pnl_btc: 0, goal_progress: 0 }))).toBe("Goal +1 % of B: 0.0153 BTC · today 0.0000 BTC (0 %)");
+    expect(goalText(book({ goal_btc: 0.0153, day_pnl_btc: -0.001, goal_progress: -0.0654 }))).toBe(
+      "Goal +1 % of B: 0.0153 BTC · today −0.0010 BTC (−7 %)",
+    );
+    expect(goalText(book({ goal_btc: 0.0153, day_pnl_btc: 0.023, goal_progress: 1.5033 }))).toBe(
+      "Goal +1 % of B: 0.0153 BTC · today 0.0230 BTC (150 %)",
+    );
+    expect(goalText(book({ goal_btc: 0.0153, day_pnl_btc: null, goal_progress: null }))).toBe("Goal +1 % of B: 0.0153 BTC");
+    expect(goalText(book({ goal_btc: null, goal_progress: null }))).toBeNull();
   });
 
   it("Open orders: an entry's bracket", () => {

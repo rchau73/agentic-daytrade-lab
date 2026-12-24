@@ -210,6 +210,8 @@ export function manualState(over: Partial<ManualStateData> = {}): ManualStateDat
       weekly_drawdown_btc: -0.0006,
       blocked: false,
       reason: null,
+      goal_btc: null,
+      goal_progress: null,
     },
     auto: { on: true, switch: "trading", since: null, by: null },
     ...over,
