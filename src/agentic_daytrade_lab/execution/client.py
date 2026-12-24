@@ -341,7 +341,7 @@ class DeribitOrderClient:
             refusal = str(error)
         if refusal is not None:
             reason = f"refusing to trade: {refusal}; it is not what the bot's journal holds"
-            self.state.halted = reason
+            self.state.halted, self.state.halt_cause = reason, "other"
             log.error("%s", reason)
             await self.close()
             raise StartupRefused(reason)
@@ -678,7 +678,7 @@ class DeribitOrderClient:
                 # Maybe placed, maybe not: the reconnect's reconciliation finds out and retries.
                 log.error("protective stop %s unanswered: %s", action.label, type(error).__name__)
                 if self._conn is not None:  # connected but no answer: stop entering
-                    self.state.halt(f"protective stop {action.label} unanswered")
+                    self.state.halt(f"protective stop {action.label} unanswered", stop=action.label)
 
     # --- what the bot asks for ----------------------------------------------------------------
 
@@ -912,6 +912,26 @@ class DeribitOrderClient:
         if action is not None:
             await self._run([action])
         return self.state.entries[label].protected
+
+    async def lift_stop_halt(self) -> str | None:
+        """C7 (PRD v3.33): a halt caused by a refused or dropped protective stop ends once the
+        exchange, read back now, lists the stop resting and its position matches the bot's own
+        fills; entries then resume without a restart. Returns the line to journal, or None (not
+        a stop halt, not connected, the exchange not read, or not yet). Any other halt stays."""
+        if self._conn is None or not self.state.halt_stops_resting():
+            return None
+        try:
+            size = await self.exchange_position()
+            orders = await self.open_orders()
+        except (DeribitError, ConnectionError, TimeoutError) as error:
+            log.warning("stop halt: the exchange not read: %s", error)
+            return None
+        lifted = self.state.lift_stop_halt(orders, size)
+        if lifted is not None:
+            log.warning("%s", lifted)
+        elif self.halted:
+            log.error("trading halted: %s", self.halted)
+        return lifted
 
     async def reduce_position(self, allocations: Mapping[str, float]) -> str:
         """An exit step (#108): one reduce-only market order for part of the position.

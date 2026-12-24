@@ -1346,6 +1346,8 @@ export interface ManualBookData {
   weekly_drawdown_btc: number | null;
   blocked: boolean;
   reason: string | null;
+  goal_btc: number | null;
+  goal_progress: number | null;
 }
 
 /** The bot's automatic trading (#269): `on` false is the pause switch `deploy.sh stop-bot` */

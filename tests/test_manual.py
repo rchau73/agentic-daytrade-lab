@@ -7,10 +7,13 @@ write them (`tests/test_bot.py`'s `World`), the monitor runs in `TestClient`.
 """
 
 import json
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agentic_daytrade_lab.bot.control import Control
@@ -23,7 +26,7 @@ from agentic_daytrade_lab.monitor.books import BooksStore, books_state
 from agentic_daytrade_lab.monitor.manual import ManualPage, same_origin
 from agentic_daytrade_lab.monitor.market import Market
 from agentic_daytrade_lab.monitor.mode_ledger import fold
-from agentic_daytrade_lab.monitor.schema import ManualStateData
+from agentic_daytrade_lab.monitor.schema import ManualBookData, ManualStateData
 from agentic_daytrade_lab.trading import exits
 from agentic_daytrade_lab.trading import manual as rules
 from agentic_daytrade_lab.trading.constitution import (
@@ -31,17 +34,23 @@ from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
     Intent,
+    Leg,
     Order,
     Refused,
     b_in_btc,
+    c13_limits,
+    cap_slice,
     check_order,
     close_all_due,
+    drawdown_room,
+    manual_goal,
+    manual_slice_amount,
+    worst_case_loss,
 )
 from tests.test_bot import (
     DAY,
     NOON,
     RUN,
-    SLICE,
     World,
     book,
     open_trade,
@@ -49,7 +58,11 @@ from tests.test_bot import (
     until,
     wall_row,
 )
+from tests.test_bot import SLICE as BOT_SLICE
 from tests.test_monitor import Clock, candles, quiet
+
+SLICE = 3 * BOT_SLICE
+"""A manual click (PRD v3.33): 3 x the C2 slice, 600 USD of B 1,000 on a normal day."""
 
 LAST = 43_600.0
 START = NOON - timedelta(seconds=10)
@@ -563,9 +576,10 @@ def test_c13_the_manual_book_has_its_own_limits() -> None:
     # the counted day at its C3 limit does not stop a manual order: a book of its own
     counted = AccountState(**{**manual_state().__dict__, "day_pnl_btc": daily})
     assert check_order(counted, order, NOW, CFG).allowed
-    # at most 5 slices, B / 5 each
+    # at most 5 slices, 3 x B / 5 each (PRD v3.33)
     assert not check_order(manual_state(open_slices=5), order, NOW, CFG).allowed
-    assert not check_order(manual_state(), Order(Intent.ENTRY, 1, 300.0), NOW, CFG).allowed
+    assert check_order(manual_state(), Order(Intent.ENTRY, 1, 600.0), NOW, CFG).allowed
+    assert not check_order(manual_state(), Order(Intent.ENTRY, 1, 700.0), NOW, CFG).allowed
     assert close_all_due(manual_state(day=daily), NOW, CFG) == MANUAL_DRAWDOWN
 
 
@@ -866,3 +880,235 @@ def test_a_slice_closed_at_market_is_not_the_trade_flattened_after_a_restart() -
     assert trades[7].flattening is None and close in trades[7].closes
     _read(trades, {"trade": 7, "action": "flatten", "label": None, "reason": "by the monitor"})
     assert trades[7].flattening == "by the monitor"
+
+
+# --- PRD v3.33 (#277): 3 x the slice, the limits and the goal fixed in BTC ----------------------
+
+
+def test_a_manual_click_is_3_x_the_c2_slice_on_a_normal_and_a_quiet_day() -> None:
+    """24/12's B, 71,700 USD: the C2 slice is 14,340 (7,170 on a quiet day); a click 43,020
+    (21,510 on a quiet day, as the decision says)."""
+    assert CFG.manual_size_multiplier == 3.0
+    assert manual_slice_amount(71_700.0, CFG) == 43_020.0
+    assert manual_slice_amount(71_700.0, CFG, size_factor=0.5) == 21_510.0
+    assert manual_slice_amount(1_000.0, CFG) == SLICE == 600.0
+    assert manual_slice_amount(0.0, CFG) == 0.0
+    one = ConstitutionConfig(manual_size_multiplier=1.0)
+    assert manual_slice_amount(71_700.0, one, size_factor=0.5) == 7_170.0
+    # the C2 check holds a manual order to 3 x B / 10 on a quiet day, and a bot order to B / 10
+    quiet_state = replace(manual_state(), b=71_700.0, size_factor=0.5)
+    assert check_order(quiet_state, Order(Intent.ENTRY, 1, 21_510.0), NOW, CFG).allowed
+    refused = check_order(quiet_state, Order(Intent.ENTRY, 1, 21_900.0), NOW, CFG)
+    assert isinstance(refused, Refused) and refused.rule == "C2"
+    bot_state = replace(quiet_state, manual=False)
+    assert not check_order(bot_state, Order(Intent.ENTRY, 1, 21_510.0), NOW, CFG).allowed
+
+
+def test_the_desk_sends_3_x_the_slice_and_halves_it_on_a_quiet_day(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        assert bot.manual.state(NOW).slice_usd == SLICE
+        normal = bot.manual.manual_state(NOW)
+        assert bot.manual._slice_amount(replace(normal, size_factor=0.5)) == SLICE / 2
+        result = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert result.ok, result.reason
+        [entry] = world.entry_calls()
+        assert entry["amount"] == SLICE == 3 * BOT_SLICE
+        [order] = manual_lines(world, "order")
+        assert order["amount"] == SLICE and order["capped"] is False
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_the_manual_limits_are_not_scaled_with_the_size() -> None:
+    limits = c13_limits(B_BTC, CFG)
+    assert limits.daily_drawdown == -round(0.005 * B_BTC, 8)
+    assert limits.weekly_drawdown == -round(0.015 * B_BTC, 8)
+    assert manual_goal(B_BTC, CFG) == round(0.01 * B_BTC, 8)
+    assert manual_goal(0.0, CFG) == 0.0
+
+
+def test_the_drawdown_cap_holds_the_3_x_slices_to_the_manual_drawdown_left() -> None:
+    """B 71,700 USD at 43,600 (1.6445 BTC): the manual day's room is 0.5 % of B, 0.00822 BTC. A
+    43,020 USD slice stopped 50 points away costs ~0.0018 BTC with its fees: four fit, the
+    fifth is shrunk, and with the manual day near its limit a slice is refused. The counted day
+    does not matter: the cap is the manual book's."""
+    b_btc = b_in_btc(71_700.0, 43_600.0)
+    state = replace(manual_state(), b=71_700.0, b_btc=b_btc, open_slices=4)
+    click = manual_slice_amount(71_700.0, CFG)
+    stop = 43_550.0
+    filled = [Leg(click, 43_600.0)] * 4
+    assert drawdown_room(state, CFG) == round(0.005 * b_btc, 8)
+    cap = cap_slice(state, filled, Leg(click, 43_600.0), stop, CFG)
+    assert cap.capped and 0 < cap.amount < click
+    assert worst_case_loss(filled, Leg(cap.amount, 43_600.0), stop, CFG) <= cap.room + 1e-9
+    # the same slices at 1 x would all fit: it is the 3 x size the cap catches
+    one = manual_slice_amount(71_700.0, ConstitutionConfig(manual_size_multiplier=1.0))
+    assert not cap_slice(state, [Leg(one, 43_600.0)] * 4, Leg(one, 43_600.0), stop, CFG).capped
+    # the counted day at its C3 limit changes nothing; the manual day near its own refuses
+    counted = replace(state, day_pnl_btc=-round(0.005 * b_btc, 8))
+    assert cap_slice(counted, filled, Leg(click, 43_600.0), stop, CFG) == cap
+    near = replace(state, manual_day_pnl_btc=-round(0.005 * b_btc, 8) + 0.002)
+    assert cap_slice(near, filled, Leg(click, 43_600.0), stop, CFG).amount == 0.0
+    fresh = replace(near, open_slices=0)  # alone, the slice still fits what is left, shrunk
+    assert 0 < cap_slice(fresh, [], Leg(click, 43_600.0), stop, CFG).amount < click
+    # the week's manual drawdown left counts too
+    week = replace(state, manual_week_pnl_btc=-round(0.015 * b_btc, 8) + 0.001)
+    assert drawdown_room(week, CFG) == pytest.approx(0.001)
+
+
+def test_the_desk_shrinks_or_refuses_a_3_x_click_past_the_manual_drawdown_left(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        desk = bot.manual
+        daily = c13_limits(desk.manual_state(NOW).b_btc, CFG).daily_drawdown
+        loss = worst_case_loss([], Leg(SLICE, 43_500.0), 43_450.0, CFG, bot.taker_fee)
+        original = desk.manual_state
+
+        def near(left: float) -> Callable[[datetime], AccountState]:
+            return lambda now: replace(original(now), manual_day_pnl_btc=daily + left)
+
+        desk.manual_state = near(loss / 2)  # type: ignore[method-assign]
+        result = await desk.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert result.ok, result.reason
+        [entry] = world.entry_calls()
+        assert 0 < entry["amount"] < SLICE
+        assert manual_lines(world, "order")[-1]["capped"] is True
+        desk.manual_state = near(loss / 1_000)  # type: ignore[method-assign]
+        result = await desk.execute(command("order", side="buy", price=43_400.0), NOW)
+        assert result.status == "refused" and (result.reason or "").startswith("C2: capped")
+        assert len(world.entry_calls()) == 1
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_the_book_shows_the_daily_goal_and_its_progress(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        desk = bot.manual
+        goal = round(0.01 * desk.manual_state(NOW).b_btc, 8)
+        book = desk.state(NOW).book
+        assert (book.goal_btc, book.goal_progress) == (goal, 0.0)
+        original = desk.manual_state
+        day = round(goal * 0.32, 8)
+        desk.manual_state = lambda now: replace(original(now), manual_day_pnl_btc=day)  # type: ignore[method-assign]
+        state = desk.state(NOW)
+        assert state.book.goal_progress == 0.32 and state.enabled  # shown, not a lock
+        desk.manual_state = lambda now: replace(original(now), manual_day_pnl_btc=goal * 1.5)  # type: ignore[method-assign]
+        state = desk.state(NOW)
+        assert state.book.goal_progress == 1.5 and state.enabled and not state.book.blocked
+        assert ManualStateData.model_validate_json(state.model_dump_json()).book.goal_btc == goal
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_the_monitor_reads_a_state_from_a_bot_before_the_goal() -> None:
+    book = {"day_pnl_btc": 0.0, "week_pnl_btc": 0.0, "daily_drawdown_btc": -0.0001,
+            "weekly_drawdown_btc": -0.0003, "blocked": False, "reason": None}  # fmt: skip
+    parsed = ManualBookData.model_validate(book)
+    assert parsed.goal_btc is None and parsed.goal_progress is None
+
+
+# --- C7 (PRD v3.33, #277): a stop halt ends when the stop rests again -------------------------
+
+
+def test_a_refused_then_placed_stop_lifts_the_halt_and_the_next_entry_goes(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        client = world.client
+        assert client is not None
+        world.fake.refuse_stops = 1
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_unprotected(world, placed.label, 43_500.0)
+        assert client.halted and client.state.halt_cause == "stop"
+        await world.tick(NOW + timedelta(seconds=1))  # placed again, read back: lifted
+        assert stops_cover(world, placed.label)
+        assert client.halted is None
+        [lifted] = [x for x in world.events("bot") if x.get("status") == "halt lifted"]
+        assert lifted["reason"] == (
+            f"halt lifted: stop {placed.label}-stop resting, position matches"
+        )
+        assert "refused" in lifted["halt"] or "failed" in lifted["halt"]
+        second = await bot.manual.execute(
+            command("order", NOW + timedelta(seconds=2), side="buy", price=43_400.0),
+            NOW + timedelta(seconds=2),
+        )
+        assert second.ok, second.reason
+        assert len(world.entry_calls()) == 2
+        await client.close()
+
+    run(scenario)
+
+
+def test_a_stop_not_resting_yet_keeps_the_halt(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        client = world.client
+        assert client is not None
+        world.fake.refuse_stops = 1
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_unprotected(world, placed.label, 43_500.0)
+        halt = client.halted
+        assert await client.lift_stop_halt() is None  # refused: not resting by the bot's view
+        assert client.halted == halt
+        assert await client.replace_stop(placed.label)  # resting by the bot's own view...
+        stop_id = next(o for o, v in world.fake.open.items() if v["label"].endswith("-stop"))
+        del world.fake.open[stop_id]  # ...but the exchange does not list it
+        assert await client.lift_stop_halt() is None
+        assert client.halted == halt and client.state.halt_cause == "stop"
+        refused = await bot.manual.execute(command("order", side="buy", price=43_400.0), NOW)
+        assert refused.status == "refused" and "trading halted" in (refused.reason or "")
+        await client.close()
+
+    run(scenario)
+
+
+def test_a_position_mismatch_keeps_the_stop_halt(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        client = world.client
+        assert client is not None
+        world.fake.refuse_stops = 1
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_unprotected(world, placed.label, 43_500.0)
+        world.fake.position += 10.0  # the exchange holds what the bot's fills do not explain
+        await world.tick(NOW + timedelta(seconds=1))
+        assert stops_cover(world, placed.label)  # the stop rests again...
+        assert client.halted and "exchange position" in client.halted  # ...the halt stays
+        assert client.state.halt_cause == "other"
+        assert not [x for x in world.events("bot") if x.get("status") == "halt lifted"]
+        await client.close()
+
+    run(scenario)
+
+
+def test_a_mismatch_halt_never_lifts_on_its_own(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        client = world.client
+        assert client is not None
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_limit(world, placed.label, 43_500.0)
+        client.state.halt("before an entry, the exchange position is 610 USD")
+        client.state.halt("protective stop x-stop failed: refused", stop="x-stop")
+        assert client.state.halt_cause == "other" and not client.state.stop_halt
+        for second in range(1, 15, 3):
+            await world.tick(NOW + timedelta(seconds=second))
+        assert client.halted == "before an entry, the exchange position is 610 USD"
+        assert await client.lift_stop_halt() is None
+        assert client.state.lift_stop_halt(world.fake.open.values(), world.fake.position) is None
+        assert not [x for x in world.events("bot") if x.get("status") == "halt lifted"]
+        await client.close()
+
+    run(scenario)

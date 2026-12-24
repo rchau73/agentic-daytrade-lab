@@ -42,7 +42,7 @@ function state(over: object = {}) {
     max_slices: 5,
     trade: null,
     orders: [],
-    book: { day_pnl_btc: 0, week_pnl_btc: 0, daily_drawdown_btc: -0.0002, weekly_drawdown_btc: -0.0006, blocked: false, reason: null },
+    book: { day_pnl_btc: 0, week_pnl_btc: 0, daily_drawdown_btc: -0.0002, weekly_drawdown_btc: -0.0006, blocked: false, reason: null, goal_btc: null, goal_progress: null },
     auto: { on: true, switch: "trading", since: null, by: null },
     ...over,
   });

@@ -50,8 +50,14 @@ P&L out (`AccountState.day_pnl_btc` is already that), and a manual trade's order
 (`AccountState.manual`) answer to the manual limits instead, from the manual trades' P&L only
 (`manual_day_pnl_btc`, `manual_week_pnl_btc`): -0.5 % of B a day, -1.5 % of B a week
 (`c13_limits`). Reached: no manual entry until 00:00 UTC (Monday 00:00 UTC), and the open manual
-trade is closed at the daily one. Size B / 5 a click (C2, the quiet-day factor included), at most 5
-slices; C7 (an OCO bracket from the fill), C9, C10 and C11 apply unchanged.
+trade is closed at the daily one. At most 5 slices; C7 (an OCO bracket from the fill), C9, C10 and
+C11 apply unchanged.
+
+**The manual size** (C13, PRD v3.33, `docs/product/decisions/2026-12-24-manual-size-3x.md`): a
+click is `manual_size_multiplier` (3) x the C2 slice (`manual_slice_amount`): 3 x B / 5 on a normal
+day, 3 x B / 10 on a quiet day. The manual limits and the manual daily goal (+1 % of B,
+`manual_daily_goal_pct`, shown, not a lock) are not scaled: they stay on B in BTC. The drawdown cap
+holds every manual slice to the manual drawdown left (`drawdown_room` on a manual state).
 
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
@@ -113,6 +119,10 @@ class ConstitutionConfig(BaseModel, frozen=True):
     # C13 (2026-12-24, #269): the manual trades' own drawdowns, of the same B_btc, manual P&L only.
     manual_daily_drawdown_pct: float = Field(default=0.005, gt=0)  # -0.5 % of B a day
     manual_weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # -1.5 % of B a week
+    # C13 (2026-12-24, PRD v3.33): a manual click is this many C2 slices (3 x B / 5, 3 x B / 10 on
+    # a quiet day). The manual limits above and the goal below are not scaled.
+    manual_size_multiplier: float = Field(default=3.0, ge=1)
+    manual_daily_goal_pct: float = Field(default=0.01, gt=0)  # +1 % of B, shown, not a lock
     # C2's drawdown cap: the costs of a stop.
     taker_fee: float = Field(default=0.0005, ge=0, lt=0.01)
     """The taker fee when the exchange's own quote was not read (BTC-PERPETUAL: 0.05 %)."""
@@ -347,6 +357,20 @@ def slice_amount(b: float, config: ConstitutionConfig, size_factor: float = 1.0)
     return math.floor(b * size_factor / config.slices_per_trade / step + EPSILON) * step
 
 
+def manual_slice_amount(b: float, config: ConstitutionConfig, size_factor: float = 1.0) -> float:
+    """C13 (PRD v3.33): one manual click, `manual_size_multiplier` (3) x the C2 slice, rounded
+    down to the contract: 3 x B / 5, or 3 x B / 10 on a quiet day (0: below one contract)."""
+    step = config.contract_usd
+    one = slice_amount(b, config, size_factor)
+    return math.floor(one * config.manual_size_multiplier / step + EPSILON) * step
+
+
+def manual_goal(b_btc: float, config: ConstitutionConfig) -> float:
+    """C13 (PRD v3.33): the manual book's daily goal in BTC, +1 % of B_btc to the satoshi. Shown
+    with its progress; not a lock (the owner may keep trading after it)."""
+    return round(config.manual_daily_goal_pct * b_btc, BTC_PLACES) if b_btc > 0 else 0.0
+
+
 # --- C2: the drawdown cap on every slice ---------------------------------------------------------
 
 
@@ -549,14 +573,16 @@ def check_order(
     if state.b_btc <= 0:
         return Refused("C1", "no B in BTC: the day's book has no index to fix B in BTC")
 
-    # C2: at most 5 slices of B/5 open (B/10 on a quiet day, #214); a re-entry only replaces a
-    # realised slice.
+    # C2: at most 5 slices of B/5 open (B/10 on a quiet day, #214; 3 x that for a manual trade,
+    # C13); a re-entry only replaces a realised slice.
     if state.open_slices + order.slices > config.slices_per_trade:
         return Refused(
             "C2",
             f"{state.open_slices} slices open + {order.slices} > {config.slices_per_trade}",
         )
     per_slice = b * state.size_factor / config.slices_per_trade
+    if state.manual:  # C13 (PRD v3.33): a manual slice is 3 x the C2 slice
+        per_slice *= config.manual_size_multiplier
     slice_limit = per_slice * order.slices * (1 + config.slice_tolerance)
     if order.amount > slice_limit:
         return Refused(

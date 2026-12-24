@@ -199,6 +199,8 @@ LATE_ENTRY = "late entry"
 RECONCILE_EVERY = timedelta(seconds=10)
 """How often a trade that should be flat, but is not by the order client's state, asks the
 exchange (#175): only in that state, so a normal tick makes no call."""
+HALT_CHECK_EVERY = timedelta(seconds=2)
+"""How often a stop halt is checked against the exchange to lift it (C7, PRD v3.33)."""
 EXCHANGE_FLAT = "exchange flat"
 """`trade closed`'s reason when trading was halted, the bot's own fills still holding the trade
 open, and the exchange showed it flat (#242): a close the bot never saw, such as a stop fill lost
@@ -372,6 +374,7 @@ class Bot:
         self.profile_5m: dict[str, Any] = {}
         """The anchored volume profile at the same close (#247, `vp_...`): recorded only."""
         self.reconciled_at: datetime | None = None
+        self.halt_checked_at: datetime | None = None  # the last stop-halt check (C7)
         """When the exchange was last asked whether a trade that should be flat is (#175)."""
         self.exchange_flat = False
         """That ask's answer, kept until the next one (#242)."""
@@ -566,6 +569,7 @@ class Bot:
         await self._on_flow(now)
         await self._sync(now)
         await self.manual.sync(now)
+        await self._lift_stop_halt(now)
         self.manual.write_state(now)
         if self.shadow is not None:
             self.shadow.tick(now)
@@ -1773,6 +1777,22 @@ class Bot:
         self.journal.write(now, bj.TRADE_CLOSED, trade=trade.trade, reason=reason)
         self.trade = None
         self.exchange_flat = False
+
+    async def _lift_stop_halt(self, now: datetime) -> None:
+        """C7 (PRD v3.33): a halt caused by a refused or dropped stop ends when the stop placed
+        again rests on the exchange (read back) and the position matches the fills; entries
+        resume, the bot's and the manual book's, with no restart. Asked when the client's own
+        view has every such stop resting, at most every `HALT_CHECK_EVERY`. Any other halt
+        stays until a restart."""
+        if not self.client.state.halt_stops_resting():
+            return
+        if self.halt_checked_at is not None and now - self.halt_checked_at < HALT_CHECK_EVERY:
+            return
+        self.halt_checked_at = now
+        halt = self.client.halted
+        lifted = await self.client.lift_stop_halt()
+        if lifted is not None:
+            self.journal.write(now, bj.BOT, status="halt lifted", reason=lifted, halt=halt)
 
     async def _end_if_halted_flat(self, now: datetime) -> bool:
         """Trading halted and the exchange flat, with no order there that could open one, while

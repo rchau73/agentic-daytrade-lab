@@ -365,7 +365,11 @@ class ManualTradeData(_Model):
 
 class ManualBookData(_Model):
     """The manual book (C13): the manual trades' net P&L today and this week in BTC, their
-    limits (-0.5 % and -1.5 % of B, negative), and `blocked` with the reason at a limit."""
+    limits (-0.5 % and -1.5 % of B, negative), and `blocked` with the reason at a limit.
+
+    `goal_btc` (PRD v3.33): the manual daily goal, +1 % of B in BTC, not scaled with the 3x
+    manual size; `goal_progress` the day's P&L over it (0.32: 32 %; negative on a losing day,
+    above 1 past the goal). Shown, not a lock. None with no B (and from a bot before v3.33)."""
 
     day_pnl_btc: float | None
     week_pnl_btc: float | None
@@ -373,6 +377,8 @@ class ManualBookData(_Model):
     weekly_drawdown_btc: float | None
     blocked: bool
     reason: str | None
+    goal_btc: float | None = None
+    goal_progress: float | None = None
 
 
 class BotAutoData(_Model):

@@ -30,6 +30,13 @@ Three rules carry the design:
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
   bot's own fills: `halted` says why, and no new entry is sent.
+- **A stop halt ends when the stop rests again** (C7, PRD v3.33,
+  `docs/product/decisions/2026-12-24-manual-size-3x.md`). The halt's cause is kept
+  (`halt_cause`): a protective stop refused, rejected or unanswered is a `stop` halt, naming its
+  stops (`halt_stops`); anything else (a foreign order or trade, a position mismatch, a reconnect)
+  is `other`, and an `other` halt overrides a `stop` one. A stop halt lifts (`lift_stop_halt`) once
+  the exchange lists each of its stops resting and its position matches the bot's fills; an
+  `other` halt stays until a restart.
 - **A restart takes over the open trade (#109).** The bot's journal names the entries and exits
   of its open trade (`Adoption`); `adopt` registers them under their own labels, the account's
   trades since the trade began are replayed through `on_trade` (fills, stops fired, exits), and
@@ -54,6 +61,7 @@ EPSILON = 1e-9
 
 # Deribit's order_state values
 OPEN_STATES = frozenset({"open", "untriggered"})
+HaltCause = Literal["stop", "other"]
 FINAL_STATES = frozenset({"filled", "cancelled", "rejected"})
 
 
@@ -333,6 +341,11 @@ class ExecutionState:
         self.exit_orders: dict[str, ExitOrder] = {}
         """Resting exit label (`-x<step>`) -> its reduce-only limit (#130)."""
         self.halted: str | None = None
+        self.halt_cause: HaltCause | None = None
+        """Why `halted`: `stop` (a protective stop refused or dropped: it may lift, C7) or
+        `other` (stays until a restart). None with `halted` set directly: `other`."""
+        self.halt_stops: set[str] = set()
+        """A stop halt's protective stop labels: each must rest again before it lifts."""
         self.fills: list[Fill] = []
         """Every fill linked to the bot's own orders, in arrival order (the run's log reads it)."""
 
@@ -629,7 +642,7 @@ class ExecutionState:
         entry = self.entries.get(label.removesuffix(STOP_SUFFIX))
         if entry is not None and entry.stop is not None and not entry.stop.resting:
             entry.stop.refused = True
-        self.halt(f"protective stop {label} failed: {reason}")
+        self.halt(f"protective stop {label} failed: {reason}", stop=label)
 
     def forget_refused(self, label: str) -> None:
         """Drop an entry the exchange refused, nothing sent nor filled, so the same slice may
@@ -644,9 +657,62 @@ class ExecutionState:
         if not entry.order_ids and entry.filled <= EPSILON:
             entry.refused = True
 
-    def halt(self, reason: str) -> None:
-        if self.halted is None:
-            self.halted = reason
+    def halt(self, reason: str, stop: str | None = None) -> None:
+        """No new entry. `stop`: the protective stop whose refusal or loss halts (C7: the halt
+        may lift when it rests again); else any other cause, which only a restart ends and which
+        overrides a stop halt."""
+        if stop is not None:
+            if self.halted is None:
+                self.halted, self.halt_cause = reason, "stop"
+            if self.halt_cause == "stop":
+                self.halt_stops.add(stop)
+            return
+        if self.halted is None or self.halt_cause == "stop":
+            self.halted, self.halt_cause = reason, "other"
+            self.halt_stops.clear()
+
+    @property
+    def stop_halt(self) -> bool:
+        """Halted only by protective stops (C7): it may lift (`lift_stop_halt`)."""
+        return self.halted is not None and self.halt_cause == "stop"
+
+    def halt_stops_resting(self) -> bool:
+        """Every stop of a stop halt rests by the bot's own view (or its slice is gone): worth
+        asking the exchange."""
+        return self.stop_halt and all(self._stop_resting(label) for label in self.halt_stops)
+
+    def _stop_resting(self, label: str) -> bool:
+        entry = self.entries.get(label.removesuffix(STOP_SUFFIX))
+        return entry is not None and entry.stop is not None and entry.stop.resting
+
+    def lift_stop_halt(
+        self, open_orders: Iterable[Mapping[str, Any]], exchange_size: float
+    ) -> str | None:
+        """C7 (PRD v3.33): end a stop halt when the exchange, read back, lists every one of its
+        stops resting and its position matches the bot's own fills. Returns the journal's line
+        ("halt lifted: stop <label> resting, position matches"), or None while it stays. A
+        mismatch turns it into an `other` halt (a restart ends it); an `other` halt never lifts."""
+        if not self.stop_halt:
+            return None
+        mismatch = self.check_position(exchange_size)
+        if mismatch is not None:
+            self.halt(f"while a stop halt, {mismatch}")
+            return None
+        listed = {
+            str(o.get("label")): o
+            for o in open_orders
+            if o.get("instrument_name", self.instrument) == self.instrument
+        }
+        for label in self.halt_stops:
+            order = listed.get(label)
+            if order is None or str(order.get("order_state", "")) not in OPEN_STATES:
+                return None
+            if not self._stop_resting(label):
+                return None
+        stops = ", ".join(sorted(self.halt_stops))
+        self.halted, self.halt_cause = None, None
+        self.halt_stops.clear()
+        return f"halt lifted: stop {stops} resting, position matches"
 
     # --- what the exchange says ---------------------------------------------------------------
 
@@ -693,7 +759,7 @@ class ExecutionState:
                 stop.exchange_trigger = float(order["trigger_price"])
         stop.filled_by_orders[order_id] = filled
         if state == "rejected":
-            self.halt(f"protective stop {stop.label} rejected by the exchange")
+            self.halt(f"protective stop {stop.label} rejected by the exchange", stop=stop.label)
             return []
         return self._protect(entry)
 
