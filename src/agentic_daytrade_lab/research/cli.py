@@ -20,6 +20,10 @@
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #267
+    adl-research playbook-replay --single [--negative-gamma-buys flow] \
+        [--reentry-min-stop-points 50] [--runner-to-next-range] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/owner-variants.md
+                                 # one ReplayConfig, its config block (the 2026-12-24 variants)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -37,6 +41,7 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -62,6 +67,7 @@ from agentic_daytrade_lab.research import (
     weekend_sigma,
 )
 from agentic_daytrade_lab.research.downloads import fetch_dvol, http_get, rebuild_trades
+from agentic_daytrade_lab.research.playbook_replay import ReplayConfig
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DEFAULT_ROOT,
@@ -179,6 +185,36 @@ def _parser() -> argparse.ArgumentParser:
         "out of the way), from --first to --last",
     )
     pr.add_argument(
+        "--single",
+        action="store_true",
+        help="one replay of the configuration the options below give (C3-C5 out of the way), "
+        "from --first to --last, with its config block, in its own block of the report",
+    )
+    pr.add_argument(
+        "--negative-gamma-buys",
+        choices=("off", "flow"),
+        default="off",
+        help="with --single: 'flow' allows a buy at a put range in negative gamma when the flow "
+        "gate is go with at least --negative-gamma-min-net-usd of net buying",
+    )
+    pr.add_argument(
+        "--negative-gamma-min-net-usd",
+        type=float,
+        default=ReplayConfig.negative_gamma_min_net_usd,
+        help="with --negative-gamma-buys flow: the net aggressive volume needed (USD)",
+    )
+    pr.add_argument(
+        "--reentry-min-stop-points",
+        type=float,
+        default=None,
+        help="with --single: each v3.31 re-entry's stop at least this many points from its entry",
+    )
+    pr.add_argument(
+        "--runner-to-next-range",
+        action="store_true",
+        help="with --single: the last exit rests at the near edge of the range after X5's",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -255,6 +291,27 @@ def _parser() -> argparse.ArgumentParser:
         "--fresh", action="store_true", help="forget the replays kept from an earlier run"
     )
     return p
+
+
+def _variant_flags(args: argparse.Namespace) -> bool:
+    """A --single option was given away from its default."""
+    return (
+        args.negative_gamma_buys != "off"
+        or args.negative_gamma_min_net_usd != ReplayConfig.negative_gamma_min_net_usd
+        or args.reentry_min_stop_points is not None
+        or args.runner_to_next_range
+    )
+
+
+def single_config(args: argparse.Namespace) -> ReplayConfig:
+    """The `ReplayConfig` of `--single`: the defaults and the options given, named by them."""
+    cfg = ReplayConfig(
+        negative_gamma_buys=args.negative_gamma_buys,
+        negative_gamma_min_net_usd=args.negative_gamma_min_net_usd,
+        reentry_min_stop_points=args.reentry_min_stop_points,
+        runner_to_next_range=args.runner_to_next_range,
+    )
+    return replace(cfg, name=playbook_study.config_name(cfg))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -337,6 +394,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and (args.single or _variant_flags(args)):
+        if not args.single:
+            print("--negative-gamma-buys, --reentry-min-stop-points and --runner-to-next-range "
+                  "need --single")  # fmt: skip
+            return 2
+        return playbook_study.run_single(
+            store, args.report, single_config(args), args.first, args.last
+        )
     if args.command == "playbook-replay" and args.reentry_v331:
         return averages_pullbacks.run_v331(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.averages_pullbacks:

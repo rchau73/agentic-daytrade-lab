@@ -16,13 +16,19 @@ for today's playbook and the chosen variant. A trade belongs to the day its firs
   above), so a losing morning does not stop the afternoon's trades: the per-trade edge, with
   more trades. The variants and the splits are read on it.
 - *Checks:* the hourly rows as stored (no repricing), spot bars everywhere, the flow gate off.
+
+**One configuration** (`run_single`, `--single`): one replay of a `ReplayConfig` (C3-C5 out of
+the way) from `--first` to `--last`, its config block (every option away from its default) and
+its trades and slices, written in its own block of the report: the owner's 2026-12-24 variants
+(negative-gamma buys on flow, a floor on the re-entries' stop, the last exit to the next range)
+side by side with the baseline.
 """
 
 import json
 import math
 import statistics
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +36,7 @@ from typing import Any
 import httpx
 import numpy as np
 
+from agentic_daytrade_lab.data.atomic import write_text
 from agentic_daytrade_lab.research import walls_history
 from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.playbook_replay import (
@@ -685,3 +692,199 @@ def dump_trades(run: Run, path: Path) -> None:
                 )
                 + "\n"
             )
+
+
+# --------------------------------------------------------------------------- one configuration
+
+SINGLE_KEY = "playbook-replay-single"
+
+
+def config_name(config: ReplayConfig) -> str:
+    """A run's name from the options it changes: "baseline" when none."""
+    parts = []
+    for name, value in config.changed().items():
+        if name == "negative_gamma_buys":
+            parts.append(
+                f"negative-gamma buys on flow ≥ {config.negative_gamma_min_net_usd:,.0f} USD"
+            )
+        elif name == "reentry_min_stop_points":
+            parts.append(f"re-entry stop ≥ {value:g} points")
+        elif name == "runner_to_next_range":
+            parts.append("last exit to the next range")
+        elif name != "negative_gamma_min_net_usd":  # named with the buys; alone it does nothing
+            parts.append(f"{name}={value}")
+    return " + ".join(parts) or "baseline"
+
+
+def config_block(config: ReplayConfig) -> list[str]:
+    """Every option of the run, the ones away from their defaults in bold."""
+    changed = config.changed()
+    lines = [f"Config: **{config.name}**", "", "| option | value |", "|---|---|"]
+    for fld in fields(config):
+        if fld.name == "name":
+            continue
+        value = getattr(config, fld.name)
+        text = f"`{value}`"
+        lines.append(f"| {fld.name} | **{text}** |" if fld.name in changed else
+                     f"| {fld.name} | {text} |")  # fmt: skip
+    return lines
+
+
+@dataclass(frozen=True)
+class SliceResult:
+    """One entered slice: its points (on the trade's side, the USD-weighted exit), net BTC, how
+    long it was held and whether a stop (or the time stop) closed any of it."""
+
+    label: str
+    points: float
+    bp: float
+    pnl_btc: float
+    minutes: float
+    stopped: bool
+
+
+def slice_results(trades: Sequence[ReplayTrade]) -> list[SliceResult]:
+    out: list[SliceResult] = []
+    for t in trades:
+        for e in t.entries:
+            closed = [x for x in t.fills if x.label == e.label and x.kind != "entry"]
+            usd = sum(x.usd for x in closed)
+            if usd <= 0:
+                continue
+            exit_price = usd / sum(x.usd / x.price for x in closed)
+            points = t.side * (exit_price - e.price)
+            out.append(
+                SliceResult(
+                    e.label, points, points / e.price * 1e4,
+                    e.pnl_btc + sum(x.pnl_btc for x in closed),
+                    (max(x.time for x in closed) - e.time).total_seconds() / 60,
+                    any(x.kind in ("stop", "time stop") for x in closed),
+                )
+            )  # fmt: skip
+    return out
+
+
+def _median(xs: Sequence[float]) -> float:
+    return statistics.median(xs) if xs else math.nan
+
+
+def slice_summary(results: Sequence[SliceResult]) -> dict[str, float]:
+    """The figures the owner's 2026-12-24 manual trades are read against."""
+    wins = [x for x in results if x.pnl_btc > 0]
+    losses = [x for x in results if x.pnl_btc <= 0]
+    stopped = [x for x in results if x.stopped]
+    mean_win = statistics.fmean(x.pnl_btc for x in wins) if wins else math.nan
+    mean_loss = statistics.fmean(x.pnl_btc for x in losses) if losses else math.nan
+    payoff = mean_win / -mean_loss if wins and losses and mean_loss < 0 else math.nan
+    return {
+        "slices": len(results),
+        "wins": len(wins),
+        "stopped": len(stopped),
+        "stopped_median_points": _median([x.points for x in stopped]),
+        "stopped_median_bp": _median([x.bp for x in stopped]),
+        "stopped_median_minutes": _median([x.minutes for x in stopped]),
+        "win_median_points": _median([x.points for x in wins]),
+        "win_median_bp": _median([x.bp for x in wins]),
+        "win_median_minutes": _median([x.minutes for x in wins]),
+        "payoff": payoff,
+    }
+
+
+def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any]]:
+    cfg = run.config
+    filled = run.filled
+    results = slice_results(filled)
+    ss = slice_summary(results)
+    ng = [t for t in filled if t.negative_gamma_flow]
+    goals = [t for t in filled if t.runner_goal is not None]
+    lines = [
+        f"### {cfg.name}, {first} → {last} (C3-C5 out of the way)",
+        "",
+        *config_block(cfg),
+        "",
+        *table(
+            [
+                ("in sample (to 11-25)", in_sample(filled)),
+                ("out of sample (11-26 on)", out_of_sample(filled)),
+                ("all", filled),
+            ]
+        ),
+        "",
+        "Slices (the owner's 2026-12-24: stopped median -53.5 points, -11 bp, 0.8 min; winners "
+        "+149 points, +31 bp, 5.6 min; payoff 4.85):",
+        "",
+        "| slices | winners | stopped | stopped: median points (bp), minutes | winners: median "
+        "points (bp), minutes | payoff |",
+        "|---|---|---|---|---|---|",
+        f"| {ss['slices']:,.0f} | {ss['wins']:,.0f} | {ss['stopped']:,.0f} "
+        f"| {f(ss['stopped_median_points'], 1)} ({f(ss['stopped_median_bp'], 1)}), "
+        f"{ss['stopped_median_minutes']:.1f} "
+        f"| {f(ss['win_median_points'], 1)} ({f(ss['win_median_bp'], 1)}), "
+        f"{ss['win_median_minutes']:.1f} | {ss['payoff']:.2f} |",
+        "",
+        f"Negative-gamma buys opened on the flow: {len(ng)} trades "
+        f"({sum(t.pnl_btc for t in ng):+.5f} BTC). Re-entries filled: "
+        f"{sum(t.re_fills for t in filled)}, their stop moved by the floor: "
+        f"{sum(t.re_widened for t in filled)}. Trades whose last exit aimed at the next range: "
+        f"{len(goals)}.",
+    ]
+    sidecar = {
+        "config": {"name": cfg.name, **{k: _jsonable(v) for k, v in cfg.changed().items()}},
+        "first": first.isoformat(),
+        "last": last.isoformat(),
+        "trades": len(filled),
+        "pnl_btc": sum(t.pnl_btc for t in filled),
+        "mean_bp": statistics.fmean(t.bp for t in filled) if filled else None,
+        "slices": {
+            k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in ss.items()
+        },
+        "negative_gamma_trades": len(ng),
+        "reentries_widened": sum(t.re_widened for t in filled),
+        "runner_goal_trades": len(goals),
+    }
+    return "\n".join(lines), sidecar
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, timedelta):
+        return value.total_seconds()
+    if isinstance(value, tuple):
+        return [str(x) for x in value]
+    return value
+
+
+def _slug(name: str) -> str:
+    keep = "".join(c if c.isalnum() else "-" for c in name.lower())
+    return "-".join(x for x in keep.split("-") if x)
+
+
+def write_single(report: Path, text: str, key: str) -> None:
+    """The run's text between its own markers in `report` (added at the end the first time):
+    the prose and the other runs' blocks are kept."""
+    start, end = f"<!-- {key}:start -->", f"<!-- {key}:end -->"
+    doc = report.read_text() if report.exists() else ""
+    if start not in doc:
+        doc = f"{doc.rstrip()}\n\n{start}\n{end}\n".lstrip()
+    head, rest = doc.split(start, 1)
+    tail = rest.split(end, 1)[1]
+    write_text(report, f"{head}{start}\n{text}\n{end}{tail}")
+
+
+def run_single(
+    store: ResearchStore, report: Path | None, config: ReplayConfig, first: date, last: date
+) -> int:
+    """One replay of `config` from `first` to `last`, C3-C5 out of the way."""
+    inputs = load(store, first, last)
+    if not inputs.chains:
+        print("no option chains: run `adl-history import` first")
+        return 1
+    run_, _ = replay(inputs, config, limits=False, first=first, last=last)
+    text, sidecar = render_single(run_, first, last)
+    print(text)
+    if report is not None:
+        key = f"{SINGLE_KEY}:{_slug(config.name)}:{first}:{last}"
+        write_single(report, text, key)
+        body = {"updated": date.today().isoformat(), "doc": str(report), **sidecar}
+        name = f"{SINGLE_KEY}-{_slug(config.name)}-{first}-{last}.json"
+        write_text(report.with_name(name), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
+    return 0
