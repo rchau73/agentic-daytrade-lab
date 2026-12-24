@@ -8,6 +8,7 @@ import type {
   CandleHistory,
   FreshnessData,
   IndicatorData,
+  ManualStateData,
   MarketMessage,
   OpenTradeData,
   SigmaData,
@@ -91,6 +92,8 @@ export class MarketStore {
   statusRevision = 0;
   levels: Levels = { walls: [], wallsKnown: false, sigma: undefined, revision: 0 };
   trades: Trades = { events: [], open: undefined, revision: 0 };
+  /** The manual desk (#269): the bot's state for manual trading; the chart UI is #270. */
+  manual: ManualStateData | null = null;
 
   constructor() {
     for (const tf of TIMEFRAMES) {
@@ -154,6 +157,11 @@ export class MarketStore {
         events: mergeTradeEvents(this.trades.events, message.data),
         revision: this.trades.revision + 1,
       };
+      this.emit();
+      return;
+    }
+    if (message.type === "manual_state") {
+      this.manual = message.data;
       this.emit();
       return;
     }

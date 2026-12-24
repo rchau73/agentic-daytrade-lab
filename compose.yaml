@@ -136,6 +136,9 @@ services:
   # "I'd take this" (#203): the owner's cases go to the `cases` volume, its other writable mount.
   # Its own volume, not `settings`: the bot mounts `settings` (read only) and must never see a
   # case, so the bot does not mount `cases` at all; the analyst reads it, read only.
+  # Manual trading (#269): the owner's orders go to the `manual` volume, its third writable mount,
+  # as command files the bot reads (read only) and executes; the bot answers in its own `bot`
+  # volume. The monitor never gets the trading key: one writer, the bot.
   monitor:
     <<: *recorder
     command: ["adl-monitor", "--host", "0.0.0.0", "--port", "8000", "--journal-root", "/app/bot", "--reports-root", "/app/reports"]
@@ -146,6 +149,7 @@ services:
       - ADL_SETTINGS_DIR=/app/settings    # the Settings page's widths (#166)
       - ADL_CASES_DIR=/app/cases          # the owner's "I'd take this" cases (#203)
       - ADL_MARKETS_ROOT=/app/research-data  # BTC and markets' summary (#217), read only
+      - ADL_MANUAL_DIR=/app/manual        # the owner's manual commands, for the bot (#269)
       - DERIBIT_READ_CLIENT_ID=${DERIBIT_READ_CLIENT_ID:-}
       - DERIBIT_READ_CLIENT_SECRET=${DERIBIT_READ_CLIENT_SECRET:-}
       - DERIBIT_ENV=${DERIBIT_ENV:-}
@@ -161,6 +165,7 @@ services:
       - settings:/app/settings            # writable: the wall ranges' widths (#166), the test-mode switch (#227)
       - reports:/app/reports:ro           # the analyst's reports, the Research page (#180)
       - cases:/app/cases                  # writable: the owner's cases journal only (#203)
+      - manual:/app/manual                # writable: the manual commands only (#269)
       # BTC and markets (#217): only the summary's folder of the research store, read only
       - ${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset:ro
     healthcheck:                # healthy: the server answers (the stream's state is on the page)
@@ -218,6 +223,8 @@ services:
       - DERIBIT_ENV=testnet
       # The defended levels' shadow thresholds (#178), reread each minute: read only here.
       - ADL_SETTINGS_DIR=/app/settings
+      # The owner's manual commands from the monitor (#269): read only here, executed by the bot.
+      - ADL_MANUAL_DIR=/app/manual
     stop_signal: SIGINT
     healthcheck:                # healthy: the order client was connected under 5 minutes ago (#242)
       test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "bot", "${ADL_ASSET:-BTC}", "--root", "/app/bot"]
@@ -230,6 +237,7 @@ services:
       - ${ADL_DATA_DIR:-data}:/app/data:ro
       - bot:/app/bot
       - settings:/app/settings:ro
+      - manual:/app/manual:ro             # the monitor's manual commands (#269), read only
 
   # The AI analyst (#180, PRD E6): a report each night on the live and shadow trades, and the
   # week's on Saturday's night. It sleeps by day and works only from 01:00 to 06:00 BRT, when the
@@ -271,3 +279,4 @@ volumes:
                 # trading_mode.json, the test-mode switch (#227: the monitor writes, the bot reads)
   reports:      # the analyst's reports (#180), written by the analyst, read by the monitor
   cases:        # the owner's "I'd take this" cases (#203): the monitor writes, the analyst reads
+  manual:       # the owner's manual commands (#269): the monitor writes, the bot reads and executes

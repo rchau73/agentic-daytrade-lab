@@ -41,6 +41,11 @@ export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level
 export type ShadowDirection = "up" | "down";
 export type VpAnchorKind = "swing high" | "swing low" | "day open";
 export type VpPosition = "inside" | "above" | "below";
+export type ManualRole = "entry" | "stop" | "target";
+export type ManualOrderType = "stop_limit" | "limit" | "market" | "stop_market";
+export type ManualOrderStatus = "planned" | "sending" | "resting";
+export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
+export type BotSwitch = "trading" | "pause" | "flatten";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -236,6 +241,15 @@ export interface OpenTradeMessage {
   ts: string;
   type: "open_trade";
   data: OpenTradeData | null;
+}
+
+/** The manual desk (#269); `data` null when the bot never wrote one. */
+export interface ManualStateMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "manual_state";
+  data: ManualStateData | null;
 }
 
 /** `GET /api/candles`: the window's candles and their indicators, oldest first. */
@@ -1293,6 +1307,112 @@ export interface VolumeProfileData {
   bins: VolumeBinData[];
 }
 
-export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage;
+/** One order of the manual trade (#269): a pending entry, or a slice's stop or target. */
+export interface ManualOrderData {
+  label: string;
+  role: ManualRole;
+  slice: number;
+  side: TradeSide;
+  type: ManualOrderType;
+  price: number;
+  trigger_price: number | null;
+  amount: number;
+  filled: number;
+  status: ManualOrderStatus;
+  entry_label: string;
+  pinned: boolean;
+  levels: string[];
+  reason: string | null;
+}
+
+/** The manual position (#269): side, slices open, USD filled and open, the average entry */
+export interface ManualTradeData {
+  trade_id: string;
+  side: TradeSide;
+  opened_at: string;
+  slices: number;
+  filled: number;
+  open: number;
+  average_entry: number | null;
+  unrealized_pnl_btc: number | null;
+  unrealized_pnl_usd: number | null;
+}
+
+/** The manual book (C13): the manual trades' net P&L today and this week in BTC, their */
+export interface ManualBookData {
+  day_pnl_btc: number | null;
+  week_pnl_btc: number | null;
+  daily_drawdown_btc: number | null;
+  weekly_drawdown_btc: number | null;
+  blocked: boolean;
+  reason: string | null;
+}
+
+/** The bot's automatic trading (#269): `on` false is the pause switch `deploy.sh stop-bot` */
+export interface BotAutoData {
+  on: boolean;
+  switch: BotSwitch;
+  since: string | null;
+  by: string | null;
+}
+
+/** `GET /api/manual/state` and the `manual_state` message (#269): the manual desk as the bot */
+export interface ManualStateData {
+  asset: string;
+  as_of: string;
+  run: string | null;
+  stale: boolean;
+  enabled: boolean;
+  disabled_reason: string | null;
+  bot_trade_open: boolean;
+  last_price: number | null;
+  slice_usd: number | null;
+  max_slices: number;
+  trade: ManualTradeData | null;
+  orders: ManualOrderData[];
+  book: ManualBookData;
+  auto: BotAutoData;
+}
+
+/** The answer to a manual POST (#269). `status` "done" (`ok`), "refused" (a rule or the */
+export interface ManualResult {
+  id: string;
+  kind: string;
+  status: ManualResultStatus;
+  ok: boolean;
+  reason: string | null;
+  label: string | null;
+  at: string;
+}
+
+/** `POST /api/manual/order`: one slice, `side` buy (long) or sell (short), at `price` (the */
+export interface ManualOrderRequest {
+  side: TradeSide;
+  price: number | null;
+  market: boolean;
+}
+
+/** `POST /api/manual/move`: the order's label and its new price. */
+export interface ManualMoveRequest {
+  order: string;
+  price: number;
+}
+
+/** `POST /api/manual/cancel`: a pending entry's label (its bracket goes with it). */
+export interface ManualCancelRequest {
+  order: string;
+}
+
+/** `POST /api/bot/auto`: the bot's automatic trading on or off. */
+export interface BotAutoRequest {
+  on: boolean;
+}
+
+/** `GET /api/manual/session`: the page's token for the manual POSTs (`X-ADL-Token`). */
+export interface ManualSession {
+  token: string;
+}
+
+export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage;
 export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

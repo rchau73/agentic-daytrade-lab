@@ -801,10 +801,10 @@ class DeribitOrderClient:
             "instrument_name": self.instrument,
             "amount": request.amount,
             "type": request.order_type,
-            "price": request.price,
             "label": entry.label,
-            "time_in_force": "good_til_cancelled",
         }
+        if not request.market:  # a manual market entry (#269) takes the book's price
+            params |= {"price": request.price, "time_in_force": "good_til_cancelled"}
         if request.trigger_price is not None:
             params |= {"trigger_price": request.trigger_price, "trigger": TRIGGER}
         try:
@@ -881,6 +881,22 @@ class DeribitOrderClient:
         log.info(
             "entry %s moved: trigger %g, limit %g, stop %g", label, trigger_price, price, stop_price
         )
+        return True
+
+    async def move_limit_entry(self, label: str, price: float, stop_price: float) -> bool:
+        """Move a resting plain limit entry (#269, a manual one, `private/edit`): its price and
+        the stop it gets on a fill. False when it can no longer move (filled, cancelled)."""
+        self._require_trading()
+        order_id = self.state.movable_limit_entry(label)
+        if order_id is None:
+            return False
+        working = self.state.entries[label].request
+        result = await self._call(
+            "private/edit", {"order_id": order_id, "amount": working.amount, "price": price}
+        )
+        self.state.entry_moved(label, None, price)
+        await self._run(self.state.move_stop(label, stop_price) + self._take_answer(result))
+        log.info("entry %s moved: limit %g, stop %g", label, price, stop_price)
         return True
 
     async def move_stop(self, label: str, trigger_price: float) -> None:

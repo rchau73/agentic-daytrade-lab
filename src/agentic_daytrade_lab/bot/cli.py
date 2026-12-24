@@ -15,6 +15,10 @@ switch `<journal-root>/control/<ASSET>/stop`. Their defaults are `ADL_DATA_ROOT`
 `ADL_JOURNAL_ROOT` when set (the stack sets them to `/app/data` and `/app/bot`, so `docker exec
 <bot> adl-bot status` reads the bot's own journal, #135), else `data` and `--root`.
 
+The owner's manual orders from the monitor (#269) are read from `ADL_MANUAL_DIR` (the `manual`
+volume; default `<journal-root>/manual`), executed by this process, and answered in
+`<journal-root>/manual/<ASSET>/` (`bot/manual_channel.py`).
+
 The trading key is the bot's sub-account's, DERIBIT_CLIENT_ID / DERIBIT_CLIENT_SECRET with
 DERIBIT_ENV=testnet; the order client refuses anything else. Who starts it on testnet (the owner,
 or the PM after a deploy) is in docs/process.md.
@@ -33,6 +37,8 @@ from pathlib import Path
 from agentic_daytrade_lab.bot.backfill import run_backfill
 from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BOT, BotJournal, default_roots, read_open_trade
+from agentic_daytrade_lab.bot.manual import journaled as manual_journaled
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
@@ -114,7 +120,9 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     instrument = f"{asset}-PERPETUAL"
     now = datetime.now(UTC)
     open_trade = journal.open_trade(now)
-    made = order_client(settings, instrument, run=open_trade.run if open_trade else None)
+    open_manual = manual_journaled(journal, now)  # #269: a manual trade resumes under its run
+    run_id = open_trade.run if open_trade else open_manual.run if open_manual else None
+    made = order_client(settings, instrument, run=run_id)
     if isinstance(made, str):
         log.error("not trading: %s", made)
         journal.write(now, BOT, status="refused", reason=made)
@@ -136,6 +144,7 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         pullback_settings=pullback,
         # The flow-trailed last target and the reversal exit (#248): shadow, journal only.
         flow_exits=FlowExitShadow(stores, journal),
+        manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands
     )
     try:
         await bot.start(now)

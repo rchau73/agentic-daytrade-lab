@@ -22,6 +22,11 @@ Three rules carry the design:
   `adl-<run>-<trade>-x<step>` (`rest_exit`): placed, or moved and resized with `private/edit`,
   or cancelled. Their fills shrink the slices and the stops as a market exit's do. A label that
   rests is edited, never placed again, and a restart links it back by its label.
+- **The owner's manual trades** (#269, E9, C13) go through the same state under their own labels:
+  an entry `adl-<run>-m<trade>-<n>`, its stop the same plus `-stop`, its target (a reduce-only
+  limit resting like an exit on touch) the same plus `-tp`. They are the bot's own (`is_ours`):
+  a fill is protected at once, the target's fill shrinks and cancels the stop, a restart adopts
+  them. A manual entry may also be a market order (`EntryRequest.market`).
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
   bot's own fills: `halted` says why, and no new entry is sent.
@@ -33,7 +38,7 @@ Three rules carry the design:
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 Direction = Literal["buy", "sell"]
@@ -41,6 +46,10 @@ LABEL_PREFIX = "adl-"
 STOP_SUFFIX = "-stop"
 CLOSE_SUFFIX = "close"
 EXIT_TAG = "x"
+MANUAL_TAG = "m"
+"""A manual trade's tag in its labels (#269): `adl-<run>-m<trade>-<n>`."""
+TARGET_SUFFIX = "-tp"
+"""A manual slice's target (#269): its entry label plus this, a reduce-only limit."""
 EPSILON = 1e-9
 
 # Deribit's order_state values
@@ -62,6 +71,9 @@ class EntryRequest:
 
     `price` is the limit price; `stop_price` is where the protective stop-market triggers once
     any part fills. Amounts are in USD for Deribit's inverse perpetual (multiples of 10).
+
+    `manual`: the owner's slice from the monitor (#269): labelled `adl-<run>-m<trade>-<n>`.
+    `market`: a market order (manual only); `price` is then the last price, a reference.
     """
 
     trade: int
@@ -71,9 +83,13 @@ class EntryRequest:
     price: float
     stop_price: float
     trigger_price: float | None = None
+    manual: bool = False
+    market: bool = False
 
     @property
     def order_type(self) -> str:
+        if self.market:
+            return "market"
         return "limit" if self.trigger_price is None else "stop_limit"
 
 
@@ -323,7 +339,22 @@ class ExecutionState:
     # --- labels -------------------------------------------------------------------------------
 
     def entry_label(self, request: EntryRequest) -> str:
-        return f"{LABEL_PREFIX}{self.run}-{request.trade}-{request.slice}"
+        trade = f"{MANUAL_TAG}{request.trade}" if request.manual else str(request.trade)
+        return f"{LABEL_PREFIX}{self.run}-{trade}-{request.slice}"
+
+    def target_label(self, entry_label: str) -> str:
+        """A manual slice's target (#269): its entry label plus `-tp`."""
+        return entry_label + TARGET_SUFFIX
+
+    def is_manual_label(self, label: str | None) -> bool:
+        """A manual trade's order (#269): its entry, its stop or its target."""
+        if not self.is_ours(label):
+            return False
+        parts = str(label).removeprefix(f"{LABEL_PREFIX}{self.run}-").split("-")
+        return len(parts) >= 2 and parts[0].startswith(MANUAL_TAG) and parts[0][1:].isdigit()
+
+    def is_target_label(self, label: str) -> bool:
+        return label.endswith(TARGET_SUFFIX) and self.is_manual_label(label)
 
     def close_label(self, n: int) -> str:
         return f"{LABEL_PREFIX}{self.run}-{CLOSE_SUFFIX}-{n}"
@@ -333,6 +364,9 @@ class ExecutionState:
         return f"{LABEL_PREFIX}{self.run}-{trade}-{EXIT_TAG}{step}"
 
     def is_exit_label(self, label: str) -> bool:
+        """A resting exit's label: the bot's `-x<step>` (#130), or a manual target `-tp` (#269)."""
+        if self.is_target_label(label):
+            return True
         tail = label.removeprefix(f"{LABEL_PREFIX}{self.run}-").rsplit("-", 1)[-1]
         return self.is_ours(label) and tail.startswith(EXIT_TAG) and tail[1:].isdigit()
 
@@ -518,19 +552,25 @@ class ExecutionState:
             return None
         return entry.live_order_id
 
-    def entry_moved(self, label: str, trigger_price: float, price: float) -> None:
-        """The exchange accepted the move: the entry's request follows it (a restart reads it)."""
+    def movable_limit_entry(self, label: str) -> str | None:
+        """The order id of a plain limit entry that may still move (#269, a manual one): resting,
+        nothing filled, no cancel asked."""
         entry = self.entries[label]
         request = entry.request
-        entry.request = EntryRequest(
-            trade=request.trade,
-            slice=request.slice,
-            direction=request.direction,
-            amount=request.amount,
-            price=price,
-            stop_price=request.stop_price,
-            trigger_price=trigger_price,
-        )
+        if (
+            request.trigger_price is not None
+            or request.market
+            or entry.cancel_requested
+            or entry.filled > EPSILON
+            or entry.state != "open"
+        ):
+            return None
+        return entry.live_order_id
+
+    def entry_moved(self, label: str, trigger_price: float | None, price: float) -> None:
+        """The exchange accepted the move: the entry's request follows it (a restart reads it)."""
+        entry = self.entries[label]
+        entry.request = replace(entry.request, price=price, trigger_price=trigger_price)
 
     def move_stop(self, label: str, trigger_price: float) -> list[Action]:
         """Move an entry's protective stop (e.g. to break-even). Placed later if none rests yet."""
@@ -861,15 +901,7 @@ def position_size(position: Mapping[str, Any]) -> float:
 
 
 def _with_stop(request: EntryRequest, stop_price: float) -> EntryRequest:
-    return EntryRequest(
-        trade=request.trade,
-        slice=request.slice,
-        direction=request.direction,
-        amount=request.amount,
-        price=request.price,
-        stop_price=stop_price,
-        trigger_price=request.trigger_price,
-    )
+    return replace(request, stop_price=stop_price)
 
 
 def _optional_float(value: Any) -> float | None:

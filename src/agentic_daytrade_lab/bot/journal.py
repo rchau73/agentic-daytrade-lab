@@ -87,6 +87,8 @@ CLOSE = "close"
 CONTINUATION = "continuation"
 VOLUME_PROFILE = "volume profile"
 BOT = "bot"
+MANUAL = "manual"
+"""The owner's manual actions from the monitor (#269, `bot/manual.py`)."""
 ERROR = "error"
 STOP_SUFFIX = "-stop"
 TEST_MODE: Final = "test"
@@ -188,6 +190,22 @@ class BotJournal:
                 _read(trades, record)
         open_ = [t for t in trades.values() if not t.closed]
         return max(open_, key=lambda t: t.opened_at) if open_ else None
+
+    def open_manual_trade(self, now: datetime, days: int = RESUME_DAYS) -> int | None:
+        """The owner's manual trade (#269, `bot/manual.py`) opened and never closed, or None:
+        a light read of the `manual` lines' "opened" and "closed" actions (the guard's)."""
+        today = now.astimezone(UTC).date()
+        open_: set[int] = set()
+        for back in range(days, -1, -1):
+            for record in self.lines(today - timedelta(days=back)):
+                number = record.get("trade")
+                if record.get("event") != MANUAL or not isinstance(number, int):
+                    continue
+                if record.get("action") == "opened":
+                    open_.add(number)
+                elif record.get("action") == "closed":
+                    open_.discard(number)
+        return max(open_) if open_ else None
 
     def continuation(self, now: datetime) -> dict[str, Any] | None:
         """The trend continuation standing after the last `continuation` line of today or

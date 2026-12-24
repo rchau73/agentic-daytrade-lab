@@ -348,6 +348,9 @@ class AccountInputs:
     test_day_pnl_btc: float | None = None  # the test trades' net P&L since the day's book
     test_week_pnl_btc: float | None = None  # ... since Monday's
     test_open_pnl_btc: float = 0.0  # the open test trade's floating P&L (in the test day's)
+    # #269 (C13): the manual trades' net P&L, out of the counted P&L as the test trades'.
+    manual_day_pnl_btc: float | None = None  # since the day's book
+    manual_week_pnl_btc: float | None = None  # ... since Monday's
     trading_mode: TradingMode | None = None  # the owner's switch, as the settings file says
 
 

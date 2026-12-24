@@ -41,7 +41,9 @@ from typing import Any
 
 import httpx
 
+from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.journal import BotJournal
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data import health
@@ -111,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.cases import CasesPage
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
+    from agentic_daytrade_lab.monitor.manual import ManualPage
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
     from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
@@ -156,6 +159,10 @@ def main(argv: list[str] | None = None) -> int:
         flow_feed=lambda: source.kind,
         trades=TradeJournal(journal_root, asset),
         disk=disk_reader(root),
+        # #269: manual trading, relayed to the bot through its command channel; never the key
+        manual=ManualPage(
+            Channel(journal_root, asset), asset, control=Control(journal_root, asset)
+        ),
     )
     reader = account_reader(settings, httpx.AsyncClient(timeout=10), currency=asset)
     if isinstance(reader, str):

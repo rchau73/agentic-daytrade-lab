@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agentic_daytrade_lab.bot.journal import default_roots, read_open_trade
+from agentic_daytrade_lab.bot.journal import BotJournal, default_roots, read_open_trade
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import WallRow
@@ -120,6 +120,9 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
         quiet.append(report.headline())
     else:
         busy.append(f"the bot has {report.headline()}")
+    manual = BotJournal(journal_root, asset).open_manual_trade(now)  # #269: the owner's
+    if manual is not None:
+        busy.append(f"the owner has manual trade {manual} open")
     return Verdict(busy, quiet)
 
 
