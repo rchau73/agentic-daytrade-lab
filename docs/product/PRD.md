@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.32 (draft) · 2026-12-24 · owner: PM · status: approved on merge
+Version 3.33 (draft) · 2026-12-24 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -165,7 +165,7 @@ Win rate is reported for context only.
 | C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 | C12 | **Test mode** (2026-12-20, `decisions/2026-12-20-test-mode.md`): one owner switch, `counted` or `test`, fixed per trade when it opens. Test trades send real testnet orders but count in no metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, test trades only). The monitor shows a TEST MODE banner and a Test panel. | decided 2026-12-20 |
-| C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size B ÷ 5 a click, ≤ 5 slices (C2); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 |
+| C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size **3 × the C2 slice** a click (decided 2026-12-24, `decisions/2026-12-24-manual-size-3x.md`): 3 × B ÷ 5, or 3 × B ÷ 10 on quiet days; ≤ 5 slices open; the C2 drawdown cap applies to the manual limits. **The limits and the goal stay on B in BTC, not scaled:** −0.5 % of B a day, −1.5 % a week, a goal of +1 % of B a day (shown, not a lock); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 (size 3× in v3.33) |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
 
