@@ -43,3 +43,18 @@ The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge):
 
 **First exits moved:** 4 of the 182 trades both runs opened at the same decision have a different first exit (its level or its price). 33 trades of the filtered run had a level skipped (`inside the entry range`) before their first exit.
 <!-- exits-beyond-range:2026-12-06:2026-12-19:end -->
+
+<!-- exits-beyond-range:2026-10-07:2026-12-19:start -->
+### No exit inside the entry range (#246), 2026-10-07 → 2026-12-19
+
+The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge): the bot's exits with the filter of PRD v3.28 E4 §5 and without it. bp and R net of fees; fee share = Σ fees / Σ gross P&L of the trades that grossed a gain.
+
+| exits | trades | net bp / trade | gross bp | fees bp | fee share | E[R] (95 % CI) | win | took an exit | a slice stopped |
+|---|---|---|---|---|---|---|---|---|---|
+| with the filter (v3.28) | 806 | -9.5 | -0.0 | 9.4 | 66 % | -0.38 (-0.43, -0.33) | 30 % | 307 | 703 |
+| without it (v3.27) | 818 | -9.1 | +0.3 | 9.3 | 66 % | -0.36 (-0.41, -0.31) | 32 % | 324 | 704 |
+
+**First exits moved:** 17 of the 805 trades both runs opened at the same decision have a different first exit (its level or its price). 268 trades of the filtered run had a level skipped (`inside the entry range`) before their first exit.
+<!-- exits-beyond-range:2026-10-07:2026-12-19:end -->
+
+> **Note (2026-12-23):** the full run above used the replay's defaults after #262, so both rows include the #262 rules with re-entries on (the replay's `averages_pullbacks=True`). The filter's effect on top of them is −0.4 bp a trade, inside the noise. See `averages-pullbacks.md` for the rules live now.

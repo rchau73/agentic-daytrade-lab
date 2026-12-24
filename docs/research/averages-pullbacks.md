@@ -62,3 +62,28 @@ The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge):
 
 **The re-entries:** 132 filled of 136 signalled (3 refused by the constitution, 0 not filled by the next 5-minute close), in 46 trades; 106 of the 132 filled were stopped, and their own fills net -6.4 bp each on average.
 <!-- averages-pullbacks:2026-12-06:2026-12-19:end -->
+
+<!-- averages-pullbacks:2026-10-07:2026-12-19:start -->
+### The averages as pullbacks (#262), 2026-10-07 → 2026-12-19
+
+The #198 replay twice in one process, C3-C5 out of the way (the per-trade edge): the bot's rules of PRD v3.30 (X1-X3 only on the target side of the close, the guard, the §7 re-entries) and the rules before them. bp and R net of fees; fee share = Σ fees / Σ gross P&L of the trades that grossed a gain. Exits skipped: X1-X3 on the trend side, one per level per 5-minute close (the trades with one). Re-entries: filled / signalled. Taker exits: resting exits placed on the wrong side of the market, filled at once as takers.
+
+| rules | trades | net bp / trade | gross bp | fees bp | fee share | E[R] (95 % CI) | win | took an exit | exits skipped | guarded | re-entries | taker exits |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| with #262 (v3.30) | 806 | -9.5 | -0.0 | 9.4 | 66 % | -0.38 (-0.43, -0.33) | 30 % | 307 | 3798 (256) | 6 | 578 / 622 | 0 |
+| without it (v3.29) | 869 | -7.5 | +1.8 | 9.3 | 61 % | -0.30 (-0.36, -0.25) | 36 % | 351 | 0 (0) | 0 | 0 / 0 | 37 |
+
+**The re-entries:** 578 filled of 622 signalled (36 refused by the constitution, 0 not filled by the next 5-minute close), in 236 trades; 451 of the 578 filled were stopped, and their own fills net -7.0 bp each on average.
+<!-- averages-pullbacks:2026-10-07:2026-12-19:end -->
+
+## PM notes on the full run (2026-12-23)
+
+- **The rules live now** (the trend-side exit filter and the guard on, re-entries off, `ReentrySettings.enabled = False`): 864 trades, −7.4 bp a trade, E[R] −0.30 (−0.36, −0.24), win 36 %. Before (v3.29): 869 trades, −7.5 bp, E[R] −0.30. The filter and guard are neutral and remove the 37 taker exits. This was a one-off run with the re-entries forced off.
+- **Why the re-entries lose** (578 filled, 115 won). These patterns come from each re-entry's context in the same replay:
+  - **The slice has no near target.** With X1–X3 on the trend side no longer exits and #246 skipping X4 inside the range, X5 is often the only target left. 202 of the 451 stopped re-entries first went ≥ 1 R in their favour.
+  - **Stops are small against the fees.** The median stop of a losing re-entry is 12.6 bp, and the entry is a taker. Stops under 10 bp won 13 %.
+  - **Impulse candles read as touches.** In the worst cases the "touch" candle opened at the average and closed at its far extreme. The entry came at the end of the move, with the stop across a wide candle (59–77 bp).
+  - **The VWAP resets at 00:00 UTC.** A "cross" and a "retest" right after the reset are artefacts: 19 of the 42 VWAP re-entries came within 2 h of 00:00 UTC, at −17.6 bp each.
+  - **Re-entries continue after the trade reached X5,** and some are placed beyond the trade's X5, so their last exit is a loss (2026-12-08, trade 5989109).
+  - **What does not separate winners from losers:** the trend definitions (EMA 9 vs SMA 20, all three averages on the trend side, EMA/SMA crosses in 12 candles) and the RSI.
+- Next step: calibrate with the owner's real re-entries (tier 2, the owner's decision).
