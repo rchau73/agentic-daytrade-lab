@@ -1,6 +1,6 @@
 # Manual trades at 3 × the slice; the limits and the goal stay fixed in BTC
 
-Date: 2026-12-24 · Decided by: the owner · Recorded by: PM · PRD v3.33 (E3 C13; tier 1)
+Date: 2026-12-24 · Decided by: the owner · Recorded by: PM · PRD v3.33 (E3 C13 and C7; tier 1)
 
 ## Context
 
@@ -51,6 +51,14 @@ The PM pointed out that tripling B alone changes nothing in % of B, because the 
 ## Why not the automatic bot (PM's recommendation, the owner's call)
 
 The bot's replay over 07/10–19/12 is −7.4 bp a trade net, over 864 trades (`docs/research/averages-pullbacks.md`). Tripling a negative expectancy triples the losses and reaches the daily limit three times as fast. The PRD's bar to scale is the expectancy's lower bound > 0 after ≥ 100 trades (§7).
+
+## A refused stop no longer halts entries until a restart (C7)
+
+Before this decision, a stop the exchange refused halted every new entry, the owner's manual ones too, until a restart, even after the stop had been placed again (#276). The owner, in their words (translated from Portuguese):
+
+> "Release the entries. Let's try to keep the bot as free as possible."
+
+**Decision:** when the re-placed stop is resting on the exchange and the position matches the fills, the halt ends and entries resume. It applies to the bot and to the manual book. If the stop cannot be placed, the slice is closed at market (#276). A halt for any other reason (a position mismatch, a reconnect) is unchanged: it still needs a review and a restart.
 
 ## Review
 
