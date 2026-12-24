@@ -43,6 +43,12 @@ way `bot/trader.py` calls it, bar by bar:
 - **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
   `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
   breakout add), for the comparison;
+- **the owner's variants of 2026-12-24** (research, off by default, never the bot's rules):
+  `negative_gamma_buys="flow"` lifts the negative-gamma block on a buy at a put range when the
+  flow gate is go with `negative_gamma_min_net_usd` of net buying; `reentry_min_stop_points`
+  keeps each v3.31 re-entry's stop at least that far from its entry; `runner_to_next_range`
+  rests the last exit of a trade without a runner at the near edge of the range after X5's
+  (X5's 30-second exception keeps that slice, as it keeps the runner);
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -75,7 +81,7 @@ The replay only plays the exchange and the clock. **Its assumptions** (each in t
 import bisect
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol
 
@@ -84,6 +90,7 @@ import numpy as np
 from agentic_daytrade_lab.config import NYSE_HOLIDAYS
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
+from agentic_daytrade_lab.data.gexlevels import NEGATIVE
 from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.research import exits_v3_23
@@ -171,6 +178,40 @@ class ReplayConfig:
     """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
     the decision's close (moved away from the price when the swing or the edge is nearer).
     None: the bot's stop as it is."""
+    negative_gamma_buys: Literal["off", "flow"] = "off"
+    """A research variant (the owner's manual buys of 2026-12-24), not the bot's rule: "flow"
+    turns the playbook's "negative gamma: no buys at <put>" (close inside and rejection) into a
+    look-to-buy when the flow gate at that 5-minute close is go with a decayed net aggressive
+    volume of at least `negative_gamma_min_net_usd`. Needs the aggressor side (the perpetual's
+    days): on spot days the block stands. No mirror for sells: the playbook has no block on
+    sells at a call range in positive gamma (`playbook.SELL_POSITIVE` is a look-to-sell).
+    "off": the bot's rule."""
+    negative_gamma_min_net_usd: float = 150_000.0
+    """The net aggressive volume (USD, our side less theirs, decayed as the gate reads it) a
+    negative-gamma buy needs with `negative_gamma_buys="flow"`."""
+    reentry_min_stop_points: float | None = None
+    """A research floor for the v3.31 re-entries (`reentries="v3.31"`): each re-entry's own stop
+    at least this many points (USD) from its entry trigger, moved away from the price when the
+    30 s bar's stop is nearer (v3.31's median was 2.7 bp, under the fees). None: the bot's."""
+    runner_to_next_range: bool = False
+    """A research variant: the last exit of a trade without a runner (fewer than 5 slices)
+    rests at the near edge of the wall range after X5's (the range after the first one beyond
+    the trade's own range), not at X5's far edge, and X5's 30-second exception keeps that slice
+    open (as it keeps the runner). With no range after X5's, or one the price has passed, the
+    bot's X5. A trade with the runner is unchanged: its runner already rides to that range."""
+
+    def changed(self) -> dict[str, Any]:
+        """The options set away from their defaults (the name aside): the report's config."""
+        base = ReplayConfig()
+        return {
+            f.name: getattr(self, f.name)
+            for f in fields(self)
+            if f.name != "name" and getattr(self, f.name) != getattr(base, f.name)
+        }
+
+
+NEGATIVE_GAMMA_FLOW = "allowed by the flow"
+"""Appended to a negative-gamma buy's reason when `negative_gamma_buys="flow"` opened it."""
 
 
 @dataclass(frozen=True)
@@ -439,6 +480,13 @@ class ReplayTrade:
     entry bar; v3.30: beyond its touch candle)."""
     re_time_stops: int = 0
     """Re-entered slices closed by the time stop (#267)."""
+    negative_gamma_flow: bool = False
+    """Opened by `negative_gamma_buys="flow"`: a buy the playbook blocks in negative gamma."""
+    re_widened: int = 0
+    """Filled re-entries whose stop `reentry_min_stop_points` moved away from the price."""
+    runner_goal: float | None = None
+    """`runner_to_next_range`: the near edge of the range after X5's where a resting last exit
+    filled (None: none did)."""
 
     @property
     def side(self) -> int:
@@ -583,6 +631,10 @@ class _Open:
     re_timers: dict[str, datetime] = field(default_factory=dict)
     """#267: each filled re-entry's label -> the 30 s close its time stop reads."""
     guarded: set[tuple[int, float]] = field(default_factory=set)  # (exit step, price) kept
+    re_widened: bool = False
+    """The working re-entry's stop was moved by `reentry_min_stop_points`."""
+    goal: float | None = None
+    """`runner_to_next_range`: the last exit's target at the latest 30 s close, when moved."""
 
     @property
     def side(self) -> exits.Side:
@@ -780,6 +832,8 @@ class Replay:
             if step.size <= EPS:
                 continue
             price = step.price if market_price is None else market_price
+            if op.goal is not None and exits.X5 in step.levels and market_price is None:
+                op.trade.runner_goal = op.goal  # the last exit filled at the next range
             for label, usd in step.allocations:
                 if usd <= EPS:
                     continue
@@ -1025,7 +1079,12 @@ class Replay:
             return
         ranges = self.X.wall_ranges(row, op.side)
         own = (op.build.range_low, op.build.range_high)
-        d = self.X.on_close_30s(pos, recent, ranges, self.exit_settings, own)
+        settings = self.exit_settings
+        if self.per_slice and op.goal is not None:  # the last exit rides to the next range
+            if len(pos.open_slices) <= 1:
+                return
+            settings = replace(settings, runner_slices=len(pos.entered))  # kept as a runner
+        d = self.X.on_close_30s(pos, recent, ranges, settings, own)
         if not d.steps:
             return
         side = 1 if op.side == "long" else -1
@@ -1040,6 +1099,29 @@ class Replay:
         own = (op.build.range_low, op.build.range_high)
         ranges = exits.wall_ranges(row, op.side)
         op.position = exits.aim(op.position, ranges, own, self.c[k])
+        if self.cfg.runner_to_next_range:
+            op.position = self._next_range(op, ranges, own, self.c[k])
+
+    def _next_range(self, op: _Open, ranges: Sequence[tuple[float, float]],
+                    own: tuple[float, float], price: float) -> exits.Position:  # fmt: skip
+        """`runner_to_next_range`: X5 stretched so its far edge, where the last exit rests, is
+        the near edge of the range after the first one beyond the trade's own range."""
+        pos = op.position
+        assert pos is not None
+        op.goal = None
+        if pos.x5 is None or exits.has_runner(pos, self.exit_settings):
+            return pos
+        side = 1 if pos.side == "long" else -1
+        first = exits.x5_range(ranges, pos.side, pos.average_entry, own)
+        after = None if first is None else exits.runner_range(ranges, pos.side, first)
+        if after is None:
+            return pos
+        goal = after[0] if side == 1 else after[1]
+        if side * (goal - price) <= 0:  # the price is there or past it: the bot's X5
+            return pos
+        op.goal = goal
+        x5 = (pos.x5[0], goal) if side == 1 else (goal, pos.x5[1])
+        return replace(pos, x5=x5)
 
     def _breakout_add(self, op: _Open, k: int, now: datetime, row: WallRow | None) -> None:
         """A 1-slice trade's close outside its range in its favour: the build ends and one more
@@ -1194,6 +1276,7 @@ class Replay:
         again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal):
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
+            stop, op.re_widened = self._reentry_floor(direction, price, stop)
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
                 op.pb, op.pb_check = None, None
                 return
@@ -1231,6 +1314,23 @@ class Replay:
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
+
+    def _reentry_floor(self, direction: Direction, price: float,
+                       stop: float) -> tuple[float, bool]:  # fmt: skip
+        """`reentry_min_stop_points` (v3.31 re-entries only): the stop at least that far from
+        the entry trigger, on the tick away from it. Returns the stop and whether it moved."""
+        floor = self.cfg.reentry_min_stop_points
+        if floor is None or self.re_settings.rules != "v3.31":
+            return stop, False
+        side = 1 if direction == "buy" else -1
+        far = price - side * floor
+        if side * (stop - far) <= 0:
+            return stop, False
+        tick = self.cfg.tick
+        far = (
+            math.floor(far / tick + EPS) * tick if side == 1 else math.ceil(far / tick - EPS) * tick
+        )
+        return far, True
 
     def _time_stops(self, op: _Open, k: int, now: datetime) -> None:
         """#267: each filled re-entry whose time-stop close is this bar's (or passed): a close
@@ -1279,6 +1379,7 @@ class Replay:
         again = isinstance(op.pb_check, reentry.Signal)
         if again:
             op.trade.re_fills += 1
+            op.trade.re_widened += op.re_widened
             label = f"{op.trade.number}-re{op.trade.re_fills}"
         else:
             label = f"{op.trade.number}-pb{len(op.trade.pb_stops) + 1}"
@@ -1342,7 +1443,7 @@ class Replay:
             op.position = d.position
             if d.steps:
                 self._end_build(op, "exit step taken: the build ends", now)
-        decision = playbook.decide(candle5, row, [], now)
+        decision = self._negative_gamma_buy(playbook.decide(candle5, row, [], now), k, now)
         use_cont = self.cfg.continuation and self.agg[k]
         if ind is not None and use_cont:
             step = continuation.on_close_5m(
@@ -1362,6 +1463,30 @@ class Replay:
         self._on_decision(decision, ind, k, now, row)
         if (self.cfg.pullback or self.cfg.averages_pullbacks) and ind is not None:
             self._pb_5m(ind, k, now, row)
+
+    def _negative_gamma_buy(self, d: Decision, k: int, now: datetime) -> Decision:
+        """`negative_gamma_buys="flow"`: the playbook's negative-gamma block on a buy at a put
+        range lifted when the flow gate at this close is go with at least
+        `negative_gamma_min_net_usd` of net aggressive buying. Bars with no aggressor side keep
+        the block (the flow is unknown)."""
+        if self.cfg.negative_gamma_buys != "flow" or d.action is not Action.NOTHING:
+            return d
+        wall = d.snapshot.wall
+        if wall is None or wall.side != "put" or d.snapshot.regime != NEGATIVE:
+            return d
+        if d.reason == playbook.reason(playbook.NO_BUYS_NEGATIVE, wall):
+            rule = Rule.CLOSE_INSIDE
+        elif d.reason == playbook.reason(playbook.NO_BUYS_NEGATIVE_REJECTED, wall):
+            rule = Rule.REJECTION
+        else:
+            return d
+        if not self.agg[k]:
+            return d
+        gate = entries.flow_gate(self.real_flow(k), "buy", now, self.entry_settings)
+        if not gate.go or gate.net < self.cfg.negative_gamma_min_net_usd:
+            return d
+        why = f"{d.reason}: {NEGATIVE_GAMMA_FLOW} (net {gate.net:,.0f} USD bought)"
+        return replace(d, action=Action.LOOK_TO_BUY, rule=rule, reason=why)
 
     def _filter(self, d: Decision) -> Decision:
         if d.action is Action.NOTHING or d.rule is Rule.CONTINUATION:
@@ -1436,6 +1561,7 @@ class Replay:
             stop_reason=build.stop_reason,
             aggressor=self.agg[k],
             walls_time=snap.walls_time,
+            negative_gamma_flow=NEGATIVE_GAMMA_FLOW in decision.reason,
         )
         op = self.open = _Open(trade, build)
         step = entries.on_flow(
