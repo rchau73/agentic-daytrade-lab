@@ -29,7 +29,7 @@ LABEL org.opencontainers.image.source="https://github.com/rchau73/agentic-daytra
       org.opencontainers.image.licenses="MIT"
 ENV PATH=/opt/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 RUN useradd --create-home --uid 10001 adl \
-    && mkdir -p /app/data /app/bot /app/settings /app/reports /app/cases && chown adl:adl /app/data /app/bot /app/settings /app/reports /app/cases
+    && mkdir -p /app/data /app/bot /app/settings /app/reports /app/cases /app/manual && chown adl:adl /app/data /app/bot /app/settings /app/reports /app/cases /app/manual
 COPY --from=build /opt/venv /opt/venv
 COPY --from=page /frontend/dist /app/frontend/dist
 # The studies' reports and their JSON summaries, which the analyst reads (#180): text, no secrets.
