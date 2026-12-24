@@ -33,6 +33,13 @@ way `bot/trader.py` calls it, bar by bar:
   is the pullback slice's, one working entry, so one slice on a candle where both fire; its stop
   `Signal.stop`, kept out of the break-even moves, `Position.own_stops`). False: the rules before
   it, for the comparison. The continuation's RSI table is the corrected one in both;
+- **the re-entries of v3.31** (#267, `reentries="v3.31"`, the default): the 5-minute close arms
+  the re-entry (with the strong trend, none after or beyond X5, no VWAP in the first UTC hour);
+  from the next 30 s close a stop at that close, its stop one tick beyond that 30 s bar
+  (`reentry.entry_stop`), moved at each 30 s close, cancelled at the next 5-minute close; the time
+  stop at the 3rd 30 s close after the fill (`reentry.time_stop_at`: the close of the fill's bar
+  is the first), at that close less a tick, taker. `"v3.30"`: #262's entry at the 5-minute close
+  with the touch-candle stop; `"off"`: no re-entries (the live config);
 - **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
   `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
   breakout add), for the comparison;
@@ -157,6 +164,9 @@ class ReplayConfig:
     averages_pullbacks: bool = True
     """PRD v3.30 (#262), the bot's rules: X1-X3 only on the target side of the close, the guard
     on wrong-side exits and the §7 re-entries; False: the rules before it (the comparison)."""
+    reentries: Literal["v3.31", "v3.30", "off"] = "v3.31"
+    """The §7 re-entries with `averages_pullbacks` (#267): v3.31's rules, v3.30's (#262, the
+    comparison), or none (the live config: the exits filter and the guard only)."""
     min_stop_bp: float | None = None
     """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
     the decision's close (moved away from the price when the swing or the edge is nearer).
@@ -425,7 +435,10 @@ class ReplayTrade:
     re_refused: int = 0
     re_unfilled: int = 0
     re_stops: dict[str, float] = field(default_factory=dict)
-    """Each filled re-entry's label -> its own stop (one tick beyond its touch candle)."""
+    """Each filled re-entry's label -> its own stop at the fill (v3.31: one tick beyond the 30 s
+    entry bar; v3.30: beyond its touch candle)."""
+    re_time_stops: int = 0
+    """Re-entered slices closed by the time stop (#267)."""
 
     @property
     def side(self) -> int:
@@ -567,6 +580,8 @@ class _Open:
     """A pullback slice's or a re-entry's signal (#262) until the next 5-minute close."""
     pb: entries.Slice | None = None  # its working entry
     re_state: reentry.State = field(default_factory=reentry.State)  # #262
+    re_timers: dict[str, datetime] = field(default_factory=dict)
+    """#267: each filled re-entry's label -> the 30 s close its time stop reads."""
     guarded: set[tuple[int, float]] = field(default_factory=set)  # (exit step, price) kept
 
     @property
@@ -619,8 +634,10 @@ class Replay:
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
         )
         self.cont_settings = continuation.DEFAULT_CONTINUATION
+        rules = self.cfg.reentries
         self.re_settings = reentry.ReentrySettings(
-            enabled=self.cfg.averages_pullbacks and self.per_slice
+            enabled=self.cfg.averages_pullbacks and self.per_slice and rules != "off",
+            rules="v3.30" if rules == "v3.30" else "v3.31",
         )
         b = series.bars
         self.t = [int(x) for x in b.t]
@@ -808,6 +825,8 @@ class Replay:
                     self._end_build(op, "stopped out: a protective stop fired", now)
                 if stepped:
                     self._end_build(op, "exit step taken: the build ends", now)
+                if op.re_timers:
+                    self._time_stops(op, k, now)
                 if op.build.ended is None and candle.end > op.build.decided_at:
                     step = entries.on_close(
                         op.build,
@@ -1102,7 +1121,8 @@ class Replay:
         op = self.open
         if op is None:
             return
-        if op.pb is not None:
+        armed_30s = isinstance(op.pb_check, reentry.Signal) and op.pb_check.on_30s
+        if op.pb is not None or armed_30s:
             if isinstance(op.pb_check, reentry.Signal):
                 op.trade.re_unfilled += 1
             else:
@@ -1137,8 +1157,9 @@ class Replay:
 
     def _re_5m(self, op: _Open, ind: IndicatorSet, k: int, now: datetime,
                row: WallRow | None) -> bool:  # fmt: skip
-        """§7 (#262) at a 5-minute close: `reentry.assess`; a signal places its entry at the
-        close (`_pb_entry`, as the bot's). True when it is armed."""
+        """§7 at a 5-minute close: `reentry.assess`; a v3.31 signal arms the entry for the next
+        30 s closes (#267), a v3.30 one places it at the close (`_pb_entry`, as the bot's, #262).
+        True when it is armed."""
         pos = op.position
         if not self.re_settings.enabled or pos is None or pos.size <= EPS:
             return False
@@ -1148,12 +1169,14 @@ class Replay:
         op.re_state, check = reentry.assess(
             op.re_state, ind, len(ind.candles) - 1, direction, since=op.build.decided_at,
             open_slices=len(pos.open_slices), working=working, gate=gate.go,
-            settings=self.re_settings,
+            settings=self.re_settings, x5_taken=exits.X5 in pos.used, x5=pos.x5,
         )  # fmt: skip
         if check.signal is None:
             return False
         op.trade.re_signals += 1
         op.pb_check = check.signal
+        if check.signal.on_30s:  # never at the 5-minute close: from the next 30 s close
+            return True
         self._pb_entry(op, k, now, row)
         return op.pb_check is not None
 
@@ -1168,9 +1191,12 @@ class Replay:
         price = self.c[k]
         side = 1 if direction == "buy" else -1
         limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
-        again = isinstance(check, reentry.Signal)  # a re-entry (#262): its stop is fixed
+        again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal):
-            stop = check.stop
+            stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
+            if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
+                op.pb, op.pb_check = None, None
+                return
         else:
             stop = pullback.pullback_stop(direction, check.extreme, price)
         working = 1 if op.build.pending is not None and op.build.ended is None else 0
@@ -1205,6 +1231,31 @@ class Replay:
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
+
+    def _time_stops(self, op: _Open, k: int, now: datetime) -> None:
+        """#267: each filled re-entry whose time-stop close is this bar's (or passed): a close
+        not beyond its entry in the trade's favour closes it at that close less a tick, taker."""
+        pos = op.position
+        direction = op.trade.direction
+        side = 1 if direction == "buy" else -1
+        for label, due in list(op.re_timers.items()):
+            if now < due:
+                continue
+            del op.re_timers[label]
+            if pos is None:
+                continue
+            s = next((x for x in pos.slices if x.label == label), None)
+            if (
+                s is None
+                or s.size <= EPS
+                or not reentry.time_stop_due(direction, s.fill_price, self.c[k])
+            ):
+                continue
+            self._fill(op, now, "time stop", self.c[k] - side * self.cfg.tick, s.size,
+                       s.fill_price, False, "", label)  # fmt: skip
+            kept = tuple(replace(x, size=0.0) if x.label == label else x for x in pos.slices)
+            op.position = pos = replace(pos, slices=kept)
+            op.trade.re_time_stops += 1
 
     def _pb_fill(self, op: _Open, k: int, now: datetime) -> bool:
         """The pullback entry in bar k, as a slice's stop-limit (trigger + a tick, capped by its
@@ -1246,6 +1297,10 @@ class Replay:
             kept = tuple(replace(s, size=0.0) if s.label == label else s for s in pos.slices)
             op.position = replace(pos, slices=kept)
             return True
+        if again:  # the fill is inside bar k: its close is the first after the fill (#267)
+            due = reentry.time_stop_at(now - THIRTY + SECOND, self.re_settings)
+            if due is not None:
+                op.re_timers[label] = due
         return False
 
     def _near(self, candle: Candle, row: WallRow | None) -> bool:

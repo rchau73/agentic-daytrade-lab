@@ -18,6 +18,8 @@
                                  [--first 2026-10-07 --last 2026-12-19]                  # #246
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
+    adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
+                                 [--first 2026-10-07 --last 2026-12-19]                  # #267
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -169,6 +171,12 @@ def _parser() -> argparse.ArgumentParser:
         help="#262: only the comparison of the averages as pullbacks (PRD v3.30: X1-X3 on the "
         "target side, the guard, the re-entries) with the rules before (2 replays, C3-C5 out of "
         "the way), from --first to --last",
+    )
+    pr.add_argument(
+        "--reentry-v331",
+        action="store_true",
+        help="#267: only the re-entries of PRD v3.31 against v3.30 and none (3 replays, C3-C5 "
+        "out of the way), from --first to --last",
     )
     pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
@@ -329,6 +337,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0
+    if args.command == "playbook-replay" and args.reentry_v331:
+        return averages_pullbacks.run_v331(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.averages_pullbacks:
         return averages_pullbacks.run(store, args.report, args.first, args.last)
     if args.command == "playbook-replay" and args.exits_beyond_range:
