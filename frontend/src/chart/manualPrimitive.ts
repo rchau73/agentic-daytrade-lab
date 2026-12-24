@@ -1,7 +1,9 @@
 // Paints the manual desk's lines on the 5 min and 30 s charts (#270): pending entries dashed blue
 // with an X, stops red, targets green (their rule level, "+50" or "pinned"), each labelled with
 // its type, size and price, and its price on the axis. Over them the order preview while Shift or
-// Alt is held (or Buy / Sell is armed), and the line being dragged.
+// Alt is held (or Buy / Sell is armed), and the line being dragged. Under them the open manual
+// trade's position line: solid at the average entry in the side's colour, labelled with its size
+// and live P&L, with its price on the axis; it cannot be dragged (no hits).
 //
 // Lightweight Charts' own price lines cannot be dragged and have no buttons, so the lines are a
 // primitive in the "top" layer: it records where it drew each line and each X (`hits`), and the
@@ -20,7 +22,7 @@ import type {
   Time,
 } from "lightweight-charts";
 import { tokens, withAlpha } from "../lib/tokens";
-import { priceText, type LineRole, type ManualLine, type Preview } from "../lib/manual";
+import { priceText, type LineRole, type ManualLine, type PositionLine, type Preview } from "../lib/manual";
 
 type Target = Parameters<IPrimitivePaneRenderer["draw"]>[0];
 
@@ -43,9 +45,16 @@ export interface ManualModel {
   lines: ManualLine[];
   preview: Preview | null;
   drag: DragLine | null;
+  /** The open manual trade at its average entry; null with none. */
+  position?: PositionLine | null;
 }
 
-export const EMPTY_MANUAL: ManualModel = { lines: [], preview: null, drag: null };
+export const EMPTY_MANUAL: ManualModel = { lines: [], preview: null, drag: null, position: null };
+
+/** The position line's colour: long green, short red. */
+export function positionColor(position: Pick<PositionLine, "long">): string {
+  return position.long ? tokens.up : tokens.down;
+}
 
 export interface ManualHit {
   label: string;
@@ -134,6 +143,15 @@ export class ManualPrimitive implements ISeriesPrimitive<Time> {
         backColor: () => ROLE_COLOR[line.role],
       };
     });
+    const position = model.position;
+    if (position) {
+      views.push({
+        coordinate: at(position.price),
+        text: () => priceText(position.price),
+        textColor: () => tokens.bg,
+        backColor: () => positionColor(position),
+      });
+    }
     if (model.preview) {
       views.push({
         coordinate: at(model.preview.price),
@@ -149,11 +167,29 @@ export class ManualPrimitive implements ISeriesPrimitive<Time> {
     const series = this.series;
     this.hits = [];
     if (!series) return;
-    const { lines, preview, drag } = this.model;
+    const { lines, preview, drag, position } = this.model;
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const width = mediaSize.width;
       ctx.font = FONT;
       ctx.textBaseline = "middle";
+      if (position) {
+        // under the orders, its label on the right (the orders' labels are on the left)
+        const y = series.priceToCoordinate(position.price);
+        if (y !== null) {
+          const color = positionColor(position);
+          stroke(ctx, 0, width, y, color, [], 2);
+          const w = ctx.measureText(position.text).width + 10;
+          const bx = Math.max(4, width - w - 8);
+          const by = Math.max(0, y - BOX_H - 2);
+          ctx.fillStyle = withAlpha(tokens.chart, 0.92);
+          ctx.fillRect(bx, by, w, BOX_H);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, BOX_H - 1);
+          ctx.fillStyle = color;
+          ctx.fillText(position.text, bx + 5, by + BOX_H / 2 + 0.5);
+        }
+      }
       // stack the labels so two lines close together stay readable
       let lastBottom = -Infinity;
       const sorted = [...lines].sort((a, b) => b.price - a.price);

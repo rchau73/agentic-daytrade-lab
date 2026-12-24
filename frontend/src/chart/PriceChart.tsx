@@ -5,7 +5,7 @@ import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
 import { chartSetup, drawsManual, drawsProfile as profileOn } from "./setup";
 import type { ManualDesk } from "../lib/manualDesk";
-import { controls, manualLines } from "../lib/manual";
+import { controls, manualLines, positionLine } from "../lib/manual";
 import { NO_MANUAL } from "./manualGestures";
 import { formatPrice } from "./chartData";
 import { shadowNote, wallsOf } from "./levels";
@@ -86,6 +86,8 @@ export function PriceChart({
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
   const levels = useSyncExternalStore(store.subscribe, () => store.levels);
   const manual = useSyncExternalStore(store.subscribe, () => store.manual);
+  // the position line's P&L follows the last trade price, not only the desk's own messages
+  const lastClose = series.bars.at(-1)?.candle?.close ?? null;
   const deskSnap = useSyncExternalStore(desk?.subscribe ?? noSubscribe, desk?.snapshot ?? noSnapshot);
   // #203: the candle a click picked, and the "I'd take this" form
   const [picked, setPicked] = useState<number | null>(null);
@@ -142,10 +144,11 @@ export function PriceChart({
       lines: manualLines(manual, deskSnap.moves, deskSnap.cancelled),
       last: manual?.last_price ?? null,
       armed: deskSnap.armed,
+      position: positionLine(manual, lastClose ?? manual?.last_price),
       orders: allowed.orders === null,
       manage: allowed.manage === null,
     });
-  }, [desk, deskSnap, manual, streamLive, tf, panes, signals, drawsProfile]);
+  }, [desk, deskSnap, manual, lastClose, streamLive, tf, panes, signals, drawsProfile]);
   useEffect(
     () =>
       controller.current?.selectShadow(

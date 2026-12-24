@@ -10,7 +10,7 @@
 // its default prevented (no compat mousedown: the chart neither pans nor picks a candle), and the
 // chart's scroll and scale are off while a line is dragged.
 import type { IChartApi, ISeriesApi, SeriesType } from "lightweight-charts";
-import { onTick, preview, type ManualLine } from "../lib/manual";
+import { onTick, preview, type ManualLine, type PositionLine } from "../lib/manual";
 import type { TradeSide } from "../schema";
 import type { DragLine, ManualPrimitive } from "./manualPrimitive";
 
@@ -30,6 +30,8 @@ export interface ManualInput {
   orders: boolean;
   /** Moves and cancels allowed. */
   manage: boolean;
+  /** The open manual trade's line (not draggable); null with none. */
+  position?: PositionLine | null;
 }
 
 export const NO_MANUAL: ManualInput = { lines: [], last: null, armed: null, orders: false, manage: false };
@@ -131,7 +133,7 @@ export class ManualGestures {
       const price = this.priceAt(this.pointer.y);
       if (price !== null) shown = preview(side, price, this.input.last);
     }
-    this.primitive.setModel({ lines: this.input.lines, preview: shown, drag: this.drag });
+    this.primitive.setModel({ lines: this.input.lines, preview: shown, drag: this.drag, position: this.input.position ?? null });
   }
 
   private readonly onSwallowed = (event: Event) => {
