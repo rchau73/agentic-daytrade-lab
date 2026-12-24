@@ -18,6 +18,10 @@ and the same sub-account as its own trades, never at the same time:
   orders: the target's fill closes the slice and the order client cancels its stop (as an exit
   frees a stop, #108); the stop's fill makes the desk cancel the target; a flat trade has every
   order left cancelled. The labels, the restart adoption and the position check stay the bot's.
+  Each loop cancels the siblings first, then keeps the stops, then the targets: a reduce-only
+  order Deribit refuses (`invalid_reduce_only_order`: those of the side add up to more than the
+  position) is retried at the next loops, journaled (`retry`), up to `TARGET_TRIES`; a stop that
+  cannot be placed again at once has its slice closed at market (C7).
 - **Interplay** (C13). Manual orders are refused while the bot has a trade open ("the bot has a
   trade open"); while a manual trade is open or a manual entry pending the bot opens no trade
   (`busy`, journaled). C9, C10 and C11 apply: the bot's close-all closes a manual trade too, and
@@ -92,8 +96,11 @@ EVENT = MANUAL
 EPSILON = 1e-9
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
 BOT_BUSY = "the bot has a trade open"
-TARGET_RETRY = timedelta(seconds=5)
-"""A target the exchange refused is asked again at most this often."""
+TARGET_RETRY = timedelta(seconds=1)
+"""A target the exchange refused is asked again at the next loop, at most this often (the
+stream has brought the orders and the position by then)."""
+TARGET_TRIES = 5
+"""How many times a refused target is asked again before the desk gives up (journaled)."""
 CONTEXT_HISTORY = timedelta(hours=6)
 """The 30-second candles read for the 30 s indicators of a manual line."""
 AUTO_FILE = "auto.json"
@@ -118,6 +125,14 @@ class ManualSlice:
     pinned: bool = False
     cancelled: bool = False
     target_error_at: datetime | None = None
+    """The exchange's last refusal of the target (None: it rests or was never refused)."""
+    target_error: str | None = None
+    target_tries: int = 0
+    """The retries of a refused target so far (`TARGET_TRIES` at most)."""
+    target_gave_up: bool = False
+    """Refused `TARGET_TRIES` times again: no more retries until the owner moves the target."""
+    stop_closed: str | None = None
+    """The close label of the slice closed at market because its stop could not be placed."""
 
 
 @dataclass
@@ -586,6 +601,7 @@ class ManualDesk:
             return label
         old_target = s.target
         s.target, s.target_levels, s.pinned = price, (), True
+        s.target_error_at, s.target_error, s.target_tries, s.target_gave_up = None, None, 0, False
         s.target_reason = "moved by the owner: pinned, no longer re-read"
         size = self._open(s)
         if size > EPSILON:
@@ -722,27 +738,33 @@ class ManualDesk:
         return changed
 
     async def _rest_target(self, s: ManualSlice, now: datetime) -> None:
-        """Keep the slice's reduce-only target resting for what is open (placed at the fill)."""
+        """Keep the slice's reduce-only target resting for what is open (placed at the fill).
+
+        A refusal (Deribit's `invalid_reduce_only_order` when the reduce-only orders of the side
+        add up to more than the position, or any other) is asked again at the next loops, at
+        most `TARGET_TRIES` times, once the exchange position is the one the fills make: each
+        retry and the outcome journaled, so a slice is never left silently without its target."""
         client = self.bot.client
         trade = self.trade
         size = self._open(s)
-        if trade is None or s.target is None or size <= EPSILON:
-            return
-        if s.target_error_at is not None and now - s.target_error_at < TARGET_RETRY:
+        if trade is None or s.target is None or size <= EPSILON or s.target_gave_up:
             return
         label = client.state.target_label(s.label)
+        if s.target_error_at is not None:
+            if now - s.target_error_at < TARGET_RETRY:
+                return
+            if not await self._retry_target(s, label, now):
+                return
         before = client.state.exit_orders.get(label)
         placed = before is not None and before.resting
         try:
             await client.rest_exit(label, {s.label: size}, s.target)
         except ERRORS as error:
-            s.target_error_at = now
-            self._write(
-                now, "error", trade=trade.trade, label=label, reason=f"target not placed: {error}"
-            )
+            self._target_failed(s, label, str(error), now)
             return
-        s.target_error_at = None
-        if not placed:
+        retries = s.target_tries
+        s.target_error_at, s.target_error, s.target_tries = None, None, 0
+        if not placed or retries:
             self._write(
                 now,
                 "target",
@@ -754,7 +776,133 @@ class ManualDesk:
                 levels=list(s.target_levels),
                 reason=s.target_reason,
                 pinned=s.pinned,
+                **({"retries": retries} if retries else {}),
             )
+
+    async def _retry_target(self, s: ManualSlice, label: str, now: datetime) -> bool:
+        """One retry of a refused target, journaled; True when it may be sent now: the exchange
+        position is the one the bot's fills make (no fill still on its way)."""
+        trade = self.trade
+        assert trade is not None
+        client = self.bot.client
+        s.target_tries += 1
+        held: float | None = None
+        mismatch: str | None
+        try:
+            held = await client.exchange_position()
+        except ERRORS as error:
+            mismatch = f"the position not read: {type(error).__name__}: {error}"
+        else:
+            mismatch = client.state.check_position(held)
+        self._write(
+            now,
+            "retry",
+            trade=trade.trade,
+            label=label,
+            slice=s.number,
+            role="target",
+            attempt=s.target_tries,
+            tries=TARGET_TRIES,
+            position=held,
+            reason=f"the exchange refused it: {s.target_error}"
+            + ("" if mismatch is None else f"; not sent yet: {mismatch}"),
+        )
+        if mismatch is None:
+            return True
+        self._target_failed(s, label, mismatch, now)
+        return False
+
+    def _target_failed(self, s: ManualSlice, label: str, error: str, now: datetime) -> None:
+        """The target was refused (or could not be retried): the next loop asks again, until
+        `TARGET_TRIES` retries; then the desk gives up, loudly, and the slice keeps its stop."""
+        trade = self.trade
+        assert trade is not None
+        s.target_error_at, s.target_error = now, error
+        if s.target_tries >= TARGET_TRIES:
+            s.target_gave_up = True
+            reason = (
+                f"target not placed after {s.target_tries} retries: {error}: slice {s.number} "
+                "keeps its stop, without a target until the owner moves it"
+            )
+        else:
+            reason = (
+                f"target not placed: {error}; retry {s.target_tries + 1} of {TARGET_TRIES} at "
+                "the next loop"
+            )
+        self.dirty = True
+        self._write(now, "error", trade=trade.trade, label=label, slice=s.number, reason=reason)
+
+    async def _keep_stop(self, s: ManualSlice, now: datetime) -> None:
+        """C7, every fill has its stop on the exchange: a stop the exchange refused or dropped
+        is asked again at once; still missing, the slice is closed at market (its target
+        cancelled first, so the reduce-only close fits the position), and the journal says why."""
+        trade = self.trade
+        client = self.bot.client
+        if trade is None or s.stop_closed is not None or not client.state.missing_stop(s.label):
+            return
+        stop_label = s.label + "-stop"
+        size = self._open(s)
+        self._write(
+            now,
+            "retry",
+            trade=trade.trade,
+            label=stop_label,
+            slice=s.number,
+            role="stop",
+            attempt=1,
+            tries=1,
+            reason="the stop is not on the exchange (refused or dropped): placed again at once",
+        )
+        why = "the exchange refused it again"
+        try:
+            protected = await client.replace_stop(s.label)
+        except ERRORS as error:
+            protected, why = False, f"{type(error).__name__}: {error}"
+        entry = self._entry(s)
+        if protected and entry is not None and entry.stop is not None:
+            self._write(
+                now,
+                "stop",
+                trade=trade.trade,
+                label=stop_label,
+                slice=s.number,
+                price=entry.stop.trigger_price,
+                amount=size,
+                reason="placed again after the exchange refused or dropped it (C7)",
+            )
+            return
+        state = client.state
+        with contextlib.suppress(*ERRORS):
+            await client.cancel_exit(state.target_label(s.label))  # the sibling first
+        label = state.close_label(len(state.closes) + 1)  # what the client will use
+        reason = (
+            f"C7: slice {s.number}'s stop could not be placed ({why}): the slice closed at market"
+        )
+        self._write(
+            now,
+            "flatten",
+            trade=trade.trade,
+            label=label,
+            slice=s.number,
+            amount=size,
+            reason=reason,
+        )
+        trade.closes.add(label)
+        try:
+            await client.reduce_position({s.label: size})
+        except ERRORS as error:
+            trade.closes.discard(label)
+            self._write(
+                now,
+                "error",
+                trade=trade.trade,
+                label=label,
+                slice=s.number,
+                reason=f"{reason}: not sent: {error}; asked again at the next loop",
+            )
+            return
+        s.stop_closed = label
+        self.dirty = True
 
     async def _reread(self, now: datetime) -> None:
         """A 5-minute close: every unpinned target follows the bot's rules again; an order is
@@ -785,7 +933,10 @@ class ManualDesk:
                 levels=list(s.target_levels),
                 reason=f"re-read at the 5-minute close: {s.target_reason}",
             )
-            if size > EPSILON and client.state.exit_orders.get(label) is not None:
+            order = client.state.exit_orders.get(label)
+            # Only a resting target is moved here; one refused is placed at the new price by
+            # its own retry (`_rest_target`), after the siblings' cancels.
+            if size > EPSILON and order is not None and order.resting:
                 try:
                     await client.rest_exit(label, {s.label: size}, s.target)
                 except ERRORS as error:
@@ -809,10 +960,14 @@ class ManualDesk:
         self._journal_fills(trade, now)
         client = self.bot.client
         state = client.state
-        for s in list(trade.slices.values()):
+        slices = [s for s in trade.slices.values() if self._entry(s) is not None]
+        # OCO first: a filled stop or target cancels its sibling before any other reduce-only
+        # order goes out. Deribit refuses a reduce-only order when those of the side add up to
+        # more than the position (`invalid_reduce_only_order`), and a sibling still resting
+        # counts against a position that has just shrunk.
+        for s in slices:
             entry = self._entry(s)
-            if entry is None:
-                continue
+            assert entry is not None
             label = state.target_label(s.label)
             order = state.exit_orders.get(label)
             stop_fired = entry.stop is not None and entry.stop.fired
@@ -823,15 +978,22 @@ class ManualDesk:
                 )
                 with contextlib.suppress(*ERRORS):
                     await client.cancel_exit(label)
-                continue
-            if self._open(s) > EPSILON and not stop_fired and trade.flattening is None:
-                await self._rest_target(s, now)
+        if trade.flattening is None:
+            for s in slices:
+                await self._keep_stop(s, now)  # C7: then every open slice's stop
+            for s in slices:
+                entry = self._entry(s)
+                assert entry is not None
+                stop_fired = entry.stop is not None and entry.stop.fired
+                if self._open(s) > EPSILON and not stop_fired and s.stop_closed is None:
+                    await self._rest_target(s, now)  # then the targets
         market = self.bot.market
         if market is not None and market.time != self.market_seen:
             self.market_seen = market.time
             await self._reread(now)
         await self._limit(now)
         if self.trade is not None and not self.live():
+            self._journal_fills(self.trade, now)  # a close sent this loop (C7) filled at once
             await self._finish(now)
 
     async def _limit(self, now: datetime) -> None:
@@ -1263,7 +1425,8 @@ def _read(trades: dict[int, ManualTrade], record: dict[str, Any]) -> None:
         elif action == "fill":
             trade.fills_seen.add(str(record["trade_id"]))
         elif action == "flatten":
-            trade.flattening = str(record.get("reason") or "flattened")
+            if record.get("slice") is None:  # one slice closed at market (C7) is not the trade's
+                trade.flattening = str(record.get("reason") or "flattened")
             if record.get("label"):
                 trade.closes.add(str(record["label"]))
         elif action == "cancel" and record.get("slice") is not None:

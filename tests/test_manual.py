@@ -14,6 +14,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from agentic_daytrade_lab.bot.control import Control
+from agentic_daytrade_lab.bot.manual import ManualTrade, _read
 from agentic_daytrade_lab.bot.manual_channel import Channel, ManualCommand, new_id
 from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.data.store import WallStore
@@ -655,3 +656,213 @@ def test_the_kill_switch_cancels_the_manual_orders_too(tmp_path: Path) -> None:
         await world.client.close()  # type: ignore[union-attr]
 
     run(scenario)
+
+
+# --- Deribit's reduce-only rule: a slice never ends without its stop, nor silently without its
+# target (the 2026-12-24 14:51:04 sequence: slice 10's stop filled, slice 9's target refused) ---
+
+
+async def two_slices(world: World, bot: Bot) -> tuple[str, str]:
+    """Two long slices filled, each with its stop and its target resting; Deribit's reduce-only
+    rule on (`FakeDeribit.reduce_only_check`)."""
+    world.fake.reduce_only_check = True
+    one = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+    assert one.label is not None, one.reason
+    await fill_limit(world, one.label, 43_500.0)
+    await world.tick(NOW + timedelta(seconds=1))
+    two = await bot.manual.execute(command("order", side="buy", price=43_450.0), NOW)
+    assert two.label is not None, two.reason
+    assert world.client is not None
+    amount = world.client.state.entries[two.label].request.amount
+    await fill_limit(world, two.label, 43_450.0, amount)
+    await world.tick(NOW + timedelta(seconds=2))
+    assert {o["label"] for o in manual_order(world, "-tp")} == {
+        one.label + "-tp",
+        two.label + "-tp",
+    }
+    assert len(world.fake.stops()) == 2
+    return one.label, two.label
+
+
+async def fire_stop(world: World, label: str, price: float) -> None:
+    """Slice `label`'s stop fills (only it): the position shrinks, and Deribit cancels the
+    resting reduce-only orders beyond it, oldest first: the other slice's target."""
+    assert world.client is not None
+    [stop] = [o for o in world.fake.stops() if o["label"] == label + "-stop"]
+    world.fake.market_price = world.fake.last_price = price
+    world.fake.fill(stop["order_id"], stop["amount"], price)
+    entry = world.client.state.entries[label]
+    await until(lambda: entry.stop is not None and entry.stop.fired)
+    state = world.client.state
+    await until(lambda: list(state.resting_exits) == [state.target_label(label)])
+
+
+def stops_cover(world: World, label: str) -> bool:
+    assert world.client is not None
+    entry = world.client.state.entries[label]
+    return entry.protected and any(o["label"] == label + "-stop" for o in world.fake.stops())
+
+
+def test_a_stop_fill_cancels_its_target_before_the_other_target_is_placed(tmp_path: Path) -> None:
+    """14:51:04: slice 2's stop fills and Deribit cancels slice 1's target (the targets added up
+    to more than the position). Slice 2's target is cancelled first (OCO), then slice 1's placed
+    again: no `invalid_reduce_only_order`, slice 1 keeps its stop and gets its target back."""
+
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        one, two = await two_slices(world, bot)
+        await fire_stop(world, two, 43_400.0)
+        assert [o["label"] for o in manual_order(world, "-tp")] == [two + "-tp"]  # 1's: gone
+        sent = len(world.fake.requests)
+        await world.tick(NOW + timedelta(seconds=3))
+        calls = [(r.method, r.params) for r in world.fake.requests[sent:]]
+        orders = [m for m, _ in calls if m in ("private/cancel", "private/sell")]
+        assert orders == ["private/cancel", "private/sell"]  # the sibling first
+        [target] = manual_order(world, "-tp")
+        assert target["label"] == one + "-tp" and target["price"] == 43_550.0
+        assert stops_cover(world, one)
+        assert not manual_lines(world, "error")
+        assert manual_lines(world, "cancel")[-1]["reason"] == "OCO: the stop filled"
+        placed = manual_lines(world, "target")[-1]
+        assert placed["label"] == one + "-tp" and "retries" not in placed
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_a_refused_target_is_retried_at_the_next_loop(tmp_path: Path) -> None:
+    """The exchange still counts slice 2's target (its cancel not processed yet): slice 1's
+    target is refused with `invalid_reduce_only_order`; the next loop, the position read again,
+    it is placed. Each step journaled; the stop rests all along."""
+
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        one, two = await two_slices(world, bot)
+        await fire_stop(world, two, 43_400.0)
+        world.fake.reduce_held = 10_000.0  # slice 2's target, as the exchange still counts it
+        await world.tick(NOW + timedelta(seconds=3))
+        assert not manual_order(world, "-tp")
+        [error] = manual_lines(world, "error")
+        assert error["label"] == one + "-tp" and error["slice"] == 1
+        assert error["reason"].startswith("target not placed: private/sell: other_reject ")
+        assert "invalid_reduce_only_order (code 11030)" in error["reason"]
+        assert error["reason"].endswith("; retry 1 of 5 at the next loop")
+        assert stops_cover(world, one)
+        await world.tick(NOW + timedelta(seconds=3, milliseconds=250))  # too soon: not asked
+        assert not manual_lines(world, "retry")
+        world.fake.reduce_held = 0.0  # the exchange has processed the cancel
+        await world.tick(NOW + timedelta(seconds=4, milliseconds=500))
+        [retry] = manual_lines(world, "retry")
+        assert (retry["label"], retry["role"], retry["attempt"], retry["tries"]) == (
+            one + "-tp",
+            "target",
+            1,
+            5,
+        )
+        assert retry["position"] == world.fake.position
+        assert "invalid_reduce_only_order" in retry["reason"]
+        [target] = manual_order(world, "-tp")
+        assert target["label"] == one + "-tp" and target["price"] == 43_550.0
+        placed = manual_lines(world, "target")[-1]
+        assert placed["label"] == one + "-tp" and placed["retries"] == 1
+        assert stops_cover(world, one)
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_a_target_refused_every_time_gives_up_loudly_and_keeps_the_stop(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        one, two = await two_slices(world, bot)
+        await fire_stop(world, two, 43_400.0)
+        world.fake.reduce_held = 10_000.0  # never processed
+        for n in range(8):
+            await world.tick(NOW + timedelta(seconds=3 + 1.5 * n))
+        assert [x["attempt"] for x in manual_lines(world, "retry")] == [1, 2, 3, 4, 5]
+        errors = manual_lines(world, "error")
+        assert len(errors) == 6
+        assert errors[-1]["reason"].startswith("target not placed after 5 retries: ")
+        assert errors[-1]["reason"].endswith(
+            "slice 1 keeps its stop, without a target until the owner moves it"
+        )
+        assert stops_cover(world, one) and not manual_order(world, "-tp")
+        world.fake.reduce_held = 0.0
+        moved = await bot.manual.execute(command("move", order=one + "-tp", price=43_600.0), NOW)
+        assert moved.ok, moved.reason
+        [target] = manual_order(world, "-tp")
+        assert (target["label"], target["price"]) == (one + "-tp", 43_600.0)
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+async def fill_unprotected(world: World, label: str, price: float) -> None:
+    """The entry fills and the exchange refuses its protective stop."""
+    assert world.client is not None
+    world.fake.market_price = world.fake.last_price = price
+    [order_id] = [o for o, v in world.fake.open.items() if v["label"] == label]
+    world.fake.fill(order_id, SLICE, price)
+    entry = world.client.state.entries[label]
+    await until(lambda: entry.stop is not None and entry.stop.refused)
+
+
+def test_a_refused_stop_is_placed_again_at_once(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        world.fake.refuse_stops = 1
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_unprotected(world, placed.label, 43_500.0)
+        assert not world.fake.stops()
+        await world.tick(NOW + timedelta(seconds=1))
+        assert stops_cover(world, placed.label)
+        [retry] = manual_lines(world, "retry")
+        assert (retry["label"], retry["role"]) == (placed.label + "-stop", "stop")
+        [stop] = manual_lines(world, "stop")
+        assert (stop["label"], stop["price"], stop["amount"]) == (
+            placed.label + "-stop",
+            43_450.0,
+            SLICE,
+        )
+        [target] = manual_order(world, "-tp")  # then its target
+        assert target["price"] == 43_550.0
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_a_stop_that_cannot_be_placed_closes_its_slice_at_market(tmp_path: Path) -> None:
+    """C7: every fill has its stop on the exchange. Refused twice, the slice is closed at market
+    and the journal says why; no slice is left open without a stop."""
+
+    async def scenario() -> None:
+        world, bot = await started(tmp_path)
+        world.fake.refuse_stops = 2
+        placed = await bot.manual.execute(command("order", side="buy", price=43_500.0), NOW)
+        assert placed.label is not None
+        await fill_unprotected(world, placed.label, 43_500.0)
+        await world.tick(NOW + timedelta(seconds=1))
+        assert world.fake.position == 0
+        [flatten] = manual_lines(world, "flatten")
+        assert flatten["slice"] == 1 and flatten["amount"] == SLICE
+        assert flatten["reason"] == (
+            "C7: slice 1's stop could not be placed (the exchange refused it again): "
+            "the slice closed at market"
+        )
+        await world.tick(NOW + timedelta(seconds=2))
+        assert [x["kind"] for x in manual_lines(world, "fill")] == ["entry", "close"]
+        assert bot.manual.trade is None and world.fake.open == {}
+        assert manual_lines(world, "closed")[-1]["reason"] == "flat"
+        await world.client.close()  # type: ignore[union-attr]
+
+    run(scenario)
+
+
+def test_a_slice_closed_at_market_is_not_the_trade_flattened_after_a_restart() -> None:
+    trades = {7: ManualTrade(7, RUN, "buy", NOW)}
+    close = f"adl-{RUN}-close-1"
+    _read(trades, {"trade": 7, "action": "flatten", "label": close, "slice": 1, "reason": "C7"})
+    assert trades[7].flattening is None and close in trades[7].closes
+    _read(trades, {"trade": 7, "action": "flatten", "label": None, "reason": "by the monitor"})
+    assert trades[7].flattening == "by the monitor"
