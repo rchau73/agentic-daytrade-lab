@@ -14,6 +14,7 @@ import type {
   ManualOrderData,
   ManualResult,
   ManualStateData,
+  ManualTradeData,
   TradeSide,
 } from "../schema";
 import { formatPnlBtc, formatPnlUsd, signed } from "./account";
@@ -283,6 +284,80 @@ export function manualLines(
         draggable: true,
       };
     });
+}
+
+// --- the position ----------------------------------------------------------------------------
+
+/** The open manual trade's unrealised P&L in USD at `last` (the inverse perpetual: a long of
+ * `open` USD from `entry` is worth `open × (last / entry − 1)` USD); the bot's own figure when
+ * there is no last price yet. */
+export function livePnlUsd(trade: ManualTradeData, last: number | null | undefined): number | null {
+  const entry = trade.average_entry;
+  if (entry === null || entry <= 0 || last === null || last === undefined || !(last > 0)) return trade.unrealized_pnl_usd;
+  const move = last / entry - 1;
+  return trade.open * (trade.side === "buy" ? move : -move);
+}
+
+/** The position line on the 5 min and 30 s charts: solid at the average entry, not draggable. */
+export interface PositionLine {
+  price: number;
+  long: boolean;
+  /** "Long 1/5 · 7,170 USD · 48,215.5 · −0.37 USD". */
+  text: string;
+}
+
+/** The open manual trade's line, its P&L at `last`; null with no trade, nothing open or no entry. */
+export function positionLine(state: ManualStateData | null | undefined, last: number | null | undefined): PositionLine | null {
+  const trade = state?.trade;
+  if (!state || !trade || !(trade.open > 0) || trade.average_entry === null) return null;
+  const pnl = livePnlUsd(trade, last);
+  const long = trade.side === "buy";
+  return {
+    price: trade.average_entry,
+    long,
+    text: [
+      `${long ? "Long" : "Short"} ${trade.slices}/${state.max_slices}`,
+      usd(trade.open),
+      priceText(trade.average_entry),
+      pnl === null ? "–" : formatPnlUsd(pnl),
+    ].join(" · "),
+  };
+}
+
+/** The manual trade in the Open trade box: what is open, its P&L at `last`, its stops and targets. */
+export interface ManualOpenView {
+  side: string;
+  long: boolean;
+  slices: string;
+  usd: string;
+  entry: string;
+  pnlUsd: string;
+  pnlBp: string;
+  stops: string;
+  targets: string;
+}
+
+function pricesOf(orders: readonly ManualOrderData[], role: LineRole): string {
+  const prices = [...new Set(orders.filter((o) => o.role === role).map((o) => o.price))];
+  return prices.length === 0 ? "–" : prices.map(priceText).join(", ");
+}
+
+export function manualOpenView(state: ManualStateData | null | undefined, last: number | null | undefined): ManualOpenView | null {
+  const trade = state?.trade;
+  if (!state || !trade || !(trade.open > 0)) return null;
+  const pnl = livePnlUsd(trade, last);
+  const bp = pnl !== null ? (pnl / trade.open) * 10_000 : null;
+  return {
+    side: trade.side === "buy" ? "Long" : "Short",
+    long: trade.side === "buy",
+    slices: `${trade.slices}/${state.max_slices}`,
+    usd: usd(trade.open),
+    entry: trade.average_entry === null ? "–" : priceText(trade.average_entry),
+    pnlUsd: pnl === null ? "–" : formatPnlUsd(pnl),
+    pnlBp: bp === null ? "–" : `${signed(bp, 1)} bp`,
+    stops: pricesOf(state.orders, "stop"),
+    targets: pricesOf(state.orders, "target"),
+  };
 }
 
 // --- the panels -------------------------------------------------------------------------------
