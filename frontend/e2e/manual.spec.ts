@@ -2,7 +2,7 @@
 // the `manual_state` messages come from the test, and every POST is answered here. No order
 // leaves the test. What the charts drew is read from their test hook.
 import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test";
-import { envelope, fakeServer, freshness, NOW } from "./fixtures";
+import { envelope, fakeServer, freshness, NO_WALLS, NOW } from "./fixtures";
 
 const LAST = 47_000;
 const TOKEN = "tok-270";
@@ -53,7 +53,9 @@ const result = (kind: string) => ({ id: "c1", kind, status: "done", ok: true, re
 /** The page with the manual routes recorded: each POST's path, token header and body. */
 async function open(page: Page): Promise<{ ws: WebSocketRoute; posts: { path: string; token: string | null; body: unknown }[] }> {
   await page.setViewportSize({ width: 1600, height: 1000 });
-  const sockets = await fakeServer(page, [], undefined, LAST);
+  // no walls or σ around 98,600: the price scale stays on the candles at 47,000, so lines 20 USD
+  // apart are pixels apart
+  const sockets = await fakeServer(page, [], { walls: [NO_WALLS], sigma: null }, LAST);
   const posts: { path: string; token: string | null; body: unknown }[] = [];
   await page.route("**/api/manual/session", (route) => route.fulfill({ json: { token: TOKEN } }));
   const record = (kind: string) => (route: { request: () => Request; fulfill: (o: object) => Promise<void> }) => {
