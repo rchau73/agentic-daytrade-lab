@@ -528,6 +528,31 @@ class ExecutionState:
                 )
         return actions
 
+    def missing_stop(self, label: str) -> bool:
+        """The slice has USD open and its protective stop is not on the exchange: refused,
+        rejected or cancelled, and not fired (C7). A stop still on its way is not missing."""
+        entry = self.entries.get(label)
+        if entry is None or entry.open_amount <= EPSILON:
+            return False
+        stop = entry.stop
+        if stop is None:
+            return False  # the fill's answer places it (`_protect`)
+        if stop.fired or stop.resting:
+            return False
+        return stop.state != "placing"
+
+    def replace_stop(self, label: str) -> PlaceStop | None:
+        """A missing protective stop (`missing_stop`) asked again, for what is open now."""
+        if not self.missing_stop(label):
+            return None
+        entry = self.entries[label]
+        stop = entry.stop
+        assert stop is not None
+        stop.refused = False
+        stop.cancel_sent = False
+        stop.amount = entry.open_amount
+        return PlaceStop(stop.label, stop.direction, stop.amount, stop.trigger_price)
+
     def request_cancel(self, label: str) -> str | None:
         """The order id to cancel, if any. The entry stays tracked: a late fill is protected."""
         entry = self.entries[label]

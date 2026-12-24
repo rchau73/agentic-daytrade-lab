@@ -18,6 +18,8 @@ SECRET = "fake-client-secret-9c1e"
 TOKEN = "fake-access-token-5b2d"
 REFRESH = "fake-refresh-token-0e4c"
 NOW_MS = 1_797_000_000_000
+INVALID_REDUCE = "other_reject invalid_reduce_only_order"
+"""Deribit's refusal of a reduce-only order that would exceed the position (code 11030)."""
 CLOSED = object()
 
 
@@ -94,6 +96,16 @@ class FakeDeribit:
     None, the ticker has no last price and every trigger is taken."""
     ticker_last: float | None = None
     """When set, what `public/ticker` says instead of `last_price` (a stale read)."""
+    reduce_only_check: bool = False
+    """Deribit's reduce-only rule (#269), off by default: a reduce-only limit is refused
+    (`INVALID_REDUCE`, code 11030) when it and the resting reduce-only limits of its side add up
+    to more than the position; and when a fill shrinks the position, the resting ones beyond it
+    are cancelled, oldest first, each pushed on the orders channel."""
+    reduce_held: float = 0.0
+    """USD of reduce-only orders the exchange still counts beyond the resting ones (a cancel it
+    has not processed yet): with `reduce_only_check`, it takes room from the position."""
+    refuse_stops: int = 0
+    """The next stop-market placements refused (`INVALID_REDUCE`)."""
     _ids: Any = field(default_factory=lambda: count(1000))
 
     async def connect(self, url: str) -> FakeConnection:
@@ -188,6 +200,11 @@ class FakeDeribit:
 
     def _place(self, direction: str, params: dict[str, Any]) -> Any:
         kind = params.get("type", "limit")
+        if kind == "stop_market" and self.refuse_stops > 0:
+            self.refuse_stops -= 1
+            return Error(INVALID_REDUCE, 11030)
+        if kind == "limit" and params.get("reduce_only") and self._exceeds(direction, params):
+            return Error(INVALID_REDUCE, 11030)
         passed = self._passed(direction, params.get("trigger_price"))
         if kind == "stop_limit" and passed is not None:
             return passed
@@ -220,6 +237,38 @@ class FakeDeribit:
         self.open[order_id] = order
         trades = self._cross(order, self.market_price)
         return {"order": dict(order), "trades": trades}
+
+    def _reducing(self, direction: str) -> list[dict[str, Any]]:
+        return [
+            o
+            for o in self.open.values()
+            if o["order_type"] == "limit" and o.get("reduce_only") and o["direction"] == direction
+        ]
+
+    def _exceeds(self, direction: str, params: dict[str, Any]) -> bool:
+        """Deribit's reduce-only check: this order and the side's resting ones exceed the
+        position it reduces."""
+        if not self.reduce_only_check:
+            return False
+        room = self.position if direction == "sell" else -self.position
+        resting = sum(o["amount"] - o["filled_amount"] for o in self._reducing(direction))
+        return resting + self.reduce_held + float(params["amount"]) > max(room, 0.0) + 1e-9
+
+    def _cancel_excess(self) -> None:
+        """The position shrank: the resting reduce-only limits beyond it are cancelled, oldest
+        first (on 2026-12-24 Deribit cancelled slice 9's target when slice 10's stop filled)."""
+        if not self.reduce_only_check:
+            return
+        for direction, room in (("sell", self.position), ("buy", -self.position)):
+            orders = self._reducing(direction)
+            while (
+                orders
+                and sum(o["amount"] - o["filled_amount"] for o in orders) > max(room, 0.0) + 1e-9
+            ):
+                order = orders.pop(0)
+                self.open.pop(order["order_id"])
+                order["order_state"] = "cancelled"
+                self.push(f"user.orders.{INSTRUMENT}.raw", dict(order))
 
     def _passed(self, direction: str, trigger: float | None) -> Error | None:
         """Deribit's refusal of a stop entry whose trigger the last price has passed."""
@@ -337,6 +386,7 @@ class FakeDeribit:
             self.push(f"user.trades.{INSTRUMENT}.raw", [trade])
         if push_order:
             self.push(f"user.orders.{INSTRUMENT}.raw", dict(order))
+        self._cancel_excess()
         return trade
 
     def drop(self) -> None:

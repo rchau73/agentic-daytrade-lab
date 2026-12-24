@@ -902,6 +902,17 @@ class DeribitOrderClient:
     async def move_stop(self, label: str, trigger_price: float) -> None:
         await self._run(self.state.move_stop(label, trigger_price))
 
+    async def replace_stop(self, label: str) -> bool:
+        """Place again a slice's protective stop the exchange refused or dropped (C7, #269's
+        desk); True when the slice is protected after it. A refusal is handled as every stop's
+        (`stop_failed`: logged, trading halted), so the caller decides what comes next."""
+        if self._conn is None:
+            raise ConnectionLost("replace_stop: not connected")
+        action = self.state.replace_stop(label)
+        if action is not None:
+            await self._run([action])
+        return self.state.entries[label].protected
+
     async def reduce_position(self, allocations: Mapping[str, float]) -> str:
         """An exit step (#108): one reduce-only market order for part of the position.
 
