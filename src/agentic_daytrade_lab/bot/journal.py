@@ -23,6 +23,10 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `close`        | a playbook rule closes the trade at once: "trend continuation" (#143)    |
 | `continuation` | a trend continuation confirmed, its pullback, or its end (#143), and the |
 |                | continuation standing after it (`watch`): what a restart takes back      |
+| `protective stop` | C7 (#281, `stop_keeper.py`): a slice's stop refused or dropped, its   |
+|                | `action`: `retry` (placed again at once), `stop` (it rests again),       |
+|                | `flatten` (it could not be placed: the slice closed at market, `label`   |
+|                | the close) or `error` (that close not sent); the manual desk's fields    |
 | `trade closed` | the trade is flat: its last line                                         |
 | `volume profile` | each 5-minute decision (#247, `data/volume_profile.py`): its `decision_time` |
 |                | and close, the anchor (time, price, kind, ranges crossed), the POC, the  |
@@ -87,6 +91,8 @@ CLOSE = "close"
 CONTINUATION = "continuation"
 VOLUME_PROFILE = "volume profile"
 BOT = "bot"
+PROTECTIVE_STOP = "protective stop"
+"""C7 (#281): a bot slice's refused or dropped stop: `action` retry, stop, flatten or error."""
 MANUAL = "manual"
 """The owner's manual actions from the monitor (#269, `bot/manual.py`)."""
 ERROR = "error"
