@@ -1,8 +1,10 @@
-"""Re-entries (PRD v3.30 E4 §7, #262; tier 2): in the trend, EMA 9, SMA 20 and VWAP are pullbacks,
-not exits; a pullback to one of them re-enters one slice.
+"""Re-entries (PRD v3.31 E4 §7, #267; v3.30 #262; tier 2): in the trend, EMA 9, SMA 20 and VWAP
+are pullbacks, not exits; a pullback to one of them re-enters one slice. Decided on 5 minutes,
+entered on 30 seconds.
 
-The owner's decision of 2026-12-23 (`docs/product/decisions/2026-12-23-averages-are-pullbacks-in-
-trend.md`), correcting the re-entry RSI of 2026-12-18 (whose values were inverted):
+The owner's decisions of 2026-12-23 (`docs/product/decisions/2026-12-23-averages-are-pullbacks-in-
+trend.md`, the RSI table) and 2026-12-24 (`decisions/2026-12-24-reentry-on-30s-with-a-time-
+stop.md`, the 30-second entry and stop, the time stop, the strong trend, X5, the VWAP hour):
 
     | Re-entry at | Short (in a sell trend) | Long (in a buy trend) |
     |-------------|-------------------------|-----------------------|
@@ -10,20 +12,36 @@ trend.md`), correcting the re-entry RSI of 2026-12-18 (whose values were inverte
     | SMA 20      | 40 <= RSI <= 60         | 40 <= RSI <= 60       |
     | VWAP        | no RSI filter, a retest | no RSI filter, a retest |
 
-    - The re-entered slice's stop: one tick beyond the high (a short; the low for a long) of the
-      5-minute candle that touched the average, the candle whose close decides the re-entry. It
-      replaces the pullback's 30-second low and the break-even after exit 2 for that slice.
+    - **v3.31 (`ReentrySettings.rules = "v3.31"`, the default):**
+      - the 5-minute close *arms* the re-entry until the next 5-minute close (`assess`);
+      - a **strong trend** is required at that close (`strong_trend`): for a short, close < EMA 9
+        < SMA 20, close < VWAP, and SMA 20 - EMA 9 >= the mean body of the last 5 candles (#222's
+        measure, `continuation.trend_test`); a long mirrors it;
+      - **none after X5** (an exit of the trade filled at X5: `x5_taken`) and none whose entry
+        would lie beyond the trade's current X5 (the bug of 2026-12-08, trade 5989109);
+      - **no VWAP cross or retest in the first UTC hour**: a cross or a retest candle starting in
+        00:00-01:00 UTC does not count (the session VWAP has just reset);
+      - **the entry** is a stop at the last 30-second close (never the 5-minute close itself),
+        its stop one tick beyond *that 30-second candle's* high (a short; the low for a long,
+        `entry_stop`); each new 30-second close while unfilled moves both; it is cancelled at the
+        next 5-minute close or when the flow gate goes no-go;
+      - **the time stop** (`time_stop_at`, `time_stop_due`): at the 3rd 30-second close after the
+        fill (`time_stop_candles`, tier 3), a close not beyond the entry in the trade's favour
+        (>= the entry for a short) closes the re-entered slice at market, journaled
+        `reentry time stop`.
+    - **v3.30 (`rules = "v3.30"`, kept for the comparison replay):** the stop entry at the
+      5-minute close, its stop one tick beyond the 5-minute touch candle, no time stop, no trend,
+      X5 or VWAP-hour filter.
     - The VWAP re-entry is a retest. For a short: a 5-minute close below the VWAP after closes
       above it (the cross); then a later candle whose high reaches the VWAP and that closes back
       below it (the rejection), with no close above the VWAP in between (a close across voids the
-      cross). A touch with no earlier cross is not a VWAP re-entry. The stop one tick above the
-      retest candle's high. A long mirrors it.
+      cross). A touch with no earlier cross is not a VWAP re-entry. A long mirrors it.
     - Before the first exit too: a trade still building re-enters one slice on a trend-side
       pullback. It is an exception to the DCA order (§3), within C2 (at most 5 slices open), and
       it adds one exit (one exit per slice). On the same candle as a pullback slice (#222), one
       slice is added, not two.
-    - Unchanged: the 5-minute decision, the §3 timing, the flow gate, C2, one exit per slice,
-      no re-entries after C4.
+    - Unchanged: the RSI table, the flow gate, C2, C4 (no re-entries after the day's target),
+      one exit per slice, `enabled = False` by default (off live until the owner approves).
 
 **How each condition is read** (`assess`, at a 5-minute close, a short; a long mirrors it):
 
@@ -38,6 +56,9 @@ trend.md`), correcting the re-entry RSI of 2026-12-18 (whose values were inverte
   not a cross a retest already re-entered on (`State.vwap_used`: one re-entry per cross). Every
   close between the cross and this candle is below the VWAP by construction. With
   `vwap_retest_max_candles`, the retest must come within that many candles of the cross.
+- *v3.31's filters:* the strong trend at the close (`strong_trend`), no re-entry once an exit
+  filled at X5 (`x5_taken`) or with the close beyond the trade's X5 (`x5`), and no VWAP cross or
+  retest candle starting in 00:00-01:00 UTC (`vwap_first_hour`).
 - *The order:* EMA 9, SMA 20, VWAP; the first that passes is the re-entry; a touch whose RSI
   fails is a note (journaled).
 - *The flow gate:* `entries.flow_gate` for our side at the close (and at each 30-second close
@@ -46,10 +67,11 @@ trend.md`), correcting the re-entry RSI of 2026-12-18 (whose values were inverte
   `Intent.REENTRY` (C4 refuses re-entries once the day's target is reached) and C2's drawdown
   cap, every open slice to its own stop (`pullback.slice_amount`).
 
-**Its entry** (the bot and the replay): a stop at the 5-minute close (the last 30-second close),
-moved to each next 30-second close while the gate is go and the trigger stays on the safe side of
-its stop, until the next 5-minute close: an unfilled one is then cancelled. Its stop is
-`reentry_stop`, fixed from the touch candle; the break-even moves leave it out
+**Its entry** (the bot and the replay). v3.31: nothing at the 5-minute close; from the next
+30-second close, a stop at that close with its stop one tick beyond that candle
+(`entry_stop`), moved to each next 30-second close while the gate is go, until the next 5-minute
+close: an unfilled one is then cancelled. v3.30: the same from the 5-minute close itself, its stop
+`Signal.stop`, fixed from the touch candle. Either way the break-even moves leave the slice out
 (`exits.Position.own_stops`).
 
 The same RSI table is the trend continuation's (§2, `continuation.py`, through `rsi_filter`).
@@ -59,8 +81,8 @@ Pure: no clock, no I/O.
 
 import math
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -70,17 +92,30 @@ from agentic_daytrade_lab.trading.entries import EPSILON, Direction
 EMA9, SMA20, VWAP = "EMA 9", "SMA 20", "VWAP"
 LEVELS = (EMA9, SMA20, VWAP)
 EVENT = "reentry"
-"""The journal's event: a re-entry signal (`status` "signal") or a touch not taken ("skipped")."""
+"""The journal's event: a re-entry signal (`status` "signal"), a touch not taken ("skipped") or
+the time stop ("time stop", its reason starting with `TIME_STOP`)."""
+TIME_STOP = "reentry time stop"
+THIRTY_S = timedelta(seconds=30)
+Rules = Literal["v3.31", "v3.30"]
 
 
 class ReentrySettings(BaseModel, frozen=True):
-    """Tier 2 values (the playbook, PRD v3.30 §7). E5 (M7) calibrates them; the owner approves."""
+    """Tier 2 values (the playbook, PRD v3.31 §7). E5 (M7) calibrates them; the owner approves."""
 
-    version: str = "2026-12-23-averages-are-pullbacks"
+    version: str = "2026-12-24-reentry-on-30s-with-a-time-stop"
     enabled: bool = False
-    """Off live for now (2026-12-23): the quick replay (2026-12-06 to 12-19) had re-entries
-    at -11.7 bp a trade against -8.6 without them. The full-history replay decides, and the
-    owner approves turning them on. The replay's `--averages-pullbacks` runs them on."""
+    """Off live (2026-12-23, kept by 2026-12-24): the v3.30 re-entries lost in the full replay
+    (-7.0 bp each). The owner approves turning them on with the v3.31 replay
+    (`research/averages_pullbacks.py --reentry-v331`), which runs them on."""
+    rules: Rules = "v3.31"
+    """v3.31 (#267): armed at the 5-minute close, entered on 30 s with a 30 s stop, the time
+    stop, the strong trend, none after or beyond X5, no VWAP in the first UTC hour. v3.30 (#262):
+    the entry and its touch-candle stop at the 5-minute close, none of those (the comparison)."""
+    time_stop_candles: int | None = Field(default=3, ge=1)
+    """Tier 3 (the owner's "2 to 3"): the time stop at this 30-second close after the fill;
+    None: no time stop. v3.31 only."""
+    body_candles: int = Field(default=5, ge=1)
+    """The strong trend: EMA 9 apart from SMA 20 by the mean body of this many 5-minute candles."""
     ema9_buy_rsi_min: float = Field(default=65.0, ge=0, le=100)
     """A long's re-entry at EMA 9 needs RSI >= this (in a buy trend)."""
     ema9_sell_rsi_max: float = Field(default=35.0, ge=0, le=100)
@@ -142,8 +177,9 @@ def settings_filter(
 
 
 def reentry_stop(direction: Direction, candle_high: float, candle_low: float, tick: float) -> float:
-    """One tick beyond the touch candle: above its high for a sell, below its low for a buy, on
-    the tick grid rounded away from the price."""
+    """One tick beyond a candle (v3.31: the 30-second entry candle; v3.30: the 5-minute touch
+    candle): above its high for a sell, below its low for a buy, on the tick grid rounded away
+    from the price."""
     if direction == "buy":
         return math.floor((candle_low - tick) / tick + EPSILON) * tick
     return math.ceil((candle_high + tick) / tick - EPSILON) * tick
@@ -173,6 +209,9 @@ class Signal:
     stop: float  # one tick beyond the touch candle (`reentry_stop`)
     reason: str
     cross: datetime | None = None  # VWAP: the cross candle's close
+    on_30s: bool = False
+    """v3.31: the entry and its stop come from each 30-second close after this one (`entry_stop`);
+    False (v3.30): a stop at `close` with `stop`, from this 5-minute close."""
 
     @property
     def extreme(self) -> float:
@@ -189,8 +228,9 @@ class Signal:
             "low": self.low,
             "close": self.close,
             "rsi": None if self.rsi is None else round(self.rsi, 2),
-            "stop": self.stop,
+            "stop": None if self.on_30s else self.stop,
             "cross": self.cross,
+            "entry": "30 s" if self.on_30s else "5 min",
         }
 
 
@@ -208,11 +248,19 @@ class Check:
         return self.signal is not None
 
 
-def vwap_cross(ind: IndicatorSet, i: int, direction: Direction, since: datetime) -> int | None:
+def vwap_first_hour(start: datetime) -> bool:
+    """A candle starting in 00:00-01:00 UTC: the session VWAP has just reset (v3.31)."""
+    return start.astimezone(UTC).hour == 0
+
+
+def vwap_cross(
+    ind: IndicatorSet, i: int, direction: Direction, since: datetime, first_hour: bool = False
+) -> int | None:
     """The cross before candle `i`, for a retest at `i`: the candle after the latest one whose
     close is not on the trend side of the VWAP (not below it for a sell), when it is earlier than
     `i` and closed at or after `since`; None: no cross (every close on the trend side since the
-    trade began, or the latest close is across)."""
+    trade began, or the latest close is across). With `first_hour` (v3.31), a cross candle that
+    starts in 00:00-01:00 UTC is no cross."""
     buy = direction == "buy"
     m = i - 1
     while m >= 0:
@@ -228,7 +276,56 @@ def vwap_cross(ind: IndicatorSet, i: int, direction: Direction, since: datetime)
     j = m + 1
     if j >= i or ind.candles[j].end < since:
         return None
+    if first_hour and vwap_first_hour(ind.candles[j].start):
+        return None
     return j
+
+
+def strong_trend(
+    ind: IndicatorSet, i: int, direction: Direction, body_candles: int = 5
+) -> tuple[bool, str]:
+    """v3.31's strong trend at candle `i`, and the reading in words. For a sell: close < EMA 9 <
+    SMA 20, close < VWAP, and SMA 20 - EMA 9 >= the mean body of the last `body_candles` candles
+    (#222's measure, `continuation.trend_test`). A buy mirrors it."""
+    from agentic_daytrade_lab.trading.continuation import trend_test  # it imports this module
+
+    buy = direction == "buy"
+    sign = 1 if buy else -1
+    close = ind.candles[i].close
+    ema9, sma20, vwap = ind.ema9[i], ind.sma20[i], ind.vwap[i]
+    if ema9 is None or sma20 is None or vwap is None:
+        return False, "no strong trend: the averages are not known yet"
+    gap, body, _ = trend_test(ind, i, direction, body_candles, 1.0)
+    if gap is None or body is None:
+        return False, "no strong trend: too few candles for the mean body"
+    apart = sign * gap
+    lt, gt = ("above", "below") if buy else ("below", "above")
+    failed: list[str] = []
+    if not sign * (close - ema9) > EPSILON:
+        failed.append(f"the close {close:,.1f} is not {lt} EMA 9 {ema9:,.1f}")
+    if not apart > EPSILON:
+        failed.append(f"EMA 9 {ema9:,.1f} is not {lt} SMA 20 {sma20:,.1f}")
+    if not sign * (close - vwap) > EPSILON:
+        failed.append(f"the close is not {lt} the VWAP {vwap:,.1f}")
+    if apart > EPSILON and apart < body - EPSILON:
+        failed.append(
+            f"EMA 9 is not apart from SMA 20 by the average body ({apart:,.1f} < {body:,.1f})"
+        )
+    reading = (
+        f"close {close:,.1f}, EMA 9 {ema9:,.1f}, SMA 20 {sma20:,.1f}, VWAP {vwap:,.1f}, "
+        f"gap {apart:,.1f} vs body {body:,.1f}"
+    )
+    if failed:
+        return False, f"no strong trend: {'; '.join(failed)} ({reading})"
+    return True, f"a strong trend ({reading}; SMA 20 {gt} EMA 9 by at least the body)"
+
+
+def beyond_x5(direction: Direction, price: float, x5: tuple[float, float] | None) -> bool:
+    """`price` beyond the far edge of the trade's X5 (below its bottom for a sell): the slice's
+    last exit there would be a loss."""
+    if x5 is None:
+        return False
+    return price > x5[1] + EPSILON if direction == "buy" else price < x5[0] - EPSILON
 
 
 def assess(
@@ -242,11 +339,15 @@ def assess(
     working: int = 0,
     gate: bool,
     settings: ReentrySettings = DEFAULT_REENTRY,
+    x5_taken: bool = False,
+    x5: tuple[float, float] | None = None,
 ) -> tuple[State, Check]:
     """The re-entry test at candle `i` (a 5-minute close) of a trade decided at `since`, with
-    `open_slices` open and `working` entries working (the build's next slice)."""
+    `open_slices` open and `working` entries working (the build's next slice). v3.31 also reads
+    `x5_taken` (an exit of the trade filled at X5) and `x5` (the trade's X5 now)."""
     if not settings.enabled:
         return state, Check(None, "re-entries are off", ("off",))
+    v331 = settings.rules == "v3.31"
     buy = direction == "buy"
     c = ind.candles[i]
     rsi = ind.rsi14[i]
@@ -258,6 +359,15 @@ def assess(
         failed.append(f"{settings.max_slices} slices")
     if not gate:
         failed.append("flow")
+    trend_note = ""
+    if v331:
+        if x5_taken:
+            failed.append("after X5")
+        if beyond_x5(direction, c.close, x5):
+            failed.append("beyond X5")
+        strong, trend_note = strong_trend(ind, i, direction, settings.body_candles)
+        if not strong:
+            failed.append("trend")
     notes: list[str] = []
     chosen: Signal | None = None
     for name, series in ((EMA9, ind.ema9), (SMA20, ind.sma20), (VWAP, ind.vwap)):
@@ -275,7 +385,10 @@ def assess(
         )
         cross: datetime | None = None
         if name == VWAP:
-            j = vwap_cross(ind, i, direction, since)
+            if v331 and vwap_first_hour(c.start):
+                notes.append(f"{touch}, but in the first UTC hour (the VWAP has just reset)")
+                continue
+            j = vwap_cross(ind, i, direction, since, first_hour=v331)
             if j is None:
                 notes.append(f"{touch}, but no cross before it in the trade: not a retest")
                 continue
@@ -294,19 +407,29 @@ def assess(
                 notes.append(f"{touch}, but {rule}")
                 continue
         stop = reentry_stop(direction, c.high, c.low, tick)
-        reason = (
-            f"re-entry at {name}: {touch}, {rule}; one slice, a {direction}-stop at the close "
-            f"{c.close:,.1f}, its stop {stop:g} one tick beyond the candle's "
-            f"{'low' if buy else 'high'}"
-        )
+        extreme_name = "low" if buy else "high"
+        if v331:
+            reason = (
+                f"re-entry at {name}: {touch}, {rule}; {trend_note}; armed until the next "
+                f"5-minute close: one slice, a {direction}-stop at each 30 s close, its stop one "
+                f"tick beyond that candle's {extreme_name}"
+            )
+        else:
+            reason = (
+                f"re-entry at {name}: {touch}, {rule}; one slice, a {direction}-stop at the "
+                f"close {c.close:,.1f}, its stop {stop:g} one tick beyond the candle's "
+                f"{extreme_name}"
+            )
         chosen = Signal(direction, name, level, c.end, c.open, c.high, c.low, c.close, rsi, stop,
-                        reason, cross)  # fmt: skip
+                        reason, cross, on_30s=v331)  # fmt: skip
         break
     if chosen is None:
         why = "; ".join(notes) if notes else "no trend-side touch of EMA 9, SMA 20 or VWAP"
         return state, Check(None, f"no re-entry: {why}", ("touch", *failed), tuple(notes))
     if failed:
         reason = f"no re-entry ({', '.join(failed)}): {chosen.reason}"
+        if "trend" in failed:
+            notes.append(trend_note)
         return state, Check(None, reason, tuple(failed), tuple(notes))
     state = replace(state, signals=state.signals + 1)
     if chosen.cross is not None:
@@ -317,3 +440,37 @@ def assess(
 def safe_trigger(direction: Direction, trigger: float, stop: float) -> bool:
     """The stop entry's trigger on the safe side of its stop (below it for a sell)."""
     return trigger > stop + EPSILON if direction == "buy" else trigger < stop - EPSILON
+
+
+def entry_stop(signal: Signal, high: float, low: float, settings: ReentrySettings) -> float:
+    """The working stop entry's own stop: v3.31, one tick beyond the 30-second candle whose close
+    sets the entry (`high`, `low`: that candle's); v3.30, the touch candle's (`Signal.stop`)."""
+    if not signal.on_30s:
+        return signal.stop
+    return reentry_stop(signal.direction, high, low, settings.tick)
+
+
+def time_stop_at(fill_time: datetime, settings: ReentrySettings) -> datetime | None:
+    """The 30-second close at which the time stop reads a re-entry filled at `fill_time`: the
+    `time_stop_candles`-th close after the fill (the first is the close of the candle the fill
+    is in). None: no time stop (v3.30, or `time_stop_candles` None)."""
+    n = settings.time_stop_candles
+    if settings.rules != "v3.31" or n is None:
+        return None
+    seconds = THIRTY_S.total_seconds()
+    first = math.floor(fill_time.timestamp() / seconds) * seconds + seconds
+    return datetime.fromtimestamp(first, tz=UTC) + (n - 1) * THIRTY_S
+
+
+def time_stop_due(direction: Direction, entry: float, close: float) -> bool:
+    """The time stop fires: the close is not beyond the entry in the trade's favour (>= the entry
+    for a sell, <= for a buy)."""
+    return close <= entry + EPSILON if direction == "buy" else close >= entry - EPSILON
+
+
+def time_stop_reason(direction: Direction, entry: float, close: float, n: int) -> str:
+    side = "below" if direction == "sell" else "above"
+    return (
+        f"{TIME_STOP}: the 30 s close {close:g}, {n} closes after the fill at {entry:g}, is not "
+        f"{side} the entry: the re-entered slice closes at market"
+    )

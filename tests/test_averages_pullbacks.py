@@ -54,8 +54,9 @@ from agentic_daytrade_lab.trading.reentry import (
     vwap_cross,
 )
 
-ON = ReentrySettings(enabled=True)
-"""The rule under test: re-entries are off live by default until the full replay (#262)."""
+ON = ReentrySettings(enabled=True, rules="v3.30")
+"""The rule under test: #262's re-entries (v3.30, kept for the comparison replay; v3.31's are
+tested in `test_reentry_v331.py`). Re-entries are off live by default."""
 
 
 def assess(

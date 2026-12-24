@@ -80,6 +80,17 @@ of the break-even moves (`ExitMeta.own_stops`). The resting exits pass the guard
 (`exit_orders.rest_calls` with the last 30 s close): none is placed or moved on the wrong side of
 the market; a skipped one is journaled once per price.
 
+**Re-entries v3.31 (#267, PRD v3.31 §7; `ReentrySettings.rules`, off live: `enabled=False`).** The
+5-minute close only arms the re-entry (`reentry.assess` with the strong trend, none after X5 or
+beyond it, no VWAP cross or retest in the first UTC hour). From the next 30 s close, while the
+gate is go, its stop entry rests at that close with its own stop one tick beyond that 30 s
+candle (`reentry.entry_stop`), moved with each 30 s close, cancelled at the next 5-minute close or
+on a no-go gate. Once filled, `_reentry_time_stop` reads the 3rd 30 s close after the fill
+(`reentry.time_stop_at`): a close not beyond the entry in the trade's favour closes that slice at
+market (reduce-only), journaled `reentry time stop`. The timers live in memory: a restart in
+those 90 s leaves the slice to its stop and exits. `rules="v3.30"` keeps #262's entry at the
+5-minute close.
+
 **The anchored volume profile (#247, `data/volume_profile.py`).** At each 5-minute close the
 bot computes the profile anchored at the swing where the move started, journals it (`volume
 profile`, after the decision line, with the close's position against the node) and adds its
@@ -295,6 +306,8 @@ class OpenTrade:
     pb_label: str | None = None  # live: the pullback slice's working entry
     pb_shadow: list[pullback.ShadowSlice] = field(default_factory=list)  # shadow mode
     re_state: reentry.State = field(default_factory=reentry.State)  # #262: its re-entries
+    re_timers: dict[str, datetime | None] = field(default_factory=dict)
+    """#267: each filled re-entry's label -> the 30 s close its time stop reads (None: done)."""
     guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
 
     @property
@@ -1295,6 +1308,8 @@ class Bot:
             working=working,
             gate=gate.go,
             settings=self.reentry_settings,
+            x5_taken=exits.X5 in position.used,  # #267
+            x5=trade.x5,
         )
         if check.signal is None:
             if check.notes:
@@ -1305,6 +1320,8 @@ class Bot:
         self.journal.write(now, reentry.EVENT, trade=trade.trade, status="signal",
                            reason=signal.reason, **signal.data())  # fmt: skip
         trade.pb_arm = signal
+        if signal.on_30s:  # v3.31 (#267): armed; the entry from the next 30 s close
+            return True
         await self._pullback_place(trade, signal.close, now)
         return trade.pb_arm is not None
 
@@ -1329,7 +1346,8 @@ class Bot:
 
     async def _pullback_30s(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
         """At a 30 s close: shadow slices take the candle; a live signal's entry is placed,
-        moved to this close or cancelled (the gate no-go, beyond X5)."""
+        moved to this close or cancelled (the gate no-go, beyond X5); a re-entry's time stop."""
+        await self._reentry_time_stop(trade, candle, now)
         if trade.pb_shadow:
             position = self.position()
             open_ = position is not None and position.size > EPSILON
@@ -1358,12 +1376,45 @@ class Bot:
         if entry is not None and entry.state not in OPEN_STATES:
             trade.pb_label = entry = None
         if entry is None:
-            await self._pullback_place(trade, candle.close, now)
+            await self._pullback_place(trade, candle.close, now, candle)
         else:
-            await self._pullback_move(trade, entry.label, candle.close, now)
+            await self._pullback_move(trade, entry.label, candle.close, now, candle)
+
+    async def _reentry_time_stop(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+        """#267: each re-entered slice filled since its timer was set: at the `time_stop_candles`
+        -th 30 s close after its fill, a close not beyond its entry in the trade's favour closes
+        it at market (reduce-only), journaled `reentry time stop`."""
+        state = self.client.state
+        for new in self._open_slices():
+            if new.label not in trade.meta.own_stops or new.label in trade.re_timers:
+                continue
+            times = [f.timestamp_ms for f in state.fills
+                     if f.kind == "entry" and f.label == new.label and f.timestamp_ms]  # fmt: skip
+            at = datetime.fromtimestamp(min(times) / 1000, UTC) if times else candle.start
+            trade.re_timers[new.label] = reentry.time_stop_at(at, self.reentry_settings)
+        for label, due in list(trade.re_timers.items()):
+            if due is None or candle.end < due:
+                continue
+            trade.re_timers[label] = None
+            s = next((x for x in self._open_slices() if x.label == label), None)
+            if s is None or not reentry.time_stop_due(trade.direction, s.fill_price, candle.close):
+                continue
+            n = self.reentry_settings.time_stop_candles or 0
+            reason = reentry.time_stop_reason(trade.direction, s.fill_price, candle.close, n)
+            close_label = state.close_label(len(state.closes) + 1)  # what the client will use
+            trade.closes[close_label] = reentry.TIME_STOP
+            self.journal.write(now, reentry.EVENT, trade=trade.trade, status="time stop",
+                               reason=reason, label=label, close_label=close_label,
+                               entry=s.fill_price, close=candle.close,
+                               amount=s.size)  # fmt: skip
+            try:
+                await self.client.reduce_position({label: s.size})
+            except ERRORS as error:
+                self.journal.write(now, bj.ERROR, trade=trade.trade,
+                                   reason=f"{reentry.TIME_STOP}: {error}")  # fmt: skip
 
     def _pullback_order(
-        self, trade: OpenTrade, price: float, now: datetime
+        self, trade: OpenTrade, price: float, now: datetime, candle: Candle | None = None
     ) -> tuple[float, float, float, str | None]:
         """The pullback entry at `price`: its limit, its own stop (from the trigger: a stop entry
         fills at or beyond it), its amount after `check_order` and C2 (every open slice to its own
@@ -1373,9 +1424,14 @@ class Bot:
         settings = self.entry_settings
         offset = settings.limit_offset_ticks * settings.tick
         limit = price + offset if trade.direction == "buy" else price - offset
-        again = isinstance(check, reentry.Signal)  # a re-entry (#262): its stop is fixed
+        again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal):
-            stop = check.stop
+            bar = candle if candle is not None and check.on_30s else None
+            stop = (
+                check.stop
+                if bar is None
+                else reentry.entry_stop(check, bar.high, bar.low, self.reentry_settings)
+            )
         else:
             stop = pullback.pullback_stop(
                 trade.direction, check.extreme, price, self.pullback_settings
@@ -1389,6 +1445,8 @@ class Bot:
         most = self.reentry_settings.max_slices if again else self.pullback_settings.max_slices
         if count + working >= most:
             return limit, stop, 0.0, f"{most} slices"
+        if isinstance(check, reentry.Signal) and check.on_30s and exits.X5 in position.used:
+            return limit, stop, 0.0, "after X5: no re-entry"
         if again and not reentry.safe_trigger(trade.direction, price, stop):
             return limit, stop, 0.0, f"the price {price:g} is past its stop {stop:g}"
         gate = entries.flow_gate(
@@ -1407,8 +1465,10 @@ class Bot:
         )  # fmt: skip
         return limit, stop, amount, refused
 
-    async def _pullback_place(self, trade: OpenTrade, price: float, now: datetime) -> None:
-        limit, stop, amount, why = self._pullback_order(trade, price, now)
+    async def _pullback_place(
+        self, trade: OpenTrade, price: float, now: datetime, candle: Candle | None = None
+    ) -> None:
+        limit, stop, amount, why = self._pullback_order(trade, price, now, candle)
         if why is not None:
             if why.startswith("refused"):  # C2-C5 or check_order: the signal is spent
                 what = _arm_name(trade.pb_arm)
@@ -1450,17 +1510,18 @@ class Bot:
         self._journal_late(trade, now)
 
     async def _pullback_move(
-        self, trade: OpenTrade, label: str, price: float, now: datetime
-    ) -> None:
+        self, trade: OpenTrade, label: str, price: float, now: datetime,
+        candle: Candle | None = None,
+    ) -> None:  # fmt: skip
         entry = self.client.state.entries[label]
         number = entry.request.slice
-        limit, stop, amount, why = self._pullback_order(trade, price, now)
+        limit, stop, amount, why = self._pullback_order(trade, price, now, candle)
         if why is not None or amount < entry.request.amount - EPSILON:
             reason = why or f"C2: only {amount:g} USD fits now"
             await self._pullback_cancel(trade, reason, now)
             return
-        if entry.request.trigger_price == price:
-            return
+        if entry.request.trigger_price == price and entry.request.stop_price == stop:
+            return  # v3.31 (#267): the same close with another 30 s high still moves the stop
         try:
             moved = await self.client.move_entry(label, price, limit, stop)
         except ERRORS as error:
