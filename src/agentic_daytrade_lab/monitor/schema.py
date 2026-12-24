@@ -310,6 +310,164 @@ class OpenTradeMessage(_Envelope):
     data: OpenTradeData | None
 
 
+ManualRole = Literal["entry", "stop", "target"]
+"""A manual order's part in its slice's OCO bracket (#269)."""
+ManualOrderType = Literal["stop_limit", "limit", "market", "stop_market"]
+ManualOrderStatus = Literal["planned", "sending", "resting"]
+"""planned: the bracket leg rests only from the entry's fill (C7); sending: no answer yet;
+resting: on the exchange."""
+ManualResultStatus = Literal["done", "refused", "expired", "error", "pending"]
+BotSwitch = Literal["trading", "pause", "flatten"]
+"""The bot's control switch (`bot/control.py`): trading, paused (auto off), or the kill switch."""
+
+
+class ManualOrderData(_Model):
+    """One order of the manual trade (#269): a pending entry, or a slice's stop or target.
+
+    `label` is the order's (`adl-<run>-m<trade>-<n>`, `-stop`, `-tp`): what move and cancel
+    name. `side` is the order's own direction; `slice` its slice's number; `entry_label` the
+    slice's entry. `price` is where the chart draws its line: a stop-limit's trigger, a limit's
+    price, a stop's trigger, a target's limit. `status` "planned": a stop or target that rests
+    from the entry's fill. `pinned`: a target the owner moved (it no longer follows the rules'
+    re-reads); `levels` the exit levels a target comes from ("X1", "X5"; empty: the 50-point
+    fallback), `reason` why."""
+
+    label: str
+    role: ManualRole
+    slice: int
+    side: TradeSide
+    type: ManualOrderType
+    price: float
+    trigger_price: float | None
+    amount: float
+    filled: float
+    status: ManualOrderStatus
+    entry_label: str
+    pinned: bool
+    levels: list[str]
+    reason: str | None
+
+
+class ManualTradeData(_Model):
+    """The manual position (#269): side, slices open, USD filled and open, the average entry
+    (USD-weighted harmonic) and the unrealised P&L at the last price, in BTC and USD."""
+
+    trade_id: str
+    side: TradeSide
+    opened_at: UtcTime
+    slices: int
+    filled: float
+    open: float
+    average_entry: float | None
+    unrealized_pnl_btc: float | None
+    unrealized_pnl_usd: float | None
+
+
+class ManualBookData(_Model):
+    """The manual book (C13): the manual trades' net P&L today and this week in BTC, their
+    limits (-0.5 % and -1.5 % of B, negative), and `blocked` with the reason at a limit."""
+
+    day_pnl_btc: float | None
+    week_pnl_btc: float | None
+    daily_drawdown_btc: float | None
+    weekly_drawdown_btc: float | None
+    blocked: bool
+    reason: str | None
+
+
+class BotAutoData(_Model):
+    """The bot's automatic trading (#269): `on` false is the pause switch `deploy.sh stop-bot`
+    writes (no new bot entries, its open trade kept); `switch` the control file as read;
+    `since` and `by` the last change the bot saw."""
+
+    on: bool
+    switch: BotSwitch
+    since: UtcTime | None
+    by: str | None
+
+
+class ManualStateData(_Model):
+    """`GET /api/manual/state` and the `manual_state` message (#269): the manual desk as the bot
+    sees it.
+
+    `enabled` false: the manual controls are disabled, `disabled_reason` says why (the bot has a
+    trade open, the manual book's limit, a release blackout, stale data, the kill switch, the bot
+    not running...). `stale`: the bot has not written its state for 5 s (it is not running).
+    `orders` every pending entry, stop and target of the manual trade; `trade` its position."""
+
+    asset: str
+    as_of: UtcTime
+    run: str | None
+    stale: bool
+    enabled: bool
+    disabled_reason: str | None
+    bot_trade_open: bool
+    last_price: float | None
+    slice_usd: float | None
+    max_slices: int
+    trade: ManualTradeData | None
+    orders: list[ManualOrderData]
+    book: ManualBookData
+    auto: BotAutoData
+
+
+class ManualResult(_Model):
+    """The answer to a manual POST (#269). `status` "done" (`ok`), "refused" (a rule or the
+    market said no: `reason`), "expired" (the bot did not read it within 5 s: never executed),
+    "error" (the exchange refused it), "pending" (no answer within 2 s: watch the state).
+    `label`: the order placed or acted on."""
+
+    id: str
+    kind: str
+    status: ManualResultStatus
+    ok: bool
+    reason: str | None
+    label: str | None
+    at: UtcTime
+
+
+class ManualOrderRequest(_Model):
+    """`POST /api/manual/order`: one slice, `side` buy (long) or sell (short), at `price` (the
+    kind follows it: a buy above the last price is a stop-limit, below it a limit) or at market
+    (`market` true, no price)."""
+
+    side: TradeSide
+    price: float | None = None
+    market: bool = False
+
+
+class ManualMoveRequest(_Model):
+    """`POST /api/manual/move`: the order's label and its new price."""
+
+    order: str
+    price: float
+
+
+class ManualCancelRequest(_Model):
+    """`POST /api/manual/cancel`: a pending entry's label (its bracket goes with it)."""
+
+    order: str
+
+
+class BotAutoRequest(_Model):
+    """`POST /api/bot/auto`: the bot's automatic trading on or off."""
+
+    on: bool
+
+
+class ManualSession(_Model):
+    """`GET /api/manual/session`: the page's token for the manual POSTs (`X-ADL-Token`)."""
+
+    token: str
+
+
+class ManualStateMessage(_Envelope):
+    """The manual desk (#269); `data` null when the bot never wrote one."""
+
+    type: Literal["manual_state"] = "manual_state"
+    data: ManualStateData | None
+
+
 MarketMessage = Annotated[
     CandleMessage
     | IndicatorMessage
@@ -317,7 +475,8 @@ MarketMessage = Annotated[
     | WallsMessage
     | SigmaMessage
     | TradeEventMessage
-    | OpenTradeMessage,
+    | OpenTradeMessage
+    | ManualStateMessage,
     Field(discriminator="type"),
 ]
 """What `WS /ws/market` sends."""
@@ -547,6 +706,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     SigmaMessage,
     TradeEventMessage,
     OpenTradeMessage,
+    ManualStateMessage,
     CandleHistory,
     WallsHistory,
     Health,
@@ -2030,3 +2190,19 @@ class VolumeProfileData(_Model):
 
 VOLUME_PROFILE_EXPORTED: tuple[type[BaseModel], ...] = (VolumeBinData, VolumeProfileData)
 """The volume profile's models (#247), declared after `SHADOW_EXPORTED`."""
+
+MANUAL_EXPORTED: tuple[type[BaseModel], ...] = (
+    ManualOrderData,
+    ManualTradeData,
+    ManualBookData,
+    BotAutoData,
+    ManualStateData,
+    ManualResult,
+    ManualOrderRequest,
+    ManualMoveRequest,
+    ManualCancelRequest,
+    BotAutoRequest,
+    ManualSession,
+)
+"""Manual trading from the monitor (#269), declared after `VOLUME_PROFILE_EXPORTED`. Its message
+`ManualStateMessage` is in `EXPORTED` with the other `/ws/market` messages."""

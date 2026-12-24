@@ -5,7 +5,8 @@ only), `GET /api/research/markets` (#217: BTC and the traditional markets, read 
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
 `/api/settings/trading-mode` (#227: the test-mode switch, `mode_settings.py`),
 `GET /api/shadow`
-(#178: the defended-level signals and shadow trades, `shadow.py`),
+(#178: the defended-level signals and shadow trades, `shadow.py`), `/api/manual/...` and
+`POST /api/bot/auto` (#269: manual trading, relayed to the bot, `manual.py`),
 `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
 routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
 
@@ -16,7 +17,8 @@ the book, #29) feeds one `Flow`, published every 100 ms on `/ws/flow`, or every 
 reads Deribit's raw channels (#102, `flow_feed.py`); the shadow detector's marks go out on it
 about once a second (#197, a `shadow` message, `shadow_live.py`). The top bar's account and
 gamma regime (#30) go out every 5 s on `/ws/account`. The bot's trade events and its open trade
-(#109) are read from its journal (`TradeJournal`) every publish and sent on `/ws/market`.
+(#109) are read from its journal (`TradeJournal`) every publish and sent on `/ws/market`, and so
+is the manual desk's state (#269, `manual_state`) when the bot rewrites it.
 No authentication yet: it listens on
 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
@@ -48,6 +50,7 @@ from agentic_daytrade_lab.monitor.cases import CasesPage, cases_routes
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
+from agentic_daytrade_lab.monitor.manual import ManualPage, manual_routes
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.mode_settings import trading_mode_routes
 from agentic_daytrade_lab.monitor.performance import Performance
@@ -164,8 +167,11 @@ class MarketService:
         flow_feed: FeedKind = no_flow,
         trades: TradeJournal | None = None,
         disk: DiskReader = no_disk,
+        manual: ManualPage | None = None,
     ) -> None:
         self.market = market
+        self.manual = manual
+        """The manual desk (#269): its routes, and its state pushed on `/ws/market`."""
         self._disk = disk
         self.trades = trades
         self._flow_feed = flow_feed
@@ -222,6 +228,10 @@ class MarketService:
             out.extend(m.model_dump_json() for m in self.levels.snapshot(self.clock()))
         if self.trades is not None:
             out.extend(m.model_dump_json() for m in self.trades.snapshot(self.clock()))
+        if self.manual is not None:
+            first = self.manual.message(self.clock(), force=True)
+            if first is not None:
+                out.append(first.model_dump_json())
         return out
 
     async def run_publisher(self) -> None:
@@ -247,6 +257,14 @@ class MarketService:
                     log.exception("could not read the bot's journal")
                     events = []
                 messages.extend(m.model_dump_json() for m in events)
+            if self.manual is not None:  # #269: the desk's state, when the bot rewrote it
+                try:
+                    desk = self.manual.message(self.clock())
+                except Exception:
+                    log.exception("could not read the manual state")
+                    desk = None
+                if desk is not None:
+                    messages.append(desk.model_dump_json())
             for text in messages:
                 self._send(text)
             await asyncio.sleep(self.settings.publish_every)
@@ -463,6 +481,8 @@ def create_app(
         trading_mode_routes(app, settings_root, service.clock)
     if cases is not None:
         cases_routes(app, cases, service.clock)
+    if service.manual is not None:
+        manual_routes(app, service.manual, service.clock)
     if flow is not None:
         _flow_route(app, flow)
     if account is not None:

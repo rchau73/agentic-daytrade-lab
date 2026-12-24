@@ -217,6 +217,7 @@ def test_the_bot_is_not_started_by_default_and_writes_only_its_own_volume() -> N
         "${ADL_DATA_DIR:-data}:/app/data:ro",
         "bot:/app/bot",
         "settings:/app/settings:ro",  # the shadow thresholds, read only (#178)
+        "manual:/app/manual:ro",  # the monitor's manual commands, read only (#269)
     ]
     assert bot["command"][-1] == "run" and "/app/bot" in bot["command"]
     assert "bot:/app/bot:ro" in services["monitor"]["volumes"]
@@ -235,6 +236,7 @@ def test_the_monitor_is_published_on_this_machine_only() -> None:
         "settings:/app/settings",  # the Settings page's only writable mount (#166)
         "reports:/app/reports:ro",  # the analyst's reports (#180)
         "cases:/app/cases",  # the owner's cases journal (#203)
+        "manual:/app/manual",  # the owner's manual commands for the bot (#269)
         # BTC and markets' summary (#217): only that folder of the research store, read only
         "${ADL_RESEARCH_DATA_DIR:-./research-data}/cross_asset:/app/research-data/cross_asset:ro",
     ]
@@ -1038,7 +1040,11 @@ def test_the_monitor_writes_only_the_settings_and_the_cases_volumes() -> None:
     ADL_SETTINGS_DIR."""
     services = compose()["services"]
     writable = [(src, dst) for src, dst, rw in _mounts(services["monitor"]) if rw]
-    assert writable == [("settings", "/app/settings"), ("cases", "/app/cases")]
+    assert writable == [
+        ("settings", "/app/settings"),
+        ("cases", "/app/cases"),
+        ("manual", "/app/manual"),  # #269: the manual commands only
+    ]
     assert ("settings", "/app/settings", True) in _mounts(services["walls"])
     assert ("settings", "/app/settings", False) in _mounts(services["bot"])
     using = {name for name, s in services.items() if any(m[0] == "settings" for m in _mounts(s))}
@@ -1049,6 +1055,22 @@ def test_the_monitor_writes_only_the_settings_and_the_cases_volumes() -> None:
         assert "ADL_SETTINGS_DIR=/app/settings" in env, name
     # the walls recorder still writes its rows into the data volume
     assert ("${ADL_DATA_DIR:-data}", "/app/data", True) in _mounts(services["walls"])
+
+
+def test_the_manual_commands_go_from_the_monitor_to_the_bot_only() -> None:
+    """#269: one writer. The monitor writes the owner's manual commands into the `manual`
+    volume and never gets the trading key; the bot reads them (read only) and executes them;
+    no other service mounts the volume. Both name it with ADL_MANUAL_DIR."""
+    services = compose()["services"]
+    using = {
+        name: rw for name, s in services.items() for src, _, rw in _mounts(s) if src == "manual"
+    }
+    assert using == {"monitor": True, "bot": False}
+    assert "manual" in compose()["volumes"]
+    for name in ("monitor", "bot"):
+        assert "ADL_MANUAL_DIR=/app/manual" in services[name]["environment"], name
+    monitor_env = [item.split("=", 1)[0] for item in services["monitor"]["environment"]]
+    assert not any(name in monitor_env for name in BOT_KEY if name != "DERIBIT_ENV")
 
 
 def test_the_cases_volume_is_the_monitor_s_and_the_bot_never_sees_it() -> None:

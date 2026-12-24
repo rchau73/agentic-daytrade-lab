@@ -69,7 +69,7 @@ from typing import Any
 import httpx
 import pyarrow as pa
 
-from agentic_daytrade_lab.bot.journal import default_roots
+from agentic_daytrade_lab.bot.journal import TEST_MODE, default_roots
 from agentic_daytrade_lab.bot.trading_mode import read_mode
 from agentic_daytrade_lab.config import NYSE_HOLIDAYS, Settings
 from agentic_daytrade_lab.data import atomic
@@ -84,7 +84,7 @@ from agentic_daytrade_lab.monitor.account import (
     KeyCanTrade,
     account_reader,
 )
-from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
+from agentic_daytrade_lab.monitor.mode_ledger import MANUAL_MODE, LedgerReader, ModeLedger
 from agentic_daytrade_lab.trading.constitution import (
     BTC_PLACES,
     USD_PLACES,
@@ -615,13 +615,18 @@ def books_state(
     reading: AccountReading | None,
     test: ModeLedger | None = None,
     test_open_btc: float | None = None,
+    manual_open_btc: float | None = None,
 ) -> AccountInputs:
     """The constitution's inputs from the books and the balance read now, in BTC (#168): the
     equity in the coin now less the day's (Monday's) start in the coin and the deposits since.
 
     The day's and the week's P&L are the **counted** ones (#227, C12): that change less the test
     trades' net P&L since the same start (`test`, from the journal; None: no test trade), the
-    open test trade's floating P&L included (`test_open_btc`, else the reading's)."""
+    open test trade's floating P&L included (`test_open_btc`, else the reading's).
+
+    The manual trades (#269, C13) are in the same ledger (`mode` "manual"): the counted P&L
+    leaves them out too, and `manual_day_pnl_btc` / `manual_week_pnl_btc` are theirs, the open
+    manual trade's floating P&L included (`manual_open_btc`, else the reading's)."""
     day = now.date()
     monday = week_start(day)
     book = store.read(asset, day)
@@ -642,9 +647,11 @@ def books_state(
         # To the satoshi: float noise (0.00807000000001) must not move a limit's edge.
         return round(equity - start.day_start_equity_btc - deposits, BTC_PLACES)
 
-    floating = test_open_btc
-    if floating is None and reading is not None:
-        floating = reading.open_pnl_coin
+    reading_open = None if reading is None else reading.open_pnl_coin
+    floating = test_open_btc if test_open_btc is not None else reading_open
+    manual_floating = manual_open_btc if manual_open_btc is not None else reading_open
+    manual = None if test is None else test.only(MANUAL_MODE)
+    test = None if test is None else test.only(TEST_MODE)
     open_test = test is not None and test.open_now()
 
     def tested(start: DayBook | None) -> float | None:
@@ -652,12 +659,24 @@ def books_state(
             return None
         return 0.0 if test is None else test.window_btc(start.recorded_at, now, floating)
 
-    def counted(account: float | None, of_test: float | None) -> float | None:
-        return None if account is None else round(account - (of_test or 0.0), BTC_PLACES)
+    def manually(start: DayBook | None) -> float | None:
+        if start is None:
+            return None
+        if manual is None:
+            return 0.0
+        return manual.window_btc(start.recorded_at, now, manual_floating)
+
+    def counted(
+        account: float | None, of_test: float | None, of_manual: float | None
+    ) -> float | None:
+        if account is None:
+            return None
+        return round(account - (of_test or 0.0) - (of_manual or 0.0), BTC_PLACES)
 
     day_account = None if book is None else less_deposits(book)
     week_account = None if week_book is None else less_deposits(week_book)
     day_test, week_test = tested(book), tested(week_book)
+    day_manual, week_manual = manually(book), manually(week_book)
 
     missing: list[str] = []
     flags = [transfer_flag(t) for t in transfers]
@@ -680,13 +699,15 @@ def books_state(
         margin_band_pct=None if book is None else book.margin_band_pct,
         im_rate=None if book is None else book.im_rate,
         limits=None if book is None else book.limits,
-        day_pnl_btc=counted(day_account, day_test),
-        week_pnl_btc=counted(week_account, week_test),
+        day_pnl_btc=counted(day_account, day_test, day_manual),
+        week_pnl_btc=counted(week_account, week_test, week_manual),
         account_day_pnl_btc=day_account,
         account_week_pnl_btc=week_account,
         test_day_pnl_btc=day_test,
         test_week_pnl_btc=week_test,
         test_open_pnl_btc=round(floating or 0.0, BTC_PLACES) if open_test else 0.0,
+        manual_day_pnl_btc=day_manual,
+        manual_week_pnl_btc=week_manual,
         missing=tuple(missing),
         flags=tuple(flags),
         book_late=book is not None and book.late,

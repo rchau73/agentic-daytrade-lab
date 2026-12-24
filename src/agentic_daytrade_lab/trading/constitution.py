@@ -1,4 +1,4 @@
-"""The constitution: rules no order may break (PRD §9 E3, C1-C12).
+"""The constitution: rules no order may break (PRD §9 E3, C1-C13).
 
 Every order the bot wants to send goes through `check_order` first. The functions are
 pure: the caller passes the account state and `now`, so a backtest replays them exactly.
@@ -42,6 +42,17 @@ open test trade is closed at the daily one, as C3 closes a counted one. The draw
 trade is the test limits' room. Every other rule (C1, C2, C7, C9-C11, the quiet days) applies
 unchanged.
 
+**The manual book** (C13, #269,
+`docs/product/decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from
+the monitor run on the bot's sub-account, never at the same time as a bot trade. They are a book of
+their own, as C12's test book: C3-C5 compare the counted P&L, which leaves the manual trades' net
+P&L out (`AccountState.day_pnl_btc` is already that), and a manual trade's orders
+(`AccountState.manual`) answer to the manual limits instead, from the manual trades' P&L only
+(`manual_day_pnl_btc`, `manual_week_pnl_btc`): -0.5 % of B a day, -1.5 % of B a week
+(`c13_limits`). Reached: no manual entry until 00:00 UTC (Monday 00:00 UTC), and the open manual
+trade is closed at the daily one. Size B / 5 a click (C2, the quiet-day factor included), at most 5
+slices; C7 (an OCO bracket from the fill), C9, C10 and C11 apply unchanged.
+
 Values come from `ConstitutionConfig`, versioned. Only the owner changes them (PRD §2, tier 1).
 """
 
@@ -61,6 +72,9 @@ C3_DRAWDOWN = "C3: daily drawdown"
 """`close_all_due`'s reason when the day's drawdown is reached: flat until 00:00 UTC."""
 TEST_DRAWDOWN = "C12: test daily drawdown"
 """`close_all_due`'s reason when a test trade is open and the test trades' day reached theirs."""
+MANUAL_DRAWDOWN = "C13: manual daily drawdown"
+"""`close_all_due`'s reason when a manual trade is open and the manual trades' day reached
+theirs."""
 
 
 class Intent(StrEnum):
@@ -72,7 +86,7 @@ class Intent(StrEnum):
 class ConstitutionConfig(BaseModel, frozen=True):
     """Tier 1 values. Changed only by the owner, through a pull request (PRD §2)."""
 
-    version: str = "2026-12-20"
+    version: str = "2026-12-24"
     # C1 (2026-12-19): B is the full trade's notional whose initial margin is the DVOL band's
     # share of the collateral: DVOL <= 45 -> 5 %, (45, 70] -> 10 %, > 70 -> 15 %.
     dvol_mid_above: float = Field(default=45.0, gt=0)  # a DVOL close above this: the mid band
@@ -96,6 +110,9 @@ class ConstitutionConfig(BaseModel, frozen=True):
     # C12 (2026-12-20, #227): the test trades' own drawdowns, of the same B_btc, test P&L only.
     test_daily_drawdown_pct: float = Field(default=0.005, gt=0)  # -0.5 % of B a day
     test_weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # -1.5 % of B a week
+    # C13 (2026-12-24, #269): the manual trades' own drawdowns, of the same B_btc, manual P&L only.
+    manual_daily_drawdown_pct: float = Field(default=0.005, gt=0)  # -0.5 % of B a day
+    manual_weekly_drawdown_pct: float = Field(default=0.015, gt=0)  # -1.5 % of B a week
     # C2's drawdown cap: the costs of a stop.
     taker_fee: float = Field(default=0.0005, ge=0, lt=0.01)
     """The taker fee when the exchange's own quote was not read (BTC-PERPETUAL: 0.05 %)."""
@@ -172,6 +189,14 @@ class AccountState:
     """The test trades' net P&L since 00:00 UTC (fees in, the open test trade's included); it is
     NOT in `day_pnl_btc`, which is the counted P&L."""
     test_week_pnl_btc: float = 0.0
+    """The same since Monday 00:00 UTC."""
+    manual: bool = False
+    """C13 (#269): the orders are a manual trade's (the owner's, from the monitor): the manual
+    limits apply instead of C3-C5."""
+    manual_day_pnl_btc: float = 0.0
+    """The manual trades' net P&L since 00:00 UTC (fees in, the open manual trade's included); it
+    is NOT in `day_pnl_btc`, which is the counted P&L."""
+    manual_week_pnl_btc: float = 0.0
     """The same since Monday 00:00 UTC."""
 
 
@@ -272,11 +297,35 @@ def c12_limits(b_btc: float, config: ConstitutionConfig) -> C12Limits:
     )
 
 
+@dataclass(frozen=True)
+class C13Limits:
+    """C13 (#269): the manual trades' drawdowns in BTC, negative, from the day's B_btc."""
+
+    daily_drawdown: float
+    weekly_drawdown: float
+
+
+def c13_limits(b_btc: float, config: ConstitutionConfig) -> C13Limits:
+    """The manual drawdowns from B_btc, to the satoshi: -0.5 % and -1.5 % of B by default."""
+    return C13Limits(
+        daily_drawdown=-round(config.manual_daily_drawdown_pct * b_btc, BTC_PLACES),
+        weekly_drawdown=-round(config.manual_weekly_drawdown_pct * b_btc, BTC_PLACES),
+    )
+
+
 def _drawdowns(
     state: AccountState, config: ConstitutionConfig
 ) -> tuple[float, float, float, float]:
     """(day P&L, week P&L, daily drawdown, weekly drawdown) the state's orders answer to: the
-    counted ones (C3, C5), or a test trade's own (C12)."""
+    counted ones (C3, C5), a test trade's own (C12) or a manual trade's own (C13)."""
+    if state.manual:
+        manual = c13_limits(state.b_btc, config)
+        return (
+            state.manual_day_pnl_btc,
+            state.manual_week_pnl_btc,
+            manual.daily_drawdown,
+            manual.weekly_drawdown,
+        )
     if state.test:
         test = c12_limits(state.b_btc, config)
         return (
@@ -462,6 +511,27 @@ def _test_refusal(state: AccountState, config: ConstitutionConfig) -> Refused | 
     return None
 
 
+def _manual_refusal(state: AccountState, config: ConstitutionConfig) -> Refused | None:
+    """C13: the manual trades' day or week reached its drawdown: no manual entry until 00:00 UTC
+    (Monday 00:00 UTC)."""
+    manual = c13_limits(state.b_btc, config)
+    day, week = state.manual_day_pnl_btc, state.manual_week_pnl_btc
+    if day <= manual.daily_drawdown:
+        return Refused(
+            "C13",
+            f"manual daily drawdown {day:+.8f} reached {manual.daily_drawdown:+.8f} BTC "
+            f"(-{config.manual_daily_drawdown_pct:.1%} of B {state.b_btc:.8f} BTC): "
+            "no manual entries until 00:00 UTC",
+        )
+    if week <= manual.weekly_drawdown:
+        return Refused(
+            "C13",
+            f"manual weekly drawdown {week:+.8f} reached {manual.weekly_drawdown:+.8f} BTC: "
+            "no manual entries until Monday 00:00 UTC",
+        )
+    return None
+
+
 def check_order(
     state: AccountState, order: Order, now: datetime, config: ConstitutionConfig
 ) -> Decision:
@@ -493,9 +563,14 @@ def check_order(
             "C2", f"{order.amount:,.2f} USD > {slice_limit:,.2f} for {order.slices} slice(s)"
         )
 
-    # C3, C4, C5 on the counted P&L (C12: the test trades' is not in it); a test trade's orders
-    # answer to the test limits instead.
-    limited = _test_refusal(state, config) if state.test else _limit_refusal(state, order, config)
+    # C3, C4, C5 on the counted P&L (C12, C13: the test and manual trades' is not in it); a test
+    # trade's orders answer to the test limits instead, a manual trade's to the manual ones.
+    if state.manual:
+        limited = _manual_refusal(state, config)
+    elif state.test:
+        limited = _test_refusal(state, config)
+    else:
+        limited = _limit_refusal(state, order, config)
     if limited is not None:
         return limited
 
@@ -531,6 +606,8 @@ def close_all_due(state: AccountState, now: datetime, config: ConstitutionConfig
     if state.b_btc > 0:
         day, _, daily, _ = _drawdowns(state, config)
         if day <= daily:
+            if state.manual:
+                return MANUAL_DRAWDOWN
             return TEST_DRAWDOWN if state.test else C3_DRAWDOWN
     for event in state.events:
         if event.high_impact and event.at - config.blackout_before <= now < event.at:

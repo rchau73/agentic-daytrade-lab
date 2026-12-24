@@ -85,6 +85,15 @@ bot computes the profile anchored at the swing where the move started, journals 
 profile`, after the decision line, with the close's position against the node) and adds its
 `vp_...` fields to every mark's evidence. Recorded only: no entry or exit reads it.
 
+**Manual trading (#269, PRD E9, C13, `bot/manual.py`).** The owner's orders from the monitor come
+through the command channel (`bot/manual_channel.py`) and the bot executes them each tick, right
+after the close-all, on the same order client: one writer. While a manual trade is open or a
+manual entry pending, a look-to decision opens no trade (journaled, `manual` "bot entry
+skipped"); while the bot has a trade open, manual orders are refused. The owner's auto switch
+(`POST /api/bot/auto`) is the pause switch above. The manual trades' P&L is out of the counted
+P&L (`mode_ledger.py`) and has its own limits (C13). A restart takes an open manual trade back
+from its `manual` lines with the bot's own (`resume`).
+
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
 the account the journal does not name refuses the start (`StartupRefused`). A working stop
@@ -107,6 +116,11 @@ from agentic_daytrade_lab.bot import evidence
 from agentic_daytrade_lab.bot import journal as bj
 from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
+from agentic_daytrade_lab.bot.manual import ManualDesk
+from agentic_daytrade_lab.bot.manual import adoption as manual_adoption
+from agentic_daytrade_lab.bot.manual import journaled as manual_journaled
+from agentic_daytrade_lab.bot.manual import merge as merge_adoptions
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
@@ -307,6 +321,7 @@ class Bot:
         pullback_settings: PullbackSettings | None = None,
         flow_exits: FlowExitShadow | None = None,
         reentry_settings: reentry.ReentrySettings | None = None,
+        manual_channel: Channel | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -361,6 +376,8 @@ class Bot:
         """Re-entries (#262, §7): the trend-following RSI, the VWAP retest."""
         self.last_price: float | None = None
         """The last 30 s close: the guard keeps the resting exits on the right side of it."""
+        self.manual = ManualDesk(self, manual_channel or Channel(journal.root, stores.asset))
+        """The owner's manual trades from the monitor (#269, C13): executed here, one writer."""
         """Defended levels in shadow mode (#178): built without the order client, it only
         journals hypothetical trades; it runs after the bot's own work and never raises."""
 
@@ -373,16 +390,21 @@ class Bot:
         journal does not name; the refusal is journaled first.
         """
         journaled = self.journal.open_trade(now)
+        manual = manual_journaled(self.journal, now)  # #269: an open manual trade
         try:
-            if journaled is None:
+            for run in {t.run for t in (journaled, manual) if t is not None}:
+                if run != self.client.state.run:
+                    raise ValueError(
+                        f"the open trade is run {run}'s; the client runs as {self.client.state.run}"
+                    )
+            parts = [] if journaled is None else [adoption(journaled, self.client.state.instrument)]
+            if manual is not None:
+                parts.append(manual_adoption(manual))
+            adopted = merge_adoptions(parts)
+            if adopted is None:
                 await self.client.start()
             else:
-                if journaled.run != self.client.state.run:
-                    raise ValueError(
-                        f"the open trade is run {journaled.run}'s; the client runs as "
-                        f"{self.client.state.run}"
-                    )
-                await self.client.resume(adoption(journaled, self.client.state.instrument))
+                await self.client.resume(adopted)
         except Exception as error:
             self.journal.write(now, bj.BOT, status="refused", reason=str(error))
             raise
@@ -391,6 +413,8 @@ class Bot:
         self.continuation = continuation.watch_from_record(self.journal.continuation(now))
         last = self.stores.last_closed(THIRTY_S, now)
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
+        if manual is not None:
+            self.manual.restore(manual)
         if journaled is not None:
             await self._restore(journaled, now)
             self.market = self._market(now)
@@ -401,13 +425,18 @@ class Bot:
         self.journal.write(
             now,
             bj.BOT,
-            status="resumed" if journaled else "started",
+            status="resumed" if journaled or manual else "started",
             run=self.client.state.run,
             trade=journaled.trade if journaled else None,
+            manual_trade=manual.trade if manual else None,
             stopped=self.mode,
             trading_mode=None if switch is None else switch.mode,
             reason=(
-                "flat account: no position, no open order"
+                (
+                    f"took over manual trade {manual.trade} from the journal and the exchange"
+                    if manual
+                    else "flat account: no position, no open order"
+                )
                 if journaled is None
                 else f"trade {journaled.trade} {RECONCILED}"
                 if self.trade is None
@@ -518,10 +547,13 @@ class Bot:
         due = close_all_due(replace(state, kill_switch=self.mode == "flatten"), now, self.config)
         if due is not None:
             await self._close_all(due, now)
+        await self.manual.run_commands(now)  # #269: the owner's clicks first, within a tick
         for candle in self._new_closes(now):
             await self._on_30s(candle, now)
         await self._on_flow(now)
         await self._sync(now)
+        await self.manual.sync(now)
+        self.manual.write_state(now)
         if self.shadow is not None:
             self.shadow.tick(now)
         if self.flow_exits is not None:
@@ -562,6 +594,10 @@ class Bot:
     def _next_is_test(self, now: datetime) -> bool:
         """A trade opened now is a test trade: the switch says `test` (#227)."""
         return self.trading_mode is not None and self.trading_mode.current(now).mode == TEST
+
+    async def apply_control(self, now: datetime) -> None:
+        """Read the owner's switch now (#269: the monitor's auto toggle just wrote it)."""
+        await self._control(now)
 
     async def _control(self, now: datetime) -> None:
         switch = self._switch_changed(now)
@@ -638,6 +674,7 @@ class Bot:
             self.reading,
             self.test_ledger,
             self._test_floating(now),
+            self.manual.floating(now),
         )
         ages: dict[str, timedelta] = {}
         if self.last_30s is not None:
@@ -668,6 +705,8 @@ class Bot:
             test=trade.test if trade is not None else self._next_is_test(now),
             test_day_pnl_btc=inputs.test_day_pnl_btc or 0.0,
             test_week_pnl_btc=inputs.test_week_pnl_btc or 0.0,
+            manual_day_pnl_btc=inputs.manual_day_pnl_btc or 0.0,
+            manual_week_pnl_btc=inputs.manual_week_pnl_btc or 0.0,
         )
 
     def _test_floating(self, now: datetime) -> float | None:
@@ -841,6 +880,12 @@ class Bot:
         self.continuation = step.watch
         decision = continuation.apply(decision, step)
         self.journal.write_line(now, playbook.journal_line(decision))
+        self.manual.last_decision = {  # #269: the manual lines' context
+            "time": decision.time,
+            "action": str(decision.action),
+            "rule": None if decision.rule is None else str(decision.rule),
+            "reason": decision.reason,
+        }
         self.profile_5m = self._volume_profile(ind, walls, candle, now)
         if self.profile_5m:
             self.journal.write(now, bj.VOLUME_PROFILE, decision_time=decision.time,
@@ -899,7 +944,9 @@ class Bot:
         if label is None:
             return
         number = trade_number(decision.time)
-        opens = self.trade is None and self.mode is None
+        opens = self.trade is None and self.mode is None and not self.manual.busy
+        if self.trade is None and self.mode is None and self.manual.busy:
+            self.manual.journal_blocked(now, decision.time, decision.reason)  # C13 (#269)
         test = opens and self._next_is_test(now)
         if test:
             self.journal.test_trades.add(number)  # its signal's line says so too (#227)
@@ -914,7 +961,7 @@ class Bot:
             reason=decision.reason,
             evidence=self._evidence(now, direction),
         )
-        if self.trade is not None or self.mode is not None:
+        if not opens:
             return
         watch = self.continuation
         if decision.rule is Rule.PULLBACK and watch is not None:
