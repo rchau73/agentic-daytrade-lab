@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from agentic_daytrade_lab.bot import evidence
 from agentic_daytrade_lab.bot.journal import MANUAL, RESUME_DAYS, BotJournal, parse_time
 from agentic_daytrade_lab.bot.manual_channel import COMMAND_TTL, STATE_EVERY, Channel, ManualCommand
+from agentic_daytrade_lab.bot.stop_keeper import keep_stop
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.indicators import indicator_set
@@ -836,76 +837,30 @@ class ManualDesk:
         self._write(now, "error", trade=trade.trade, label=label, slice=s.number, reason=reason)
 
     async def _keep_stop(self, s: ManualSlice, now: datetime) -> None:
-        """C7, every fill has its stop on the exchange: a stop the exchange refused or dropped
-        is asked again at once; still missing, the slice is closed at market (its target
-        cancelled first, so the reduce-only close fits the position), and the journal says why."""
+        """C7, every fill has its stop on the exchange (`stop_keeper.keep_stop`): a stop the
+        exchange refused or dropped is asked again at once; still missing, the slice is closed
+        at market (its target cancelled first, so the reduce-only close fits the position), and
+        the journal says why."""
         trade = self.trade
+        if trade is None or s.stop_closed is not None:
+            return
         client = self.bot.client
-        if trade is None or s.stop_closed is not None or not client.state.missing_stop(s.label):
-            return
-        stop_label = s.label + "-stop"
-        size = self._open(s)
-        self._write(
-            now,
-            "retry",
+
+        async def clear() -> None:
+            await client.cancel_exit(client.state.target_label(s.label))  # the sibling first
+
+        closed = await keep_stop(
+            client,
+            s.label,
+            s.number,
+            lambda action, **fields: self._write(now, action, **fields),
+            clear,
             trade=trade.trade,
-            label=stop_label,
-            slice=s.number,
-            role="stop",
-            attempt=1,
-            tries=1,
-            reason="the stop is not on the exchange (refused or dropped): placed again at once",
         )
-        why = "the exchange refused it again"
-        try:
-            protected = await client.replace_stop(s.label)
-        except ERRORS as error:
-            protected, why = False, f"{type(error).__name__}: {error}"
-        entry = self._entry(s)
-        if protected and entry is not None and entry.stop is not None:
-            self._write(
-                now,
-                "stop",
-                trade=trade.trade,
-                label=stop_label,
-                slice=s.number,
-                price=entry.stop.trigger_price,
-                amount=size,
-                reason="placed again after the exchange refused or dropped it (C7)",
-            )
-            return
-        state = client.state
-        with contextlib.suppress(*ERRORS):
-            await client.cancel_exit(state.target_label(s.label))  # the sibling first
-        label = state.close_label(len(state.closes) + 1)  # what the client will use
-        reason = (
-            f"C7: slice {s.number}'s stop could not be placed ({why}): the slice closed at market"
-        )
-        self._write(
-            now,
-            "flatten",
-            trade=trade.trade,
-            label=label,
-            slice=s.number,
-            amount=size,
-            reason=reason,
-        )
-        trade.closes.add(label)
-        try:
-            await client.reduce_position({s.label: size})
-        except ERRORS as error:
-            trade.closes.discard(label)
-            self._write(
-                now,
-                "error",
-                trade=trade.trade,
-                label=label,
-                slice=s.number,
-                reason=f"{reason}: not sent: {error}; asked again at the next loop",
-            )
-            return
-        s.stop_closed = label
-        self.dirty = True
+        if closed is not None:
+            trade.closes.add(closed)
+            s.stop_closed = closed
+            self.dirty = True
 
     async def _reread(self, now: datetime) -> None:
         """A 5-minute close: every unpinned target follows the bot's rules again; an order is

@@ -133,6 +133,7 @@ from agentic_daytrade_lab.bot.manual import journaled as manual_journaled
 from agentic_daytrade_lab.bot.manual import merge as merge_adoptions
 from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.sizing import slice_size
+from agentic_daytrade_lab.bot.stop_keeper import keep_stop
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data import health
@@ -311,6 +312,8 @@ class OpenTrade:
     re_timers: dict[str, datetime | None] = field(default_factory=dict)
     """#267: each filled re-entry's label -> the 30 s close its time stop reads (None: done)."""
     guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
+    stop_closed: dict[str, str] = field(default_factory=dict)
+    """C7 (#281): entry label -> the market close sent because its stop could not be placed."""
 
     @property
     def side(self) -> exits.Side:
@@ -1749,6 +1752,7 @@ class Bot:
             if self.trade is not trade:
                 return
         self._journal_fills(trade, now)
+        await self._keep_stops(trade, now)
         state = self.client.state
         mine = [state.entries[lab] for (t, _), lab in self.entry_orders.labels.items()
                 if t == trade.trade and lab in state.entries]  # fmt: skip
@@ -1764,6 +1768,31 @@ class Bot:
             await self._finish(trade, RECONCILED, now)
             return
         self._journal_card(trade, now)
+
+    async def _keep_stops(self, trade: OpenTrade, now: datetime) -> None:
+        """C7 (PRD v3.33, #281): every filled slice of the trade has its stop on the exchange
+        (`stop_keeper.keep_stop`, as the manual desk's): one refused or dropped is placed again
+        at once, its halt lifting once it rests (`_lift_stop_halt`); still missing, the trade's
+        resting exits are cancelled (the next close places them again for what stays open) and
+        the slice is closed at market. Journaled `protective stop` (`retry`, `stop`, `flatten`)."""
+        numbered = sorted(
+            (n, lab) for (t, n), lab in self.entry_orders.labels.items() if t == trade.trade
+        )
+
+        async def clear() -> None:
+            for label in self._my_resting_exits(trade):
+                await self.client.cancel_exit(label)
+
+        def write(action: str, **fields: Any) -> None:
+            self.journal.write(now, bj.PROTECTIVE_STOP, action=action, **fields)
+
+        for number, label in numbered:
+            if label in trade.stop_closed:
+                continue
+            closed = await keep_stop(self.client, label, number, write, clear, trade=trade.trade)
+            if closed is not None:
+                trade.stop_closed[label] = closed
+                trade.closes[closed] = f"C7: slice {number}'s stop could not be placed"
 
     async def _finish(self, trade: OpenTrade, reason: str, now: datetime) -> None:
         """The trade is flat: its fills not yet journaled written (#256: a stop that filled
