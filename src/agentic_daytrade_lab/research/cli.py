@@ -21,7 +21,7 @@
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #267
     adl-research playbook-replay --single [--negative-gamma-buys flow] \
-        [--reentry-min-stop-points 50] [--runner-to-next-range] \
+        [--reentry-min-stop-points 50] [--runner-to-next-range] [--time-stop-all 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/owner-variants.md
                                  # one ReplayConfig, its config block (the 2026-12-24 variants)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
@@ -215,6 +215,14 @@ def _parser() -> argparse.ArgumentParser:
         help="with --single: the last exit rests at the near edge of the range after X5's",
     )
     pr.add_argument(
+        "--time-stop-all",
+        type=_at_least_one,
+        default=None,
+        metavar="N",
+        help="with --single: every slice closes at market at the N-th 30 s close after its fill "
+        "when that close is not in its favour (free of it once a close is)",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -293,6 +301,13 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _at_least_one(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be >= 1, not {n}")
+    return n
+
+
 def _variant_flags(args: argparse.Namespace) -> bool:
     """A --single option was given away from its default."""
     return (
@@ -300,6 +315,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.negative_gamma_min_net_usd != ReplayConfig.negative_gamma_min_net_usd
         or args.reentry_min_stop_points is not None
         or args.runner_to_next_range
+        or args.time_stop_all is not None
     )
 
 
@@ -310,6 +326,7 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         negative_gamma_min_net_usd=args.negative_gamma_min_net_usd,
         reentry_min_stop_points=args.reentry_min_stop_points,
         runner_to_next_range=args.runner_to_next_range,
+        time_stop_all=args.time_stop_all,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
@@ -396,8 +413,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "playbook-replay" and (args.single or _variant_flags(args)):
         if not args.single:
-            print("--negative-gamma-buys, --reentry-min-stop-points and --runner-to-next-range "
-                  "need --single")  # fmt: skip
+            print("--negative-gamma-buys, --reentry-min-stop-points, --runner-to-next-range and "
+                  "--time-stop-all need --single")  # fmt: skip
             return 2
         return playbook_study.run_single(
             store, args.report, single_config(args), args.first, args.last
