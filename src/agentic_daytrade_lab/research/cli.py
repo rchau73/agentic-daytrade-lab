@@ -16,6 +16,7 @@
     adl-research playbook-replay --pullback-slices --report docs/research/playbook-replay.md  # #222
     adl-research playbook-replay --exits-beyond-range --report docs/research/exits-beyond-range.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #246
+    adl-research weak-walls --report docs/research/weak-vs-strong-walls.md      # #280
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
@@ -64,6 +65,7 @@ from agentic_daytrade_lab.research import (
     sweep_reclaim,
     volatility,
     walls_history,
+    weak_walls,
     weekend_sigma,
 )
 from agentic_daytrade_lab.research.downloads import fetch_dvol, http_get, rebuild_trades
@@ -298,6 +300,12 @@ def _parser() -> argparse.ArgumentParser:
     st.add_argument(
         "--fresh", action="store_true", help="forget the replays kept from an earlier run"
     )
+    ww = sub.add_parser(
+        "weak-walls", help="#280: a weak range with a much larger wall beyond (event study)"
+    )
+    ww.add_argument("--report", type=Path)
+    ww.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    ww.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
     return p
 
 
@@ -396,6 +404,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             command="adl-research " + " ".join(argv if argv is not None else sys.argv[1:]),
             fresh=args.fresh,
         )
+    if args.command == "weak-walls":
+        return weak_walls.run(store, args.report, args.first, args.last)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
