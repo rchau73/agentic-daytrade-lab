@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-24",
+  "doc": "docs/research/owner-variants.md",
+  "config": {
+    "name": "last exit to the next range",
+    "runner_to_next_range": true
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 724,
+  "pnl_btc": -0.19665012998818124,
+  "mean_bp": -7.794414514542992,
+  "slices": {
+    "slices": 1685,
+    "wins": 497,
+    "stopped": 1235,
+    "stopped_median_points": -53.0,
+    "stopped_median_bp": -8.161599673536013,
+    "stopped_median_minutes": 6.0,
+    "win_median_points": 217.49999999999272,
+    "win_median_bp": 32.410311557188514,
+    "win_median_minutes": 38.5,
+    "payoff": 1.608978018265906
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 0,
+  "runner_goal_trades": 8
+}

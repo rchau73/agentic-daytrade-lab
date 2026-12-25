@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-24",
+  "doc": "docs/research/owner-variants.md",
+  "config": {
+    "name": "negative-gamma buys on flow ≥ 150,000 USD",
+    "negative_gamma_buys": "flow"
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 990,
+  "pnl_btc": -0.36970407678051126,
+  "mean_bp": -9.553011098493013,
+  "slices": {
+    "slices": 2266,
+    "wins": 698,
+    "stopped": 1571,
+    "stopped_median_points": -67.0,
+    "stopped_median_bp": -10.715800023127626,
+    "stopped_median_minutes": 5.5,
+    "win_median_points": 229.0,
+    "win_median_bp": 33.347868654948726,
+    "win_median_minutes": 31.0,
+    "payoff": 1.306026543835914
+  },
+  "negative_gamma_trades": 151,
+  "reentries_widened": 0,
+  "runner_goal_trades": 0
+}

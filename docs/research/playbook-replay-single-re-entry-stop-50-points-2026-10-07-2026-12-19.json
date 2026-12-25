@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-24",
+  "doc": "docs/research/owner-variants.md",
+  "config": {
+    "name": "re-entry stop ≥ 50 points",
+    "reentry_min_stop_points": 50.0
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 860,
+  "pnl_btc": -0.25095763628584766,
+  "mean_bp": -7.918205408985282,
+  "slices": {
+    "slices": 1981,
+    "wins": 630,
+    "stopped": 1345,
+    "stopped_median_points": -61.0,
+    "stopped_median_bp": -10.338071616157407,
+    "stopped_median_minutes": 6.5,
+    "win_median_points": 232.0,
+    "win_median_bp": 33.53021327140839,
+    "win_median_minutes": 31.5,
+    "payoff": 1.382802348914874
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 79,
+  "runner_goal_trades": 0
+}

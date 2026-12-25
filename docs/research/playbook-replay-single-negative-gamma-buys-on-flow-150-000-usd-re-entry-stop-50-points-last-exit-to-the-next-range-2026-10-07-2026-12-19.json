@@ -1,0 +1,30 @@
+{
+  "updated": "2026-12-24",
+  "doc": "docs/research/owner-variants.md",
+  "config": {
+    "name": "negative-gamma buys on flow ≥ 150,000 USD + re-entry stop ≥ 50 points + last exit to the next range",
+    "negative_gamma_buys": "flow",
+    "reentry_min_stop_points": 50.0,
+    "runner_to_next_range": true
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 790,
+  "pnl_btc": -0.2812764425958945,
+  "mean_bp": -9.638154219964518,
+  "slices": {
+    "slices": 1829,
+    "wins": 548,
+    "stopped": 1329,
+    "stopped_median_points": -56.5,
+    "stopped_median_bp": -9.302561587186144,
+    "stopped_median_minutes": 6.5,
+    "win_median_points": 217.0,
+    "win_median_bp": 31.904126957812327,
+    "win_median_minutes": 37.75,
+    "payoff": 1.4380851683999647
+  },
+  "negative_gamma_trades": 128,
+  "reentries_widened": 95,
+  "runner_goal_trades": 7
+}
