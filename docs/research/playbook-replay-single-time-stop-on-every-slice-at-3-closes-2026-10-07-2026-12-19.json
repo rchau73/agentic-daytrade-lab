@@ -1,0 +1,30 @@
+{
+  "updated": "2026-12-25",
+  "doc": "docs/research/time-stop-all.md",
+  "config": {
+    "name": "time stop on every slice at 3 closes",
+    "time_stop_all": 3
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 1008,
+  "pnl_btc": -0.28183618078670136,
+  "mean_bp": -9.484425638190894,
+  "slices": {
+    "slices": 2001,
+    "wins": 509,
+    "stopped": 1479,
+    "stopped_median_points": -40.5,
+    "stopped_median_bp": -6.0685503446936595,
+    "stopped_median_minutes": 1.0,
+    "win_median_points": 215.5,
+    "win_median_bp": 31.275300276154248,
+    "win_median_minutes": 28.0,
+    "payoff": 1.6293836282274372
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 0,
+  "runner_goal_trades": 0,
+  "time_stop_all_slices": 397,
+  "time_stop_all_btc": -0.08475940632519534
+}
