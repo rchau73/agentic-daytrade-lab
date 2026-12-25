@@ -48,7 +48,13 @@ way `bot/trader.py` calls it, bar by bar:
   flow gate is go with `negative_gamma_min_net_usd` of net buying; `reentry_min_stop_points`
   keeps each v3.31 re-entry's stop at least that far from its entry; `runner_to_next_range`
   rests the last exit of a trade without a runner at the near edge of the range after X5's
-  (X5's 30-second exception keeps that slice, as it keeps the runner);
+  (X5's 30-second exception keeps that slice, as it keeps the runner); `time_stop_all` puts the
+  owner's time stop on every slice (the first slices of a trade too, the breakout add, the
+  pullback slices and the re-entries): at the N-th 30 s close after its fill (the close of the
+  fill's bar is the first) a close not beyond the fill price in the trade's favour
+  (`reentry.time_stop_due`) closes the slice at that close less a tick, taker, and the build
+  ends as at a stop; a slice that closed in its favour at any 30 s close before is free of it.
+  The re-entries keep v3.31's own time stop besides;
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -199,6 +205,17 @@ class ReplayConfig:
     the trade's own range), not at X5's far edge, and X5's 30-second exception keeps that slice
     open (as it keeps the runner). With no range after X5's, or one the price has passed, the
     bot's X5. A trade with the runner is unchanged: its runner already rides to that range."""
+    time_stop_all: int | None = None
+    """A research variant (the owner's exits of 2026-12-24), not the bot's rule: every slice is
+    closed at market (that close less a tick, taker) at the N-th 30 s close after its fill (the
+    close of the fill's bar is the first) when that close is not beyond its fill price in the
+    trade's favour (`reentry.time_stop_due`, the re-entries' rule); a 30 s close in its favour
+    before then frees the slice of it. The first time stop ends the build, as a stop does.
+    None: the bot's (only v3.31's re-entries have a time stop)."""
+
+    def __post_init__(self) -> None:
+        if self.time_stop_all is not None and self.time_stop_all < 1:
+            raise ValueError(f"time_stop_all must be >= 1, not {self.time_stop_all}")
 
     def changed(self) -> dict[str, Any]:
         """The options set away from their defaults (the name aside): the report's config."""
@@ -480,6 +497,9 @@ class ReplayTrade:
     entry bar; v3.30: beyond its touch candle)."""
     re_time_stops: int = 0
     """Re-entered slices closed by the time stop (#267)."""
+    all_time_stops: int = 0
+    """Slices closed by `time_stop_all`, and their P&L in BTC (the exit's fee included)."""
+    all_time_stops_btc: float = 0.0
     negative_gamma_flow: bool = False
     """Opened by `negative_gamma_buys="flow"`: a buy the playbook blocks in negative gamma."""
     re_widened: int = 0
@@ -630,6 +650,9 @@ class _Open:
     re_state: reentry.State = field(default_factory=reentry.State)  # #262
     re_timers: dict[str, datetime] = field(default_factory=dict)
     """#267: each filled re-entry's label -> the 30 s close its time stop reads."""
+    all_timers: dict[str, datetime] = field(default_factory=dict)
+    """`time_stop_all`: each filled slice's label -> the 30 s close its time stop reads, until
+    the slice closes in its favour."""
     guarded: set[tuple[int, float]] = field(default_factory=set)  # (exit step, price) kept
     re_widened: bool = False
     """The working re-entry's stop was moved by `reentry_min_stop_points`."""
@@ -881,6 +904,8 @@ class Replay:
                     self._end_build(op, "exit step taken: the build ends", now)
                 if op.re_timers:
                     self._time_stops(op, k, now)
+                if op.all_timers:
+                    self._time_stops_all(op, k, now)
                 if op.build.ended is None and candle.end > op.build.decided_at:
                     step = entries.on_close(
                         op.build,
@@ -1004,6 +1029,8 @@ class Replay:
                         )
                         op.position = replace(op.position, slices=kept)
                         stopped = True
+                    else:
+                        self._arm_time_stop(op, label, now)
         return stopped, stepped
 
     def _stops(self, op: _Open, k: int, now: datetime) -> bool:
@@ -1193,6 +1220,7 @@ class Replay:
             op.position = replace(op.position, slices=kept)
             op.trade.add = "stopped"
             return True
+        self._arm_time_stop(op, label, now)
         return False
 
     # -- pullback slices (#222)
@@ -1357,6 +1385,43 @@ class Replay:
             op.position = pos = replace(pos, slices=kept)
             op.trade.re_time_stops += 1
 
+    def _arm_time_stop(self, op: _Open, label: str, now: datetime) -> None:
+        """`time_stop_all`: a slice filled in the bar closing at `now` (its first close) is read
+        at its N-th close, `now` + (N - 1) x 30 s."""
+        n = self.cfg.time_stop_all
+        if n is not None:
+            op.all_timers[label] = now + (n - 1) * THIRTY
+
+    def _time_stops_all(self, op: _Open, k: int, now: datetime) -> None:
+        """`time_stop_all` at bar k's close: a slice whose close is in its favour is free of the
+        time stop; one whose N-th close (or later) is not closes at that close less a tick,
+        taker, and the build ends."""
+        pos = op.position
+        direction = op.trade.direction
+        side = 1 if direction == "buy" else -1
+        fired = False
+        for label, due in list(op.all_timers.items()):
+            s = None if pos is None else next((x for x in pos.slices if x.label == label), None)
+            if s is None or s.size <= EPS:
+                del op.all_timers[label]
+                continue
+            if not reentry.time_stop_due(direction, s.fill_price, self.c[k]):
+                del op.all_timers[label]  # in its favour at a close: free of the time stop
+                continue
+            if now < due:
+                continue
+            del op.all_timers[label]
+            assert pos is not None
+            self._fill(op, now, "time stop", self.c[k] - side * self.cfg.tick, s.size,
+                       s.fill_price, False, "", label)  # fmt: skip
+            kept = tuple(replace(x, size=0.0) if x.label == label else x for x in pos.slices)
+            op.position = pos = replace(pos, slices=kept)
+            op.trade.all_time_stops += 1
+            op.trade.all_time_stops_btc += op.trade.fills[-1].pnl_btc
+            fired = True
+        if fired:
+            self._end_build(op, "time stop: no move in favour by the time-stop close", now)
+
     def _pb_fill(self, op: _Open, k: int, now: datetime) -> bool:
         """The pullback entry in bar k, as a slice's stop-limit (trigger + a tick, capped by its
         limit, stopped in the same bar on the worse order). True when it was stopped."""
@@ -1398,6 +1463,7 @@ class Replay:
             kept = tuple(replace(s, size=0.0) if s.label == label else s for s in pos.slices)
             op.position = replace(pos, slices=kept)
             return True
+        self._arm_time_stop(op, label, now)
         if again:  # the fill is inside bar k: its close is the first after the fill (#267)
             due = reentry.time_stop_at(now - THIRTY + SECOND, self.re_settings)
             if due is not None:

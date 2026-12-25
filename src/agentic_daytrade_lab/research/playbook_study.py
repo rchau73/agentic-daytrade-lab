@@ -711,6 +711,8 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(f"re-entry stop ≥ {value:g} points")
         elif name == "runner_to_next_range":
             parts.append("last exit to the next range")
+        elif name == "time_stop_all":
+            parts.append(f"time stop on every slice at {value} closes")
         elif name != "negative_gamma_min_net_usd":  # named with the buys; alone it does nothing
             parts.append(f"{name}={value}")
     return " + ".join(parts) or "baseline"
@@ -828,6 +830,12 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         f"{sum(t.re_widened for t in filled)}. Trades whose last exit aimed at the next range: "
         f"{len(goals)}.",
     ]
+    if cfg.time_stop_all is not None:
+        lines[-1] += (
+            f" Slices closed by the time stop on every slice ({cfg.time_stop_all} closes): "
+            f"{sum(t.all_time_stops for t in filled)} "
+            f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
+        )
     sidecar = {
         "config": {"name": cfg.name, **{k: _jsonable(v) for k, v in cfg.changed().items()}},
         "first": first.isoformat(),
@@ -842,6 +850,9 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         "reentries_widened": sum(t.re_widened for t in filled),
         "runner_goal_trades": len(goals),
     }
+    if cfg.time_stop_all is not None:
+        sidecar["time_stop_all_slices"] = sum(t.all_time_stops for t in filled)
+        sidecar["time_stop_all_btc"] = sum(t.all_time_stops_btc for t in filled)
     return "\n".join(lines), sidecar
 
 
