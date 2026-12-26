@@ -25,6 +25,11 @@
         [--reentry-min-stop-points 50] [--runner-to-next-range] [--time-stop-all 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/owner-variants.md
                                  # one ReplayConfig, its config block (the 2026-12-24 variants)
+    adl-research playbook-replay --single [--entry-filter --trend-min-bp 50 \
+        --filter-min-net-usd 100000] [--trend-pullback-setup [--only-trend-pullback] \
+        --setup-min-net-usd 150000 --rsi30-max 40 --min-stop-points 40 --arm-minutes 30] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/entry-filter.md
+                                 # the owner's entry context of 2026-12-24
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -225,6 +230,67 @@ def _parser() -> argparse.ArgumentParser:
         "when that close is not in its favour (free of it once a close is)",
     )
     pr.add_argument(
+        "--entry-filter",
+        action="store_true",
+        help="with --single: the bot's entries only with the trend, the pullback and the flow "
+        "at the decision's 5-minute close (the owner's entries of 2026-12-24)",
+    )
+    pr.add_argument(
+        "--trend-min-bp",
+        type=float,
+        default=ReplayConfig.trend_min_bp,
+        help="the trend the filter and the setup need: (5 m close - session VWAP) / VWAP, bp, "
+        "in the trade's favour",
+    )
+    pr.add_argument(
+        "--pullback-sma20",
+        action="store_true",
+        help="the pullback also needs the 5 m close beyond the SMA 20 against the trend",
+    )
+    pr.add_argument(
+        "--filter-min-net-usd",
+        type=float,
+        default=ReplayConfig.filter_min_net_usd,
+        help="with --entry-filter: the flow gate's net USD in the trade's favour (the meter's "
+        "scale)",
+    )
+    pr.add_argument(
+        "--trend-pullback-setup",
+        action="store_true",
+        help="with --single: the owner's trend-pullback entry (a 5 m arm, a 30 s RSI dip, a stop "
+        "entry beyond the last 30 s candle on the flow), alongside the bot's entries",
+    )
+    pr.add_argument(
+        "--only-trend-pullback",
+        action="store_true",
+        help="the trend-pullback entry alone: the bot's decisions open nothing (implies "
+        "--trend-pullback-setup)",
+    )
+    pr.add_argument(
+        "--rsi30-max",
+        type=float,
+        default=ReplayConfig.rsi30_max,
+        help="the setup's 30 s RSI 14 dip: at most this for a buy, at least 100 - it for a sell",
+    )
+    pr.add_argument(
+        "--setup-min-net-usd",
+        type=float,
+        default=ReplayConfig.setup_min_net_usd,
+        help="the setup's flow: the gate go with at least this net USD (the meter's scale)",
+    )
+    pr.add_argument(
+        "--min-stop-points",
+        type=float,
+        default=ReplayConfig.min_stop_points,
+        help="the setup's stop at least this many points from its trigger",
+    )
+    pr.add_argument(
+        "--arm-minutes",
+        type=int,
+        default=ReplayConfig.arm_minutes,
+        help="the setup disarms this many minutes after it armed",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -324,6 +390,16 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.reentry_min_stop_points is not None
         or args.runner_to_next_range
         or args.time_stop_all is not None
+        or args.entry_filter
+        or args.trend_min_bp != ReplayConfig.trend_min_bp
+        or args.pullback_sma20
+        or args.filter_min_net_usd != ReplayConfig.filter_min_net_usd
+        or args.trend_pullback_setup
+        or args.only_trend_pullback
+        or args.rsi30_max != ReplayConfig.rsi30_max
+        or args.setup_min_net_usd != ReplayConfig.setup_min_net_usd
+        or args.min_stop_points != ReplayConfig.min_stop_points
+        or args.arm_minutes != ReplayConfig.arm_minutes
     )
 
 
@@ -335,6 +411,16 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         reentry_min_stop_points=args.reentry_min_stop_points,
         runner_to_next_range=args.runner_to_next_range,
         time_stop_all=args.time_stop_all,
+        entry_filter=args.entry_filter,
+        trend_min_bp=args.trend_min_bp,
+        pullback_sma20=args.pullback_sma20,
+        filter_min_net_usd=args.filter_min_net_usd,
+        trend_pullback_setup=args.trend_pullback_setup or args.only_trend_pullback,
+        only_trend_pullback=args.only_trend_pullback,
+        rsi30_max=args.rsi30_max,
+        setup_min_net_usd=args.setup_min_net_usd,
+        min_stop_points=args.min_stop_points,
+        arm_minutes=args.arm_minutes,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
@@ -423,8 +509,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "playbook-replay" and (args.single or _variant_flags(args)):
         if not args.single:
-            print("--negative-gamma-buys, --reentry-min-stop-points, --runner-to-next-range and "
-                  "--time-stop-all need --single")  # fmt: skip
+            print("--negative-gamma-buys, --reentry-min-stop-points, --runner-to-next-range, "
+                  "--time-stop-all, --entry-filter, --trend-pullback-setup and their options "
+                  "need --single")  # fmt: skip
             return 2
         return playbook_study.run_single(
             store, args.report, single_config(args), args.first, args.last
