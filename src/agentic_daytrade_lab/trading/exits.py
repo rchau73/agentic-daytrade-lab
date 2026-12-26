@@ -89,7 +89,9 @@ The rules as implemented (a long; a short mirrors every comparison):
   target behind the entry loses its order.
 - **The fees** (`round_trip_fees`): the taker fee (`taker_fee`, 0.05 %) on each side of every
   slice entered, on the inverse contract: filled x fee x (1 / fill + 1 / exit price) BTC. The
-  exiting slice's gain is its open size x (1 / fill - 1 / exit price) BTC.
+  exiting slice's gain is its open size x (1 / fill - 1 / exit price) BTC. Two research
+  switches, off in the bot (`ExitSettings.exit_fee`, `fee_scope`; `exit_fees`): the exit side
+  at the maker fee, and only the exiting slice's own round trip.
 - **A fill, partial included** (`on_exit_fill`), takes its exit: its levels are used, a slice it
   left partly open keeps its remainder resting at the same exit (`closing`), and every open
   slice's stop moves to the break-even that pays its fees.
@@ -191,6 +193,15 @@ class ExitSettings:
     trend_side: bool = True
     """§5 (2026-12-23, #262): X1-X3 are exits only on the target side of the 5-minute close.
     False: the rule before it (a research switch for the replay's comparison)."""
+    exit_fee: Literal["taker", "maker"] = "taker"
+    """What `pays_fees` charges the exit itself: "taker" (§6 as written: the exit at
+    `taker_fee`), or "maker" (a research switch, the owner's question of 2026-12-26: the
+    resting exit is a limit that fills as maker, at `maker_fee`; the entries stay taker)."""
+    maker_fee: float = 0.0
+    """The maker fee a side (BTC-PERPETUAL: 0 %), read only with `exit_fee="maker"`."""
+    fee_scope: Literal["trade", "slice"] = "trade"
+    """Whose fees the first exit must gain: "trade" (§6 as written: every slice entered), or
+    "slice" (a research switch, 2026-12-26: only the exiting slice's own round trip)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
 
@@ -471,11 +482,26 @@ def slice_gain(position: Position, s: Slice, price: float) -> float:
     return gain if position.side == "long" else -gain
 
 
+def exit_fees(
+    position: Position, s: Slice, price: float, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
+) -> float:
+    """BTC: the fees an exit at `price` closing slice `s` must gain (§6). The defaults are §6
+    as written, `round_trip_fees`: every slice entered, taker on both sides. The research
+    switches (2026-12-26): `exit_fee="maker"` charges the exit side at `maker_fee` (the
+    entries stay taker); `fee_scope="slice"` counts only slice `s`'s own round trip."""
+    if settings.exit_fee == "taker" and settings.fee_scope == "trade":
+        return round_trip_fees(position, price, settings)
+    out_rate = settings.maker_fee if settings.exit_fee == "maker" else settings.taker_fee
+    paying = (s,) if settings.fee_scope == "slice" else position.entered
+    return sum(x.filled * (settings.taker_fee / x.fill_price + out_rate / price) for x in paying)
+
+
 def pays_fees(
     position: Position, s: Slice, price: float, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> bool:
-    """§6: an exit at `price` closing slice `s` gains at least the whole trade's taker fees."""
-    return slice_gain(position, s, price) >= round_trip_fees(position, price, settings) - EPSILON
+    """§6: an exit at `price` closing slice `s` gains at least the whole trade's taker fees
+    (`exit_fees`: the research switches change whose fees and at what rate)."""
+    return slice_gain(position, s, price) >= exit_fees(position, s, price, settings) - EPSILON
 
 
 def break_even_stop(position: Position, settings: ExitSettings = DEFAULT_EXIT_SETTINGS) -> float:

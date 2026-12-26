@@ -309,6 +309,13 @@ class ReplayConfig:
     live_candle_all: bool = False
     """live_candle: the bot's first slices enter on the running candle too (their stop stays the
     build's); False: they keep today's entry."""
+    exit_fee: Literal["taker", "maker"] = "taker"
+    """The owner's question of 2026-12-26 (`ExitSettings.exit_fee`): which fee the first exit's
+    "pays the fees" test charges the exit side. "taker": the bot's (§6); "maker": `maker_fee`,
+    as the resting limit fills. Only the test: the P&L charges each fill as it filled."""
+    fee_scope: Literal["trade", "slice"] = "trade"
+    """2026-12-26 (`ExitSettings.fee_scope`): the first exit must gain the whole trade's round
+    trip ("trade", the bot's) or only its own slice's ("slice")."""
 
     def __post_init__(self) -> None:
         if self.live_candle_all and self.entry_model != "live_candle":
@@ -323,6 +330,8 @@ class ReplayConfig:
             raise ValueError("only_trend_pullback needs trend_pullback_setup")
         if self.arm_minutes < 5:
             raise ValueError(f"arm_minutes must be >= 5, not {self.arm_minutes}")
+        if (self.exit_fee != "taker" or self.fee_scope != "trade") and self.exits != "per_slice":
+            raise ValueError("exit_fee and fee_scope need exits='per_slice'")
         if self.min_stop_points < 0:
             raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
 
@@ -861,6 +870,9 @@ class Replay:
                 taker_fee=self.cfg.taker_fee,
                 beyond_entry_range=self.cfg.beyond_range,
                 trend_side=self.cfg.averages_pullbacks,
+                exit_fee=self.cfg.exit_fee,
+                maker_fee=self.cfg.maker_fee,
+                fee_scope=self.cfg.fee_scope,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS

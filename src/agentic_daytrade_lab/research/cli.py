@@ -41,6 +41,9 @@
         [--live-candle-breakout-market --breakout-min-net-usd 250000] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/live-candle-entry.md
                                  # the owner's 30 s entry on the running candle (1 s bars)
+    adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
+                                 # the first exit's fee test, maker exit or one slice's fees
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -386,6 +389,20 @@ def _parser() -> argparse.ArgumentParser:
         "too (their stop stays the trade's)",
     )
     pr.add_argument(
+        "--exit-fee",
+        choices=("taker", "maker"),
+        default=ReplayConfig.exit_fee,
+        help="with --single: the fee the first exit's 'pays the fees' test charges the exit "
+        "side; 'maker' (0 %%): the resting limit fills as maker (the owner, 2026-12-26)",
+    )
+    pr.add_argument(
+        "--fee-scope",
+        choices=("trade", "slice"),
+        default=ReplayConfig.fee_scope,
+        help="with --single: the first exit gains the whole trade's round trip ('trade', the "
+        "bot's) or only its own slice's ('slice')",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -538,6 +555,8 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.breakout_min_net_usd != ReplayConfig.breakout_min_net_usd
         or args.arm_candles != ReplayConfig.arm_candles
         or args.live_candle_all
+        or args.exit_fee != ReplayConfig.exit_fee
+        or args.fee_scope != ReplayConfig.fee_scope
     )
 
 
@@ -566,6 +585,8 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         breakout_min_net_usd=args.breakout_min_net_usd,
         arm_candles=args.arm_candles,
         live_candle_all=args.live_candle_all,
+        exit_fee=args.exit_fee,
+        fee_scope=args.fee_scope,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 

@@ -747,6 +747,10 @@ def config_name(config: ReplayConfig) -> str:
                 f"{config.adverse_vol_frac:g} x median range), {config.arm_candles} "
                 f"candle{'s' if config.arm_candles > 1 else ''}{every}{market})"
             )
+        elif name == "exit_fee":
+            parts.append(f"first exit pays fees with a {value} exit")
+        elif name == "fee_scope":
+            parts.append(f"first exit pays its {value}'s fees")
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
             parts.append(f"{name}={value}")
     return " + ".join(parts) or "baseline"
@@ -896,6 +900,7 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
             f"{sum(t.all_time_stops for t in filled)} "
             f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
         )
+    lines += ["", fee_line(filled)]
     delays = live_delays(filled)
     if cfg.entry_model == "live_candle":
         lines += ["", live_delay_line(delays)]
@@ -914,6 +919,7 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         "negative_gamma_trades": len(ng),
         "reentries_widened": sum(t.re_widened for t in filled),
         "runner_goal_trades": len(goals),
+        "fees": fee_summary(filled),
     }
     if cfg.time_stop_all is not None:
         sidecar["time_stop_all_slices"] = sum(t.all_time_stops for t in filled)
@@ -922,6 +928,61 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         sidecar["live_delays"] = delay_summary(delays)
     sidecar.update(entry_sidecar)
     return "\n".join(lines), sidecar
+
+
+def first_exit_bp(t: ReplayTrade) -> float | None:
+    """The first exit's distance in bp from the entry of the slice it closed, on the trade's
+    side (the maker-exit question, 2026-12-26); None when no exit step 1 filled."""
+    entry = {x.label: x.price for x in t.entries}
+    for x in t.fills:
+        if x.kind == "step 1" and x.label in entry:
+            sign = 1 if t.direction == "buy" else -1
+            return sign * (x.price - entry[x.label]) / entry[x.label] * 1e4
+    return None
+
+
+def fee_summary(trades: Sequence[ReplayTrade]) -> dict[str, Any]:
+    """What the fees take, and how the first exit and the exit fills went (2026-12-26): the
+    first exit's fill share and median distance, the fees over the gross P&L, the exit fills
+    by fee (a resting limit as maker, a market exit as taker) and the stops."""
+    ts = [t for t in trades if t.entries]
+    dist = [d for t in ts if (d := first_exit_bp(t)) is not None]
+    exits_ = [x for t in ts for x in t.fills if x.kind.startswith("step")]
+    gross = sum(t.gross_btc for t in ts)
+    fees = sum(t.fees_btc for t in ts)
+    return {
+        "trades": len(ts),
+        "first_exit_filled": len(dist),
+        "first_exit_share": len(dist) / len(ts) if ts else None,
+        "first_exit_median_bp": statistics.median(dist) if dist else None,
+        "gross_btc": gross,
+        "fees_btc": fees,
+        "fees_of_gross": fees / gross if gross > 0 else None,
+        "fees_mean_bp": statistics.fmean(_gross_bp(t) - t.bp for t in ts) if ts else None,
+        "exit_fills_maker": sum(x.fee_btc == 0 for x in exits_),
+        "exit_fills_taker": sum(x.fee_btc > 0 for x in exits_),
+        "stops": sum(x.kind in ("stop", "time stop") for t in ts for x in t.fills),
+        "closes": sum(x.kind == "close" for t in ts for x in t.fills),
+    }
+
+
+def fee_line(trades: Sequence[ReplayTrade]) -> str:
+    d = fee_summary(trades)
+    if not d["trades"]:
+        return "Fees and the first exit: no trades."
+    share = d["fees_of_gross"]
+    of_gross = (
+        f"{share:.0%} of the gross P&L" if share is not None else "the gross P&L is not positive"
+    )
+    median = d["first_exit_median_bp"]
+    return (
+        f"First exit filled in {d['first_exit_filled']} of {d['trades']} trades "
+        f"({d['first_exit_share']:.0%}), median {'-' if median is None else f'{median:+.1f}'} bp "
+        f"from its slice's entry. Fees {d['fees_btc']:.5f} BTC on a gross "
+        f"{d['gross_btc']:+.5f} BTC ({of_gross}; {d['fees_mean_bp']:.1f} bp a trade). Exit "
+        f"fills: {d['exit_fills_maker']} maker (resting limits, no fee), "
+        f"{d['exit_fills_taker']} taker (at market); stops {d['stops']}, close-alls {d['closes']}."
+    )
 
 
 def live_delays(trades: Sequence[ReplayTrade]) -> list[int]:
