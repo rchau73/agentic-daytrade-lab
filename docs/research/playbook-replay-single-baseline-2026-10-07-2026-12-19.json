@@ -1,6 +1,6 @@
 {
-  "updated": "2026-12-25",
-  "doc": "docs/research/entry-filter.md",
+  "updated": "2026-12-26",
+  "doc": "docs/research/live-candle-entry.md",
   "config": {
     "name": "baseline"
   },
