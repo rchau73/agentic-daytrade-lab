@@ -2,12 +2,15 @@
 touch outcomes (pass-through, X1/X2), the big wall reached, and the rule's split. No recorded
 data."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE, POSITIVE
+from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.research import weak_walls as ww
 from agentic_daytrade_lab.research.wall_magnet import WallAt
@@ -283,3 +286,132 @@ def test_render_flags_small_samples_and_writes_both_ratios() -> None:
     assert "⚠ small" in text
     assert "By the GEX ratio" in text and "By the OI ratio" in text
     assert sidecar["touches"] == 5
+
+
+# --------------------------------------------------------------------------- #287: per-minute walls
+
+DAY = datetime(2026, 12, 24, tzinfo=UTC)
+SETTLE = datetime(2026, 12, 25, 8, tzinfo=UTC)
+
+
+def minute_row(at: datetime, expiry: datetime = SETTLE) -> WallRow:
+    calls = [wall(1, 50_000, 1_800e6, 2_500), wall(2, 49_000, 500e6, 600)]
+    return wall_row(at, calls, [wall(1, 48_000, 300e6, 400)], expiry=expiry)
+
+
+def test_minute_rows_take_the_last_minute_before_the_open_while_fresh() -> None:
+    rows = [minute_row(DAY + timedelta(minutes=m)) for m in (0, 1, 2, 3, 4)]
+    starts = [DAY, DAY + FIVE, DAY + 2 * FIVE, DAY + timedelta(hours=1)]
+    got = ww.minute_rows(rows, starts, max_age=timedelta(minutes=30))
+    assert got[0] is None  # no row before the first minute
+    assert got[1] is rows[4]  # 00:04, not 00:05's (none) nor a later one
+    assert got[2] is rows[4]  # 6 minutes old: still fresh
+    assert got[3] is None  # 56 minutes old: the recorder skipped, stale
+
+
+def test_minute_rows_drop_a_settled_expiry() -> None:
+    # the recorder stalled at 07:35 with the monthly's walls; the 08:00 candle must not use them
+    last = minute_row(SETTLE - timedelta(minutes=25))
+    got = ww.minute_rows([last], [SETTLE - FIVE, SETTLE])
+    assert got == [last, None]
+
+
+def flat(at: datetime, price: float) -> Candle:
+    return Candle(at, FIVE, price, price, price, price, 0.0, 0.0, 0)
+
+
+def real(at: datetime, price: float) -> Candle:
+    return Candle(at, FIVE, price, price + 20, price - 20, price + 5, 1.0, 1.0, 10)
+
+
+def test_filler_candles_are_dropped_and_patched_from_the_exchange() -> None:
+    t = [DAY + i * FIVE for i in range(5)]
+    recorder = [real(t[0], 100), flat(t[1], 105), flat(t[2], 105), real(t[4], 120)]  # t[3] missing
+    assert ww.is_filler(recorder[1]) and not ww.is_filler(recorder[0])
+    # a real candle with no trades but a range is not a filler
+    assert not ww.is_filler(Candle(t[0], FIVE, 1, 2, 1, 2, 0.0, 0.0, 0))
+    exchange = [real(t[1], 110), real(t[3], 115), real(DAY + 10 * FIVE, 200), real(t[0], 999)]
+    out, fillers, patched = ww.patch(recorder, exchange)
+    assert (fillers, patched) == (2, 2)
+    assert [c.start for c in out] == [t[0], t[1], t[3], t[4]]  # t[2]: neither, a gap
+    assert out[0].open == 100  # the recorder's real candle wins over the exchange's
+    assert out[1].open == 110
+    assert ww.patch([], exchange) == ([], 0, 0)
+
+
+def test_study_minute_reads_the_recorders_layout(tmp_path: Path) -> None:
+    # a rise into the 49,000 call range (48,950-49,050) at 12:00, the 50,000 call beyond it
+    start = DAY - timedelta(days=2)
+    candles = []
+    for i in range(int((timedelta(days=3, hours=6)) / FIVE)):
+        at = start + i * FIVE
+        p = 48_700.0 if at < DAY + timedelta(hours=12) else 49_200.0
+        candles.append(Candle(at, FIVE, p, p + 10, p - 10, p, 1.0, 1.0, 5))
+    # the recorder's outage at 11:55: a flat filler; the exchange has the real candle
+    k = next(i for i, c in enumerate(candles) if c.start == DAY + timedelta(hours=11, minutes=55))
+    candles[k] = flat(candles[k].start, 48_700.0)
+    CandleStore(tmp_path).write(ww.PERP, candles)
+    walls = WallStore(tmp_path)
+    rows = [minute_row(DAY + timedelta(minutes=m)) for m in range(0, 24 * 60, 10)]
+    walls.write_day("BTC", DAY.date(), rows)
+    patched_candle = Candle(candles[k].start, FIVE, 48_700, 48_720, 48_690, 48_710, 1.0, 0.0, 0)
+
+    def chart(a: datetime, b: datetime) -> list[Candle]:
+        assert a <= patched_candle.start < b
+        return [patched_candle]
+
+    ms = ww.study_minute(tmp_path, DAY.date(), DAY.date(), chart)
+    assert (ms.fillers, ms.patched) == (1, 1)
+    assert ms.window == 288 and ms.covered == 288 - 1  # 00:00 has no row before it
+    t49 = [t for t in ms.touches if t.wall.strike == 49_000]
+    assert len(t49) == 1
+    t = t49[0]
+    assert t.time == DAY + timedelta(hours=12)
+    assert t.expiry == SETTLE and t.days_to_monthly == 0
+    assert t.big_side == "call" and t.big is not None and t.big.wall.strike == 50_000
+    assert t.toward_big  # the 49,000 range lies between the price and the big wall
+    assert t.outcome == ww.PASS  # the touch candle closes at 49,200, above 49,050
+    assert ww.window_of(t, SETTLE) == ww.W_DAY
+
+
+def test_the_rules_case_and_the_windows() -> None:
+    row = minute_row(DAY)
+    big = ww.big_wall(row)
+    assert big is not None and big[0] == "call" and big[1].strike == 50_000
+    base = touch(0, 2.0, ww.PASS)
+    target = ww.Target(big[1], True, True)
+    below = replace(base, big=target, big_side="call")  # the 48,000 call range under 50,000
+    assert below.toward_big
+    assert not replace(below, side="put").toward_big  # a put range: a reversal goes toward it
+    at_big = replace(below, wall=big[1])
+    assert not at_big.toward_big  # a reversal at the big wall itself is allowed
+    for when, expiry, name in (
+        (SETTLE - timedelta(hours=30), SETTLE - timedelta(days=1), ww.W_DAILY),
+        (SETTLE - timedelta(hours=20), SETTLE, ww.W_DAY),
+        (SETTLE - timedelta(hours=2), SETTLE, ww.W_LAST),
+        (SETTLE + timedelta(hours=2), SETTLE + timedelta(days=1), ww.W_AFTER),
+    ):
+        assert ww.window_of(replace(base, time=when, expiry=expiry), SETTLE) == name
+    old = replace(base, time=datetime(2026, 12, 21, 15, tzinfo=UTC))
+    assert ww.window_of(old, SETTLE) == "ordinary: Mon 21/12 (UTC day)"
+
+
+def test_render_monthly_and_its_own_block(tmp_path: Path) -> None:
+    big = ww.big_wall(minute_row(DAY))
+    assert big is not None
+    t = replace(
+        touch(0, 2.0, ww.PASS),
+        time=SETTLE - timedelta(hours=20),
+        expiry=SETTLE,
+        big=ww.Target(big[1], True, True),
+        big_side="call",
+    )
+    ms = ww.MinuteStudy([t], [], [], 288, 280, 3, 3)
+    text, sidecar = ww.render_monthly(ms, SETTLE, DAY.date(), DAY.date(), [t])
+    assert "The three monthly days pooled" in text and "Every touch" in text
+    assert sidecar["monthly_24h"]["rule_case"]["n"] == 1
+    report = tmp_path / "r.md"
+    report.write_text("# r\n\n<!-- weak-walls:start -->\nold\n<!-- weak-walls:end -->\n")
+    ww.write_block(report, "new", ww.MONTHLY_MARKS)
+    doc = report.read_text()
+    assert "old" in doc and "new" in doc and doc.index("old") < doc.index("new")

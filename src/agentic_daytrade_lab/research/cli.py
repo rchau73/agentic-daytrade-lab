@@ -17,6 +17,8 @@
     adl-research playbook-replay --exits-beyond-range --report docs/research/exits-beyond-range.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #246
     adl-research weak-walls --report docs/research/weak-vs-strong-walls.md      # #280
+    adl-research weak-walls --walls minute --data-root <copy of data/> --first 2026-12-20 \
+        --last 2026-12-26 --report docs/research/weak-vs-strong-walls.md       # #287
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
@@ -51,6 +53,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.deribit import DeribitPublic
 from agentic_daytrade_lab.research import (
     averages_pullbacks,
@@ -370,9 +373,39 @@ def _parser() -> argparse.ArgumentParser:
         "weak-walls", help="#280: a weak range with a much larger wall beyond (event study)"
     )
     ww.add_argument("--report", type=Path)
-    ww.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
-    ww.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    ww.add_argument("--first", type=date.fromisoformat, help="default: 2026-10-07 (hourly)")
+    ww.add_argument("--last", type=date.fromisoformat, help="default: 2026-12-19 (hourly)")
+    ww.add_argument(
+        "--walls",
+        choices=("hourly", "minute"),
+        default="hourly",
+        help="hourly: the walls rebuilt from the research store's chains (#280); minute: the "
+        "recorder's per-minute walls under --data-root (#287, its own report section)",
+    )
+    ww.add_argument(
+        "--data-root", type=Path, help="--walls minute: a read-only copy of the recorder's data/"
+    )
+    ww.add_argument(
+        "--patch-candles",
+        action="store_true",
+        help="--walls minute: replace the recorder's no-trade filler candles (its outages) with "
+        "Deribit's public 5-minute candles (one public request)",
+    )
+    ww.add_argument(
+        "--no-pool",
+        action="store_true",
+        help="--walls minute: skip pooling the hourly path's monthly days (no research store)",
+    )
     return p
+
+
+def _perp_chart(public: DeribitPublic) -> "weak_walls.Chart":
+    """The perpetual's 5-minute candles from Deribit's public chart data (#287's patch)."""
+
+    def chart(start: datetime, end: datetime) -> list[Candle]:
+        return public.chart(weak_walls.PERP, start, end, 5)
+
+    return chart
 
 
 def _at_least_one(text: str) -> int:
@@ -491,7 +524,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             fresh=args.fresh,
         )
     if args.command == "weak-walls":
-        return weak_walls.run(store, args.report, args.first, args.last)
+        if args.walls == "minute":
+            if args.data_root is None or args.first is None or args.last is None:
+                print("--walls minute needs --data-root, --first and --last")
+                return 2
+            pool = None if args.no_pool else store
+            chart = _perp_chart(DeribitPublic()) if args.patch_candles else None
+            return weak_walls.run_minute(
+                args.data_root, pool, args.report, args.first, args.last, chart
+            )
+        first = args.first or playbook_study.FIRST
+        last = args.last or playbook_study.LAST
+        return weak_walls.run(store, args.report, first, last)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
