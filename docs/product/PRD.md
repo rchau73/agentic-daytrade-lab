@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.33 (draft) · 2026-12-24 · owner: PM · status: approved on merge
+Version 3.34 (draft) · 2026-12-26 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -263,15 +263,15 @@ Win rate is reported for context only.
 - **Decided on 5 minutes, entered on 30 seconds** (decided 2026-12-24, `decisions/2026-12-24-reentry-on-30s-with-a-time-stop.md`):
   - the pullback is decided on a 5-minute close, which arms it until the next 5-minute close;
   - **a strong trend is required** at that close: the close, EMA 9 and SMA 20 in order on the trade's side, with the close below EMA 9 below SMA 20 for a short (mirrored for a long), the close on the trend side of the VWAP, and EMA 9 apart from SMA 20 by at least the average body of the last 5 candles;
-  - the entry is the §3 mechanics on the 30-second candles: a sell-stop at the last 30-second close (a buy-stop for a long), moved to each new 30-second close while it has not filled, with the continuous flow gate. It is never at the 5-minute close;
+  - **the entry on the 30-second candles** (refined 2026-12-26, `decisions/2026-12-26-reentries-live-with-the-30s-pullback-entry.md`): after a 30-second close (the entry candle), wait for the **next** 30-second candle to move against the trade by at least max(¼ of the entry candle's range, ¼ of the median range of the last 20 closed 30-second candles); then place a sell-stop (a buy-stop for a long) **at the entry candle's close**, no tick added. If the next candle does not move against the trade, no order; the next 30-second close starts again, until the arming ends. It is never at the 5-minute close. The continuous flow gate applies;
   - **it needs a market-flow confirmation;**
   - never more than 5 slices open (C2).
-- **The re-entered slice's stop:** one tick beyond the high (for a short; the low for a long) of the 30-second candle whose close set the entry (decided 2026-12-24; replaces the 5-minute touch candle of 2026-12-23).
+- **The re-entered slice's stop:** one tick beyond the high (for a short; the low for a long) of the **running 30-second candle in which the order fills**, as of the fill (refined 2026-12-26; was the candle whose close set the entry, 2026-12-24; replaces the 5-minute touch candle of 2026-12-23).
 - **The time stop** (decided 2026-12-24): at the third 30-second close after the fill, if that close is not beyond the entry price in the trade's favour, the re-entered slice closes at market.
 - **No re-entry once the trade has reached X5**, and none beyond the trade's X5 (decided 2026-12-24).
 - **No VWAP cross or retest in the first hour of the UTC day** (00:00–01:00 UTC; decided 2026-12-24): the session VWAP has just reset.
 - **Not yet a rule:** the owner also exits on the flow (exhaustion or a strong reversal closes the whole trade; in doubt and in gain, the re-entered slice). It stays a target for the flow models (E5, #248 in shadow).
-- **Live:** re-entries stay off until the owner approves them with the replay of this rule (2026-12-24).
+- **Live (testnet) since 2026-12-26:** the owner turned the re-entries on, to compare the live trades with the replay of the 30-second entry (`docs/research/live-candle-entry.md`). It is a paper test: C2–C5 apply, and quiet days keep half size. A replay or live result worse than the rules without re-entries over two weeks turns them off again.
 - **Before the first exit too** (decided 2026-12-23): with the price on the trend side of EMA 9, SMA 20 or VWAP, a pullback to it re-enters one slice even while the trade is still building, before any exit. It is an exception to the DCA order (§3), still within C2, and it adds one exit. On the same candle as a pullback slice (§3, #222, shadow), one slice is added, not two.
 - **After the daily target (C4, +1 % of B):** no re-entries. The day's goal stays protected, and only the open slices and the runner continue (decided).
 
