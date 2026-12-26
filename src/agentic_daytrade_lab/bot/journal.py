@@ -33,6 +33,12 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | value area, the node and the close's `vp_position` (inside, above, below |
 |                | the node). The same `vp_...` fields ride on every mark's `evidence`      |
 |                | (signals, entries, exits). Recorded only: no rule reads them             |
+| `entry filter` | each 5-minute close (`trading/entry_filter.py`): a decision that would   |
+|                | open a trade (`decision: true`): its rule, side, `opened`, `blocked`,    |
+|                | `refused`, the owner's 24/12 features (`trend_bp`, `pullback_ema9`,      |
+|                | `pullback_sma20`, `rsi30`, `net_usd`) and per variant `keep` / `reason`; |
+|                | else (`decision: false`) whether the owner's setup is `armed`. Recorded  |
+|                | only: no rule reads it                                                   |
 | `error`        | an order the client refused or could not send                            |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |

@@ -29,33 +29,31 @@ RSI at index i read candles 0..i), and the replay reads index i at candle i's cl
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.indicators import EMA_PERIOD, RSI_PERIOD, SMA_PERIOD, ema, rsi, sma
 from agentic_daytrade_lab.data.indicators import vwap as session_vwap
-from agentic_daytrade_lab.trading.entries import DEFAULT_SETTINGS, Direction
+from agentic_daytrade_lab.trading.entries import Direction
+from agentic_daytrade_lab.trading.entry_filter import (  # the pure features, shared with the bot
+    LIVE_FLOW_FACTOR,
+    VWAP_SKIP,
+    in_vwap_reset,
+    live_net,
+    pullback,
+    rsi_dipped,
+)
 
-VWAP_SKIP = timedelta(hours=1)
-"""The 5-minute candles that start this soon after 00:00 UTC have no trend (the VWAP reset)."""
-
-
-def _live_factor(half_life: float, seconds: int = 30) -> float:
-    """The mean weight of one-second rows spread over a bar of `seconds`, relative to the weight
-    of one row at the bar's end: (1 / n) x sum_{j<n} 2^(-j / h)."""
-    step = 2 ** (-1 / half_life)
-    return float((1 - step**seconds) / (seconds * (1 - step)))
-
-
-LIVE_FLOW_FACTOR = _live_factor(DEFAULT_SETTINGS.gate_half_life.total_seconds())
-"""The bot's meter / the replay's gate for the same 30 s volumes (0.553 at a 15 s half-life)."""
-
-
-def live_net(replay_net: float) -> float:
-    """The replay's gate net (one row per 30 s bar) in the bot's meter scale (one per second)."""
-    return replay_net * LIVE_FLOW_FACTOR
+__all__ = [
+    "LIVE_FLOW_FACTOR",
+    "VWAP_SKIP",
+    "Features5m",
+    "in_vwap_reset",
+    "live_net",
+    "rsi30",
+    "rsi_dipped",
+]
 
 
 def _floats(values: Sequence[float | None]) -> np.ndarray:
@@ -64,13 +62,6 @@ def _floats(values: Sequence[float | None]) -> np.ndarray:
 
 def _sign(direction: Direction) -> int:
     return 1 if direction == "buy" else -1
-
-
-def in_vwap_reset(start: datetime) -> bool:
-    """The candle starts in the first hour after the 00:00 UTC VWAP reset."""
-    t = start.astimezone(UTC)
-    midnight = datetime(t.year, t.month, t.day, tzinfo=UTC)
-    return t - midnight < VWAP_SKIP
 
 
 @dataclass(frozen=True)
@@ -107,15 +98,10 @@ class Features5m:
 
     def pullback(self, i: int, direction: Direction, sma20: bool = False) -> bool:
         """The close on the far side of the EMA 9 from the trend (and of the SMA 20)."""
-        sign = _sign(direction)
-        close = self.close[i]
-        e9 = self.ema9[i]
-        if not math.isfinite(e9) or sign * (close - e9) >= 0:
+        close = float(self.close[i])
+        if not pullback(close, float(self.ema9[i]), direction):
             return False
-        if sma20:
-            s20 = self.sma20[i]
-            return bool(math.isfinite(s20) and sign * (close - s20) < 0)
-        return True
+        return not sma20 or pullback(close, float(self.sma20[i]), direction)
 
     def trend_ok(self, i: int, direction: Direction, min_bp: float) -> bool:
         t = self.trend(i, direction)
@@ -138,10 +124,3 @@ class Features5m:
 def rsi30(closes: Sequence[float]) -> np.ndarray:
     """The 30 s RSI 14 over the closes (Wilder; NaN in the warm-up)."""
     return _floats(rsi(list(closes), RSI_PERIOD))
-
-
-def rsi_dipped(value: float, direction: Direction, rsi_max: float) -> bool:
-    """The 30 s RSI dipped against the trend: <= `rsi_max` for a buy, >= 100 - it for a sell."""
-    if not math.isfinite(value):
-        return False
-    return value <= rsi_max if direction == "buy" else value >= 100 - rsi_max

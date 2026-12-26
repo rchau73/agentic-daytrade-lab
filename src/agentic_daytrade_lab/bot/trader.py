@@ -96,6 +96,17 @@ bot computes the profile anchored at the swing where the move started, journals 
 profile`, after the decision line, with the close's position against the node) and adds its
 `vp_...` fields to every mark's evidence. Recorded only: no entry or exit reads it.
 
+**The entry filter in shadow (`trading/entry_filter.py`, `docs/research/entry-filter.md`).** At
+each 5-minute close one `entry filter` line: for a decision that would open a trade (a look-to by
+the close-inside, rejection or continuation-pullback rule, or a buy refused by negative gamma),
+whether it opened (else `blocked`: a trade open, the owner's switch, a manual trade, negative
+gamma; `refused`: its first slice's C-rule refusal), the owner's 24/12 features (trend vs the
+session VWAP, the pullback beyond the EMA 9 / SMA 20, the 30 s RSI 14, the gate's net USD) and
+each variant's `keep` and first failing `reason`; at a close with no such decision, whether the
+owner's setup is `armed`. It reads only what the close has already read (the 5-minute
+indicators, the volume profile's 30 s candles, the decision's flow rows). Recorded only: no rule
+reads it.
+
 **Manual trading (#269, PRD E9, C13, `bot/manual.py`).** The owner's orders from the monitor come
 through the command channel (`bot/manual_channel.py`) and the bot executes them each tick, right
 after the close-all, on the same order client: one writer. While a manual trade is open or a
@@ -139,7 +150,15 @@ from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data import volume_profile as vpvr
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
-from agentic_daytrade_lab.data.indicators import IndicatorSet, Swing, by_timeframe, indicator_set
+from agentic_daytrade_lab.data.flow import FlowRow
+from agentic_daytrade_lab.data.indicators import (
+    RSI_PERIOD,
+    IndicatorSet,
+    Swing,
+    by_timeframe,
+    indicator_set,
+    rsi,
+)
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.execution.client import (
     ConnectionLost,
@@ -156,6 +175,7 @@ from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.trading import (
     continuation,
     entries,
+    entry_filter,
     exit_orders,
     exits,
     playbook,
@@ -184,6 +204,11 @@ log = logging.getLogger(__name__)
 EPSILON = 1e-9
 HISTORY = timedelta(days=2)
 """5-minute candles read for the indicators: EMA 9, RSI 14 and SMA 20 warm, the 1 h levels."""
+RSI_30S_HISTORY = timedelta(hours=1)
+"""The 30 s candles the entry filter's RSI 14 reads at a 5-minute close: 120 bars, Wilder's
+smoothing warm to about 1e-4 of the value. Never before the 5-minute candle's UTC day, so the
+read (shared with the volume profile's, which always reaches that day) opens no other day's
+file; in the first hour of a day (the VWAP-reset hour, no trend) the RSI has fewer bars."""
 ACCOUNT_EVERY = timedelta(seconds=10)
 ACCOUNT_STALE = timedelta(minutes=1)
 """No balance read for this long: the connection is degraded (C10), no new entry."""
@@ -212,6 +237,8 @@ NOT_CONNECTED_EVERY = timedelta(minutes=1)
 """How often that ERROR is repeated while the client stays not ready."""
 HEALTH_EVERY = timedelta(seconds=10)
 """How often the bot stamps that its order client is connected (the compose healthcheck)."""
+NO_BUYS_PREFIX = playbook.NO_BUYS_NEGATIVE.split("{wall}")[0]
+"""The negative-gamma refusals' reasons start so ("negative gamma: no buys at ")."""
 
 
 def perpetual_taker_fee(summary: dict[str, Any]) -> float | None:
@@ -340,6 +367,7 @@ class Bot:
         flow_exits: FlowExitShadow | None = None,
         reentry_settings: reentry.ReentrySettings | None = None,
         manual_channel: Channel | None = None,
+        entry_filter_shadow: bool = True,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -399,6 +427,12 @@ class Bot:
         """The owner's manual trades from the monitor (#269, C13): executed here, one writer."""
         """Defended levels in shadow mode (#178): built without the order client, it only
         journals hypothetical trades; it runs after the bot's own work and never raises."""
+        self.entry_filter_shadow = entry_filter_shadow
+        """The owner's 24/12 entry conditions in shadow (`trading/entry_filter.py`): one
+        `entry filter` line at each 5-minute close, recorded only, no rule reads it."""
+        self.entry_refusal: str | None = None
+        """The first slice refusal (a C-rule) the entries journaled since the last 5-minute
+        decision: the entry filter's line names it."""
 
     # --- start ------------------------------------------------------------------------------
 
@@ -848,6 +882,12 @@ class Bot:
         trade = self.trade
         assert trade is not None
         self.entry_orders.journal_path = self.journal.path(now)
+        if self.entry_refusal is None:
+            self.entry_refusal = next(
+                (f"{e.data.get('rule')}: {e.data.get('detail')}"
+                 for e in step.events if e.kind == entries.REFUSED),
+                None,
+            )  # fmt: skip
         try:
             trade.build = await self.entry_orders.run(step, now)
         except ERRORS as error:
@@ -888,11 +928,12 @@ class Bot:
         walls = self.stores.walls_at(now)
         levels = playbook.higher_timeframe_levels(by_timeframe(history, fractal), now)
         decision = playbook.decide(candle, walls, levels, now)
+        flow = self.stores.flow_rows(now)  # read once: the continuation and the entry filter
         step = continuation.on_close_5m(
             self.continuation,
             ind,
             walls,
-            self.stores.flow_rows(now),
+            flow,
             now,
             self.continuation_settings,
             self.entry_settings,
@@ -906,7 +947,8 @@ class Bot:
             "rule": None if decision.rule is None else str(decision.rule),
             "reason": decision.reason,
         }
-        self.profile_5m = self._volume_profile(ind, walls, candle, now)
+        at, thirty = self._thirty_5m(ind, walls, candle, now)
+        self.profile_5m = self._volume_profile(ind, walls, candle, now, at, thirty)
         if self.profile_5m:
             self.journal.write(now, bj.VOLUME_PROFILE, decision_time=decision.time,
                                close=candle.close, **self.profile_5m)  # fmt: skip
@@ -928,26 +970,164 @@ class Bot:
                 notes=list(step.notes),
                 watch=continuation.watch_record(step.watch),
             )
+        before, block = self.trade, self._entry_block(decision)
+        self.entry_refusal = None
         await self._on_decision(decision, ind.swings, now)
+        if self.entry_filter_shadow:
+            opened = self.trade is not None and self.trade is not before
+            self._entry_filter(decision, ind, thirty, flow, opened, block, now)
         await self._pullback_5m(ind, now)
 
-    def _volume_profile(
+    def _thirty_5m(
         self, ind: IndicatorSet, walls: WallRow | None, candle: Candle, now: datetime
+    ) -> tuple[vpvr.Anchor | None, list[Candle]]:
+        """The volume profile's anchor and the 30 s candles read once at this 5-minute close:
+        from the anchor (the profile) or `RSI_30S_HISTORY` back (the entry filter's RSI),
+        whichever is earlier. A failure is a warning: none, never in the way of the decision."""
+        try:
+            at: vpvr.Anchor | None = vpvr.anchor(ind.candles, ind.swings, walls, now)
+        except Exception as error:  # recorded only
+            log.warning("volume profile: no anchor (%s)", error)
+            at = None
+        since = None if at is None else self._profile_since(at, candle)
+        if self.entry_filter_shadow:
+            day = candle.start.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            rsi_since = max(candle.end - RSI_30S_HISTORY, day)
+            since = rsi_since if since is None else min(since, rsi_since)
+        if since is None:
+            return at, []
+        try:
+            return at, self.stores.closed(THIRTY_S, since, now)
+        except Exception as error:  # recorded only
+            log.warning("30 s candles: not read at the 5-minute close (%s)", error)
+            return at, []
+
+    @staticmethod
+    def _profile_since(at: vpvr.Anchor, candle: Candle) -> datetime:
+        return at.time if at.time > candle.end - HISTORY else candle.end - HISTORY
+
+    def _volume_profile(
+        self,
+        ind: IndicatorSet,
+        walls: WallRow | None,
+        candle: Candle,
+        now: datetime,
+        at: vpvr.Anchor | None,
+        thirty: Sequence[Candle],
     ) -> dict[str, Any]:
         """The anchored volume profile at this 5-minute close (#247), as journal fields with the
         close's position against the node. Recorded only: nothing reads it to decide, and a
         failure is a warning, never in the way of the decision."""
+        if at is None:
+            return {}
         try:
             trade = self.trade
             near = None if trade is None else (trade.build.range_low, trade.build.range_high)
-            at = vpvr.anchor(ind.candles, ind.swings, walls, now)
-            since = at.time if at.time > candle.end - HISTORY else candle.end - HISTORY
-            thirty = self.stores.closed(THIRTY_S, since, now)
-            found = vpvr.summarize(ind.candles, ind.swings, thirty, walls, now, near, at=at)
+            since = self._profile_since(at, candle)
+            mine = [c for c in thirty if c.start >= since]
+            found = vpvr.summarize(ind.candles, ind.swings, mine, walls, now, near, at=at)
             return vpvr.journal_fields(found, candle.close)
         except Exception as error:  # recorded only
             log.warning("volume profile: not computed (%s)", error)
             return {}
+
+    # --- the entry filter in shadow (`trading/entry_filter.py`): recorded only ---------------
+
+    def _entry_block(self, decision: Decision) -> str | None:
+        """Why a decision that would open a trade does not, read before `_on_decision` acts:
+        the negative-gamma refusal, a trade already open, the owner's switch, a manual trade
+        (C13). None: it opens (its first slice may still be refused, `entry_refusal`)."""
+        if decision.action is Action.NOTHING:
+            return _gamma_refusal(decision)
+        trade = self.trade
+        if trade is not None:
+            direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+            if trade.build.ended is None and direction == trade.direction:
+                return "a trade is open on the same side: its build goes on"
+            return "a trade is open"
+        if self.mode is not None:
+            return f"the owner's switch: {self.mode}"
+        if self.manual.busy:
+            return "a manual trade is open (C13)"
+        return None
+
+    def _entry_filter(
+        self,
+        decision: Decision,
+        ind: IndicatorSet,
+        thirty: Sequence[Candle],
+        flow: Sequence[FlowRow],
+        opened: bool,
+        block: str | None,
+        now: datetime,
+    ) -> None:
+        """One `entry filter` line at this 5-minute close: for a decision that would open a trade
+        (look-to by the close-inside, rejection or pullback rule, or refused by negative gamma),
+        its features and each variant's keep and reason; otherwise whether the owner's setup is
+        armed. Reads only what the close already has; a failure is a warning."""
+        try:
+            line = self._entry_filter_line(decision, ind, thirty, flow, opened, block, now)
+            if line is not None:
+                self.journal.write(now, entry_filter.EVENT, **line)
+        except Exception as error:  # recorded only
+            log.warning("entry filter: not journaled (%s)", error)
+
+    def _entry_filter_line(
+        self,
+        decision: Decision,
+        ind: IndicatorSet,
+        thirty: Sequence[Candle],
+        flow: Sequence[FlowRow],
+        opened: bool,
+        block: str | None,
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        if not ind.candles:
+            return None
+        i = len(ind.candles) - 1
+        last = ind.candles[i]
+        closes = [c.close for c in thirty if c.end <= now]
+        rsi30 = rsi(closes, RSI_PERIOD)[-1] if closes else None
+
+        def at(direction: Direction) -> entry_filter.Features:
+            gate = entries.flow_gate(flow, direction, now, self.entry_settings)
+            return entry_filter.features(
+                direction,
+                start=last.start,
+                close=last.close,
+                vwap=ind.vwap[i],
+                ema9=ind.ema9[i],
+                sma20=ind.sma20[i],
+                rsi30=rsi30,
+                net_usd=gate.net,
+            )
+
+        entry = _entry_rule(decision)
+        if entry is None:
+            side = entry_filter.trend_side(last.close, ind.vwap[i], last.start)
+            found = None if side is None else at(side)
+            return {
+                "decision_time": decision.time,
+                "decision": False,
+                "side": side,
+                "defined": not entry_filter.in_vwap_reset(last.start),
+                "armed": found is not None and found.armed(),
+                **(found.fields() if found is not None else {}),
+            }
+        rule, direction = entry
+        f = at(direction)
+        return {
+            "decision_time": decision.time,
+            "decision": True,
+            "rule": rule,
+            "side": direction,
+            "opened": opened,
+            "blocked": block,
+            "refused": self.entry_refusal if opened else None,
+            "defined": f.defined,
+            **f.fields(),
+            **entry_filter.verdicts(f),
+        }
 
     async def _on_decision(
         self, decision: Decision, swings: Sequence[Swing], now: datetime
@@ -2055,6 +2235,25 @@ class Bot:
             trade=trade,
             **fields,
         )
+
+
+def _gamma_refusal(decision: Decision) -> str | None:
+    """The negative-gamma refusal of a buy (the close-inside or rejection rule's "no buys")."""
+    return decision.reason if decision.reason.startswith(NO_BUYS_PREFIX) else None
+
+
+def _entry_rule(decision: Decision) -> tuple[str, Direction] | None:
+    """The rule and side of a decision that would open a trade: a look-to by the close-inside,
+    rejection or continuation-pullback rule, or a buy that negative gamma refused. None for the
+    rest (nothing, or a confirmed continuation that waits for its pullback)."""
+    if decision.action is Action.NOTHING:
+        if _gamma_refusal(decision) is None:
+            return None
+        rejected = "(rejected at its edge)" in decision.reason
+        return str(Rule.REJECTION if rejected else Rule.CLOSE_INSIDE), "buy"
+    if decision.rule is None or decision.rule is Rule.CONTINUATION:
+        return None
+    return str(decision.rule), "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
 
 
 def _arm_time(arm: pullback.Check | reentry.Signal) -> datetime:
