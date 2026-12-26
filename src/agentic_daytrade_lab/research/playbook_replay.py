@@ -76,6 +76,13 @@ way `bot/trader.py` calls it, bar by bar:
   position's stops and resting exits are read second by second in a 30 s bar that reaches a
   stop: the worse order only inside one second. Where a candle has no 1 s bars (spot days, gaps),
   the entry is today's;
+- **the slice-building variants of #304** (research, off by default, never the bot's rules):
+  `breakout_ends_build=False` keeps the build open after the breakout add (variant A);
+  `favour_adds` adds a slice on a trend-side pullback to EMA 9 or SMA 20, entered on 30 s as a
+  v3.31 re-entry without its RSI table, strong trend or time stop (A); `dca="both"` lets E2-E5
+  enter on either side of the previous fill (E, `_BothWaysBuild`); `gate_window="close30"`
+  reads the entries' flow gate on the closing 30 s bar alone (D); `slice_cap` caps the slices
+  entered in a trade, of every kind. B is `pullback=True` (#222);
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -309,8 +316,41 @@ class ReplayConfig:
     live_candle_all: bool = False
     """live_candle: the bot's first slices enter on the running candle too (their stop stays the
     build's); False: they keep today's entry."""
+    slice_cap: int | None = None
+    """#304, research: at most this many slices entered in a trade, of every kind (the build's,
+    the breakout add, pullback slices, re-entries, `favour_adds`). At the cap the build ends
+    ("N slices entered (slice cap)") and no other entry is placed. None: the bot's (C2's 5 for
+    the build and 5 open for the re-entries and pullback slices)."""
+    breakout_ends_build: bool = True
+    """#304: the breakout add (E4 §6) ends the build, the bot's rule. False (variant A): the add
+    is placed and the build goes on (its DCA slices, and `favour_adds`)."""
+    favour_adds: bool = False
+    """#304, variant A, research: slices added in the trade's favour on a pullback to the
+    averages. At a 5-minute close of a trade with a slice open, no exit at X5 and fewer slices
+    entered than `slice_cap` (5 without one): the candle touched EMA 9 or SMA 20 on the trend
+    side and closed back beyond it (a long: low <= the average < close), with EMA 9 beyond
+    SMA 20 in the trade's favour and the flow gate go. That arms one slice until the next
+    5-minute close, entered as a v3.31 re-entry is (a stop at each 30 s close, its own stop one
+    tick beyond that 30 s candle, moved each close, cancelled while the gate is no-go), without
+    the re-entries' RSI table, strong-trend test or time stop. A re-entry signal at the same
+    close takes the slot (one slice a candle). Labelled "-fa<n>". Needs `entry_model` closed_bar
+    and the per-slice exits."""
+    dca: Literal["against", "both"] = "against"
+    """#304: E2-E5's order. "against": the bot's DCA rule (E4 §3, only beyond the previous fill
+    against the trade). "both" (variant E, research): a 30 s close in the zone on either side of
+    the previous fill places the next slice, so the build adds in the trade's favour too (the
+    zone, the edge, the stop, the gate and C2 stand)."""
+    gate_window: Literal["decayed", "close30"] = "decayed"
+    """#304, variant D: the entries' flow gate (the build's slices, the pullback slices, the
+    re-entries, `favour_adds`). "decayed": the last 6 bars decayed with the 15 s half-life (the
+    bot's rule as the replay reads it at a 30 s close). "close30": the closing 30 s bar's buy
+    and sell aggression alone, equal weights over its 30 s (a gate smoothed over the close)."""
 
     def __post_init__(self) -> None:
+        if self.slice_cap is not None and self.slice_cap < 1:
+            raise ValueError(f"slice_cap must be >= 1, not {self.slice_cap}")
+        if self.favour_adds and (self.entry_model != "closed_bar" or self.exits != "per_slice"):
+            raise ValueError("favour_adds needs entry_model='closed_bar' and exits='per_slice'")
         if self.live_candle_all and self.entry_model != "live_candle":
             raise ValueError("live_candle_all needs entry_model='live_candle'")
         if self.adverse_frac < 0 or self.adverse_vol_frac < 0 or self.arm_candles < 1:
@@ -631,6 +671,16 @@ class ReplayTrade:
     live_delays: dict[str, int] = field(default_factory=dict)
     """`entry_model="live_candle"`: each slice filled on the running candle -> the seconds from
     its arming to its fill (a market breakout entry: not here)."""
+    build_ended: str = ""
+    """#304: why the build ended (its first reason: a breakout add, a stop, an exit, the next
+    5-minute decision, 5 slices...), "" when it had not ended by the trade's close."""
+    fa_signals: int = 0
+    """`favour_adds` (#304): signals, fills, refusals, and unfilled by the next 5-minute close."""
+    fa_fills: int = 0
+    fa_refused: int = 0
+    fa_unfilled: int = 0
+    fa_stops: dict[str, float] = field(default_factory=dict)
+    """Each filled favour add's label -> its own stop."""
 
     @property
     def side(self) -> int:
@@ -675,7 +725,7 @@ class ReplayTrade:
         if not legs:
             return math.nan
         fee = config.taker_fee
-        own_stops = {**self.pb_stops, **self.re_stops, **self.setup_stops}
+        own_stops = {**self.pb_stops, **self.re_stops, **self.setup_stops, **self.fa_stops}
         own = [  # a pullback slice (#222) and a re-entry (#262) count to their own stops
             worst_case_loss([Leg(f.usd, f.price)], None, own_stops.get(f.label, self.stop),
                             config)
@@ -772,6 +822,8 @@ class _Open:
     pb_state: pullback.State = field(default_factory=pullback.State)  # #222
     pb_check: pullback.Check | reentry.Signal | None = None
     """A pullback slice's or a re-entry's signal (#262) until the next 5-minute close."""
+    fa: bool = False
+    """`pb_check` is a `favour_adds` signal (#304), entered as a re-entry, labelled "-fa"."""
     pb: entries.Slice | None = None  # its working entry
     re_state: reentry.State = field(default_factory=reentry.State)  # #262
     re_timers: dict[str, datetime] = field(default_factory=dict)
@@ -802,6 +854,21 @@ class _Open:
     @property
     def size(self) -> float:
         return 0.0 if self.position is None else self.position.size
+
+
+@dataclass(frozen=True)
+class _BothWaysBuild(Build):
+    """`dca="both"` (#304, variant E, research): the bot's `Build` with the DCA order lifted, so
+    a 30 s close on either side of the previous fill may place the next slice. `entries` keeps
+    the class through its `replace` calls; every other rule of the build is the bot's."""
+
+    def beyond_previous_fill(self, price: float) -> bool:
+        return True
+
+
+def both_ways(build: Build) -> Build:
+    """The build as a `_BothWaysBuild` (the same fields)."""
+    return _BothWaysBuild(**{f.name: getattr(build, f.name) for f in fields(build)})
 
 
 @dataclass
@@ -980,7 +1047,7 @@ class Replay:
             held = tuple(
                 (Leg(s.size, s.fill_price), s.stop)
                 for s in op.position.slices
-                if s.size > EPS and any(x in s.label for x in ("-pb", "-re", "-add"))
+                if s.size > EPS and any(x in s.label for x in ("-pb", "-re", "-add", "-fa"))
             )
         return entries.Context(state, size, self.entry_settings, self.const, None, held)
 
@@ -991,6 +1058,8 @@ class Replay:
         if not self.cfg.gate or not self.agg[k]:
             buy = 1.0 if direction == "buy" else 0.0
             return [flow_row(end, buy, 1.0 - buy)]
+        if self.cfg.gate_window == "close30":  # #304 D: the closing bar alone, no decay
+            return [flow_row(end, self.buy[k], self.sell[k])]
         return self.real_flow(k)
 
     def real_flow(self, k: int) -> list[FlowRow]:
@@ -1076,6 +1145,8 @@ class Replay:
                     self._time_stops(op, k, now)
                 if op.all_timers:
                     self._time_stops_all(op, k, now)
+                if self._build_capped(op):
+                    self._end_build(op, f"{self.cfg.slice_cap} slices entered (slice cap)", now)
                 if not op.setup and op.build.ended is None and candle.end > op.build.decided_at:
                     step = entries.on_close(
                         op.build,
@@ -1151,6 +1222,7 @@ class Replay:
             and op.size <= EPS
         ):
             op.trade.closed_at = now
+            op.trade.build_ended = op.build.ended or ""
             if op.position is not None:
                 op.trade.slices = len(op.position.slices)
             self.trades.append(op.trade)
@@ -1368,8 +1440,13 @@ class Replay:
         add = exits.breakout_add(pos, candle, op.build.range_low, op.build.range_high)
         if add is None:
             return
-        self._end_build(op, "breakout add: the build ends", now)
+        if self.cfg.breakout_ends_build:
+            self._end_build(op, "breakout add: the build ends", now)
         op.position = pos = replace(pos, added=True)
+        if self._capped(op, working=self._working(op)):
+            op.trade.add = "refused"
+            self._count("slice cap: breakout adds not placed")
+            return
         context = self.context(now, self.c[k], row)
         size = context.size.amount
         verdict = check_order(
@@ -1441,15 +1518,19 @@ class Replay:
             return
         armed_30s = isinstance(op.pb_check, reentry.Signal) and op.pb_check.on_30s
         if op.pb is not None or armed_30s:
-            if isinstance(op.pb_check, reentry.Signal):
+            if op.fa:
+                op.trade.fa_unfilled += 1
+            elif isinstance(op.pb_check, reentry.Signal):
                 op.trade.re_unfilled += 1
             else:
                 op.trade.pb_unfilled += 1
-        op.pb, op.pb_check, op.pb_live = None, None, None
+        op.pb, op.pb_check, op.pb_live, op.fa = None, None, None, False
         pos = op.position
         if pos is None or not ind.candles:
             return
         armed = self._re_5m(op, ind, k, now, row)
+        if not armed and self.cfg.favour_adds:
+            armed = self._fa_5m(op, ind, k, now)
         if not self.cfg.pullback:
             return
         i = len(ind.candles) - 1
@@ -1473,6 +1554,39 @@ class Replay:
         op.pb_check = check
         self._pb_entry(op, k, now, row)
 
+    def _fa_5m(self, op: _Open, ind: IndicatorSet, k: int, now: datetime) -> bool:
+        """`favour_adds` (#304) at a 5-minute close: a trend-side touch of EMA 9 or SMA 20 closed
+        back beyond it, EMA 9 beyond SMA 20 in the trade's favour, the gate go, a slice open, no
+        exit at X5, fewer slices than the cap: armed for the next 30 s closes. True when armed."""
+        pos = op.position
+        if pos is None or pos.size <= EPS or exits.X5 in pos.used:
+            return False
+        cap = self.cfg.slice_cap or self.entry_settings.max_slices
+        if len(pos.entered) + self._working(op) >= cap:
+            return False
+        i = len(ind.candles) - 1
+        c, ema, sma = ind.candles[i], ind.ema9[i], ind.sma20[i]
+        if ema is None or sma is None:
+            return False
+        direction = op.trade.direction
+        buy = direction == "buy"
+        if (ema <= sma + EPS) if buy else (ema >= sma - EPS):
+            return False  # no trend in the trade's favour
+        touch = favour_touch(direction, c, ema, sma)
+        if touch is None:
+            return False
+        gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
+        if not gate.go:
+            return False
+        name, level = touch
+        stop = reentry.reentry_stop(direction, c.high, c.low, self.cfg.tick)
+        why = f"favour add at {name} {level:,.1f} (#304)"
+        op.pb_check = reentry.Signal(direction, name, level, c.end, c.open, c.high, c.low,
+                                     c.close, ind.rsi14[i], stop, why, on_30s=True)  # fmt: skip
+        op.fa = True
+        op.trade.fa_signals += 1
+        return True
+
     def _re_5m(self, op: _Open, ind: IndicatorSet, k: int, now: datetime,
                row: WallRow | None) -> bool:  # fmt: skip
         """§7 at a 5-minute close: `reentry.assess`; a v3.31 signal arms the entry for the next
@@ -1492,7 +1606,7 @@ class Replay:
         if check.signal is None:
             return False
         op.trade.re_signals += 1
-        op.pb_check = check.signal
+        op.pb_check, op.fa = check.signal, False
         if check.signal.on_30s:  # never at the 5-minute close: from the next 30 s close
             return True
         self._pb_entry(op, k, now, row)
@@ -1518,7 +1632,10 @@ class Replay:
                 return
         else:
             stop = pullback.pullback_stop(direction, check.extreme, price)
-        working = 1 if op.build.pending is not None and op.build.ended is None else 0
+        working = self._working(op)
+        if self._capped(op, working=working):
+            op.pb = op.pb_live = None  # the cap: nothing placed; the signal stands
+            return
         open_n = len(pos.open_slices if again else pos.entered)
         most = self.re_settings.max_slices if again else pullback.DEFAULT_PULLBACK.max_slices
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
@@ -1539,7 +1656,9 @@ class Replay:
         )
         if refused is not None:
             if op.pb is None and op.pb_live is None:
-                if again:
+                if op.fa:
+                    op.trade.fa_refused += 1
+                elif again:
                     op.trade.re_refused += 1
                 else:
                     op.trade.pb_refused += 1
@@ -1561,6 +1680,29 @@ class Replay:
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
+
+    def _working(self, op: _Open) -> int:
+        """The build's working entry (0 or 1)."""
+        return 1 if op.build.pending is not None and op.build.ended is None else 0
+
+    def _capped(self, op: _Open, working: int = 0) -> bool:
+        """`slice_cap` (#304): the trade's slices entered, and `working` entries working, reach
+        it. False without a cap."""
+        cap = self.cfg.slice_cap
+        if cap is None or op.position is None:
+            return False
+        return len(op.position.entered) + working >= cap
+
+    def _build_capped(self, op: _Open) -> bool:
+        """The build reaches `slice_cap` below C2's 5 (at 5 the bot's build ends itself, "5
+        slices filled")."""
+        cap = self.cfg.slice_cap
+        return (
+            op.build.ended is None
+            and cap is not None
+            and cap < self.entry_settings.max_slices
+            and self._capped(op)
+        )
 
     def _reentry_floor(self, direction: Direction, price: float,
                        stop: float) -> tuple[float, bool]:  # fmt: skip
@@ -1661,15 +1803,21 @@ class Replay:
                 return False  # gapped past its limit: no fill
             price = pb.limit
         again = isinstance(op.pb_check, reentry.Signal)
-        if again:
+        fa, op.fa = op.fa, False
+        if fa:  # #304: entered as a re-entry, its own stop, no time stop
+            op.trade.fa_fills += 1
+            label = f"{op.trade.number}-fa{op.trade.fa_fills}"
+            op.trade.fa_stops[label] = pb.stop
+        elif again:
             op.trade.re_fills += 1
             op.trade.re_widened += op.re_widened
             label = f"{op.trade.number}-re{op.trade.re_fills}"
+            op.trade.re_stops[label] = pb.stop  # for 1 R
         else:
             label = f"{op.trade.number}-pb{len(op.trade.pb_stops) + 1}"
+            op.trade.pb_stops[label] = pb.stop
         op.pb, op.pb_check = None, None
         op.fills_by_label[label] = price
-        (op.trade.re_stops if again else op.trade.pb_stops)[label] = pb.stop  # for 1 R
         self._fill(op, now, "entry", price, pb.amount, None, False, "", label)
         own = pos.own_stops | {label} if again else pos.own_stops
         op.position = pos = replace(
@@ -1683,7 +1831,7 @@ class Replay:
             op.position = replace(pos, slices=kept)
             return True
         self._arm_time_stop(op, label, now)
-        if again:  # the fill is inside bar k: its close is the first after the fill (#267)
+        if again and not fa:  # the fill is inside bar k: its close is the first after it (#267)
             due = reentry.time_stop_at(now - THIRTY + SECOND, self.re_settings)
             if due is not None:
                 op.re_timers[label] = due
@@ -1859,6 +2007,8 @@ class Replay:
             negative_gamma_flow=NEGATIVE_GAMMA_FLOW in decision.reason,
             location=location(snap.close, row),
         )
+        if self.cfg.dca == "both":
+            build = both_ways(build)
         op = self.open = _Open(trade, build)
         step = entries.on_flow(
             build,
@@ -2362,6 +2512,20 @@ class Replay:
                 opened,
             )
         )
+
+
+def favour_touch(
+    direction: Direction, candle: Candle, ema9: float, sma20: float
+) -> tuple[str, float] | None:
+    """`favour_adds` (#304): the first average (EMA 9, then SMA 20) the 5-minute candle touched
+    on the trend side and closed back beyond (a buy: low <= it < close; a sell: high >= it >
+    close), or None."""
+    for name, level in ((reentry.EMA9, ema9), (reentry.SMA20, sma20)):
+        if direction == "buy" and candle.low <= level + EPS and candle.close > level + EPS:
+            return name, level
+        if direction == "sell" and candle.high >= level - EPS and candle.close < level - EPS:
+            return name, level
+    return None
 
 
 def wall_range_at(price: float, row: WallRow | None) -> tuple[float, float] | None:

@@ -41,6 +41,9 @@
         [--live-candle-breakout-market --breakout-min-net-usd 250000] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/live-candle-entry.md
                                  # the owner's 30 s entry on the running candle (1 s bars)
+    adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
+        | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -386,6 +389,42 @@ def _parser() -> argparse.ArgumentParser:
         "too (their stop stays the trade's)",
     )
     pr.add_argument(
+        "--pullback-live",
+        action="store_true",
+        help="with --single (#304 B): the pullback slices of 2026-12-20 live, not in shadow",
+    )
+    pr.add_argument(
+        "--slice-cap",
+        type=_at_least_one,
+        default=None,
+        metavar="N",
+        help="with --single (#304): at most N slices entered in a trade, of every kind",
+    )
+    pr.add_argument(
+        "--breakout-keeps-build",
+        action="store_true",
+        help="with --single (#304 A): the breakout add does not end the build",
+    )
+    pr.add_argument(
+        "--favour-adds",
+        action="store_true",
+        help="with --single (#304 A): a slice added on a trend-side pullback to EMA 9 or SMA 20, "
+        "entered on 30 s as a re-entry",
+    )
+    pr.add_argument(
+        "--dca",
+        choices=("against", "both"),
+        default=ReplayConfig.dca,
+        help="with --single (#304 E): 'both' lets E2-E5 enter on either side of the previous fill",
+    )
+    pr.add_argument(
+        "--gate-window",
+        choices=("decayed", "close30"),
+        default=ReplayConfig.gate_window,
+        help="with --single (#304 D): 'close30' reads the entries' flow gate on the closing 30 s "
+        "bar alone",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -538,6 +577,12 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.breakout_min_net_usd != ReplayConfig.breakout_min_net_usd
         or args.arm_candles != ReplayConfig.arm_candles
         or args.live_candle_all
+        or args.pullback_live
+        or args.slice_cap is not None
+        or args.breakout_keeps_build
+        or args.favour_adds
+        or args.dca != ReplayConfig.dca
+        or args.gate_window != ReplayConfig.gate_window
     )
 
 
@@ -566,6 +611,12 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         breakout_min_net_usd=args.breakout_min_net_usd,
         arm_candles=args.arm_candles,
         live_candle_all=args.live_candle_all,
+        pullback=args.pullback_live,
+        slice_cap=args.slice_cap,
+        breakout_ends_build=not args.breakout_keeps_build,
+        favour_adds=args.favour_adds,
+        dca=args.dca,
+        gate_window=args.gate_window,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
