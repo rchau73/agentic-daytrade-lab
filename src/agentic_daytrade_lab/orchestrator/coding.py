@@ -41,6 +41,65 @@ CHECKS = (
 )
 FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round
 
+# The compact engineering checklist (docs/engineering/checklist.md), sent in every coder's brief
+# so a small local model has the repository's rules in its context. A test keeps it identical to
+# the doc's compact block: change both together. About 750 tokens: Groq's free tier allows 8,000
+# a minute, so keep it short.
+AGENT_CHECKLIST = """\
+ENGINEERING CHECKLIST (docs/engineering/). Every item must hold before you finish.
+SCOPE
+- One issue, the smallest change that solves it. No refactor, rename or reformat of code the
+  issue does not need.
+- Never change src/agentic_daytrade_lab/trading/ (the rules; constitution.py is tier 1) or
+  docs/product/ without the owner's merged decision. Stop and say so.
+- Never read, print or commit .env, keys or tokens. Never run docker, deploy, restart the bot,
+  merge or push to main.
+ARCHITECTURE
+- trading/ is pure: no files, network, env, randomness or clock. The caller passes now (aware
+  UTC datetime); never datetime.now() in a rule.
+- I/O lives in the shell: bot/, execution/, data/ stores and recorders, monitor/, the CLIs.
+- The bot never imports research/. The monitor never places orders or holds the trading key.
+- Depend on a small Protocol (like Shell in orchestrator/board.py) when a test needs a fake.
+CODE
+- Type every function; mypy --strict src passes. No Any outside a JSON boundary, and no
+  type-ignore comment without its error code and a reason.
+- Small functions that return values. Frozen dataclasses inside; pydantic models at boundaries
+  (settings, HTTP, files, LLM replies).
+- No module-level mutable state, no metaprogramming, no new dependency without a reason in the
+  PR.
+- Names carry units: amount_usd, pnl_btc, age_s. Docstrings say why, with the issue number.
+- Errors: raise with a clear message at a boundary. Never except: pass. A loop that must go on
+  uses log.exception and continues.
+TESTS
+- A bug fix starts with a test that fails on main. Test the pure core directly.
+- No network, real keys or sleep-based waits. Use tests/fake_deribit.py, the fakes in
+  tests/conftest.py, tmp_path and fixed times: datetime(2026, 12, 18, 12, 0, tzinfo=UTC).
+- Never delete, skip or weaken a test to go green. Fix the code, not the checks.
+PERFORMANCE AND RELIABILITY
+- Nothing per tick grows with history: read only the window you need. Cache immutable reads,
+  bounded.
+- Never block the event loop: long sync work goes to asyncio.to_thread or is bounded per tick.
+  Cap thread pools.
+- Retries are bounded and journaled. Write intent to the journal before an order, so a restart
+  never repeats it.
+- Missing data stays missing: never fill gaps with invented values.
+SECURITY
+- Secrets only via config.Settings (SecretStr); never in logs, errors, prompts or URLs.
+- Servers bind 127.0.0.1. A writing endpoint checks the token and Origin as monitor/manual.py
+  does.
+- No personal data, balances or account ids in requests to outside services.
+OBSERVABILITY
+- Store times in UTC. Write times for the owner in BRT.
+- A new bot behaviour writes a journal event and is added to the table in bot/journal.py.
+- log = logging.getLogger(__name__); info for state changes, warning when degraded, exception
+  for caught errors.
+FINISH: run and pass
+ruff check . && ruff format --check . && mypy src && pytest -q
+Frontend changed: npm run typecheck && npm run lint && npm test (in frontend/).
+monitor/schema.py changed: python -m agentic_daytrade_lab.monitor.schema_ts and commit
+  frontend/src/schema.ts; never edit it by hand.
+"""
+
 
 @dataclass(frozen=True)
 class Attempt:

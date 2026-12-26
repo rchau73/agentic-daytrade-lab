@@ -5,6 +5,7 @@ checks, and records every command with its working directory.
 """
 
 import json
+import re
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -26,6 +27,7 @@ from agentic_daytrade_lab.orchestrator.bench import (
 from agentic_daytrade_lab.orchestrator.board import Board, Card
 from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
+    AGENT_CHECKLIST,
     CHECKS,
     AiderCoder,
     ClaudeCoder,
@@ -35,7 +37,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     claude_report,
     premium_for,
 )
-from agentic_daytrade_lab.orchestrator.develop import Developer, Setup
+from agentic_daytrade_lab.orchestrator.develop import Developer, Setup, brief
 from agentic_daytrade_lab.orchestrator.state import Plan
 
 NOON = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -456,3 +458,32 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
     Bench(repo, Path("/py"), shell, tmp_path / "out").run([task], {"aider-gemini": coder})
     worktree = [c[2] for c in shell.ran("git", "worktree")]
     assert worktree == ["remove", "add", "remove"]  # the leftover first, then a clean run
+
+
+# --- the engineering checklist in the brief ----------------------------------------------------
+
+CHECKLIST_DOC = Path(__file__).resolve().parent.parent / "docs" / "engineering" / "checklist.md"
+COMPACT = re.compile(
+    r"<!-- compact-checklist:start -->\n```text\n(.*?)\n```\n<!-- compact-checklist:end -->", re.S
+)
+
+
+def test_every_brief_ends_with_the_compact_checklist():
+    card = Card(31, "[E7] A story", "Ready", "P1", ())
+    for steps in (["add a test", "fix the bug"], []):  # adl-develop's brief and the benchmark's
+        message = brief(card, "the issue's body", steps)
+        assert message.endswith(AGENT_CHECKLIST)
+        assert "Never change src/agentic_daytrade_lab/trading/" in message
+        assert "ruff check . && ruff format --check . && mypy src && pytest -q" in message
+
+
+def test_the_checklist_in_the_brief_is_the_one_in_the_engineering_guide():
+    """One text in two places: the doc agents read and the prompt they get. Change both."""
+    found = COMPACT.search(CHECKLIST_DOC.read_text())
+    assert found is not None, "docs/engineering/checklist.md lost its compact-checklist block"
+    assert found.group(1) + "\n" == AGENT_CHECKLIST
+
+
+def test_the_checklist_stays_small_enough_for_a_local_model():
+    # ~4 characters a token: under ~1,200 tokens, with room in Groq's 8,000 tokens a minute.
+    assert len(AGENT_CHECKLIST) <= 4_800
