@@ -456,13 +456,13 @@ class Diff:
     def text(self, kind: str) -> str:
         if self.diff is None or self.low is None or self.high is None:
             return f"n = {self.n_a} vs {self.n_b}: -"
-        scale, unit = (100.0, " pp") if kind == "touch" else (1.0, " R")
+        scale, unit, p = (100.0, " pp", 1) if kind == "touch" else (1.0, " R", 2)
         boot = ""
         if self.boot is not None:
-            boot = f"; by day {self.boot[0] * scale:+.1f}, {self.boot[1] * scale:+.1f}"
+            boot = f"; by day {self.boot[0] * scale:+.{p}f}, {self.boot[1] * scale:+.{p}f}"
         return (
-            f"{self.diff * scale:+.1f}{unit} [{self.low * scale:+.1f}, "
-            f"{self.high * scale:+.1f}{boot}] (n = {self.n_a} vs {self.n_b}"
+            f"{self.diff * scale:+.{p}f}{unit} [{self.low * scale:+.{p}f}, "
+            f"{self.high * scale:+.{p}f}{boot}] (n = {self.n_a} vs {self.n_b}"
             f"{too_few(min(self.n_a, self.n_b))})"
         )
 
@@ -795,10 +795,10 @@ def best_rule(results: Sequence[RuleResult]) -> RuleResult | None:
 
 
 def rsi_bucket_table(
-    events: Sequence[Event], kind: str, k: float = MAIN_K
+    events: Sequence[Event], kind: str, k: float | None = MAIN_K
 ) -> tuple[list[str], dict[str, Any]]:
     """The RSI with the move, by bucket, per timeframe, for the events with that timeframe's SMA
-    about to be touched."""
+    about to be touched within k ATR (None: every event)."""
     unit = "reversal share" if kind == "touch" else "expectancy"
     lines = [f"| RSI with the move | 15 m: {unit} | 1 h: {unit} |", "|---|---|---|"]
     data: dict[str, Any] = {}
@@ -808,7 +808,7 @@ def rsi_bucket_table(
             xs = values(
                 e
                 for e in events
-                if e.ctx.sma_touch(tf, k)
+                if (k is None or e.ctx.sma_touch(tf, k))
                 and (r := e.ctx.move_rsi(tf)) is not None
                 and rsi_bucket(r) == b
             )
@@ -860,18 +860,31 @@ def override_lines(events: Sequence[Event], kind: str) -> tuple[list[str], dict[
     )
     lines = [
         "| threshold | confluence ≥ 1: net ≥ T vs net < T | verdict | confluence ≥ 1 with net ≥ T "
-        "vs confluence 0 with net < T |",
-        "|---|---|---|---|",
+        "vs confluence 0 with net < T | every event (the flow alone): net ≥ T vs net < T |",
+        "|---|---|---|---|---|",
     ]
     data = {}
+    known = [*with_conf, *no_conf]
     for t in THRESHOLDS:
         strong = [e for e in with_conf if (e.ctx.net or 0.0) >= t]
         weak = [e for e in with_conf if (e.ctx.net or 0.0) < t]
         base = [e for e in no_conf if (e.ctx.net or 0.0) < t]
         d = diff(strong, weak, kind == "touch")
         d0 = diff(strong, base)
-        lines.append(f"| {t / 1000:g}K | {d.text(kind)} | {d.word(up, down)} | {d0.text(kind)} |")
-        data[f"{t:g}"] = {"strong_vs_weak": d.json(), "strong_vs_no_confluence": d0.json()}
+        da = diff(
+            [e for e in known if (e.ctx.net or 0.0) >= t],
+            [e for e in known if (e.ctx.net or 0.0) < t],
+            kind == "touch",
+        )
+        lines.append(
+            f"| {t / 1000:g}K | {d.text(kind)} | {d.word(up, down)} | {d0.text(kind)} "
+            f"| {da.text(kind)} |"
+        )
+        data[f"{t:g}"] = {
+            "strong_vs_weak": d.json(),
+            "strong_vs_no_confluence": d0.json(),
+            "flow_alone": da.json(),
+        }
     return lines, data
 
 
@@ -979,11 +992,16 @@ def render(
                 "",
             ]
         b, bd = rsi_bucket_table(evs, kind)
+        b_all, bd_all = rsi_bucket_table(evs, kind, None)
         lines += [
             f"**The RSI with the move by bucket, {title}** (SMA 20 ahead within 1 ATR on "
             "that timeframe; all days)",
             "",
             *b,
+            "",
+            f"**The RSI with the move by bucket, every {kind}** (whatever the SMA; all days)",
+            "",
+            *b_all,
             "",
         ]
         rule_data[kind] = {
@@ -998,6 +1016,7 @@ def render(
             ],
             "best_in_sample": None if best is None else {"k": best.k, "rule": best.rule},
             "buckets": bd,
+            "buckets_all": bd_all,
         }
     data["rsi"] = rule_data
     dist: dict[str, Any] = {}
