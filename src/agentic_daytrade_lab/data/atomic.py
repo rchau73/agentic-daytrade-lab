@@ -56,13 +56,18 @@ def write_text(path: Path, text: str) -> None:
         tmp.write_text(text, encoding="utf-8")
 
 
-def read_parquet(path: Path, columns: Sequence[str] | None = None) -> pa.Table:
+def read_parquet(
+    path: Path, columns: Sequence[str] | None = None, *, use_threads: bool = True
+) -> pa.Table:
     """`pq.read_table` through one open file: the whole read sees one version of the file.
 
     Given a path, pyarrow (and duckdb) open the file more than once, for its footer and then for
     its data; a replace in between pairs the old footer with the new data ("Unexpected end of
     stream", "Couldn't deserialize thrift"). An open file keeps the version it opened, so a
-    replace mid-read does not touch it.
+    replace mid-read does not touch it. `use_threads=False` reads in the calling thread: a
+    small file read in a loop gains nothing from pyarrow's thread pool.
     """
     with path.open("rb") as handle:
-        return pq.read_table(handle, columns=None if columns is None else list(columns))
+        return pq.read_table(
+            handle, columns=None if columns is None else list(columns), use_threads=use_threads
+        )

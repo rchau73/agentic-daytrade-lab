@@ -19,6 +19,8 @@ from pathlib import Path
 
 import duckdb
 import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
 
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.candles import Candle
@@ -89,7 +91,9 @@ class CandleStore:
             return []
         candles = pa.concat_tables(tables)  # noqa: F841  (the name duckdb's query reads)
         columns = ", ".join(SCHEMA.names)
-        with duckdb.connect() as db:
+        # One thread: the bot calls this several times a second while a close is awaited, and
+        # each connection would otherwise start (and stop) a thread per core for a tiny table.
+        with duckdb.connect(config={"threads": 1}) as db:
             rows = db.execute(
                 f"SELECT {columns} FROM candles "
                 "WHERE start >= $start AND start < $end ORDER BY start",
@@ -305,6 +309,40 @@ class SigmaStore:
         )
 
 
+US = pa.timestamp("us", tz="UTC")
+SPAN_CACHE = 50_000
+"""Feature parts whose time range a `FlowStore` remembers: about a month of one-minute parts."""
+
+
+def _time_span(path: Path) -> tuple[datetime, datetime] | None:
+    """A Parquet part's min and max `time`: the footer's statistics, else the column itself."""
+    try:
+        with path.open("rb") as handle:
+            meta = pq.read_metadata(handle)
+            column = next(
+                (j for j in range(meta.num_columns) if meta.schema.column(j).path == "time"), None
+            )
+            times: list[datetime] = []
+            for i in range(meta.num_row_groups):
+                group = meta.row_group(i)
+                if group.num_rows == 0:
+                    continue
+                stats = None if column is None else group.column(column).statistics
+                if stats is None or not stats.has_min_max:
+                    times = []  # no statistics: read the column below
+                    break
+                times += [stats.min, stats.max]
+            if not times and meta.num_rows > 0:
+                handle.seek(0)
+                table = pq.read_table(handle, columns=["time"], use_threads=False)
+                times = [t for t in table.column("time").to_pylist() if t is not None]
+    except FileNotFoundError:
+        return None
+    if not times:
+        return None
+    return min(times).astimezone(UTC), max(times).astimezone(UTC)
+
+
 RAW_FLOW_SCHEMA = pa.schema(
     [
         ("received_at", pa.timestamp("us", tz="UTC")),
@@ -342,6 +380,8 @@ class FlowStore:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self._spans: dict[tuple[Path, int, int], tuple[datetime, datetime] | None] = {}
+        """Each feature part's time range (`_time_span`), read once: parts are immutable."""
 
     def write_raw(self, instrument: str, messages: Sequence[RawMessage]) -> list[Path]:
         by_day: dict[date, list[dict[str, object]]] = {}
@@ -362,23 +402,62 @@ class FlowStore:
         ]
 
     def read_features(self, instrument: str, start: datetime, end: datetime) -> list[FlowRow]:
-        """Rows whose second starts in [start, end), oldest first (DuckDB over the parts)."""
-        pattern = self._dir(instrument, "features", None) / "date=*" / "*.parquet"
-        if not any(pattern.parent.parent.glob("date=*/*.parquet")):
+        """Rows whose second starts in [start, end), oldest first.
+
+        Only the parts that can hold them are read: the days in [start, end), and in each day the
+        parts whose time range (from the footer, cached: a part never changes once written)
+        meets [start, end). The bot's shadow runner calls this at a 30 s close when
+        `recent.parquet` no longer covers it: a scan of every part of every day there took
+        seconds and, falling behind, ran back to back. Each part is read in this thread
+        (`use_threads=False`): a few small files gain nothing from a thread pool.
+        """
+        first, last = start.astimezone(UTC), end.astimezone(UTC)
+        if first >= last:
             return []
-        columns = ", ".join(FLOW_SCHEMA.names)
-        with duckdb.connect() as db:
-            rows = db.execute(
-                f"SELECT {columns} FROM read_parquet($path, hive_partitioning = false) "
-                "WHERE time >= $start AND time < $end ORDER BY time",
-                {"path": str(pattern), "start": start, "end": end},
-            ).fetchall()
-        out = []
-        for values in rows:
-            raw = dict(zip(FLOW_SCHEMA.names, values, strict=True))
-            raw["time"] = raw["time"].astimezone(UTC)
-            out.append(row_from_dict(raw))
-        return out
+        parts = [
+            path
+            for day in self.days(instrument, "features")
+            if first.date() <= day <= (last - timedelta(microseconds=1)).date()
+            for path in sorted(
+                self._dir(instrument, "features", day).glob("*.parquet"), key=lambda p: p.name
+            )
+        ]
+        rows: list[FlowRow] = []
+        for path in parts:
+            span = self._time_span(path)
+            if span is None or span[1] < first or span[0] >= last:
+                continue
+            with contextlib.suppress(FileNotFoundError):  # retention removed it meanwhile
+                table = atomic.read_parquet(path, FLOW_SCHEMA.names, use_threads=False)
+                times = table.column("time").cast(US)  # exact: the bounds may carry microseconds
+                inside = pc.and_(
+                    pc.greater_equal(times, pa.scalar(first, US)),
+                    pc.less(times, pa.scalar(last, US)),
+                )
+                for raw in table.filter(inside).to_pylist():  # only the window's rows to Python
+                    time = raw["time"]
+                    if time is not None and first <= time.astimezone(UTC) < last:
+                        raw["time"] = time.astimezone(UTC)
+                        rows.append(row_from_dict(raw))
+        rows.sort(key=lambda r: r.time)
+        return rows
+
+    def _time_span(self, path: Path) -> tuple[datetime, datetime] | None:
+        """The part's first and last `time`, from its footer's statistics (else its column);
+        None for an empty or vanished part. Cached by path, size and modification time."""
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return None
+        key = (path, stat.st_size, stat.st_mtime_ns)
+        if key in self._spans:
+            return self._spans[key]
+        span = _time_span(path)
+        if len(self._spans) >= SPAN_CACHE:  # a long-lived reader: forget the oldest parts
+            for old in list(self._spans)[: SPAN_CACHE // 2]:
+                del self._spans[old]
+        self._spans[key] = span
+        return span
 
     def read_raw(self, instrument: str, day: date) -> list[RawMessage]:
         """One day's raw messages in the order they were received: what `replay` reads."""
