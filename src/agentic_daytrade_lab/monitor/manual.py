@@ -2,7 +2,9 @@
 
     GET  /api/manual/session   the page's token for the POSTs below (a new one per page load)
     GET  /api/manual/state     the manual desk: orders, position, manual book, auto switch, and
-                               why the controls are disabled (also `manual_state` on /ws/market)
+                               why the controls are disabled (also `manual_state` on /ws/market),
+                               and the bot's own resting orders (`bot_orders` on /ws/market, sent
+                               when they change)
     POST /api/manual/order     {"side": "buy", "price": 47100} or {"side": "sell", "market": true}
     POST /api/manual/move      {"order": "<label>", "price": 47050}
     POST /api/manual/cancel    {"order": "<label>"}  a pending entry, with its bracket
@@ -45,6 +47,8 @@ from agentic_daytrade_lab.bot.manual_channel import (
 from agentic_daytrade_lab.monitor.schema import (
     BotAutoData,
     BotAutoRequest,
+    BotOrdersData,
+    BotOrdersMessage,
     BotSwitch,
     ManualBookData,
     ManualCancelRequest,
@@ -82,6 +86,7 @@ class ManualPage:
         self.wait = wait
         self.tokens: dict[str, datetime] = {}
         self._sent: tuple[str, bool] | None = None
+        self._bot_sent: str | None = None
 
     # --- the session ---------------------------------------------------------------------------
 
@@ -105,7 +110,9 @@ class ManualPage:
 
     def state(self, now: datetime) -> ManualStateData:
         """The bot's state, `stale` and disabled when it is older than 5 s (or missing)."""
-        found = self.channel.state()
+        return self._state(self.channel.state(), now)
+
+    def _state(self, found: ManualStateData | None, now: datetime) -> ManualStateData:
         if found is None:
             return not_running(self.asset, now, self._switch())
         if now - found.as_of > STATE_STALE:
@@ -131,13 +138,46 @@ class ManualPage:
     def message(self, now: datetime, force: bool = False) -> ManualStateMessage | None:
         """The `manual_state` message when the state changed since the last one (or `force`)."""
         found = self.channel.state()
-        state = self.state(now)
+        return self._manual_message(found, self._state(found, now), now, force)
+
+    def messages(
+        self, now: datetime, force: bool = False
+    ) -> list[ManualStateMessage | BotOrdersMessage]:
+        """`manual_state` and `bot_orders`, each when it changed (or `force`), from ONE read of
+        the bot's state file: the bot's own orders ride in it, so they cost no read."""
+        found = self.channel.state()
+        state = self._state(found, now)
+        out: list[ManualStateMessage | BotOrdersMessage] = []
+        desk = self._manual_message(found, state, now, force)
+        if desk is not None:
+            out.append(desk)
+        bot = self._bot_message(found, state, now, force)
+        if bot is not None:
+            out.append(bot)
+        return out
+
+    def _manual_message(
+        self, found: ManualStateData | None, state: ManualStateData, now: datetime, force: bool
+    ) -> ManualStateMessage | None:
         key = ("" if found is None else found.model_dump_json(), state.stale)
         if not force and key == self._sent:
             return None
         if not force:
             self._sent = key
         return ManualStateMessage(asset=self.asset, ts=now, data=state)
+
+    def _bot_message(
+        self, found: ManualStateData | None, state: ManualStateData, now: datetime, force: bool
+    ) -> BotOrdersMessage | None:
+        """The bot's orders when they changed: the orders themselves, not the state's clock (the
+        state is rewritten every second; its orders mostly are not)."""
+        data = bot_orders_of(found, state.stale)
+        key = "" if data is None else data.model_dump_json()
+        if not force and key == self._bot_sent:
+            return None
+        if not force:
+            self._bot_sent = key
+        return BotOrdersMessage(asset=self.asset, ts=now, data=data)
 
     # --- the commands --------------------------------------------------------------------------
 
@@ -177,6 +217,16 @@ class ManualPage:
                 at=now,
             )
         )
+
+
+def bot_orders_of(found: ManualStateData | None, stale: bool) -> BotOrdersData | None:
+    """The bot's orders in its state, marked `stale` with it; None from a bot that never wrote a
+    state (or one from before the bot's orders were carried)."""
+    if found is None or found.bot_orders is None:
+        return None
+    if found.bot_orders.stale == stale:
+        return found.bot_orders
+    return found.bot_orders.model_copy(update={"stale": stale})
 
 
 def not_running(asset: str, now: datetime, switch: BotSwitch = "pause") -> ManualStateData:

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { formatPrice } from "../chart/chartData";
 import { manualOpenView, type ManualOpenView } from "../lib/manual";
+import { botOrdersView, type BotOrdersView } from "../lib/botOrders";
 import type { MarketStore } from "../lib/market";
 import type { OpenTradeData } from "../schema";
 import { builtLabel, builtLine, exitParts, openLine, stopParts } from "../lib/openTrade";
@@ -17,14 +18,26 @@ export function OpenTradeCard({ store }: { store: MarketStore }) {
   // the manual trade's P&L at the last trade price (the 30 s chart's last close)
   const last = useSyncExternalStore(store.subscribe, () => store.get("30s").bars.at(-1)?.candle?.close ?? null);
   const manual = manualOpenView(manualState, last ?? manualState?.last_price);
-  return <OpenTradeView trade={trade} manual={manual} />;
+  const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
+  const orders = trade && botOrders?.trade_id === trade.trade_id ? botOrdersView(botOrders) : null;
+  return <OpenTradeView trade={trade} manual={manual} orders={orders} />;
 }
 
 /** The box as drawn: the bot's trade (undefined while its journal loads), and the manual trade
- * (#270) with a MANUAL badge, both when both are open. */
-export function OpenTradeView({ trade, manual }: { trade: OpenTradeData | null | undefined; manual: ManualOpenView | null }) {
+ * (#270) with a MANUAL badge, both when both are open. `orders`: the bot trade's resting orders
+ * (its stops with their reasons, its targets with their levels, its resting entries), as the
+ * manual block lists its own; without them the stops come from the journal's card. */
+export function OpenTradeView({
+  trade,
+  manual,
+  orders = null,
+}: {
+  trade: OpenTradeData | null | undefined;
+  manual: ManualOpenView | null;
+  orders?: BotOrdersView | null;
+}) {
   const exits = trade ? exitParts(trade) : [];
-  const stops = trade ? stopParts(trade) : [];
+  const stops = orders ? orders.stops : trade ? stopParts(trade) : [];
   return (
     <section
       className="rounded-[var(--radius-card)] border border-line bg-surface p-3"
@@ -72,6 +85,30 @@ export function OpenTradeView({ trade, manual }: { trade: OpenTradeData | null |
                   </span>
                 ))}
           </dd>
+          {orders && (
+            <>
+              <dt className="text-muted">Targets</dt>
+              <dd data-testid="open-trade-targets">
+                {orders.targets.length === 0
+                  ? "–"
+                  : orders.targets.map((t) => (
+                      <span key={t} className="block">
+                        {t}
+                      </span>
+                    ))}
+              </dd>
+              <dt className="text-muted">Entries</dt>
+              <dd data-testid="open-trade-entries">
+                {orders.entries.length === 0
+                  ? "none resting"
+                  : orders.entries.map((e) => (
+                      <span key={e} className="block">
+                        {e}
+                      </span>
+                    ))}
+              </dd>
+            </>
+          )}
           <dt className="text-muted">Side</dt>
           <dd data-testid="open-trade-side" className={trade.side === "buy" ? "text-up-text" : "text-down-text"}>
             {trade.side === "buy" ? "Long" : "Short"}{" "}

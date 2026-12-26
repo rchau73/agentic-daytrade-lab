@@ -105,6 +105,40 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
+  it("reads the bot's own orders, and none (the bot never wrote them)", () => {
+    const data = {
+      run: "r1",
+      trade_id: "5991984",
+      side: "buy" as const,
+      stale: false,
+      orders: [
+        {
+          label: "adl-r1-5991984-1-stop",
+          trade_id: "5991984",
+          role: "stop" as const,
+          kind: "stop",
+          name: "E1",
+          slice: 1,
+          step: null,
+          side: "sell" as const,
+          type: "stop_market" as const,
+          price: 43_100,
+          trigger_price: 43_100,
+          amount: 200,
+          status: "resting" as const,
+          levels: [],
+          reason: "the trade's stop",
+        },
+      ],
+    };
+    for (const d of [data, null]) {
+      const m: MarketMessage = { v: 1, type: "bot_orders", asset: "BTC", ts: "2026-12-26T12:00:00Z", data: d };
+      expect(parseMessage(JSON.stringify(m))).toEqual({ ok: true, message: m });
+    }
+    const bad = { v: 1, type: "bot_orders", asset: "BTC", ts: "x", data: { ...data, orders: [{ label: "x" }] } };
+    expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
   it("ignores a type it does not know", () => {
     const event = { v: 1, type: "news", asset: "BTC", ts: "x", data: {} };
     expect(parseMessage(JSON.stringify(event))).toMatchObject({ ok: false, reason: "unknown-type" });

@@ -8,7 +8,8 @@ Adding a field is not a version bump; removing or renaming one is.
 
 #27 has `candle`, `indicator` and `freshness`; #28 adds `walls` and `sigma`; #29 adds `trade` and
 `book` (`WS /ws/flow`); #30 adds the others; #109 adds `trade_event` and `open_trade`, read from the
-bot's journal; #197 adds `shadow` on `WS /ws/flow` (the shadow detector's marks every second).
+bot's journal; #197 adds `shadow` on `WS /ws/flow` (the shadow detector's marks every second);
+#269 adds `manual_state`, and the bot's trade lines add `bot_orders` (its own resting orders).
 """
 
 from datetime import UTC, date, datetime
@@ -392,6 +393,51 @@ class BotAutoData(_Model):
     by: str | None
 
 
+class BotOrderData(_Model):
+    """One order of the bot's own run as the bot holds it (the bot's trade lines): read only on the
+    charts and in the Open trade box. `role`: an entry (a slice, a re-entry, a pullback slice, the
+    breakout add), a slice's protective stop, or an exit step's target.
+
+    Generic: any order of the run that rests (or was just sent) with its `role`; `kind` says
+    which part of the trade it is in the bot's words ("entry", "re-entry", "pullback",
+    "breakout add", "stop", "exit", "runner"). `name` is the slice's or step's mark when known
+    ("E2", "X3"); `slice` the entry's slice number, `step` the exit step. `price` is where the
+    chart draws its line: a stop order's trigger, a limit's price. `amount` is the USD still
+    resting (0 for a planned target). `status` "planned": not an order yet (the runner's
+    target, read at each 5-minute close). `levels` the exit levels a target comes from ("X2",
+    "X1"+"X2" merged); `reason` why the order is there (the stop's rule, the target's level)."""
+
+    label: str
+    trade_id: str
+    role: ManualRole
+    kind: str
+    name: str | None
+    slice: int | None
+    step: int | None
+    side: TradeSide
+    type: ManualOrderType
+    price: float
+    trigger_price: float | None
+    amount: float
+    status: ManualOrderStatus
+    levels: list[str]
+    reason: str | None
+
+
+class BotOrdersData(_Model):
+    """The bot's own resting orders (the `bot_orders` message): its trade's entries, stops and
+    targets as the bot holds them, rebuilt with the manual state the bot already writes.
+
+    `trade_id` and `side` are the open bot trade's (null with none: `orders` may still list a
+    leftover order of the run). `stale`: the bot has not written its state for 5 s."""
+
+    run: str | None
+    trade_id: str | None
+    side: TradeSide | None
+    orders: list[BotOrderData]
+    stale: bool = False
+
+
 class ManualStateData(_Model):
     """`GET /api/manual/state` and the `manual_state` message (#269): the manual desk as the bot
     sees it.
@@ -399,7 +445,9 @@ class ManualStateData(_Model):
     `enabled` false: the manual controls are disabled, `disabled_reason` says why (the bot has a
     trade open, the manual book's limit, a release blackout, stale data, the kill switch, the bot
     not running...). `stale`: the bot has not written its state for 5 s (it is not running).
-    `orders` every pending entry, stop and target of the manual trade; `trade` its position."""
+    `orders` every pending entry, stop and target of the manual trade; `trade` its position.
+    `bot_orders`: the bot's own trade's orders, carried in the same file so the monitor reads
+    nothing more (sent as their own `bot_orders` message); null from a bot before it."""
 
     asset: str
     as_of: UtcTime
@@ -415,6 +463,7 @@ class ManualStateData(_Model):
     orders: list[ManualOrderData]
     book: ManualBookData
     auto: BotAutoData
+    bot_orders: BotOrdersData | None = None
 
 
 class ManualResult(_Model):
@@ -474,6 +523,14 @@ class ManualStateMessage(_Envelope):
     data: ManualStateData | None
 
 
+class BotOrdersMessage(_Envelope):
+    """The bot's own resting orders, sent when they change (read from the manual state file the
+    monitor already reads); `data` null when the bot never wrote one."""
+
+    type: Literal["bot_orders"] = "bot_orders"
+    data: BotOrdersData | None
+
+
 MarketMessage = Annotated[
     CandleMessage
     | IndicatorMessage
@@ -482,7 +539,8 @@ MarketMessage = Annotated[
     | SigmaMessage
     | TradeEventMessage
     | OpenTradeMessage
-    | ManualStateMessage,
+    | ManualStateMessage
+    | BotOrdersMessage,
     Field(discriminator="type"),
 ]
 """What `WS /ws/market` sends."""
@@ -713,6 +771,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     TradeEventMessage,
     OpenTradeMessage,
     ManualStateMessage,
+    BotOrdersMessage,
     CandleHistory,
     WallsHistory,
     Health,
@@ -2203,6 +2262,8 @@ MANUAL_EXPORTED: tuple[type[BaseModel], ...] = (
     ManualBookData,
     BotAutoData,
     ManualStateData,
+    BotOrderData,
+    BotOrdersData,
     ManualResult,
     ManualOrderRequest,
     ManualMoveRequest,

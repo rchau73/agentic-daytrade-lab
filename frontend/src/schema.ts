@@ -252,6 +252,15 @@ export interface ManualStateMessage {
   data: ManualStateData | null;
 }
 
+/** The bot's own resting orders, sent when they change (read from the manual state file the */
+export interface BotOrdersMessage {
+  v: 1;
+  asset: string;
+  ts: string;
+  type: "bot_orders";
+  data: BotOrdersData | null;
+}
+
 /** `GET /api/candles`: the window's candles and their indicators, oldest first. */
 export interface CandleHistory {
   asset: string;
@@ -1374,6 +1383,35 @@ export interface ManualStateData {
   orders: ManualOrderData[];
   book: ManualBookData;
   auto: BotAutoData;
+  bot_orders: BotOrdersData | null;
+}
+
+/** One order of the bot's own run as the bot holds it (the bot's trade lines): read only on the */
+export interface BotOrderData {
+  label: string;
+  trade_id: string;
+  role: ManualRole;
+  kind: string;
+  name: string | null;
+  slice: number | null;
+  step: number | null;
+  side: TradeSide;
+  type: ManualOrderType;
+  price: number;
+  trigger_price: number | null;
+  amount: number;
+  status: ManualOrderStatus;
+  levels: string[];
+  reason: string | null;
+}
+
+/** The bot's own resting orders (the `bot_orders` message): its trade's entries, stops and */
+export interface BotOrdersData {
+  run: string | null;
+  trade_id: string | null;
+  side: TradeSide | null;
+  orders: BotOrderData[];
+  stale: boolean;
 }
 
 /** The answer to a manual POST (#269). `status` "done" (`ok`), "refused" (a rule or the */
@@ -1415,6 +1453,6 @@ export interface ManualSession {
   token: string;
 }
 
-export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage;
+export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;
 export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

@@ -6,6 +6,7 @@ import { ChartController } from "./controller";
 import { chartSetup, drawsManual, drawsProfile as profileOn } from "./setup";
 import type { ManualDesk } from "../lib/manualDesk";
 import { controls, manualLines, positionLine } from "../lib/manual";
+import { botLines, botPositionLine, liveMoves, MOVE_SHOWN_MS } from "../lib/botOrders";
 import { NO_MANUAL } from "./manualGestures";
 import { formatPrice } from "./chartData";
 import { shadowNote, wallsOf } from "./levels";
@@ -89,6 +90,13 @@ export function PriceChart({
   // the position line's P&L follows the last trade price, not only the desk's own messages
   const lastClose = series.bars.at(-1)?.candle?.close ?? null;
   const deskSnap = useSyncExternalStore(desk?.subscribe ?? noSubscribe, desk?.snapshot ?? noSnapshot);
+  // the bot's own trade lines (5 min and 30 s, with the bot's signals): its orders and its card
+  const drawsBot = drawsManual(tf) && signals;
+  const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
+  const botMoves = useSyncExternalStore(store.subscribe, () => store.botMoves);
+  const botTrade = useSyncExternalStore(store.subscribe, () => store.trades.open);
+  // a moved line's tag fades: draw again until the last fresh move is old
+  const [fadeTick, setFadeTick] = useState(0);
   // #203: the candle a click picked, and the "I'd take this" form
   const [picked, setPicked] = useState<number | null>(null);
   const [draft, setDraft] = useState<CaseDraft | null>(null);
@@ -149,6 +157,18 @@ export function PriceChart({
       manage: allowed.manage === null,
     });
   }, [desk, deskSnap, manual, lastClose, streamLive, tf, panes, signals, drawsProfile]);
+  useEffect(() => {
+    if (!drawsBot) return;
+    const now = performance.now();
+    controller.current?.syncBot({
+      lines: botLines(botOrders, botMoves, now),
+      position: botPositionLine(botTrade, lastClose),
+    });
+    const fresh = liveMoves(botMoves, now);
+    if (fresh.length === 0) return;
+    const timer = setTimeout(() => setFadeTick((n) => n + 1), Math.min(500, MOVE_SHOWN_MS));
+    return () => clearTimeout(timer);
+  }, [drawsBot, botOrders, botMoves, botTrade, lastClose, fadeTick, tf, panes, signals, drawsProfile]);
   useEffect(
     () =>
       controller.current?.selectShadow(
@@ -192,7 +212,11 @@ export function PriceChart({
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
     switches.vpvr && profile?.found && "the anchored volume profile at the right edge, its POC line and its node band",
-    desk &&
+    drawsBot &&
+      switches.trades &&
+      botLines(botOrders).length > 0 &&
+      "the bot's own orders, read only and labelled BOT: stops red, targets green, resting entries blue, dashed",
+        desk &&
       (manual?.orders.length ?? 0) > 0 &&
       "your manual orders: entries dashed blue with an X to cancel, stops red, targets green (drag a line to move it)",
   ].filter(Boolean);
