@@ -2,8 +2,8 @@
 30-second stop, a time stop, a strong-trend filter, none after or beyond X5, and no VWAP cross or
 retest in the first UTC hour.
 
-One test per Gherkin scenario of the issue, named after it, then the bot (the entry from the next
-30 s close, its move, the time stop at market) and the replay's switch.
+One test per Gherkin scenario of the issue, named after it, then the replay's switch (the bot's
+entry, refined by PRD v3.34, is `test_reentry_v334.py`).
 
 The dates are the issue's (BRT = UTC - 3): 2026-11-06 11:30 BRT (EMA 9 75,573, SMA 20 75,734, a
 gap of 161 under the mean body), 2026-12-08 trade 5989109 (a short whose exit filled at X5 at
@@ -13,7 +13,6 @@ those candles: the tests take values that keep the rest of the rule out of the w
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +21,7 @@ from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.indicators import IndicatorSet
 from agentic_daytrade_lab.research import averages_pullbacks as ap
 from agentic_daytrade_lab.research.playbook_replay import Fill, ReplayConfig, ReplayTrade
-from agentic_daytrade_lab.trading import exits, pullback, reentry
+from agentic_daytrade_lab.trading import exits, reentry
 from agentic_daytrade_lab.trading.entries import Direction
 from agentic_daytrade_lab.trading.exits import Position, Slice
 from agentic_daytrade_lab.trading.reentry import (
@@ -33,7 +32,7 @@ from agentic_daytrade_lab.trading.reentry import (
     State,
 )
 
-ON = ReentrySettings(enabled=True)  # v3.31, the default rules; off live by default
+ON = ReentrySettings(enabled=True)  # v3.31, the default rules; on live since v3.34
 V330 = ReentrySettings(enabled=True, rules="v3.30")
 FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)
@@ -218,8 +217,8 @@ def test_no_vwap_cross_in_the_first_utc_hour_2026_11_25_21_05_brt() -> None:
     assert fired.signal is not None and fired.signal.level == VWAP
 
 
-def test_the_defaults_stay_off_live() -> None:
-    assert ReentrySettings().enabled is False
+def test_the_defaults_are_live_since_v3_34() -> None:
+    assert ReentrySettings().enabled is True  # PRD v3.34: re-entries live on testnet
     assert ReentrySettings().rules == "v3.31" and ReentrySettings().time_stop_candles == 3
     assert ReplayConfig().reentries == "v3.31"
     assert ap.V330.reentries == "v3.30" and ap.NO_REENTRIES.reentries == "off"
@@ -244,58 +243,7 @@ def test_the_report_counts_the_re_entries_by_exit() -> None:
     assert r.win == pytest.approx(1 / 3)
 
 
-# --- the bot: armed at the 5-minute close, entered on 30 s, the time stop ---------------------
-
-
-def test_the_bot_enters_on_30_s_moves_the_stop_and_takes_the_time_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A long of one slice: a v3.31 re-entry arms at the 5-minute close; nothing is placed at that
-    close. The next 30 s close (43,650, low 43,620) places a buy-stop at 43,650, its stop one tick
-    below that candle's low; the next one moves both. Filled at 43,650.5, the third 30 s close
-    after the fill (43,645) is not above the entry: the slice closes at market, reduce-only,
-    journaled `reentry time stop`."""
-    from tests.test_bot import RUN, SLICE, World, run
-    from tests.test_pullback import one_slice_until_the_5m_close
-
-    def fake(state: State, ind: IndicatorSet, i: int, direction: str, **_: object):  # type: ignore[no-untyped-def]
-        c = ind.candles[i]
-        signal = reentry.Signal("buy", EMA9, 43_610.0, c.end, 43_630.0, 43_645.0, 43_600.0,
-                                43_640.0, 66.0, 43_599.5, "re-entry at EMA 9 (test)",
-                                on_30s=True)  # fmt: skip
-        return state, reentry.Check(signal, signal.reason)
-
-    monkeypatch.setattr(reentry, "assess", fake)
-
-    async def scenario() -> None:
-        world = World(tmp_path)
-        await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
-        bot = world.bot
-        assert bot is not None and bot.trade is not None and world.client is not None
-        trade = bot.trade
-        label = f"adl-{RUN}-{trade.trade}-2"
-        assert isinstance(trade.pb_arm, reentry.Signal)  # armed
-        assert not [c for c in world.entry_calls() if c["label"] == label]  # not at the close
-        await world.close(43_650.0, low=43_620.0)
-        [placed] = [c for c in world.entry_calls() if c["label"] == label]
-        assert placed["trigger_price"] == 43_650.0 and placed["amount"] == SLICE
-        [line] = [x for x in world.events("slice") if x.get("reentry")]
-        assert (line["trigger"], line["stop"]) == (43_650.0, 43_619.5)
-        await world.close(43_655.0, low=43_640.0)
-        [moved] = [x for x in world.events("moved") if x.get("reentry")]
-        assert (moved["trigger"], moved["stop"]) == (43_655.0, 43_639.5)
-        await world.fill_entry(2, 43_655.5)
-        for _ in range(2):
-            await world.close(43_650.0, low=43_645.0)
-        assert not world.events(reentry.EVENT)[1:]  # only the signal so far
-        await world.close(43_650.0, low=43_645.0)  # the third close after the fill
-        [stop] = [x for x in world.events(reentry.EVENT) if x["status"] == "time stop"]
-        assert stop["reason"].startswith("reentry time stop") and stop["label"] == label
-        sells = [p for p in world.fake.called("private/sell") if p.get("reduce_only")]
-        assert sells and sells[-1]["type"] == "market" and sells[-1]["amount"] == SLICE
-        await world.client.close()
-
-    run(scenario)
+# The bot's 30 s entry and its time stop: `test_reentry_v334.py` (PRD v3.34).
 
 
 # --- the replay: the 30 s entry and the time stop ---------------------------------------------
