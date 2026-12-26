@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 from agentic_daytrade_lab.research import cli
+from agentic_daytrade_lab.research import playbook_replay as rp
 from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research.playbook_replay import HourlyWalls, Replay, ReplayConfig
 from agentic_daytrade_lab.trading import exits
@@ -161,3 +162,97 @@ def test_the_first_exit_distance_is_on_the_trades_side() -> None:
             assert d is not None and d > 0  # a resting exit fills in the trade's favour
         else:
             assert d is None
+
+
+# --- variant D and the gap between the wall ranges (the owner, 2026-12-26 20:15) -------------
+
+D = ExitSettings(
+    exit_fee="maker",
+    fee_scope="slice",
+    first_exit_min_profit=0.0005,
+    first_exit_levels=("X1", "X2"),
+)
+
+
+def test_d_needs_the_slices_entry_fee_and_a_minimal_profit() -> None:
+    p = two_slices()
+    # the slice's taker entry fee + 0.05 %: 40,000 / (1 - 0.001) = 40,040.04, for any n
+    assert not pays_fees(p, p.slices[0], 40_039.99, D)
+    assert pays_fees(p, p.slices[0], 40_040.1, D)
+    big = position(n=5)
+    assert pays_fees(big, big.slices[0], 40_040.1, D)
+    assert not pays_fees(big, big.slices[0], 40_040.1)  # today's: ~ 5 x 0.1 %
+
+
+def test_d_takes_the_first_exit_at_an_average_not_a_nearer_vwap() -> None:
+    p = position(n=3)
+    m = market(40_000.0, ema9=40_150.0, vwap=40_100.0)
+    c = [o.levels for o in exits.resting_exits(p, m, BOTH)]
+    assert c[0] == ("X3",)  # C: the nearest level paying
+    d = [o.levels for o in exits.resting_exits(p, m, D)]
+    assert d[0] == ("X1",) and d[-1] == ("X5",)
+
+
+def test_the_new_switches_default_to_the_bots_rule() -> None:
+    assert DEFAULT_EXIT_SETTINGS.first_exit_min_profit == 0.0
+    assert DEFAULT_EXIT_SETTINGS.first_exit_levels == ()
+    cfg = ReplayConfig()
+    assert cfg.min_gap_bp is None and not cfg.first_exit_averages
+    for b, row in ((breakout(), two_calls(START)), (breakout(), walls_row(START))):
+        explicit = ReplayConfig(first_exit_min_profit=0.0, first_exit_averages=False)
+        assert fills(run(b, row, explicit)) == fills(run(b, row, ReplayConfig(min_gap_bp=None)))
+        assert fills(run(b, row, explicit)) == fills(run(b, row))
+
+
+def test_the_gap_to_the_next_range() -> None:
+    row = two_calls(START)
+    ranges = exits.wall_ranges(row, "long")
+    own = (45_000.0, 45_200.0)
+    gap = rp.next_gap_bp("buy", own, row, 45_100.0)
+    x5 = exits.x5_range(ranges, "long", 45_100.0, own)
+    assert x5 is not None and gap == pytest.approx((x5[0] - 45_200.0) / 45_200.0 * 1e4)
+    assert rp.next_gap_bp("buy", own, None, 45_100.0) is None
+    out = run(breakout(), two_calls(START))
+    t = out.filled[0]
+    assert t.gap_bp is not None and t.dvol is not None
+    assert t.best_btc >= t.pnl_btc  # the best P&L while open is never below the end
+    # the filter: a gap above the trade's skips it, one below keeps it
+    skipped = run(breakout(), two_calls(START), ReplayConfig(min_gap_bp=t.gap_bp + 1))
+    assert t.number not in {x.number for x in skipped.filled}
+    assert any("gap to the next range" in k for k in skipped.counts)
+    kept = run(breakout(), two_calls(START), ReplayConfig(min_gap_bp=t.gap_bp - 1))
+    assert fills(kept) == fills(out)
+
+
+def test_the_report_splits_by_gap_and_dvol_and_counts_the_giveback() -> None:
+    out = run(breakout(), two_calls(START))
+    text, sidecar = ps.render_single(out, START.date(), START.date())
+    assert "**Gap from the entry range to the next wall range, at the decision**" in text
+    assert "**The day's DVOL (C1's bands)**" in text
+    assert "Giveback:" in text and "At least one exit before the target range:" in text
+    d = sidecar["fees"]
+    assert d["gave_back"] <= d["reached_1r"] <= d["trades"]
+    t = out.filled[0]
+    t.best_btc = 2 * t.risk_btc(ps.CONST)
+    t.fills.append(rp.Fill(t.fills[-1].time, "stop", 1.0, 0.0, -1.0, 0.0))  # now a loss
+    assert ps.fee_summary([t])["gave_back"] == 1
+    edges = [10.0, 20.0, 30.0]
+    rows = ps.quartile_rows(out.filled, edges)
+    assert [name for name, _ in rows] == [
+        "Q1: -10 bp",
+        "Q2: 10-20 bp",
+        "Q3: 20-30 bp",
+        "Q4: 30- bp",
+    ]
+
+
+def test_the_cli_builds_d_and_the_gap_filter() -> None:
+    p = cli._parser()
+    args = p.parse_args(["playbook-replay", "--single", "--exit-fee", "maker", "--fee-scope",
+                         "slice", "--first-exit-averages", "--first-exit-min-profit", "0.0005",
+                         "--min-gap-bp", "60"])  # fmt: skip
+    assert cli._variant_flags(args)
+    cfg = cli.single_config(args)
+    assert cfg.first_exit_averages and cfg.first_exit_min_profit == 0.0005
+    assert cfg.min_gap_bp == 60
+    assert "first exit at EMA 9 or SMA 20" in cfg.name and "< 60 bp" in cfg.name

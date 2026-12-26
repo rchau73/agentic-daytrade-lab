@@ -91,7 +91,9 @@ The rules as implemented (a long; a short mirrors every comparison):
   slice entered, on the inverse contract: filled x fee x (1 / fill + 1 / exit price) BTC. The
   exiting slice's gain is its open size x (1 / fill - 1 / exit price) BTC. Two research
   switches, off in the bot (`ExitSettings.exit_fee`, `fee_scope`; `exit_fees`): the exit side
-  at the maker fee, and only the exiting slice's own round trip.
+  at the maker fee, and only the exiting slice's own round trip; variant D adds a minimal
+  profit (`first_exit_min_profit`) and takes the first exit at an average
+  (`first_exit_levels`).
 - **A fill, partial included** (`on_exit_fill`), takes its exit: its levels are used, a slice it
   left partly open keeps its remainder resting at the same exit (`closing`), and every open
   slice's stop moves to the break-even that pays its fees.
@@ -202,6 +204,13 @@ class ExitSettings:
     fee_scope: Literal["trade", "slice"] = "trade"
     """Whose fees the first exit must gain: "trade" (§6 as written: every slice entered), or
     "slice" (a research switch, 2026-12-26: only the exiting slice's own round trip)."""
+    first_exit_min_profit: float = 0.0
+    """A research switch (the owner, 2026-12-26 20:15, variant D): what the first exit must gain
+    beyond the fees, of the exiting slice's entry price (0: §6 as written)."""
+    first_exit_levels: tuple[str, ...] = ()
+    """A research switch (variant D): the first exit is the nearest fee-paying target holding one
+    of these levels (D: X1, X2, "keep the intermediate exits"); none pays, the ladder as §6.
+    (): §6 as written."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
 
@@ -489,18 +498,20 @@ def exit_fees(
     as written, `round_trip_fees`: every slice entered, taker on both sides. The research
     switches (2026-12-26): `exit_fee="maker"` charges the exit side at `maker_fee` (the
     entries stay taker); `fee_scope="slice"` counts only slice `s`'s own round trip."""
+    profit = s.size * settings.first_exit_min_profit / s.fill_price
     if settings.exit_fee == "taker" and settings.fee_scope == "trade":
-        return round_trip_fees(position, price, settings)
+        return round_trip_fees(position, price, settings) + profit
     out_rate = settings.maker_fee if settings.exit_fee == "maker" else settings.taker_fee
     paying = (s,) if settings.fee_scope == "slice" else position.entered
-    return sum(x.filled * (settings.taker_fee / x.fill_price + out_rate / price) for x in paying)
+    fees = sum(x.filled * (settings.taker_fee / x.fill_price + out_rate / price) for x in paying)
+    return fees + profit
 
 
 def pays_fees(
     position: Position, s: Slice, price: float, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> bool:
     """§6: an exit at `price` closing slice `s` gains at least the whole trade's taker fees
-    (`exit_fees`: the research switches change whose fees and at what rate)."""
+    (`exit_fees`: the research switches change whose fees, at what rate, and a profit on top)."""
     return slice_gain(position, s, price) >= exit_fees(position, s, price, settings) - EPSILON
 
 
@@ -609,6 +620,10 @@ def _assign(
     # the first exit is the first level paying the trade's fees; the next ones follow it, so a
     # level that does not pay (one the price has left behind) is no exit either
     ladder = [t for t in ladder if pays_fees(position, rest[0], t.price, settings)]
+    if first and settings.first_exit_levels:  # variant D: the first exit at an average
+        at = [i for i, t in enumerate(ladder) if set(t.levels) & set(settings.first_exit_levels)]
+        if at:
+            ladder = ladder[at[0] :]
     x5 = None if position.x5 is None else Target((X5,), _far(side, position.x5))
     if first and len(position.open_slices) == 1 and not has_runner(position, settings):
         x4 = [t for t in ladder if t.levels == (X4,)]

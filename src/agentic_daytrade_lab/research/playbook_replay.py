@@ -316,6 +316,16 @@ class ReplayConfig:
     fee_scope: Literal["trade", "slice"] = "trade"
     """2026-12-26 (`ExitSettings.fee_scope`): the first exit must gain the whole trade's round
     trip ("trade", the bot's) or only its own slice's ("slice")."""
+    first_exit_min_profit: float = 0.0
+    """Variant D (the owner, 2026-12-26 20:15, `ExitSettings.first_exit_min_profit`): what the
+    first exit must gain beyond the fees, of the slice's entry price. 0: the bot's."""
+    first_exit_averages: bool = False
+    """Variant D (`ExitSettings.first_exit_levels`): the first exit at the nearest fee-paying
+    EMA 9 or SMA 20 ("keep the intermediate exits"). False: the bot's ladder."""
+    min_gap_bp: float | None = None
+    """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
+    trade when the gap from the entry range's far edge to the next wall range's near edge, at
+    the decision, is under this many bp (`ReplayTrade.gap_bp`). None: the bot's entries."""
 
     def __post_init__(self) -> None:
         if self.live_candle_all and self.entry_model != "live_candle":
@@ -330,8 +340,11 @@ class ReplayConfig:
             raise ValueError("only_trend_pullback needs trend_pullback_setup")
         if self.arm_minutes < 5:
             raise ValueError(f"arm_minutes must be >= 5, not {self.arm_minutes}")
-        if (self.exit_fee != "taker" or self.fee_scope != "trade") and self.exits != "per_slice":
-            raise ValueError("exit_fee and fee_scope need exits='per_slice'")
+        first = self.first_exit_min_profit != 0 or self.first_exit_averages
+        if (self.exit_fee != "taker" or self.fee_scope != "trade" or first) and (
+            self.exits != "per_slice"
+        ):
+            raise ValueError("exit_fee, fee_scope and the first exit's switches need per_slice")
         if self.min_stop_points < 0:
             raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
 
@@ -457,6 +470,22 @@ def spot_walls(rows: Sequence[WallRow], spot: Bars) -> list[WallRow]:
             continue
         out.append(shifted(row, float(spot.c[k]) - row.spot))
     return out
+
+
+def next_gap_bp(
+    direction: Direction, own: tuple[float, float], row: WallRow | None, price: float
+) -> float | None:
+    """bp from the entry range's far edge to the next wall range's near edge (X5's, as `aim`
+    finds it at `price`), of that far edge; None with no walls row or no next range."""
+    if row is None:
+        return None
+    side: exits.Side = "long" if direction == "buy" else "short"
+    x5 = exits.x5_range(exits.wall_ranges(row, side), side, price, own)
+    if x5 is None:
+        return None
+    if side == "long":
+        return (x5[0] - own[1]) / own[1] * 1e4
+    return (own[0] - x5[1]) / own[0] * 1e4
 
 
 def dvol_at_midnight(dvol_t: np.ndarray, dvol: np.ndarray, day: int) -> float | None:
@@ -644,6 +673,15 @@ class ReplayTrade:
     @property
     def side(self) -> int:
         return 1 if self.direction == "buy" else -1
+
+    gap_bp: float | None = None
+    """The gap at the decision from the entry range's far edge to the next wall range's near
+    edge (X5's), in bp of that far edge (the owner, 2026-12-26); None: no next range."""
+    dvol: float | None = None
+    """The day's DVOL at 00:00 (the day budget's)."""
+    best_btc: float = -math.inf
+    """The trade's best P&L while open (BTC): realized so far, net, and the open slices at each
+    30 s bar's favourable extreme, before the exit fee (the giveback, 2026-12-26)."""
 
     @property
     def entries(self) -> list[Fill]:
@@ -873,6 +911,8 @@ class Replay:
                 exit_fee=self.cfg.exit_fee,
                 maker_fee=self.cfg.maker_fee,
                 fee_scope=self.cfg.fee_scope,
+                first_exit_min_profit=self.cfg.first_exit_min_profit,
+                first_exit_levels=(exits.X1, exits.X2) if self.cfg.first_exit_averages else (),
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
@@ -1053,6 +1093,19 @@ class Replay:
             op.position = replace(pos, slices=tuple(replace(s, size=0.0) for s in pos.slices))
         self._end_build(op, why, when)
 
+    def _best(self, op: _Open, k: int) -> None:
+        """The trade's best P&L so far: its fills' net and the open slices at bar k's favourable
+        extreme (the giveback, 2026-12-26)."""
+        pos = op.position
+        if pos is None:
+            return
+        side = 1 if op.side == "long" else -1
+        extreme = self.h[k] if side == 1 else self.lo[k]
+        open_btc = sum(
+            side * s.size * (1 / s.fill_price - 1 / extreme) for s in pos.slices if s.size > EPS
+        )
+        op.trade.best_btc = max(op.trade.best_btc, op.trade.pnl_btc + open_btc)
+
     def _end_build(self, op: _Open, why: str, when: datetime) -> None:
         op.setup_order = None
         op.setup_live = None
@@ -1078,6 +1131,7 @@ class Replay:
             stopped = stepped = False
             if op is not None:
                 stopped, stepped = self._intrabar(op, k, now)
+                self._best(op, k)
             candle = self.s.c30[k]
             if op is not None:
                 if stopped:
@@ -1849,6 +1903,13 @@ class Replay:
         if self.cfg.entry_filter and not self._filter_ok(direction, k, now):
             self._record(decision, False)
             return
+        gap = next_gap_bp(direction, (build.range_low, build.range_high), row, self.c[k])
+        if self.cfg.min_gap_bp is not None and (gap is None or gap < self.cfg.min_gap_bp):
+            self._count(
+                f"decisions skipped: the gap to the next range < {self.cfg.min_gap_bp:g} bp"
+            )
+            self._record(decision, False)
+            return
         self._record(decision, True)
         snap = decision.snapshot
         wall = snap.wall
@@ -1870,6 +1931,8 @@ class Replay:
             walls_time=snap.walls_time,
             negative_gamma_flow=NEGATIVE_GAMMA_FLOW in decision.reason,
             location=location(snap.close, row),
+            gap_bp=gap,
+            dvol=self.book.dvol if self.book is not None else None,
         )
         op = self.open = _Open(trade, build)
         step = entries.on_flow(
