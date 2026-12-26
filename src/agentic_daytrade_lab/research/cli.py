@@ -23,6 +23,7 @@
     adl-research weak-walls --walls minute --data-root <copy of data/> --first 2026-12-20 \
         --last 2026-12-26 --report docs/research/weak-vs-strong-walls.md       # #287
     adl-research htf-confluence --report docs/research/higher-timeframe-levels.md   # #296
+    adl-research node-retest --report docs/research/node-retest.md                  # #303
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
@@ -75,6 +76,7 @@ from agentic_daytrade_lab.research import (
     flow_exits,
     htf_confluence,
     maker_orders,
+    node_retest,
     open_grid,
     open_ranges,
     playbook_study,
@@ -494,6 +496,12 @@ def _parser() -> argparse.ArgumentParser:
     hc.add_argument("--report", type=Path)
     hc.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
     hc.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    nr = sub.add_parser(
+        "node-retest", help="#303: the retest of the VPVR node with the SMA 20, the flow decides"
+    )
+    nr.add_argument("--report", type=Path)
+    nr.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    nr.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
     return p
 
 
@@ -662,6 +670,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return weak_walls.run(store, args.report, first, last)
     if args.command == "htf-confluence":
         return htf_confluence.run(store, args.report, args.first, args.last)
+    if args.command == "node-retest":
+        return node_retest.run(store, args.report, args.first, args.last)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
