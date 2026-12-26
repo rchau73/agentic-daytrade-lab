@@ -3,6 +3,9 @@
     adl-research import BTCUSDT_5m_24mo.csv --interval 5m      # an owner's Binance spot export
     adl-research dvol --days 730                               # Deribit DVOL, 1 h, public
     adl-research trades --days 90                              # Deribit perp 30 s from trades
+    adl-research trades-1s --from 2026-10-07 --to 2026-12-19   # Deribit perp 1 s from trades
+    adl-research live-1s --raw-root /tmp/adl-raw --from 2026-12-18 --to 2026-12-25
+                                 # 1 s bars from a copy of the live recorder's raw trades
     adl-research volatility --report docs/research/volatility-and-sigma.md
     adl-research defended-levels --report docs/research/defended-levels.md
     adl-research maker-orders --report docs/research/maker-orders.md          # #189
@@ -30,6 +33,11 @@
         --setup-min-net-usd 150000 --rsi30-max 40 --min-stop-points 40 --arm-minutes 30] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/entry-filter.md
                                  # the owner's entry context of 2026-12-24
+    adl-research playbook-replay --single --entry-model live_candle [--adverse-frac 0.25 \
+        --adverse-vol-frac 0.25 --arm-candles 1] [--live-candle-all] \
+        [--live-candle-breakout-market --breakout-min-net-usd 250000] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/live-candle-entry.md
+                                 # the owner's 30 s entry on the running candle (1 s bars)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -73,11 +81,20 @@ from agentic_daytrade_lab.research import (
     weak_walls,
     weekend_sigma,
 )
-from agentic_daytrade_lab.research.downloads import fetch_dvol, http_get, rebuild_trades
+from agentic_daytrade_lab.research.downloads import (
+    fetch_dvol,
+    http_get,
+    live_seconds,
+    rebuild_seconds,
+    rebuild_trades,
+)
 from agentic_daytrade_lab.research.playbook_replay import ReplayConfig
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DEFAULT_ROOT,
+    DERIBIT_PERP_1S,
+    DERIBIT_PERP_1S_LIVE,
+    ONE_S,
     ResearchStore,
     parse_interval,
     read_export,
@@ -118,6 +135,32 @@ def _parser() -> argparse.ArgumentParser:
     tr.add_argument("--days", type=int, default=90)
     tr.add_argument("--instrument", default="BTC-PERPETUAL")
 
+    t1 = sub.add_parser(
+        "trades-1s",
+        help="Deribit perpetual 1 s bars (and the 30 s candles a day lacks) from public trades, "
+        "a date range, resumable",
+    )
+    t1.add_argument("--from", dest="first", type=date.fromisoformat, required=True)
+    t1.add_argument("--to", dest="last", type=date.fromisoformat, required=True)
+    t1.add_argument("--instrument", default="BTC-PERPETUAL")
+    t1.add_argument(
+        "--min-interval",
+        type=float,
+        default=0.1,
+        help="seconds between two requests (Deribit allows ~20 public requests a second)",
+    )
+    lv = sub.add_parser(
+        "live-1s", help="1 s bars from a copy of the live recorder's raw trades (18/12 on)"
+    )
+    lv.add_argument(
+        "--raw-root",
+        type=Path,
+        required=True,
+        help="a copy of the recorder's data folder: <root>/flow/raw/instrument=.../date=...",
+    )
+    lv.add_argument("--from", dest="first", type=date.fromisoformat, required=True)
+    lv.add_argument("--to", dest="last", type=date.fromisoformat, required=True)
+    lv.add_argument("--instrument", default="BTC-PERPETUAL")
     vol = sub.add_parser("volatility", help="Study B: DVOL sigma vs realised")
     vol.add_argument("--report", type=Path)
 
@@ -291,6 +334,53 @@ def _parser() -> argparse.ArgumentParser:
         help="the setup disarms this many minutes after it armed",
     )
     pr.add_argument(
+        "--entry-model",
+        choices=("closed_bar", "live_candle"),
+        default=ReplayConfig.entry_model,
+        help="with --single: 'live_candle' enters the v3.31 re-entries and the trend-pullback "
+        "setup on the candle after the signal, read on 1 s bars (wait for a move against, a stop "
+        "entry at the signal candle's close, the stop beyond the running candle's extreme)",
+    )
+    pr.add_argument(
+        "--adverse-frac",
+        type=float,
+        default=ReplayConfig.adverse_frac,
+        help="with --entry-model live_candle: the move against, as a share of the previous 30 s "
+        "candle's range",
+    )
+    pr.add_argument(
+        "--adverse-vol-frac",
+        type=float,
+        default=ReplayConfig.adverse_vol_frac,
+        help="with --entry-model live_candle: the move against, at least this share of the "
+        "median range of the last 20 30 s candles",
+    )
+    pr.add_argument(
+        "--live-candle-breakout-market",
+        action="store_true",
+        help="with --entry-model live_candle: no move against, a market entry at the candle's "
+        "close on a fresh range breakout with the flow net >= --breakout-min-net-usd",
+    )
+    pr.add_argument(
+        "--breakout-min-net-usd",
+        type=float,
+        default=ReplayConfig.breakout_min_net_usd,
+        help="with --live-candle-breakout-market: the flow gate's net USD in the trade's favour",
+    )
+    pr.add_argument(
+        "--arm-candles",
+        type=_at_least_one,
+        default=ReplayConfig.arm_candles,
+        help="with --entry-model live_candle: candles an arming works before the signal lapses "
+        "(the owner: 1)",
+    )
+    pr.add_argument(
+        "--live-candle-all",
+        action="store_true",
+        help="with --entry-model live_candle: the bot's first slices enter on the running candle "
+        "too (their stop stays the trade's)",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -400,6 +490,13 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.setup_min_net_usd != ReplayConfig.setup_min_net_usd
         or args.min_stop_points != ReplayConfig.min_stop_points
         or args.arm_minutes != ReplayConfig.arm_minutes
+        or args.entry_model != ReplayConfig.entry_model
+        or args.adverse_frac != ReplayConfig.adverse_frac
+        or args.adverse_vol_frac != ReplayConfig.adverse_vol_frac
+        or args.live_candle_breakout_market
+        or args.breakout_min_net_usd != ReplayConfig.breakout_min_net_usd
+        or args.arm_candles != ReplayConfig.arm_candles
+        or args.live_candle_all
     )
 
 
@@ -421,6 +518,13 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         setup_min_net_usd=args.setup_min_net_usd,
         min_stop_points=args.min_stop_points,
         arm_minutes=args.arm_minutes,
+        entry_model=args.entry_model,
+        adverse_frac=args.adverse_frac,
+        adverse_vol_frac=args.adverse_vol_frac,
+        live_candle_breakout_market=args.live_candle_breakout_market,
+        breakout_min_net_usd=args.breakout_min_net_usd,
+        arm_candles=args.arm_candles,
+        live_candle_all=args.live_candle_all,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
@@ -442,6 +546,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         yesterday = (now - timedelta(days=1)).date()
         n = rebuild_trades(store, DeribitPublic(), yesterday, args.days, args.instrument)
         print(f"{n} days written; {len(store.days('deribit-perp', timedelta(seconds=30)))} on disk")
+        return 0
+    if args.command == "trades-1s":
+        client = DeribitPublic(min_interval=args.min_interval)
+        n = rebuild_seconds(store, client, args.first, args.last, args.instrument)
+        on_disk = len(store.days(DERIBIT_PERP_1S, ONE_S))
+        print(f"{n} days written; {on_disk} days of 1 s bars on disk")
+        return 0
+    if args.command == "live-1s":
+        done = live_seconds(store, args.raw_root, args.first, args.last, args.instrument)
+        for d in done:
+            print(f"{d.day}: {d.trades:,} trades, {d.missing:,} missing, {d.seconds:,} 1 s bars")
+        print(f"{len(done)} days written to {DERIBIT_PERP_1S_LIVE}")
         return 0
     if args.command == "markets":
         summary = cross_asset.update(
@@ -510,7 +626,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "playbook-replay" and (args.single or _variant_flags(args)):
         if not args.single:
             print("--negative-gamma-buys, --reentry-min-stop-points, --runner-to-next-range, "
-                  "--time-stop-all, --entry-filter, --trend-pullback-setup and their options "
+                  "--time-stop-all, --entry-filter, --trend-pullback-setup, --entry-model and "
+                  "their options "
                   "need --single")  # fmt: skip
             return 2
         return playbook_study.run_single(

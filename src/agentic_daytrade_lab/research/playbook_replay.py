@@ -63,6 +63,19 @@ way `bot/trader.py` calls it, bar by bar:
   alone (`only_trend_pullback`): a 5-minute close with the trend and the pullback arms it, and
   after a 30 s RSI dip a stop entry one tick beyond the last 30 s candle enters once the gate is
   go with `setup_min_net_usd` (`Replay._setup_30s`, the bot's exits after the fill);
+- **the owner's 30 s entry on the running candle** (research, `entry_model="live_candle"`, off by
+  default; `research/live_candle.py`): a signal at a closed 30 s candle (a v3.31 re-entry's 30 s
+  close, the trend-pullback setup's) enters in the *next* candle, read on its 1 s bars: after a
+  move against the trade from that candle's open of max(`adverse_frac` x the previous candle's
+  range, `adverse_vol_frac` x the median range of the last 20 candles), a stop entry at the
+  signal candle's close (either side), no tick added; its stop one tick beyond
+  the running low as of the fill; no move against (or no fill) by the candle's close: the signal
+  lapses (`arm_candles`, 1), or, with `live_candle_breakout_market`, a market entry at that close
+  when the flow is strong and the price has just broken out of a range. The bot's first slices
+  enter so too with `live_candle_all` (their stop stays the trade's). With live_candle, an open
+  position's stops and resting exits are read second by second in a 30 s bar that reaches a
+  stop: the worse order only inside one second. Where a candle has no 1 s bars (spot days, gaps),
+  the entry is today's;
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -114,6 +127,13 @@ from agentic_daytrade_lab.research.entry_features import (
     rsi30,
     rsi_dipped,
 )
+from agentic_daytrade_lab.research.live_candle import (
+    LiveFill,
+    SecondBars,
+    adverse_distance,
+    first_stop,
+    live_candle_entry,
+)
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
 from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback, reentry
@@ -145,6 +165,8 @@ FIVE = timedelta(minutes=5)
 HISTORY_5M = 576  # the bot's 2 days of 5-minute candles
 EPS = 1e-9
 SECOND = timedelta(seconds=1)
+VOL_CANDLES = 20
+"""live_candle: the closed 30 s candles whose median range scales the move against."""
 QUIET_DAYS = QuietDays(NYSE_HOLIDAYS)
 """The live defaults (#214): the NYSE holidays and the year-end window 24 Dec - 1 Jan."""
 
@@ -261,8 +283,40 @@ class ReplayConfig:
     setup_min_net_usd: float = 150_000.0
     min_stop_points: float = 40.0
     arm_minutes: int = 30
+    entry_model: Literal["closed_bar", "live_candle"] = "closed_bar"
+    """The 30 s entry of the v3.31 re-entries and the trend-pullback setup. "closed_bar": a stop
+    order placed at the closed candle (today's). "live_candle" (the owner's correction of
+    2026-12-26, `research/live_candle.py`): in the next candle, read on 1 s bars, wait for a move
+    against the trade, then a stop entry at the signal candle's close (either side, no tick
+    added), its stop beyond the running candle's extreme as of the fill; unfilled by the candle's
+    close, the signal lapses (`arm_candles`). Needs the 1 s bars (`Series.sec`); a candle without
+    them enters as "closed_bar"."""
+    adverse_frac: float = 0.25
+    """live_candle: the move against is at least this share of the previous 30 s candle's range
+    ("usually about 1/4 of the previous candle")..."""
+    adverse_vol_frac: float = 0.25
+    """...and at least this share of the median range of the last 20 closed 30 s candles ("if
+    the previous candle is too small it can be even bigger than the previous candle")."""
+    arm_candles: int = 1
+    """live_candle: candles an arming works before the signal lapses (the owner: 1, the next
+    candle only; more moves it to the following candles, each from its own open)."""
+    live_candle_breakout_market: bool = False
+    """live_candle, the owner's exception: when the next candle does not go against the trade,
+    a market entry at its close if the flow gate is go with at least `breakout_min_net_usd` net
+    in the trade's direction (the meter's scale) and the close has just broken out of a ranked
+    wall range (beyond its edge by at most the range's width). Off: the signal lapses."""
+    breakout_min_net_usd: float = 250_000.0
+    live_candle_all: bool = False
+    """live_candle: the bot's first slices enter on the running candle too (their stop stays the
+    build's); False: they keep today's entry."""
 
     def __post_init__(self) -> None:
+        if self.live_candle_all and self.entry_model != "live_candle":
+            raise ValueError("live_candle_all needs entry_model='live_candle'")
+        if self.adverse_frac < 0 or self.adverse_vol_frac < 0 or self.arm_candles < 1:
+            raise ValueError("adverse_frac and adverse_vol_frac must be >= 0, arm_candles >= 1")
+        if self.live_candle_breakout_market and self.entry_model != "live_candle":
+            raise ValueError("live_candle_breakout_market needs entry_model='live_candle'")
         if self.time_stop_all is not None and self.time_stop_all < 1:
             raise ValueError(f"time_stop_all must be >= 1, not {self.time_stop_all}")
         if self.only_trend_pullback and not self.trend_pullback_setup:
@@ -302,9 +356,11 @@ class Series:
     five_last: list[int]
     closing: dict[int, int]
     c5_start: list[int]  # epoch seconds
+    sec: SecondBars | None = None
+    """The perpetual's 1 s bars (`entry_model="live_candle"`); None: not loaded."""
 
     @staticmethod
-    def of(bars: Bars, aggressor: np.ndarray) -> "Series":
+    def of(bars: Bars, aggressor: np.ndarray, sec: SecondBars | None = None) -> "Series":
         c30 = candles(bars, THIRTY, aggressor)
         five, last = aggregate(bars, FIVE)
         agg5 = np.ones(len(five), dtype=bool)
@@ -321,6 +377,7 @@ class Series:
             five_last=last_l,
             closing={k: j for j, k in enumerate(last_l)},
             c5_start=[int(x) for x in five.t],
+            sec=sec,
         )
 
 
@@ -571,6 +628,9 @@ class ReplayTrade:
     walls row: the decision's close (the bot's), the first fill (the setup's)."""
     setup_stops: dict[str, float] = field(default_factory=dict)
     """`trend_pullback_setup`: each filled slice's label -> its own stop."""
+    live_delays: dict[str, int] = field(default_factory=dict)
+    """`entry_model="live_candle"`: each slice filled on the running candle -> the seconds from
+    its arming to its fill (a market breakout entry: not here)."""
 
     @property
     def side(self) -> int:
@@ -730,6 +790,10 @@ class _Open:
     """A setup trade's own range: the ranked wall range its first fill was in (None: none)."""
     setup_order: entries.Slice | None = None
     """The setup's working stop entry (one bar: moved or cancelled at the next 30 s close)."""
+    pb_live: "_LiveOrder | None" = None
+    """`entry_model="live_candle"`: a v3.31 re-entry armed on the running candle."""
+    setup_live: "_LiveOrder | None" = None
+    """`entry_model="live_candle"`: the setup's entry armed on the running candle."""
 
     @property
     def side(self) -> exits.Side:
@@ -738,6 +802,17 @@ class _Open:
     @property
     def size(self) -> float:
         return 0.0 if self.position is None else self.position.size
+
+
+@dataclass
+class _LiveOrder:
+    """An entry armed on the running candle (`entry_model="live_candle"`): its size (fixed when
+    armed, cut at the fill if C2 needs it) and the candles it has worked."""
+
+    amount: float
+    signal_k: int
+    """The closed 30 s candle the signal was at: the arming works from the next one."""
+    candles: int = 0
 
 
 @dataclass
@@ -808,6 +883,10 @@ class Replay:
         need = self.cfg.entry_filter or self.cfg.trend_pullback_setup
         self.f5 = Features5m.of(series.c5) if need else None
         self.r30 = rsi30(self.c) if self.cfg.trend_pullback_setup else None
+        sec = series.sec
+        self.live = self.cfg.entry_model == "live_candle" and sec is not None and len(sec) > 0
+        """The owner's live-candle entry, with the 1 s bars to read it on."""
+        self._sec_cache: tuple[int, tuple[list[float], ...] | None] = (-1, None)
 
     # -- state helpers
     def _reset(self) -> None:
@@ -964,6 +1043,7 @@ class Replay:
 
     def _end_build(self, op: _Open, why: str, when: datetime) -> None:
         op.setup_order = None
+        op.setup_live = None
         if op.build.ended is None:
             op.build = entries.end_build(op.build, why, when).build
         if not op.trade.ended:
@@ -1067,6 +1147,7 @@ class Replay:
             op.build.ended is not None
             and op.build.pending is None
             and op.setup_order is None
+            and op.setup_live is None
             and op.size <= EPS
         ):
             op.trade.closed_at = now
@@ -1087,10 +1168,15 @@ class Replay:
         fav = h if side == 1 else lo
         stopped = stepped = False
         pos = op.position
+        secs = self._secs(k)
         if pos is not None and pos.size > EPS:
             if self.cfg.optimistic:
                 stepped = self._resting(op, pos, fav, now, None)
                 stopped = self._stops(op, k, now)
+            elif secs is not None and any(
+                s.size > EPS and side * (adverse - s.stop) <= 0 for s in pos.slices
+            ):  # a stop is reached in this bar: the order of the seconds is known
+                stopped, stepped = self._position_1s(op, k, secs)
             else:
                 stopped = self._stops(op, k, now)
                 pos = op.position
@@ -1102,8 +1188,19 @@ class Replay:
             stopped = self._pb_fill(op, k, now) or stopped
         if op.setup_order is not None:
             stopped = self._setup_fill(op, k, now) or stopped
+        if op.pb_live is not None:
+            stopped = self._live_fill(op, k, now, again=True) or stopped
+        if op.setup_live is not None:
+            stopped = self._live_fill(op, k, now, again=False) or stopped
         pending = op.build.pending
-        if pending is not None and op.build.ended is None:
+        if (
+            pending is not None
+            and op.build.ended is None
+            and self.cfg.live_candle_all
+            and secs is not None
+        ):
+            stopped = self._live_first(op, k, now, pending, secs) or stopped
+        elif pending is not None and op.build.ended is None:
             trig, limit = pending.trigger, pending.limit
             if side * (fav - trig) >= 0:
                 price = (o if side * (o - trig) >= 0 else trig) + side * tick
@@ -1137,16 +1234,17 @@ class Replay:
                         self._arm_time_stop(op, label, now)
         return stopped, stepped
 
-    def _stops(self, op: _Open, k: int, now: datetime) -> bool:
+    def _stops(self, op: _Open, k: int, now: datetime,
+               bar: tuple[float, float, float] | None = None) -> bool:  # fmt: skip
         """Each open slice's stop on the exchange: filled at its trigger (the open on a gap) less
-        one tick, taker."""
+        one tick, taker. `bar`: one second's (open, high, low) in place of bar k's."""
         pos = op.position
         if pos is None:
             return False
         tick = self.cfg.tick
         side = 1 if op.side == "long" else -1
-        o = self.o[k]
-        adverse = self.lo[k] if side == 1 else self.h[k]
+        o, h, lo = bar if bar is not None else (self.o[k], self.h[k], self.lo[k])
+        adverse = lo if side == 1 else h
         stopped = False
         slices = list(pos.slices)
         for i, s in enumerate(slices):
@@ -1162,7 +1260,7 @@ class Replay:
         return stopped
 
     def _resting(self, op: _Open, pos: exits.Position, fav: float, now: datetime,
-                 last: float | None) -> bool:  # fmt: skip
+                 last: float | None, guard_close: float | None = None) -> bool:  # fmt: skip
         """The resting exits (`exits.on_touch`): filled when the price trades one tick through
         them (on a touch with `optimistic`), at their limit, maker. `last` is the close they
         were placed at: one on its wrong side fills at once at it less a tick, taker (the
@@ -1192,7 +1290,8 @@ class Replay:
                     if pos.size <= EPS:
                         return True
         through = fav if self.cfg.optimistic else fav - side * self.cfg.tick
-        guard = last if self.per_slice and self.cfg.averages_pullbacks else None
+        at = last if guard_close is None else guard_close
+        guard = at if self.per_slice and self.cfg.averages_pullbacks else None
         if self.per_slice:
             d = exits.on_touch(pos, self.market, through, now, self.exit_settings, guard)
         else:
@@ -1346,7 +1445,7 @@ class Replay:
                 op.trade.re_unfilled += 1
             else:
                 op.trade.pb_unfilled += 1
-        op.pb, op.pb_check = None, None
+        op.pb, op.pb_check, op.pb_live = None, None, None
         pos = op.position
         if pos is None or not ind.candles:
             return
@@ -1404,7 +1503,7 @@ class Replay:
         beyond X5, no room)."""
         check, pos = op.pb_check, op.position
         if check is None or pos is None or pos.size <= EPS:
-            op.pb = None
+            op.pb = op.pb_live = None
             return
         direction = op.trade.direction
         price = self.c[k]
@@ -1415,7 +1514,7 @@ class Replay:
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
             stop, op.re_widened = self._reentry_floor(direction, price, stop)
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
-                op.pb, op.pb_check = None, None
+                op.pb = op.pb_live = op.pb_check = None
                 return
         else:
             stop = pullback.pullback_stop(direction, check.extreme, price)
@@ -1429,7 +1528,7 @@ class Replay:
             or not pullback.within_bounds(direction, price, pos.x5)
             or (again and not reentry.safe_trigger(direction, price, stop))
         ):
-            op.pb = None  # cancelled; the signal stands until the next 5-minute close
+            op.pb = op.pb_live = None  # cancelled; the signal stands until the next 5-minute close
             return
         context = self.context(now, price, row)
         held = tuple((Leg(s.size, s.fill_price), s.stop) for s in pos.slices if s.size > EPS)
@@ -1439,15 +1538,26 @@ class Replay:
             context.account, held, price, stop, size, self.const, None, now, intent
         )
         if refused is not None:
-            if op.pb is None:
+            if op.pb is None and op.pb_live is None:
                 if again:
                     op.trade.re_refused += 1
                 else:
                     op.trade.pb_refused += 1
                 op.pb_check = None  # a refusal spends the signal
-            op.pb = None
+            op.pb = op.pb_live = None
             return
         if op.pb is not None and amount < op.pb.amount - EPS:
+            op.pb = op.pb_live = None
+            return
+        if isinstance(check, reentry.Signal) and check.on_30s and self._secs(k + 1) is not None:
+            # the owner's entry: armed on the next candle, read on its 1 s bars (`_live_fill`)
+            live = op.pb_live
+            if live is not None and amount < live.amount - EPS:
+                op.pb_live = None
+                return
+            if live is None:
+                op.pb_live = _LiveOrder(amount, k)
+                self._count("live candle: re-entries armed")
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
@@ -1845,13 +1955,7 @@ class Replay:
         tick = cfg.tick
         trigger = (self.h[k] if side == 1 else self.lo[k]) + side * tick
         stop = (self.lo[k] if side == 1 else self.h[k]) - side * tick
-        far = trigger - side * cfg.min_stop_points
-        if side * (stop - far) > 0:  # nearer than the floor: moved away, on the tick grid
-            stop = (
-                math.floor(far / tick + EPS) * tick
-                if side == 1
-                else math.ceil(far / tick - EPS) * tick
-            )
+        stop = self._setup_floor(side, trigger, stop)
         held = (
             ()
             if op is None or op.position is None
@@ -1868,13 +1972,32 @@ class Replay:
             return
         if op is None:
             op = self.open = self._setup_open(arm.direction, k, now, row, stop)
+        if self._secs(k + 1) is not None:  # the owner's entry: on the next candle's 1 s bars
+            if op.setup_live is None:
+                op.setup_live = _LiveOrder(amount, k)
+                self._count("live candle: setup entries armed")
+            return
         limit = trigger + side * self.entry_settings.limit_offset_ticks * tick
         op.setup_order = entries.Slice(0, trigger, limit, stop, amount, now)
+
+    def _setup_floor(self, side: int, trigger: float, stop: float) -> float:
+        """The setup's stop at least `min_stop_points` from its trigger: moved away, on the tick
+        grid, when nearer (the setup's closed-bar rule, kept for the live-candle stop)."""
+        tick = self.cfg.tick
+        far = trigger - side * self.cfg.min_stop_points
+        if side * (stop - far) > 0:
+            return (
+                math.floor(far / tick + EPS) * tick
+                if side == 1
+                else math.ceil(far / tick - EPS) * tick
+            )
+        return stop
 
     def _setup_cancel(self, op: _Open | None) -> None:
         if op is None or not op.setup:
             return
         op.setup_order = None
+        op.setup_live = None
         if op.position is None:  # nothing filled: the trade never was
             self.open = None
 
@@ -1942,6 +2065,275 @@ class Replay:
         self._arm_time_stop(op, label, now)
         return False
 
+    # -- the owner's entry on the running candle (research: `entry_model="live_candle"`)
+    def _secs(self, k: int) -> tuple[list[float], ...] | None:
+        """Bar k's 30 one-second bars (open, high, low, close), or None: not live_candle, no
+        such bar, a spot bar (the 1 s bars are the perpetual's) or a second missing."""
+        if not self.live or k >= len(self.t) or not self.agg[k]:
+            return None
+        if self._sec_cache[0] == k:
+            return self._sec_cache[1]
+        sec = self.s.sec
+        assert sec is not None
+        out = sec.candle(self.t[k])
+        self._sec_cache = (k, out)
+        return out
+
+    def _at(self, k: int, second: int) -> datetime:
+        """The end of the second `second` (0-29) of bar k."""
+        return datetime.fromtimestamp(self.t[k] + second + 1, tz=UTC)
+
+    def _position_1s(self, op: _Open, k: int, secs: tuple[list[float], ...]) -> tuple[bool, bool]:
+        """The open slices' stops and resting exits in bar k, second by second (a bar that
+        reaches a stop): in each second the stops first, and a second that stops a slice fills
+        no exit (the worse order inside one second only). Returns (stopped, stepped)."""
+        o, h, lo, _ = secs
+        side = 1 if op.side == "long" else -1
+        last = self.c[k - 1] if k else None
+        stopped = stepped = placed = False
+        for j in range(len(o)):
+            when = self._at(k, j)
+            hit = self._stops(op, k, when, (o[j], h[j], lo[j]))
+            stopped = stopped or hit
+            pos = op.position
+            if pos is None or pos.size <= EPS:
+                break
+            if hit:
+                continue
+            fav = h[j] if side == 1 else lo[j]
+            stepped = self._resting(op, pos, fav, when, None if placed else last, last) or stepped
+            placed = True
+            if op.position is None or op.position.size <= EPS:
+                break
+        return stopped, stepped
+
+    def _live_amount(self, op: _Open, again: bool, trigger: float, stop: float, cap: float,
+                     now: datetime) -> float | None:  # fmt: skip
+        """The armed size, cut if C2 needs it with the stop known at the fill; None: refused."""
+        pos = op.position
+        held = (
+            ()
+            if pos is None
+            else tuple((Leg(s.size, s.fill_price), s.stop) for s in pos.slices if s.size > EPS)
+        )
+        context = self.context(now, trigger, self.row)
+        intent = Intent.REENTRY if again else Intent.ENTRY
+        amount, refused = pullback.slice_amount(
+            context.account, held, trigger, stop, context.size.amount, self.const, None, now,
+            intent,
+        )  # fmt: skip
+        if refused is not None or amount < self.const.contract_usd - EPS:
+            return None
+        return min(cap, amount)
+
+    def _live_params(self, k: int, side: int) -> tuple[float, float]:
+        """Bar k's move against (a distance) and trigger: the close of the last closed candle,
+        k - 1 (the signal's candle when the arming works one candle, the owner's default)."""
+        cfg = self.cfg
+        j = max(k - 1, 0)
+        recent = [self.h[i] - self.lo[i] for i in range(max(0, k - VOL_CANDLES), k)]
+        adverse = adverse_distance(self.h[j] - self.lo[j], recent, cfg.adverse_frac,
+                                   cfg.adverse_vol_frac)  # fmt: skip
+        return adverse, self.c[j]
+
+    def _live_fill(self, op: _Open, k: int, now: datetime, again: bool) -> bool:
+        """A re-entry (`again`) or a setup entry armed on the running candle, in bar k's 1 s
+        bars (`live_candle.live_candle_entry`): filled, or, by the close, lapsed (after
+        `arm_candles`), or entered at market on a breakout (`live_candle_breakout_market`).
+        True when it filled and was stopped in the same candle."""
+        order = op.pb_live if again else op.setup_live
+        assert order is not None
+        cfg = self.cfg
+        secs = self._secs(k)
+        side = 1 if op.side == "long" else -1
+        if secs is None:
+            self._live_drop(op, again, "live candle: a candle without 1 s bars (dropped)")
+            return False
+        o, h, lo, c = secs
+        adverse, trigger = self._live_params(k, side)
+        res = live_candle_entry(o, h, lo, c, side, cfg.tick, adverse, trigger,
+                                self.entry_settings.limit_offset_ticks)  # fmt: skip
+        if res.fill is not None:
+            return self._live_book(op, k, now, again, order, res.fill, secs)
+        if not res.moved_against:
+            self._count("live candle: a candle without the move against")
+            if cfg.live_candle_breakout_market and self._breakout(op, k, now):
+                return self._live_market(op, k, now, again, order, secs)
+        else:
+            self._count("live candle: armed, not filled by the close")
+        order.candles += 1
+        if order.candles >= cfg.arm_candles:
+            self._live_drop(op, again, "live candle: lapsed unfilled")
+        return False
+
+    def _breakout(self, op: _Open, k: int, now: datetime) -> bool:
+        """The owner's exception: the gate go with `breakout_min_net_usd` net in the trade's
+        direction at bar k's close, and that close just beyond a ranked wall range's edge (in
+        the trade's favour, by at most the range's width)."""
+        go, net = self._net(k, op.trade.direction, now)
+        if not go or not (net >= self.cfg.breakout_min_net_usd):
+            return False
+        side = 1 if op.side == "long" else -1
+        close = self.c[k]
+        for wall_side in ("put", "call"):
+            for w in playbook.ranked_walls(self.row, wall_side):
+                edge, width = (w.high if side == 1 else w.low), w.high - w.low
+                if 0 < side * (close - edge) <= width + EPS:
+                    return True
+        return False
+
+    def _live_market(self, op: _Open, k: int, now: datetime, again: bool, order: _LiveOrder,
+                     secs: tuple[list[float], ...]) -> bool:  # fmt: skip
+        """A market entry at bar k's close (that close + a tick, taker), its stop one tick beyond
+        the candle's extreme."""
+        side = 1 if op.side == "long" else -1
+        tick = self.cfg.tick
+        price = self.c[k] + side * tick
+        extreme = min(secs[2]) if side == 1 else max(secs[1])
+        fill = LiveFill(len(secs[0]) - 1, price - side * tick, price, extreme - side * tick, -1)
+        self._count("live candle: breakout entered at market")
+        self._live_book(op, k, now, again, order, fill, secs, market=True)
+        return False
+
+    def _live_drop(self, op: _Open, again: bool, why: str) -> None:
+        """The arming ends unfilled: a re-entry's signal is spent (until a new one), the setup
+        needs a new 30 s RSI dip."""
+        self._count(why)
+        if again:
+            op.pb_live = None
+            op.pb_check = None
+            op.trade.re_unfilled += 1
+        else:
+            op.setup_live = None
+            if self.arm is not None:
+                self.arm.dipped = False
+
+    def _live_book(self, op: _Open, k: int, now: datetime, again: bool, order: _LiveOrder,
+                   fill: LiveFill, secs: tuple[list[float], ...],
+                   market: bool = False) -> bool:  # fmt: skip
+        """Book a live-candle fill: its stop beyond the running candle (the floors applied), the
+        size checked again with it, the slice, then its stop in the rest of the candle."""
+        trade = op.trade
+        side = 1 if op.side == "long" else -1
+        trigger, price = fill.trigger, fill.price
+        widened = False
+        if again:
+            stop, widened = self._reentry_floor(trade.direction, trigger, fill.stop)
+        else:
+            stop = self._setup_floor(side, trigger, fill.stop)
+        amount = self._live_amount(op, again, trigger, stop, order.amount, now)
+        if amount is None:
+            if again:
+                trade.re_refused += 1
+            self._live_drop(op, again, "live candle: refused at the fill (C2)")
+            return False
+        when = self._at(k, fill.offset)
+        self._count("live candle: filled")
+        if again:
+            op.pb_live, op.pb_check = None, None
+            trade.re_fills += 1
+            trade.re_widened += widened
+            label = f"{trade.number}-re{trade.re_fills}"
+            trade.re_stops[label] = stop
+        else:
+            op.setup_live = None
+            label = f"{trade.number}-s{len(trade.setup_stops) + 1}"
+            trade.setup_stops[label] = stop
+        op.fills_by_label[label] = price
+        self._fill(op, when, "entry", price, amount, None, False, "", label)
+        if not market:
+            trade.live_delays[label] = fill.delay
+        new = exits.Slice(label, price, amount, amount, stop)
+        if op.position is None:  # a setup's first fill: the trade's range and location
+            own = wall_range_at(price, self.row)
+            op.own = own
+            low, high = own if own is not None else (price, price)
+            trade.range_low, trade.range_high = low, high
+            trade.location = location(price, self.row)
+            trade.stop = stop
+            trade.stop_reason = (
+                f"stop {stop:,.1f} = one tick beyond the running 30 s candle at the fill "
+                "(at least the floor)"
+            )
+            op.build = replace(op.build, range_low=low, range_high=high)
+            op.position = exits.Position(op.side, (new,), entry_range=own)
+        else:
+            pos = op.position
+            own_stops = pos.own_stops | {label} if again else pos.own_stops
+            op.position = replace(pos, slices=(*pos.slices, new), own_stops=own_stops)
+        if not again and self.arm is not None:
+            self.arm.dipped = False  # the next slice needs a new dip
+        if market:  # at the close: its stop is read from the next bar
+            self._arm_time_stop(op, label, now)
+            if again:
+                due = reentry.time_stop_at(now - SECOND, self.re_settings)
+                if due is not None:
+                    op.re_timers[label] = due
+            return False
+        return self._live_stop(op, k, now, label, price, amount, stop, fill.offset, secs, again)
+
+    def _live_stop(self, op: _Open, k: int, now: datetime, label: str, price: float,
+                   amount: float, stop: float, offset: int, secs: tuple[list[float], ...],
+                   again: bool) -> bool:  # fmt: skip
+        """A slice filled at second `offset` of bar k: its stop in the rest of the candle's
+        seconds (the fill's second on the worse order); else its time stops are armed."""
+        o, h, lo, _ = secs
+        side = 1 if op.side == "long" else -1
+        hit = first_stop(o, h, lo, side, stop, offset, self.cfg.tick)
+        if hit is not None:
+            j, exit_price = hit
+            self._fill(op, self._at(k, j), "stop", exit_price, amount, price, False, "", label)
+            pos = op.position
+            assert pos is not None
+            kept = tuple(replace(s, size=0.0) if s.label == label else s for s in pos.slices)
+            op.position = replace(pos, slices=kept)
+            self._count("live candle: stopped in the fill's candle")
+            return True
+        self._arm_time_stop(op, label, now)
+        if again:  # #267: the close of the fill's candle is the first after the fill
+            due = reentry.time_stop_at(self._at(k, offset) - SECOND, self.re_settings)
+            if due is not None:
+                op.re_timers[label] = due
+        return False
+
+    def _live_first(self, op: _Open, k: int, now: datetime, pending: entries.Slice,
+                    secs: tuple[list[float], ...]) -> bool:  # fmt: skip
+        """`live_candle_all`: the build's working slice entered on the running candle (its stop
+        stays the build's). Unfilled, the build moves or cancels it at the close as today."""
+        side = 1 if op.side == "long" else -1
+        cfg = self.cfg
+        o, h, lo, c = secs
+        adverse, trigger = self._live_params(k, side)
+        res = live_candle_entry(o, h, lo, c, side, cfg.tick, adverse, trigger,
+                                self.entry_settings.limit_offset_ticks)  # fmt: skip
+        if res.fill is None:
+            return False
+        price = res.fill.price
+        label = f"{op.trade.number}-{pending.number}"
+        usd = pending.amount
+        new = self.X.Slice(label, price, usd, usd, pending.stop)
+        op.fills_by_label[label] = price
+        self._fill(op, self._at(k, res.fill.offset), "entry", price, usd, None, False, "", label)
+        op.trade.live_delays[label] = res.fill.delay
+        self._count("live candle: first slices filled")
+        if op.position is None and self.per_slice:
+            own = (op.build.range_low, op.build.range_high)
+            op.position = exits.Position(op.side, (new,), entry_range=own)
+        elif op.position is None:
+            op.position = self.X.Position(side=op.side, slices=(new,))
+        else:
+            op.position = replace(op.position, slices=(*op.position.slices, new))
+        op.pending_filled, op.pending_price = usd, price
+        hit = first_stop(o, h, lo, side, pending.stop, res.fill.offset, cfg.tick)
+        if hit is None:
+            self._arm_time_stop(op, label, now)
+            return False
+        j, exit_price = hit
+        self._fill(op, self._at(k, j), "stop", exit_price, usd, price, False, "", label)
+        kept = tuple(replace(s, size=0.0) if s.label == label else s for s in op.position.slices)
+        op.position = replace(op.position, slices=kept)
+        return True
+
     def _floor_stop(self, build: Build, close: float) -> Build:
         """`min_stop_bp` (#231): the stop moved to that distance from the close when nearer."""
         floor = self.cfg.min_stop_bp
@@ -1992,10 +2384,15 @@ def location(price: float, row: WallRow | None) -> str:
 
 
 def build_series(
-    spot: Bars, perp: Bars | None, days: Sequence[date], prefer_perp: bool = True
+    spot: Bars,
+    perp: Bars | None,
+    days: Sequence[date],
+    prefer_perp: bool = True,
+    sec: SecondBars | None = None,
 ) -> tuple[Series, dict[date, str]]:
     """One 30 s series over `days`: the Deribit perpetual on the days it covers whole (2,880
-    bars), Binance spot elsewhere. Returns the series and each day's source."""
+    bars), Binance spot elsewhere, with the perpetual's 1 s bars when given (`sec`, read on the
+    perpetual's days only). Returns the series and each day's source."""
     parts: list[Bars] = []
     flags: list[np.ndarray] = []
     used: dict[date, str] = {}
@@ -2027,7 +2424,7 @@ def build_series(
         buy=np.concatenate([x.buy for x in parts]),
         sell=np.concatenate([x.sell for x in parts]),
     )
-    return Series.of(bars, np.concatenate(flags)), used
+    return Series.of(bars, np.concatenate(flags), sec), used
 
 
 def walls_for(rows: Sequence[WallRow], spot: Bars, sources: dict[date, str]) -> list[WallRow]:

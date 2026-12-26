@@ -38,7 +38,9 @@ import numpy as np
 
 from agentic_daytrade_lab.data.atomic import write_text
 from agentic_daytrade_lab.research import walls_history
+from agentic_daytrade_lab.research.downloads import date_range
 from agentic_daytrade_lab.research.harness import session
+from agentic_daytrade_lab.research.live_candle import SecondBars
 from agentic_daytrade_lab.research.playbook_replay import (
     HourlyWalls,
     Replay,
@@ -54,6 +56,8 @@ from agentic_daytrade_lab.research.playbook_replay import (
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DERIBIT_PERP,
+    DERIBIT_PERP_1S,
+    ONE_S,
     Bars,
     Finding,
     ResearchStore,
@@ -90,12 +94,16 @@ class Inputs:
     chains: list[walls_history.Chain]
     hourly: list[Any]
     days: list[date]
+    sec: SecondBars | None = None
+    """The perpetual's 1 s bars from `first` to `last` (`entry_model="live_candle"`)."""
 
     def series(self, perp: bool = True) -> tuple[Series, dict[date, str]]:
-        return build_series(self.spot, self.perp if perp else None, self.days)
+        return build_series(self.spot, self.perp if perp else None, self.days, sec=self.sec)
 
 
-def load(store: ResearchStore, first: date = FIRST, last: date = LAST) -> Inputs:
+def load(
+    store: ResearchStore, first: date = FIRST, last: date = LAST, seconds: bool = False
+) -> Inputs:
     a = datetime(first.year, first.month, first.day, tzinfo=UTC) - timedelta(days=WARM_DAYS)
     b = datetime(last.year, last.month, last.day, tzinfo=UTC) + timedelta(days=1)
     spot = store.load(BINANCE_SPOT, THIRTY, a, b)
@@ -104,7 +112,8 @@ def load(store: ResearchStore, first: date = FIRST, last: date = LAST) -> Inputs
     chains = [c for c in walls_history.load_chains(store.root) if a <= c.time < b]
     hourly = walls_history.load(store.root)
     days = [a.date() + timedelta(days=i) for i in range((b - a).days)]
-    return Inputs(spot, perp, dvol_t, dvol, chains, hourly, days)
+    sec = store.load_seconds(DERIBIT_PERP_1S, _midnight(first), b) if seconds else None
+    return Inputs(spot, perp, dvol_t, dvol, chains, hourly, days, sec)
 
 
 def replay(
@@ -726,6 +735,18 @@ def config_name(config: ReplayConfig) -> str:
                 f"{config.setup_min_net_usd:,.0f} USD, stop ≥ {config.min_stop_points:g} points, "
                 f"{config.arm_minutes} min)"
             )
+        elif name == "entry_model":
+            every = ", the first slices too" if config.live_candle_all else ""
+            market = (
+                f", breakout at market ≥ {config.breakout_min_net_usd:,.0f} USD"
+                if config.live_candle_breakout_market
+                else ""
+            )
+            parts.append(
+                f"live-candle entry (against ≥ max({config.adverse_frac:g} x last range, "
+                f"{config.adverse_vol_frac:g} x median range), {config.arm_candles} "
+                f"candle{'s' if config.arm_candles > 1 else ''}{every}{market})"
+            )
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
             parts.append(f"{name}={value}")
     return " + ".join(parts) or "baseline"
@@ -742,6 +763,12 @@ ENTRY_OPTIONS = frozenset(
         "setup_min_net_usd",
         "min_stop_points",
         "arm_minutes",
+        "adverse_frac",
+        "adverse_vol_frac",
+        "live_candle_breakout_market",
+        "breakout_min_net_usd",
+        "arm_candles",
+        "live_candle_all",
     }
 )
 """Options named with the rule they tune (`config_name`)."""
@@ -869,6 +896,9 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
             f"{sum(t.all_time_stops for t in filled)} "
             f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
         )
+    delays = live_delays(filled)
+    if cfg.entry_model == "live_candle":
+        lines += ["", live_delay_line(delays)]
     entry_lines, entry_sidecar = entry_context(run, filled)
     lines += entry_lines
     sidecar = {
@@ -888,8 +918,40 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
     if cfg.time_stop_all is not None:
         sidecar["time_stop_all_slices"] = sum(t.all_time_stops for t in filled)
         sidecar["time_stop_all_btc"] = sum(t.all_time_stops_btc for t in filled)
+    if cfg.entry_model == "live_candle":
+        sidecar["live_delays"] = delay_summary(delays)
     sidecar.update(entry_sidecar)
     return "\n".join(lines), sidecar
+
+
+def live_delays(trades: Sequence[ReplayTrade]) -> list[int]:
+    """The seconds from the arming to the fill of every slice entered on the running candle."""
+    return [d for t in trades for d in t.live_delays.values()]
+
+
+def delay_summary(delays: Sequence[int]) -> dict[str, Any]:
+    """The owner: "the good ones take at least 2-3 seconds to trigger": the share within 2 s
+    are the bad ones."""
+    n = len(delays)
+    return {
+        "fills": n,
+        "median_s": statistics.median(delays) if n else None,
+        "within_2s": sum(d <= 2 for d in delays),
+        "within_2s_share": sum(d <= 2 for d in delays) / n if n else None,
+        "histogram": {str(s): delays.count(s) for s in sorted(set(delays))},
+    }
+
+
+def live_delay_line(delays: Sequence[int]) -> str:
+    d = delay_summary(delays)
+    if not d["fills"]:
+        return "Live-candle fills: none."
+    hist = ", ".join(f"{s} s: {n}" for s, n in d["histogram"].items())
+    return (
+        f"Live-candle fills: {d['fills']}; seconds from the arming to the fill: median "
+        f"{d['median_s']:g}; within 2 s (the owner's bad ones): {d['within_2s']} "
+        f"({d['within_2s_share']:.0%}). By seconds: {hist}."
+    )
 
 
 def payoff(trades: Sequence[ReplayTrade]) -> float:
@@ -1005,10 +1067,17 @@ def run_single(
     store: ResearchStore, report: Path | None, config: ReplayConfig, first: date, last: date
 ) -> int:
     """One replay of `config` from `first` to `last`, C3-C5 out of the way."""
-    inputs = load(store, first, last)
+    live = config.entry_model == "live_candle"
+    inputs = load(store, first, last, seconds=live)
     if not inputs.chains:
         print("no option chains: run `adl-history import` first")
         return 1
+    if live:
+        have = set(store.days(DERIBIT_PERP_1S, ONE_S))
+        missing = [d for d in date_range(first, last) if d not in have]
+        print(f"1 s bars: {len(have & set(date_range(first, last)))} days of "
+              f"{len(date_range(first, last))}; without them a candle enters as closed_bar"
+              + (f" (missing {missing[0]} … {missing[-1]})" if missing else ""))  # fmt: skip
     run_, _ = replay(inputs, config, limits=False, first=first, last=last)
     text, sidecar = render_single(run_, first, last)
     print(text)

@@ -7,7 +7,9 @@ answers; the network calls are thin wrappers around them.
 import asyncio
 import json
 import logging
+import math
 import ssl
+import time
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -38,6 +40,9 @@ has no system CA store until "Install Certificates" runs, and `wss://` then fail
 Deribit (seen 2026-12-18), while the REST calls through httpx work."""
 
 PAGE = 1000  # Deribit's maximum `count` per trades request
+USER_AGENT = "research-client/1.0"
+"""A generic client name for the public REST calls: nothing about who runs them."""
+TOO_MANY_REQUESTS = 10028  # Deribit's error code when a client passes its rate limit
 
 
 def parse_trade(raw: Mapping[str, Any]) -> Trade:
@@ -74,17 +79,31 @@ def parse_chart(result: Mapping[str, Any], interval: timedelta) -> list[Candle]:
 
 
 class DeribitPublic:
-    """REST calls for history. One client, reused; Deribit allows ~20 public requests/s."""
+    """REST calls for history. One client, reused; Deribit allows ~20 public requests/s.
+
+    `min_interval` spaces the requests (a long download stays well under the limit); a "too many
+    requests" answer (HTTP 429 or error 10028) is waited out and asked again, `retries` times
+    with a doubling wait, before it is raised.
+    """
 
     def __init__(
         self,
         base_url: str = MAINNET,
         client: httpx.Client | None = None,
         history_url: str = HISTORY,
+        min_interval: float = 0.0,
+        retries: int = 5,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._base = base_url
         self._history = history_url
-        self._http = client or httpx.Client(timeout=15)
+        self._http = client or httpx.Client(timeout=15, headers={"User-Agent": USER_AGENT})
+        self._min_interval = min_interval
+        self._retries = retries
+        self._sleep = sleep
+        self._clock = clock
+        self._last = -math.inf
 
     def trades(self, instrument: str, start: datetime, end: datetime) -> Iterator[Trade]:
         """Every trade in [start, end), oldest first, paged by time."""
@@ -131,12 +150,35 @@ class DeribitPublic:
         return parse_chart(result, timedelta(minutes=minutes))
 
     def _get(self, method: str, base: str | None = None, **params: Any) -> Any:
-        response = self._http.get(f"{base or self._base}/{method}", params=params)
-        response.raise_for_status()
-        body = response.json()
-        if "error" in body:
-            raise RuntimeError(f"{method}: {body['error']}")
-        return body["result"]
+        url = f"{base or self._base}/{method}"
+        for attempt in range(self._retries + 1):
+            wait = self._last + self._min_interval - self._clock()
+            if wait > 0:
+                self._sleep(wait)
+            self._last = self._clock()
+            response = self._http.get(url, params=params)
+            if _too_many(response) and attempt < self._retries:
+                after = response.headers.get("Retry-After", "")
+                pause = float(after) if after.replace(".", "", 1).isdigit() else 2.0**attempt
+                log.warning("%s: too many requests; waiting %.0f s", method, pause)
+                self._sleep(pause)
+                continue
+            response.raise_for_status()
+            body = response.json()
+            if "error" in body:
+                raise RuntimeError(f"{method}: {body['error']}")
+            return body["result"]
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
+def _too_many(response: httpx.Response) -> bool:
+    if response.status_code == 429:
+        return True
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        return False
+    return isinstance(error, dict) and error.get("code") == TOO_MANY_REQUESTS
 
 
 def trades_channel(instrument: str) -> str:

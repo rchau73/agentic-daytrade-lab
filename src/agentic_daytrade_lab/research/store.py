@@ -4,6 +4,8 @@ Layout under a git-ignored root (`research-data/` in the repo root by default):
 
     candles/source=binance-spot/interval=30s/date=2026-12-19/part.parquet
     candles/source=deribit-perp/interval=30s/date=2026-12-19/part.parquet
+    candles/source=deribit-perp-1s/interval=1s/date=2026-12-19/part.parquet   (the same trades)
+    candles/source=deribit-perp-1s-live/interval=1s/date=2026-12-20/part.parquet (the recorder's)
     dvol/currency=BTC/resolution=1h/part.parquet
 
 A candle row has the price, the total volume and, when the source has the aggressor side
@@ -31,10 +33,17 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 
 from agentic_daytrade_lab.data.atomic import read_parquet, write_parquet, write_text
+from agentic_daytrade_lab.research.live_candle import SecondBars
 
 DEFAULT_ROOT = Path("research-data")
 BINANCE_SPOT = "binance-spot"
 DERIBIT_PERP = "deribit-perp"
+DERIBIT_PERP_1S = "deribit-perp-1s"
+"""1-second bars from the same public trades as `DERIBIT_PERP` (the owner's live-candle entry)."""
+DERIBIT_PERP_1S_LIVE = "deribit-perp-1s-live"
+"""1-second bars from the live recorder's raw trades (18/12 on): kept apart from the history's,
+so a download never skips a day a recorder gap left incomplete."""
+ONE_S = timedelta(seconds=1)
 
 SCHEMA = pa.schema(
     [
@@ -248,6 +257,32 @@ class ResearchStore:
             v=_floats(cols["volume"]),
             buy=_floats(cols["buy_volume"]),
             sell=_floats(cols["sell_volume"]),
+        )
+
+    def load_seconds(
+        self, source: str = DERIBIT_PERP_1S, start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> SecondBars:  # fmt: skip
+        """1 s bars starting in [start, end), prices only: a day is 86,400 rows, so the volumes
+        the entry model does not read are left on disk."""
+        pattern = self._candle_base(source, ONE_S) / "date=*" / "part.parquet"
+        if not self.days(source, ONE_S):
+            return SecondBars.empty()
+        lo = start or datetime(1970, 1, 1, tzinfo=UTC)
+        hi = end or datetime(2100, 1, 1, tzinfo=UTC)
+        with duckdb.connect() as db:
+            cols = db.execute(
+                "SELECT epoch_ms(start) AS ms, open, high, low, close "
+                "FROM read_parquet($p, hive_partitioning = false) "
+                "WHERE start >= $lo AND start < $hi ORDER BY start",
+                {"p": str(pattern), "lo": lo, "hi": hi},
+            ).fetchnumpy()
+        return SecondBars(
+            t=np.asarray(cols["ms"], dtype=np.int64) // 1000,
+            o=_floats(cols["open"]),
+            h=_floats(cols["high"]),
+            low=_floats(cols["low"]),
+            c=_floats(cols["close"]),
         )
 
     # DVOL
