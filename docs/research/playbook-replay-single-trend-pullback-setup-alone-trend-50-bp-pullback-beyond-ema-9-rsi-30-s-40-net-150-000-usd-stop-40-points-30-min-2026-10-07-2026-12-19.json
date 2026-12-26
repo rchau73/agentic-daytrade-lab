@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-26",
-  "doc": "docs/research/entry-filter.md",
+  "doc": "docs/research/live-candle-entry.md",
   "config": {
     "name": "trend pullback setup alone (trend ≥ 50 bp, pullback beyond EMA 9, RSI 30 s ≤ 40, net ≥ 150,000 USD, stop ≥ 40 points, 30 min)",
     "trend_pullback_setup": true,

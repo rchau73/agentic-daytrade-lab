@@ -1,0 +1,215 @@
+{
+  "updated": "2026-12-26",
+  "doc": "docs/research/live-candle-entry.md",
+  "config": {
+    "name": "trend pullback setup alone (trend ≥ 50 bp, pullback beyond EMA 9, RSI 30 s ≤ 40, net ≥ 150,000 USD, stop ≥ 0 points, 30 min) + live-candle entry (against ≥ max(0.25 x last range, 0.25 x median range), 1 candle)",
+    "trend_pullback_setup": true,
+    "only_trend_pullback": true,
+    "min_stop_points": 0.0,
+    "entry_model": "live_candle"
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 176,
+  "pnl_btc": -0.05050081119016303,
+  "mean_bp": -10.672084910069575,
+  "slices": {
+    "slices": 193,
+    "wins": 21,
+    "stopped": 171,
+    "stopped_median_points": -28.0,
+    "stopped_median_bp": -4.755596317809708,
+    "stopped_median_minutes": 0.5833333333333334,
+    "win_median_points": 282.0,
+    "win_median_bp": 43.03977386152212,
+    "win_median_minutes": 8.416666666666666,
+    "payoff": 2.9196325276723516
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 0,
+  "runner_goal_trades": 0,
+  "live_delays": {
+    "fills": 193,
+    "median_s": 6,
+    "within_2s": 41,
+    "within_2s_share": 0.21243523316062177,
+    "histogram": {
+      "1": 18,
+      "2": 23,
+      "3": 22,
+      "4": 19,
+      "5": 13,
+      "6": 13,
+      "7": 12,
+      "8": 7,
+      "9": 6,
+      "10": 9,
+      "11": 7,
+      "12": 5,
+      "13": 3,
+      "14": 4,
+      "15": 3,
+      "16": 3,
+      "17": 5,
+      "18": 4,
+      "19": 3,
+      "20": 5,
+      "22": 3,
+      "24": 5,
+      "28": 1
+    }
+  },
+  "in_sample": {
+    "n": 75,
+    "small": true,
+    "win": 0.13333333333333333,
+    "e_bp": -8.357239928336877,
+    "e_bp_ci": [
+      -11.898455994614324,
+      -4.816023862059432
+    ],
+    "gross_bp": 1.3427007337261474,
+    "e_r": -0.6086274049536471,
+    "pf": 0.2936649194285353,
+    "payoff": 1.9689883901040186,
+    "slices": 1.04
+  },
+  "out_of_sample": {
+    "n": 101,
+    "small": false,
+    "win": 0.0891089108910891,
+    "e_bp": -12.391029203435439,
+    "e_bp_ci": [
+      -17.79608855265125,
+      -6.985969854219629
+    ],
+    "gross_bp": -2.5405672946782256,
+    "e_r": -0.7122457766766329,
+    "pf": 0.22332772954868288,
+    "payoff": 3.170067564677119,
+    "slices": 1.1386138613861385
+  },
+  "all": {
+    "n": 176,
+    "small": false,
+    "win": 0.10795454545454546,
+    "e_bp": -10.672084910069575,
+    "e_bp_ci": [
+      -14.125657097220547,
+      -7.218512722918603
+    ],
+    "gross_bp": -0.8857655780286346,
+    "e_r": -0.6680902205446787,
+    "pf": 0.2522348250270865,
+    "payoff": 2.542831448382335,
+    "slices": 1.0965909090909092
+  },
+  "counts": {
+    "bot decisions not opened (the setup alone)": 5603,
+    "setup: armed": 850,
+    "live candle: setup entries armed": 864,
+    "live candle: a candle without the move against": 384,
+    "live candle: lapsed unfilled": 672,
+    "live candle: armed, not filled by the close": 288,
+    "live candle: filled": 193,
+    "setup: slice refused (C2 or the constitution)": 231,
+    "live candle: stopped in the fill's candle": 52,
+    "live candle: re-entries armed": 1
+  },
+  "splits": {
+    "Session (UTC; Asia 00-08, Europe 08-13, US 13-21)": {
+      "Asia 00-08": {
+        "n": 29,
+        "small": true,
+        "win": 0.034482758620689655,
+        "e_bp": -14.500234496344284,
+        "e_bp_ci": [
+          -16.390908446055676,
+          -12.609560546632892
+        ],
+        "gross_bp": -4.500388650116271,
+        "e_r": -0.95115599191284,
+        "pf": 0.019723367440745567,
+        "payoff": 0.5386750848208995,
+        "slices": 1.1724137931034482
+      },
+      "Europe 08-13": {
+        "n": 26,
+        "small": true,
+        "win": 0.038461538461538464,
+        "e_bp": -15.355306828771006,
+        "e_bp_ci": [
+          -19.421033992859837,
+          -11.289579664682176
+        ],
+        "gross_bp": -5.54973824906689,
+        "e_r": -0.9361896181932904,
+        "pf": 0.04237148053882271,
+        "payoff": 1.5484425495712537,
+        "slices": 1.0384615384615385
+      },
+      "US 13-21": {
+        "n": 97,
+        "small": true,
+        "win": 0.12371134020618557,
+        "e_bp": -9.729568301795869,
+        "e_bp_ci": [
+          -14.84738745942517,
+          -4.611749144166568
+        ],
+        "gross_bp": 0.03758420394003228,
+        "e_r": -0.644167749940105,
+        "pf": 0.26855320081488737,
+        "payoff": 2.59335409365125,
+        "slices": 1.1134020618556701
+      },
+      "late US 21-24": {
+        "n": 24,
+        "small": true,
+        "win": 0.20833333333333334,
+        "e_bp": -4.782251706500645,
+        "e_bp_ci": [
+          -18.406102966666456,
+          8.841599553665166
+        ],
+        "gross_bp": 4.802668992245341,
+        "e_r": -0.13229805138230707,
+        "pf": 0.8261622919494808,
+        "payoff": 2.6212497131530506,
+        "slices": 1.0
+      }
+    },
+    "Location (the decision's close; a setup trade: its first fill)": {
+      "between ranges": {
+        "n": 146,
+        "small": false,
+        "win": 0.1095890410958904,
+        "e_bp": -11.053550796864362,
+        "e_bp_ci": [
+          -15.0220221299711,
+          -7.085079463757625
+        ],
+        "gross_bp": -1.3111731440026857,
+        "e_r": -0.6678907927268849,
+        "pf": 0.2511255068864375,
+        "payoff": 2.493851316275941,
+        "slices": 1.1095890410958904
+      },
+      "in a range": {
+        "n": 30,
+        "small": true,
+        "win": 0.1,
+        "e_bp": -8.815617594334944,
+        "e_bp_ci": [
+          -15.018732086709349,
+          -2.612503101960538
+        ],
+        "gross_bp": 1.1845512430450802,
+        "e_r": -0.6690607692579417,
+        "pf": 0.2575776336165585,
+        "payoff": 2.8129231941110047,
+        "slices": 1.0333333333333334
+      }
+    }
+  }
+}
