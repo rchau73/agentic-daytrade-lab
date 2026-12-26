@@ -19,6 +19,7 @@
     adl-research weak-walls --report docs/research/weak-vs-strong-walls.md      # #280
     adl-research weak-walls --walls minute --data-root <copy of data/> --first 2026-12-20 \
         --last 2026-12-26 --report docs/research/weak-vs-strong-walls.md       # #287
+    adl-research htf-confluence --report docs/research/higher-timeframe-levels.md   # #296
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
@@ -64,6 +65,7 @@ from agentic_daytrade_lab.research import (
     exits_beyond_range,
     exits_per_slice,
     flow_exits,
+    htf_confluence,
     maker_orders,
     open_grid,
     open_ranges,
@@ -396,6 +398,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="--walls minute: skip pooling the hourly path's monthly days (no research store)",
     )
+    hc = sub.add_parser(
+        "htf-confluence", help="#296: M11 on history, 15 m / 1 h confluence and the flow"
+    )
+    hc.add_argument("--report", type=Path)
+    hc.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    hc.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
     return p
 
 
@@ -536,6 +544,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         first = args.first or playbook_study.FIRST
         last = args.last or playbook_study.LAST
         return weak_walls.run(store, args.report, first, last)
+    if args.command == "htf-confluence":
+        return htf_confluence.run(store, args.report, args.first, args.last)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":

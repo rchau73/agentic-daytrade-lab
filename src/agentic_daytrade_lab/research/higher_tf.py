@@ -185,12 +185,21 @@ class Replay:
     five: IndicatorSet
     atrs: list[float | None]
     sets: dict[timedelta, IndicatorSet]
+    walls_age: timedelta | None = None
+    """None: the newest row known, however old (the recorder's minute rows). Set: a row older
+    than this at the close counts as no row (#296: the rows repriced at each 5-minute close)."""
 
     @classmethod
-    def of(cls, day: DayData, fractal: int = HIGHER_FRACTAL) -> "Replay":
+    def of(
+        cls, day: DayData, fractal: int = HIGHER_FRACTAL, walls_age: timedelta | None = None
+    ) -> "Replay":
         series = [*day.warmup, *day.candles]
         return cls(
-            day, indicator_set(series, SWING_FRACTAL), atr(series), higher_sets(series, fractal)
+            day,
+            indicator_set(series, SWING_FRACTAL),
+            atr(series),
+            higher_sets(series, fractal),
+            walls_age,
         )
 
     def decide(self, i: int) -> playbook.Decision:
@@ -198,6 +207,8 @@ class Replay:
         candle = self.day.candles[i]
         now = candle.end
         row = known_walls(self.day.walls, now)
+        if row is not None and self.walls_age is not None and now - row.time > self.walls_age:
+            row = None
         return playbook.decide(candle, row, playbook.higher_timeframe_levels(self.sets, now), now)
 
     def signal(self, i: int, decision: playbook.Decision | None = None) -> Signal | None:
@@ -209,11 +220,13 @@ class Replay:
         return _signal(self.day, i, k, decision, self.five, self.atrs, self.sets[FIFTEEN_MIN])
 
 
-def signals_of_day(day: DayData, fractal: int = HIGHER_FRACTAL) -> tuple[list[Signal], int]:
+def signals_of_day(
+    day: DayData, fractal: int = HIGHER_FRACTAL, walls_age: timedelta | None = None
+) -> tuple[list[Signal], int]:
     """(the day's signals taken, the look-to decisions skipped while a trade was open)."""
     if not day.candles:
         return [], 0
-    replay = Replay.of(day, fractal)
+    replay = Replay.of(day, fractal, walls_age)
     skipped = 0
     busy = -1  # the day's candle index the open trade ended on
     out: list[Signal] = []
@@ -704,11 +717,13 @@ def report(
 # --- reading the stores (read-only) ------------------------------------------------------------
 
 
-def study(days: Sequence[DayData], fractal: int = HIGHER_FRACTAL) -> tuple[list[Signal], int]:
+def study(
+    days: Sequence[DayData], fractal: int = HIGHER_FRACTAL, walls_age: timedelta | None = None
+) -> tuple[list[Signal], int]:
     signals: list[Signal] = []
     skipped = 0
     for d in days:
-        found, n = signals_of_day(d, fractal)
+        found, n = signals_of_day(d, fractal, walls_age)
         signals += found
         skipped += n
     return signals, skipped
