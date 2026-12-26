@@ -80,12 +80,20 @@ of the break-even moves (`ExitMeta.own_stops`). The resting exits pass the guard
 (`exit_orders.rest_calls` with the last 30 s close): none is placed or moved on the wrong side of
 the market; a skipped one is journaled once per price.
 
-**Re-entries v3.31 (#267, PRD v3.31 §7; `ReentrySettings.rules`, off live: `enabled=False`).** The
-5-minute close only arms the re-entry (`reentry.assess` with the strong trend, none after X5 or
-beyond it, no VWAP cross or retest in the first UTC hour). From the next 30 s close, while the
-gate is go, its stop entry rests at that close with its own stop one tick beyond that 30 s
-candle (`reentry.entry_stop`), moved with each 30 s close, cancelled at the next 5-minute close or
-on a no-go gate. Once filled, `_reentry_time_stop` reads the 3rd 30 s close after the fill
+**Re-entries v3.31 (#267, PRD v3.31 §7) with the 30 s entry of v3.34 (live on testnet:
+`ReentrySettings.enabled=True`).** The 5-minute close only arms the re-entry (`reentry.assess` with
+the strong trend, none after X5 or beyond it, no VWAP cross or retest in the first UTC hour). Each
+30 s close inside the arming is an entry candle (`_reentry_30s`): the bot watches the next candle
+(`reentry.Watch`, `_reentry_watch`, once per flow second, from the one-second rows the gate reads)
+for a move against the trade of max(1/4 of the entry candle's range, 1/4 of the median range of
+the last 20 closed 30 s candles); only then, with the gate go and the price still on that side,
+a stop order at the entry candle's close, no tick added. Its own stop follows the running
+candle's high (a short; the low for a long) one tick beyond it until the fill, and is set as of
+the fill (`reentry.fill_stop`). No move by the next 30 s close: no order; an order unfilled then:
+cancelled; either way that close is the next entry candle, until the next 5-minute close lapses
+the arming (`reentry lapsed`). The journal's `reentry` lines: `armed`, `adverse move`, `no
+pullback`, `not placed`, `filled` (seconds from the order), `stop`, `lapsed`; the order itself is
+the entries' `slice` line. Once filled, `_reentry_time_stop` reads the 3rd 30 s close after the fill
 (`reentry.time_stop_at`): a close not beyond the entry in the trade's favour closes that slice at
 market (reduce-only), journaled `reentry time stop`. The timers live in memory: a restart in
 those 90 s leaves the slice to its stop and exits. `rules="v3.30"` keeps #262's entry at the
@@ -166,7 +174,13 @@ from agentic_daytrade_lab.execution.client import (
     DeribitOrderClient,
     TradingHalted,
 )
-from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, EntryRequest, Fill
+from agentic_daytrade_lab.execution.state import (
+    OPEN_STATES,
+    Adoption,
+    Entry,
+    EntryRequest,
+    Fill,
+)
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
@@ -214,6 +228,9 @@ ACCOUNT_STALE = timedelta(minutes=1)
 """No balance read for this long: the connection is degraded (C10), no new entry."""
 FLOW_WAIT = timedelta(seconds=2)
 """How long a 30 s close waits for the flow row of its last second before it is read anyway."""
+FILL_STOP_WAIT = timedelta(seconds=3)
+"""v3.34: how long a re-entry's fill waits for the flow to cover its second before its stop is
+set with what the bot has seen."""
 SIGNAL_LABELS = {Action.LOOK_TO_BUY: "Look to buy", Action.LOOK_TO_SELL: "Look to sell"}
 CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
 """The 5-minute signal of a confirmed trend continuation (#143)."""
@@ -338,6 +355,8 @@ class OpenTrade:
     re_state: reentry.State = field(default_factory=reentry.State)  # #262: its re-entries
     re_timers: dict[str, datetime | None] = field(default_factory=dict)
     """#267: each filled re-entry's label -> the 30 s close its time stop reads (None: done)."""
+    re_watch: reentry.Watch | None = None
+    """v3.34: the candle running after the re-entry's entry candle, while armed."""
     guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
     stop_closed: dict[str, str] = field(default_factory=dict)
     """C7 (#281): entry label -> the market close sent because its stop could not be placed."""
@@ -423,6 +442,8 @@ class Bot:
         """Re-entries (#262, §7): the trend-following RSI, the VWAP retest."""
         self.last_price: float | None = None
         """The last 30 s close: the guard keeps the resting exits on the right side of it."""
+        self.re_second: datetime | None = None
+        """v3.34: the second the re-entry's watch last read the flow (once a second)."""
         self.manual = ManualDesk(self, manual_channel or Channel(journal.root, stores.asset))
         """The owner's manual trades from the monitor (#269, C13): executed here, one writer."""
         """Defended levels in shadow mode (#178): built without the order client, it only
@@ -604,6 +625,7 @@ class Bot:
         for candle in self._new_closes(now):
             await self._on_30s(candle, now)
         await self._on_flow(now)
+        await self._reentry_watch(now)
         await self._sync(now)
         await self.manual.sync(now)
         await self._lift_stop_halt(now)
@@ -1437,8 +1459,14 @@ class Bot:
         trade = self.trade
         if trade is None or not ind.candles:
             return
+        arm = trade.pb_arm
         await self._pullback_cancel(trade, "not filled by the next 5-minute close", now)
-        trade.pb_arm = None
+        if isinstance(arm, reentry.Signal) and arm.on_30s:  # v3.34: armed, never filled
+            self.journal.write(now, reentry.EVENT, trade=trade.trade, status="lapsed",
+                               reason=f"re-entry at {arm.level} armed at {arm.time:%H:%M} UTC: "
+                               "no fill by the next 5-minute close, the arming lapses",
+                               level=arm.level, touch_time=arm.time)  # fmt: skip
+        trade.pb_arm, trade.re_watch = None, None
         armed = await self._reentry_5m(trade, ind, now)
         if settings.mode == "off":
             return
@@ -1552,6 +1580,9 @@ class Bot:
                     self._write_shadow(line, now)
         if trade.pb_arm is None or candle.end <= _arm_time(trade.pb_arm):
             return
+        if isinstance(trade.pb_arm, reentry.Signal) and trade.pb_arm.on_30s:
+            await self._reentry_30s(trade, trade.pb_arm, candle, now)
+            return
         label = trade.pb_label
         entry = self.client.state.entries.get(label) if label else None
         if entry is not None and entry.filled > EPSILON:
@@ -1563,9 +1594,166 @@ class Bot:
         if entry is not None and entry.state not in OPEN_STATES:
             trade.pb_label = entry = None
         if entry is None:
-            await self._pullback_place(trade, candle.close, now, candle)
+            await self._pullback_place(trade, candle.close, now, candle=candle)
         else:
             await self._pullback_move(trade, entry.label, candle.close, now, candle)
+
+    async def _reentry_30s(
+        self, trade: OpenTrade, arm: reentry.Signal, candle: Candle, now: datetime
+    ) -> None:
+        """v3.34, at a 30 s close of an armed re-entry: a fill ends the arming (its stop set as
+        of the fill); an order still unfilled is cancelled; a watch whose move against never
+        came is journaled; then this close is the next entry candle, unless it is the 5-minute
+        close that ends the arming."""
+        watch = trade.re_watch
+        label = trade.pb_label
+        entry = self.client.state.entries.get(label) if label else None
+        if entry is not None and entry.filled > EPSILON:
+            if watch is not None and not watch.done:
+                rows = self.stores.flow_rows(now)
+                await self._reentry_filled(trade, watch, entry, rows, now, final=True)
+            if entry.state in OPEN_STATES:  # a part fill is the slice: the rest is cancelled
+                with contextlib.suppress(*ERRORS):
+                    await self.client.cancel_entry(entry.label)
+            trade.pb_arm, trade.pb_label, trade.re_watch = None, None, None
+            return
+        if entry is not None and entry.state in OPEN_STATES:
+            await self._pullback_cancel(
+                trade, "not filled by the next 30 s close, the watch starts again from it", now
+            )
+        elif watch is not None and not watch.reached:
+            self.journal.write(now, reentry.EVENT, trade=trade.trade, status="no pullback",
+                               reason=f"no move against of {watch.threshold:g} on the 30 s "
+                               f"candle after {watch.start:%H:%M:%S} (it reached "
+                               f"{watch.adverse:g}): no order", **watch.data())  # fmt: skip
+        trade.pb_label, trade.re_watch = None, None
+        if candle.end >= arm.time + FIVE_MIN or self.mode is not None:
+            return  # the 5-minute close lapses the arming (`_pullback_5m`)
+        settings = self.reentry_settings
+        since = candle.end - settings.adverse_median_candles * THIRTY_S
+        recent = [c for c in self.stores.closed(THIRTY_S, since, candle.end) if c.end < candle.end]
+        watch = reentry.start_watch(trade.direction, candle, [*recent, candle], settings)
+        trade.re_watch = watch
+        median = "none" if watch.median_range is None else f"{watch.median_range:g}"
+        self.journal.write(now, reentry.EVENT, trade=trade.trade, status="armed",
+                           reason=f"re-entry at {arm.level}: the entry candle closed at "
+                           f"{candle.close:g}; waiting for the next 30 s candle to move against "
+                           f"the trade by {watch.threshold:g} (max({settings.adverse_frac:g} x "
+                           f"its range {watch.entry_range:g}, {settings.adverse_vol_frac:g} x the "
+                           f"median range {median})) before a {trade.direction}-stop at "
+                           f"{candle.close:g}", level=arm.level, **watch.data())  # fmt: skip
+
+    async def _reentry_watch(self, now: datetime) -> None:
+        """v3.34, once per second while a re-entry's watch runs: the running candle's extremes
+        from the flow's one-second rows (`reentry.observe`); the move against places the stop
+        order at the entry candle's close (with the gate go and the price still on that side);
+        while it rests, its own stop follows the running extreme and a no-go gate cancels it; a
+        fill sets its stop as of the fill."""
+        trade = self.trade
+        watch = trade.re_watch if trade is not None else None
+        if trade is None or watch is None or watch.done or now < watch.start:
+            return
+        second = now.replace(microsecond=0)
+        if self.re_second == second:
+            return
+        self.re_second = second
+        rows = self.stores.flow_rows(now)  # the one read a second, as the build's gate
+        entry = self.client.state.entries.get(watch.label) if watch.label else None
+        if entry is not None and entry.filled > EPSILON:
+            await self._reentry_filled(trade, watch, entry, rows, now, final=False)
+            return
+        watch = trade.re_watch = reentry.observe(watch, rows)
+        tick = self.reentry_settings.tick
+        if entry is not None and entry.state in OPEN_STATES:
+            gate = entries.flow_gate(rows, trade.direction, now, self.entry_settings)
+            if not gate.go:
+                trade.re_watch = replace(watch, stopped=True, label=None)
+                await self._pullback_cancel(trade, f"flow gate {gate.reason}", now)
+                return
+            stop = reentry.fill_stop(watch, tick)
+            if entry.stop is None and stop != entry.request.stop_price:
+                with contextlib.suppress(*ERRORS):  # before the fill: only the request changes
+                    await self.client.move_stop(entry.label, stop)
+            return
+        if entry is not None:  # cancelled or refused by the exchange, unfilled
+            trade.pb_label = None
+            trade.re_watch = replace(watch, stopped=True, label=None)
+            return
+        if watch.stopped or self.mode is not None or now >= watch.end:
+            return  # past the candle, its close (waiting for the flow) restarts the watch
+        if not watch.reached:
+            if not watch.adverse_reached:
+                return
+            watch = trade.re_watch = replace(watch, reached=True)
+            self.journal.write(now, reentry.EVENT, trade=trade.trade, status="adverse move",
+                               reason=f"the 30 s candle after {watch.start:%H:%M:%S} moved "
+                               f"against the trade by {watch.adverse:g} (>= {watch.threshold:g}):"
+                               f" a {trade.direction}-stop at {watch.close:g}",
+                               **watch.data())  # fmt: skip
+        if not watch.far_side:
+            return  # the price is back across the trigger: wait for it on the far side
+        why = await self._pullback_place(trade, watch.close, now, reentry.fill_stop(watch, tick))
+        if trade.pb_arm is None:  # a C-rule refusal spends the signal
+            trade.re_watch = None
+        elif why is None and trade.pb_label is not None:
+            trade.re_watch = replace(watch, placed_at=now, label=trade.pb_label)
+        elif why is not None and why != watch.why:
+            stopped = why.startswith("the order client")
+            trade.re_watch = replace(watch, why=why, stopped=stopped)
+            self.journal.write(now, reentry.EVENT, trade=trade.trade, status="not placed",
+                               reason=f"the move against came, no order yet: {why}",
+                               **watch.data())  # fmt: skip
+
+    async def _reentry_filled(
+        self,
+        trade: OpenTrade,
+        watch: reentry.Watch,
+        entry: Entry,
+        rows: list[FlowRow],
+        now: datetime,
+        *,
+        final: bool,
+    ) -> None:
+        """v3.34: the re-entry filled. Its stop is one tick beyond the running candle's extreme
+        as of the fill (the rows whose second ended by it), moved there when it differs; then the
+        `filled` and `stop` lines. Until the flow covers the fill's second it waits (`final`: the
+        30 s close, no more waiting)."""
+        state = self.client.state
+        times = [f.timestamp_ms for f in state.fills
+                 if f.kind == "entry" and f.label == entry.label and f.timestamp_ms]  # fmt: skip
+        fill_at = datetime.fromtimestamp(min(times) / 1000, UTC) if times else now
+        watch = reentry.observe(watch, rows, until=fill_at)
+        covered = any(r.end > fill_at for r in rows)  # the fill's own second is written
+        if not final and not covered and now - fill_at < FILL_STOP_WAIT:
+            trade.re_watch = watch
+            return
+        stop = reentry.fill_stop(watch, self.reentry_settings.tick)
+        current = entry.stop.trigger_price if entry.stop is not None else entry.request.stop_price
+        if stop != current:
+            try:
+                await self.client.move_stop(entry.label, stop)
+            except ERRORS as error:
+                reason = f"re-entry stop not moved to {stop:g}: {error}"
+                self.journal.write(now, bj.ERROR, trade=trade.trade, reason=reason)
+        fills = [f for f in state.fills if f.kind == "entry" and f.label == entry.label]
+        amount = sum(f.amount for f in fills)
+        price = sum(f.price * f.amount for f in fills) / amount if amount > 0 else None
+        seconds = None if watch.placed_at is None else (fill_at - watch.placed_at).total_seconds()
+        after = "" if seconds is None else f", {seconds:.1f} s after the order"
+        shown = "" if price is None else f" at {price:g}"
+        self.journal.write(now, reentry.EVENT, trade=trade.trade, status="filled",
+                           reason=f"re-entry filled{shown}{after}", label=entry.label,
+                           fill_price=price, amount=amount, fill_time=fill_at,
+                           placed_at=watch.placed_at, seconds=seconds,
+                           **watch.data())  # fmt: skip
+        side = "low" if trade.direction == "buy" else "high"
+        extreme = watch.low if trade.direction == "buy" else watch.high
+        seen = "unknown" if extreme is None else f"{extreme:g}"
+        self.journal.write(now, reentry.EVENT, trade=trade.trade, status="stop",
+                           reason=f"re-entry stop {stop:g}: one tick beyond the running 30 s "
+                           f"candle's {side} {seen} as of the fill", label=entry.label,
+                           stop=stop, **watch.data())  # fmt: skip
+        trade.re_watch = replace(watch, done=True)
 
     async def _reentry_time_stop(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
         """#267: each re-entered slice filled since its timer was set: at the `time_stop_candles`
@@ -1601,18 +1789,25 @@ class Bot:
                                    reason=f"{reentry.TIME_STOP}: {error}")  # fmt: skip
 
     def _pullback_order(
-        self, trade: OpenTrade, price: float, now: datetime, candle: Candle | None = None
+        self,
+        trade: OpenTrade,
+        price: float,
+        now: datetime,
+        candle: Candle | None = None,
+        own_stop: float | None = None,
     ) -> tuple[float, float, float, str | None]:
         """The pullback entry at `price`: its limit, its own stop (from the trigger: a stop entry
-        fills at or beyond it), its amount after `check_order` and C2 (every open slice to its own
-        stop), or why not (amount 0)."""
+        fills at or beyond it; `own_stop`: the caller's, v3.34's re-entry), its amount after
+        `check_order` and C2 (every open slice to its own stop), or why not (amount 0)."""
         check = trade.pb_arm
         assert check is not None
         settings = self.entry_settings
         offset = settings.limit_offset_ticks * settings.tick
         limit = price + offset if trade.direction == "buy" else price - offset
         again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
-        if isinstance(check, reentry.Signal):
+        if own_stop is not None:
+            stop = own_stop
+        elif isinstance(check, reentry.Signal):
             bar = candle if candle is not None and check.on_30s else None
             stop = (
                 check.stop
@@ -1653,9 +1848,16 @@ class Bot:
         return limit, stop, amount, refused
 
     async def _pullback_place(
-        self, trade: OpenTrade, price: float, now: datetime, candle: Candle | None = None
-    ) -> None:
-        limit, stop, amount, why = self._pullback_order(trade, price, now, candle)
+        self,
+        trade: OpenTrade,
+        price: float,
+        now: datetime,
+        own_stop: float | None = None,
+        candle: Candle | None = None,
+    ) -> str | None:
+        """Place the pullback entry (or a re-entry's) at `price`; None when it went out, else
+        why not (a C-rule refusal also spends the signal: `pb_arm` None)."""
+        limit, stop, amount, why = self._pullback_order(trade, price, now, candle, own_stop)
         if why is not None:
             if why.startswith("refused"):  # C2-C5 or check_order: the signal is spent
                 what = _arm_name(trade.pb_arm)
@@ -1663,7 +1865,7 @@ class Bot:
                                   trade.build.orders + 1, rule=what, detail=why,
                                   **_arm_flag(trade.pb_arm))  # fmt: skip
                 trade.pb_arm = None
-            return
+            return why
         number = trade.build.orders + 1
         trade.build = replace(trade.build, orders=number)
         check = trade.pb_arm
@@ -1688,13 +1890,14 @@ class Bot:
                               f"{_arm_name(check)} not sent: the order client refused ({error})",
                               number, rule="order client", detail=str(error),
                               **_arm_flag(check))  # fmt: skip
-            return
+            return f"the order client refused ({error})"
         self.entry_orders.labels[(trade.trade, number)] = entry.label
         trade.pb_label = entry.label
         if isinstance(check, reentry.Signal):  # its own stop: no break-even move (#262)
             trade.meta = replace(trade.meta, own_stops=trade.meta.own_stops | {entry.label})
             self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
         self._journal_late(trade, now)
+        return None
 
     async def _pullback_move(
         self, trade: OpenTrade, label: str, price: float, now: datetime,

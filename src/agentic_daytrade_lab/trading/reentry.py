@@ -40,8 +40,25 @@ stop.md`, the 30-second entry and stop, the time stop, the strong trend, X5, the
       pullback. It is an exception to the DCA order (§3), within C2 (at most 5 slices open), and
       it adds one exit (one exit per slice). On the same candle as a pullback slice (#222), one
       slice is added, not two.
+    - **v3.34 (`decisions/2026-12-26-reentries-live-with-the-30s-pullback-entry.md`), live on
+      testnet: `enabled = True` by default.** The owner's 30-second entry replaces the stop at
+      each 30 s close (the bot; the replay keeps v3.31's for its comparison):
+      - after a 30 s close inside the arming (the *entry candle*), the bot watches the next
+        candle (`Watch`, `start_watch`); it needs a move against the trade of at least
+        `adverse_threshold`: max(`adverse_frac` x the entry candle's range, `adverse_vol_frac`
+        x the median range of the last `adverse_median_candles` closed 30 s candles), both 1/4;
+      - only then a stop order **at the entry candle's close**, no tick added (a sell-stop for a
+        short, a buy-stop for a long);
+      - no such move by the next 30 s close: no order, that close is the next entry candle; an
+        order resting unfilled at the next 30 s close is cancelled and the watch starts again
+        from that close; at the next 5-minute close the arming lapses;
+      - the slice's stop: one tick beyond the running fill candle's high (a short; the low for a
+        long) as of the fill (`fill_stop`).
+      The bot reads the running candle from the flow's one-second rows it already reads for the
+      gate (`observe`: each second's top of book, `row_price`), once per second while it
+      watches.
     - Unchanged: the RSI table, the flow gate, C2, C4 (no re-entries after the day's target),
-      one exit per slice, `enabled = False` by default (off live until the owner approves).
+      one exit per slice.
 
 **How each condition is read** (`assess`, at a 5-minute close, a short; a long mirrors it):
 
@@ -67,12 +84,12 @@ stop.md`, the 30-second entry and stop, the time stop, the strong trend, X5, the
   `Intent.REENTRY` (C4 refuses re-entries once the day's target is reached) and C2's drawdown
   cap, every open slice to its own stop (`pullback.slice_amount`).
 
-**Its entry** (the bot and the replay). v3.31: nothing at the 5-minute close; from the next
-30-second close, a stop at that close with its stop one tick beyond that candle
-(`entry_stop`), moved to each next 30-second close while the gate is go, until the next 5-minute
-close: an unfilled one is then cancelled. v3.30: the same from the 5-minute close itself, its stop
-`Signal.stop`, fixed from the touch candle. Either way the break-even moves leave the slice out
-(`exits.Position.own_stops`).
+**Its entry.** The bot, v3.34: the 30-second entry above (`Watch`). The replay, v3.31: nothing
+at the 5-minute close; from the next 30-second close, a stop at that close with its stop one tick
+beyond that candle (`entry_stop`), moved to each next 30-second close while the gate is go, until
+the next 5-minute close: an unfilled one is then cancelled. v3.30: the same from the 5-minute
+close itself, its stop `Signal.stop`, fixed from the touch candle. Either way the break-even moves
+leave the slice out (`exits.Position.own_stops`).
 
 The same RSI table is the trend continuation's (§2, `continuation.py`, through `rsi_filter`).
 
@@ -80,12 +97,16 @@ Pure: no clock, no I/O.
 """
 
 import math
+import statistics
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import IndicatorSet
 from agentic_daytrade_lab.trading.entries import EPSILON, Direction
 
@@ -102,11 +123,10 @@ Rules = Literal["v3.31", "v3.30"]
 class ReentrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook, PRD v3.31 §7). E5 (M7) calibrates them; the owner approves."""
 
-    version: str = "2026-12-24-reentry-on-30s-with-a-time-stop"
-    enabled: bool = False
-    """Off live (2026-12-23, kept by 2026-12-24): the v3.30 re-entries lost in the full replay
-    (-7.0 bp each). The owner approves turning them on with the v3.31 replay
-    (`research/averages_pullbacks.py --reentry-v331`), which runs them on."""
+    version: str = "2026-12-26-reentries-live-with-the-30s-pullback-entry"
+    enabled: bool = True
+    """On live (testnet) since PRD v3.34 (2026-12-26): the owner turned them on to compare the
+    live trades with the replay of the 30-second entry. Off from 2026-12-23 to 2026-12-26."""
     rules: Rules = "v3.31"
     """v3.31 (#267): armed at the 5-minute close, entered on 30 s with a 30 s stop, the time
     stop, the strong trend, none after or beyond X5, no VWAP in the first UTC hour. v3.30 (#262):
@@ -124,6 +144,14 @@ class ReentrySettings(BaseModel, frozen=True):
     """A re-entry at SMA 20 needs the RSI within these bounds, both included."""
     vwap_retest_max_candles: int | None = Field(default=None, ge=1)
     """The retest within this many 5-minute candles of the cross; None: no limit (for now)."""
+    adverse_frac: float = Field(default=0.25, ge=0)
+    """v3.34: the move against needed on the candle after the entry candle, as a fraction of the
+    entry candle's range (the owner's "usually about 1/4 of the previous candle")."""
+    adverse_vol_frac: float = Field(default=0.25, ge=0)
+    """v3.34: ... or this fraction of the median range of the recent 30 s candles, whichever is
+    larger ("if the previous candle is too small, it can be even bigger than it")."""
+    adverse_median_candles: int = Field(default=20, ge=1)
+    """v3.34: the recent closed 30 s candles of that median, the entry candle included."""
     max_slices: int = Field(default=5, ge=1)
     """C2: at most this many slices open, the re-entry's working entry included."""
     tick: float = Field(default=0.5, gt=0)
@@ -474,3 +502,131 @@ def time_stop_reason(direction: Direction, entry: float, close: float, n: int) -
         f"{TIME_STOP}: the 30 s close {close:g}, {n} closes after the fill at {entry:g}, is not "
         f"{side} the entry: the re-entered slice closes at market"
     )
+
+
+# --- v3.34: the owner's 30-second entry on the running candle (the bot) -----------------------
+
+
+def adverse_threshold(
+    entry_range: float, recent_ranges: Sequence[float], settings: ReentrySettings
+) -> tuple[float, float | None]:
+    """The move against the next candle needs (v3.34): max(`adverse_frac` x the entry candle's
+    range, `adverse_vol_frac` x the median of `recent_ranges`), never under one tick (a flat
+    candle and no history would otherwise take any print); and that median (None: no candles)."""
+    median = statistics.median(recent_ranges) if recent_ranges else None
+    vol = 0.0 if median is None else settings.adverse_vol_frac * median
+    return max(settings.adverse_frac * entry_range, vol, settings.tick), median
+
+
+def row_price(row: FlowRow) -> float | None:
+    """A one-second flow row's price: the middle of its top of book at the second's end (one
+    side when only one is known; None when neither is)."""
+    bid, ask = row.best_bid, row.best_ask
+    if bid is not None and ask is not None:
+        return (bid + ask) / 2
+    return bid if bid is not None else ask
+
+
+@dataclass(frozen=True)
+class Watch:
+    """v3.34: the candle running after one entry candle, as the bot watches it. A short waits for
+    it to rise `threshold` above `close` (a long: to fall), then rests a stop order at `close`."""
+
+    direction: Direction
+    start: datetime  # the entry candle's close: the running candle's open
+    close: float  # the entry candle's close: the stop order's trigger
+    threshold: float
+    entry_range: float
+    median_range: float | None
+    high: float | None = None  # the running candle's high and low so far (`observe`)
+    low: float | None = None
+    last: float | None = None  # its last price seen
+    seen: datetime | None = None  # the newest flow second read into it
+    reached: bool = False  # the move against came
+    placed_at: datetime | None = None  # the stop order went out
+    label: str | None = None  # its entry order
+    why: str | None = None  # why no order went out yet (journaled once)
+    stopped: bool = False  # cancelled inside the candle (the gate): no new order in it
+    done: bool = False  # filled and its stop set
+
+    @property
+    def end(self) -> datetime:
+        return self.start + THIRTY_S
+
+    @property
+    def adverse(self) -> float:
+        """The move against so far: the running high above the close for a short (the low under
+        it for a long), 0 when none."""
+        if self.direction == "buy":
+            return 0.0 if self.low is None else max(self.close - self.low, 0.0)
+        return 0.0 if self.high is None else max(self.high - self.close, 0.0)
+
+    @property
+    def adverse_reached(self) -> bool:
+        return self.adverse >= self.threshold - EPSILON
+
+    @property
+    def far_side(self) -> bool:
+        """The last price on the adverse side of the trigger (above it for a short): a stop
+        order there rests instead of triggering at once."""
+        if self.last is None:
+            return False
+        if self.direction == "buy":
+            return self.last < self.close - EPSILON
+        return self.last > self.close + EPSILON
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "entry_candle": self.start,
+            "trigger": self.close,
+            "threshold": round(self.threshold, 2),
+            "entry_range": round(self.entry_range, 2),
+            "median_range": None if self.median_range is None else round(self.median_range, 2),
+            "high": self.high,
+            "low": self.low,
+            "adverse": round(self.adverse, 2),
+        }
+
+
+def start_watch(
+    direction: Direction, entry: Candle, recent: Sequence[Candle], settings: ReentrySettings
+) -> Watch:
+    """The watch on the candle after `entry` (a closed 30 s candle): the threshold from its range
+    and the median range of the last `adverse_median_candles` of `recent` (closed 30 s candles
+    up to and including `entry`)."""
+    ranges = [c.high - c.low for c in recent if c.end <= entry.end]
+    ranges = ranges[-settings.adverse_median_candles :]
+    span = entry.high - entry.low
+    threshold, median = adverse_threshold(span, ranges, settings)
+    return Watch(direction, entry.end, entry.close, threshold, span, median)
+
+
+def observe(watch: Watch, rows: Iterable[FlowRow], until: datetime | None = None) -> Watch:
+    """The running candle's high, low and last price with the one-second rows not yet read: rows
+    inside the candle, newer than `watch.seen`, and (with `until`, the fill's time) only those
+    whose second ended by it (a row's price is its top of book at the second's end). A min and a
+    max per row: nothing else."""
+    high, low, last, seen = watch.high, watch.low, watch.last, watch.seen
+    for row in rows:
+        t = row.time
+        if t < watch.start or t >= watch.end or (seen is not None and t <= seen):
+            continue
+        if until is not None and row.end > until:
+            continue
+        price = row_price(row)
+        if price is None:
+            continue
+        high = price if high is None else max(high, price)
+        low = price if low is None else min(low, price)
+        last, seen = price, t
+    if seen == watch.seen:
+        return watch
+    return replace(watch, high=high, low=low, last=last, seen=seen)
+
+
+def fill_stop(watch: Watch, tick: float) -> float:
+    """The slice's stop as of the fill: one tick beyond the running candle's high for a short
+    (its low for a long), the trigger counted in (the candle opened at it)."""
+    high = watch.close if watch.high is None else max(watch.high, watch.close)
+    low = watch.close if watch.low is None else min(watch.low, watch.close)
+    return reentry_stop(watch.direction, high, low, tick)
