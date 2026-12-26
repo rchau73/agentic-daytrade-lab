@@ -46,6 +46,14 @@ interest is reported as a multiple of the median daily expiry's.
 
 **Load:** the live bot runs on this machine. One process; the study stops (exit 3) when the
 1-minute load average passes 10 (checked each day of candles).
+
+**#287, the per-minute walls** (`--walls minute`, `run_minute`): the same touches and outcomes
+on the live recorder's walls rows (one a minute; a touch candle uses the last row of a minute
+before its open, at most 30 minutes old, never one whose expiry has settled) and its 5-minute
+perpetual candles, whose no-trade filler candles (its outages) are dropped or patched from the
+exchange's. It covers the last hours before the Friday settlement that the rebuilt chains miss,
+splits the monthly day from its controls, and measures the candidate rule's case: the row's
+largest-GEX wall beyond the touched range on its side (`Touch.toward_big`). The load limit is 8.
 """
 
 import bisect
@@ -54,7 +62,7 @@ import math
 import statistics
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +71,7 @@ import numpy as np
 from agentic_daytrade_lab.data.atomic import write_text
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.indicators import indicator_set
+from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import WallRow, snapshot
 from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research import walls_history
@@ -166,6 +175,8 @@ class Touch:
     x1: bool  # X1 reached before a pass-through, within the horizon
     x2: bool
     monthly: Target | None = None  # the monthly's nearest ranked wall beyond (days before it)
+    big: Target | None = None  # the row's largest-GEX ranked wall, either side (#287)
+    big_side: str | None = None
 
     @property
     def day(self) -> date:
@@ -188,6 +199,16 @@ class Touch:
         return days_to_monthly(self.expiry)
 
     @property
+    def toward_big(self) -> bool:
+        """The #287 rule's case: the big wall lies beyond the touched range on its own side (a
+        call range below a big call wall, a put range above a big put wall), so the range sits
+        between the price and the big wall and a reversal there trades away from it."""
+        if self.big is None or self.big_side != self.side:
+            return False
+        s = self.big.wall.strike
+        return s > self.wall.strike if self.side == "call" else s < self.wall.strike
+
+    @property
     def kind(self) -> str:
         return expiry_kind(self.expiry)
 
@@ -203,6 +224,13 @@ def beyond(walls: Sequence[WallAt], wall: WallAt, side: str) -> WallAt | None:
         w for w in walls if (w.strike > wall.strike if side == "call" else w.strike < wall.strike)
     ]
     return min(out, key=lambda w: abs(w.strike - wall.strike)) if out else None
+
+
+def big_wall(row: WallRow) -> tuple[str, WallAt] | None:
+    """(side, wall): the row's ranked wall with the largest GEX, either side. On the monthly's
+    expiry day the 0DTE walls are the monthly's, so this is the monthly's big wall (#287)."""
+    walls = [(s, w) for s in ("call", "put") for w in side_walls(row, s) if w.gex is not None]
+    return max(walls, key=lambda x: x[1].gex or 0.0) if walls else None
 
 
 def resolve(
@@ -294,6 +322,7 @@ def touches(
         if row is None or row.reason is not None or row.expiry is None:
             continue
         mrow = monthly[i] if monthly is not None else None
+        big = big_wall(row)
         for side in ("call", "put"):
             walls = side_walls(row, side)
             for w in walls:
@@ -319,6 +348,8 @@ def touches(
                         x1=x1,
                         x2=x2,
                         monthly=m,
+                        big=None if big is None else target(candles, i, big[0], big[1], row.expiry),
+                        big_side=None if big is None else big[0],
                     )
                 )
     return out
@@ -422,6 +453,111 @@ def monthly_row(
             return None
         m = shifted(m, -basis)
     return m
+
+
+# --------------------------------------------------------------------------- per-minute walls
+
+
+MINUTE_MAX_AGE = timedelta(minutes=30)
+PERP = "BTC-PERPETUAL"
+MINUTE_LOAD = 8.0  # #287's limit: the live testnet bot runs on this machine
+
+
+def minute_rows(
+    walls: Sequence[WallRow], starts: Sequence[datetime], max_age: timedelta = MINUTE_MAX_AGE
+) -> list[WallRow | None]:
+    """For each candle start: the walls row known at the candle's open, from the recorder's
+    per-minute walls (`walls` sorted by time). That is the last row of a minute before the
+    start (the row of minute t is complete at t + 1 min at the latest), None when it is older
+    than `max_age` (the recorder skipped minutes) or its expiry has already settled."""
+    times = [r.time for r in walls]
+    out: list[WallRow | None] = []
+    for s in starts:
+        k = bisect.bisect_left(times, s) - 1
+        r = walls[k] if k >= 0 else None
+        fresh = r is not None and s - r.time <= max_age and (r.expiry is None or r.expiry > s)
+        out.append(r if fresh else None)
+    return out
+
+
+Chart = Callable[[datetime, datetime], list[Candle]]
+"""The exchange's 5-minute candles in [start, end): `DeribitPublic().chart` for the perpetual."""
+
+
+@dataclass(frozen=True)
+class MinuteStudy:
+    """#287: the touches read on the recorder's per-minute walls and 5-minute perpetual candles."""
+
+    touches: list[Touch]
+    candles: list[Candle]  # every 5-minute candle used (the warm-up and the horizon included)
+    walls: list[WallRow]
+    window: int  # 5-minute candles in [first, last]
+    covered: int  # of those, with a fresh walls row
+    fillers: int  # the recorder's flat no-trade candles (its outages) in the span read
+    patched: int  # of those (and of the missing slots), replaced by the exchange's candles
+
+
+def is_filler(c: Candle) -> bool:
+    """A candle the recorder wrote while it saw no trade (an outage): flat at the last price,
+    no trades. A real five minutes of the perpetual always has trades."""
+    return c.trades == 0 and c.high == c.low
+
+
+def patch(candles: Sequence[Candle], exchange: Sequence[Candle]) -> tuple[list[Candle], int, int]:
+    """(candles, fillers, patched): the recorder's filler candles dropped, and every slot they
+    or a missing candle leave inside the span replaced by the exchange's candle of that start,
+    when it has one. A slot with neither stays a gap (the study's contiguity checks see it)."""
+    real = {c.start: c for c in candles if not is_filler(c)}
+    fillers = len(candles) - len(real)
+    if not candles:
+        return [], 0, 0
+    first, last = candles[0].start, candles[-1].start
+    added = 0
+    for c in exchange:
+        if first <= c.start <= last and c.start not in real and c.interval == FIVE:
+            real[c.start] = c
+            added += 1
+    return [real[t] for t in sorted(real)], fillers, added
+
+
+def load_minute(
+    data_root: Path, first: date, last: date, asset: str = "BTC", chart: Chart | None = None
+) -> tuple[list[Candle], list[WallRow], int, int]:
+    """(candles, walls rows, fillers, patched): the recorder's 5-minute perpetual candles (from
+    two days before `first`, the indicators' warm-up, to the data's end), its filler candles
+    dropped and, with `chart`, patched from the exchange; its walls rows from the day before
+    `first` to `last`."""
+    a = ps._midnight(first)
+    raw = CandleStore(data_root).read(
+        PERP, FIVE, a - timedelta(days=2), ps._midnight(last) + timedelta(days=2)
+    )
+    exchange = chart(raw[0].start, raw[-1].end) if chart is not None and raw else []
+    candles, fillers, patched = patch(raw, exchange)
+    store = WallStore(data_root)
+    walls: list[WallRow] = []
+    d = first - timedelta(days=1)
+    while d <= last:
+        check_load(MINUTE_LOAD)
+        walls += store.read(asset, d)
+        d += timedelta(days=1)
+    walls.sort(key=lambda r: r.time)
+    return candles, walls, fillers, patched
+
+
+def study_minute(
+    data_root: Path, first: date, last: date, chart: Chart | None = None
+) -> MinuteStudy:
+    """The touches of `first` -> `last` (UTC days) on the per-minute walls. The candles after
+    `last` are read too, so a touch late on `last` is still resolved within its 4 hours."""
+    c5, walls, fillers, patched = load_minute(data_root, first, last, chart=chart)
+    ind = indicator_set(c5)
+    a, b = ps._midnight(first), ps._midnight(last) + timedelta(days=1)
+    rows = minute_rows(walls, [c.start for c in c5])
+    rows = [r if a <= c.start < b else None for r, c in zip(rows, c5, strict=True)]
+    found = touches(c5, rows, ind.ema9, ind.sma20)
+    window = sum(a <= c.start < b for c in c5)
+    covered = sum(r is not None for r in rows)
+    return MinuteStudy(found, c5, walls, window, covered, fillers, patched)
 
 
 # --------------------------------------------------------------------------- the numbers
@@ -904,14 +1040,15 @@ def _auc_json(a: Auc) -> dict[str, Any]:
     return {"ratio": a.ratio, "n": a.n, "auc": a.value, "ci95_by_day": list(a.ci) if a.ci else None}
 
 
-def write_block(report: Path, text: str) -> None:
+def write_block(report: Path, text: str, marks: tuple[str, str] = (MARK_START, MARK_END)) -> None:
     """The results between their markers in `report` (added at the end the first time)."""
+    start, end = marks
     doc = report.read_text() if report.exists() else ""
-    if MARK_START not in doc:
-        doc = f"{doc.rstrip()}\n\n{MARK_START}\n{MARK_END}\n".lstrip()
-    head, rest = doc.split(MARK_START, 1)
-    tail = rest.split(MARK_END, 1)[1]
-    write_text(report, f"{head}{MARK_START}\n{text}\n{MARK_END}{tail}")
+    if start not in doc:
+        doc = f"{doc.rstrip()}\n\n{start}\n{end}\n".lstrip()
+    head, rest = doc.split(start, 1)
+    tail = rest.split(end, 1)[1]
+    write_text(report, f"{head}{start}\n{text}\n{end}{tail}")
 
 
 def run(store: ResearchStore, report: Path | None, first: date, last: date) -> int:
@@ -926,4 +1063,350 @@ def run(store: ResearchStore, report: Path | None, first: date, last: date) -> i
         write_block(report, text)
         body = {"updated": date.today().isoformat(), "doc": str(report), **sidecar}
         write_text(report.with_name(SIDECAR), json.dumps(body, indent=2, ensure_ascii=False) + "\n")
+    return 0
+
+
+# --------------------------------------------------------------------------- #287: the monthly day
+
+
+BRT = timezone(timedelta(hours=-3))
+MONTHLY_MARKS = ("<!-- weak-walls-monthly:start -->", "<!-- weak-walls-monthly:end -->")
+MONTHLY_SIDECAR = "weak-vs-strong-walls-monthly.json"
+W_DAILY = "Thu, its own daily's walls (21:00 Wed → 05:00 Thu BRT)"
+W_DAY = "monthly walls, 05:00 → 21:00 Thu BRT"
+W_LAST = "monthly walls, 21:00 Thu → 05:00 Fri BRT (missing from the hourly chains)"
+W_AFTER = "after: the next day's walls (05:00 Fri → 05:00 Sat BRT)"
+W_LATER = "later (the day after's walls, partial)"
+
+
+def brt(t: datetime) -> str:
+    return t.astimezone(BRT).strftime("%d/%m %H:%M")
+
+
+def window_of(t: Touch, settle: datetime) -> str:
+    """The touch's part of the monthly study, around the monthly's settlement `settle`."""
+    if t.expiry == settle:
+        return W_LAST if t.time >= settle - timedelta(hours=8) else W_DAY
+    if settle - timedelta(hours=32) <= t.time < settle - timedelta(hours=24):
+        return W_DAILY
+    if t.expiry == settle + timedelta(days=1):
+        return W_AFTER
+    if t.time < settle - timedelta(hours=32):
+        return f"ordinary: {t.time:%a %d/%m} (UTC day)"
+    return W_LATER
+
+
+def first_reach(
+    candles: Sequence[Candle], start: datetime, until: datetime, side: str, wall: WallAt
+) -> datetime | None:
+    """The start of the first 5-minute candle in [start, until) that reaches `wall`'s range."""
+    for c in candles:
+        if c.start < start:
+            continue
+        if c.start >= until:
+            break
+        if (c.high >= wall.low) if side == "call" else (c.low <= wall.high):
+            return c.start
+    return None
+
+
+@dataclass(frozen=True)
+class RuleStats:
+    """The candidate rule's case (`Touch.toward_big`) within a group of touches."""
+
+    n: int
+    passed: Share  # pass-throughs / resolved
+    x1: int  # reversals to X1 the rule would skip
+    big_by_expiry: Share  # the big wall reached by the walls' expiry
+
+
+def rule_stats(ts: Sequence[Touch]) -> RuleStats:
+    g = [t for t in ts if t.toward_big]
+    o = outcomes(g)
+    return RuleStats(len(g), o.passed, sum(t.x1 for t in g), _big_reached(g))
+
+
+def _big_reached(ts: Sequence[Touch]) -> Share:
+    """The big wall reached by the walls' expiry, of the touches of another range."""
+    return known(
+        t.big.by_expiry
+        for t in ts
+        if t.big is not None and not (t.big_side == t.side and t.big.wall.strike == t.wall.strike)
+    )
+
+
+MONTHLY_HEADER = [
+    "| | touches | pass-through (of resolved) | reversal to X1 | reversal to X2 | unresolved "
+    "| big wall by expiry | rule's case: touches | rule's case: pass-through | rule's case: "
+    "X1 reversals |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+]
+
+
+def monthly_row_text(name: str, ts: Sequence[Touch]) -> str:
+    o = outcomes(ts)
+    r = rule_stats(ts)
+    flag = " ⚠" if 0 < o.passed.n < MIN_CASES else ""
+    return (
+        f"| {name}{flag} | {o.n} | {o.passed.text()} | {o.x1.text()} | {o.x2.text()} "
+        f"| {o.unresolved} | {_big_reached(ts).text()} | {r.n} | {r.passed.text()} | {r.x1} |"
+    )
+
+
+def _m(x: float | None) -> str:
+    return "-" if x is None else f"{x / 1e6:,.0f}M"
+
+
+def _x(x: float | None) -> str:
+    return "-" if x is None else f"{x:.2f}"
+
+
+def touch_rows(ts: Sequence[Touch]) -> list[str]:
+    lines = [
+        "| touch (BRT) | walls' expiry | range | GEX | OI (BTC) | next wall beyond | GEX ratio "
+        "| OI ratio | big wall | rule's case | outcome | X1 / X2 | big wall by settlement |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for t in sorted(ts, key=lambda t: t.time):
+        w = t.wall
+        nxt = "none" if t.next is None else f"{t.next.wall.strike:,.0f}"
+        big = "-" if t.big is None else f"{t.big_side} {t.big.wall.strike:,.0f}"
+        own = t.big is not None and t.big_side == t.side and t.big.wall.strike == w.strike
+        by = (
+            "(it)"
+            if own or t.big is None
+            else {True: "yes", False: "no", None: "?"}[t.big.by_expiry]
+        )
+        lines.append(
+            f"| {brt(t.time)} | {brt(t.expiry)} | {t.side} {w.strike:,.0f} "
+            f"({w.low:,.0f}-{w.high:,.0f}) | {_m(w.gex)} | "
+            f"{'-' if w.oi_btc is None else f'{w.oi_btc:,.0f}'} | {nxt} | {_x(t.gex_ratio)} "
+            f"| {_x(t.oi_ratio)} | {big} | {'yes' if t.toward_big else ''} | {t.outcome} "
+            f"| {'X1' if t.x1 else '-'} / {'X2' if t.x2 else '-'} | {by} |"
+        )
+    return lines
+
+
+def big_wall_lines(ms: MinuteStudy, settle: datetime) -> tuple[list[str], dict[str, Any]]:
+    """Was the monthly's big wall reached by the settlement: from the hour its walls became the
+    0DTE's (24 h before) and from 21:00 BRT (8 h before)."""
+    lines: list[str] = []
+    out: dict[str, Any] = {}
+    times = [r.time for r in ms.walls]
+    monthly_rows = [r for r in ms.walls if r.expiry == settle and r.reason is None]
+    for label, start in (("24 h before (05:00 BRT Thu)", settle - timedelta(hours=24)),
+                         ("8 h before (21:00 BRT Thu)", settle - timedelta(hours=8))):  # fmt: skip
+        k = bisect.bisect_left(times, start)
+        row = next((r for r in ms.walls[k:] if r.expiry == settle and r.reason is None), None)
+        b = big_wall(row) if row is not None else None
+        if row is None or b is None:
+            lines.append(f"- {label}: no monthly walls row.")
+            continue
+        side, w = b
+        span = [c for c in ms.candles if start <= c.start < settle]
+        hit = first_reach(ms.candles, start, settle, side, w)
+        price = span[0].open if span else None
+        last = span[-1].close if span else None
+        hi = max((c.high for c in span), default=None)
+        lo = min((c.low for c in span), default=None)
+        lines.append(
+            f"- **{label}**: the big wall was the **{side} {w.strike:,.0f}** (range "
+            f"{w.low:,.0f}-{w.high:,.0f}, GEX {_m(w.gex)}, OI {w.oi_btc or 0:,.0f} BTC; row of "
+            f"{brt(row.time)} BRT), the price {price:,.0f}. "
+            + (
+                f"Its range was **reached at {brt(hit)} BRT**"
+                if hit is not None
+                else "Its range was **not reached** before the settlement"
+            )
+            + f"; high {hi:,.0f}, low {lo:,.0f}, the last 5-minute close before 05:00 BRT "
+            f"{last:,.0f}."
+        )
+        out[label] = {
+            "row": row.time.isoformat(),
+            "side": side,
+            "strike": w.strike,
+            "low": w.low,
+            "high": w.high,
+            "gex": w.gex,
+            "oi_btc": w.oi_btc,
+            "price": price,
+            "reached_at": None if hit is None else hit.isoformat(),
+            "high_until_settlement": hi,
+            "low_until_settlement": lo,
+            "last_close": last,
+        }
+    seen: dict[tuple[str, float], tuple[WallRow, WallAt]] = {}
+    for r in monthly_rows:
+        b = big_wall(r)
+        if b is not None and (b[0], b[1].strike) not in seen:
+            seen[(b[0], b[1].strike)] = (r, b[1])
+    out["big_walls"] = []
+    for (side, strike), (r, w) in seen.items():
+        hit = first_reach(ms.candles, r.time, settle, side, w)
+        lines.append(
+            f"- The **{side} {strike:,.0f}** was first the monthly's largest-GEX wall at "
+            f"{brt(r.time)} BRT (GEX {_m(w.gex)}, OI {w.oi_btc or 0:,.0f} BTC); from then its "
+            + (
+                f"range was first reached at {brt(hit)} BRT."
+                if hit
+                else "range was not reached by settlement."
+            )
+        )
+        out["big_walls"].append(
+            {
+                "side": side,
+                "strike": strike,
+                "first_big": r.time.isoformat(),
+                "reached_at": None if hit is None else hit.isoformat(),
+            }
+        )
+    return lines, out
+
+
+def _group_json(ts: Sequence[Touch]) -> dict[str, Any]:
+    r = rule_stats(ts)
+    return {
+        **_outcomes_json(outcomes(ts)),
+        "big_wall_by_expiry": _big_reached(ts).json(),
+        "rule_case": {"n": r.n, "pass_through_of_resolved": r.passed.json(), "x1": r.x1},
+    }
+
+
+def _touch_json(t: Touch) -> dict[str, Any]:
+    return {
+        "time": t.time.isoformat(),
+        "expiry": t.expiry.isoformat(),
+        "side": t.side,
+        "strike": t.wall.strike,
+        "gex": t.wall.gex,
+        "oi_btc": t.wall.oi_btc,
+        "next": None if t.next is None else t.next.wall.strike,
+        "gex_ratio": t.gex_ratio,
+        "oi_ratio": t.oi_ratio,
+        "big": None if t.big is None else [t.big_side, t.big.wall.strike],
+        "big_by_expiry": None if t.big is None else t.big.by_expiry,
+        "rule_case": t.toward_big,
+        "outcome": t.outcome,
+        "x1": t.x1,
+        "x2": t.x2,
+    }
+
+
+def render_monthly(
+    ms: MinuteStudy, settle: datetime, first: date, last: date, hourly: Sequence[Touch] | None
+) -> tuple[str, dict[str, Any]]:
+    """The #287 section: the monthly day on the per-minute walls, its controls, and the three
+    monthly days pooled (`hourly`: the hourly path's touches, None to skip the pooling)."""
+    ts = ms.touches
+    groups = grouped(ts, lambda t: window_of(t, settle))
+    by = dict(groups)
+    order = sorted((n for n in by if n.startswith("ordinary")), key=lambda n: by[n][0].time)
+    order += [W_DAILY, W_DAY, W_LAST, W_AFTER, W_LATER]
+    ordinary = [t for n, g in groups if n.startswith("ordinary") for t in g]
+    monthly24 = by.get(W_DAY, []) + by.get(W_LAST, [])
+    day32 = by.get(W_DAILY, []) + monthly24
+    lines = [
+        f"_Generated by `adl-research weak-walls --walls minute`, {first} → {last} (UTC days): "
+        f"{ms.window:,} 5-minute perpetual candles, {ms.covered:,} with a walls row at most "
+        f"{MINUTE_MAX_AGE.seconds // 60} minutes old; {len(ts)} touches of ranked ranges. "
+        f"The recorder's no-trade filler candles (its outages) in the span read: {ms.fillers}, "
+        f"{ms.patched} slots patched from Deribit's own 5-minute candles. "
+        f"Monthly settlement {brt(settle)} BRT._",
+        "",
+        "#### The monthly day and its controls (per-minute walls)",
+        "",
+        'Big wall = the row\'s largest-GEX ranked wall (either side); "big wall by expiry" is '
+        "of the touches of another range. Rule's case = the big wall lies beyond the touched "
+        "range on its side (a call range below a big call wall): the range is between the price "
+        "and the big wall, and a reversal there trades away from it.",
+        "",
+        *MONTHLY_HEADER,
+        *(monthly_row_text(n, by[n]) for n in order if n in by),
+        monthly_row_text("**ordinary days, pooled**", ordinary),
+        monthly_row_text("**monthly walls, 24 h (05:00 Thu → 05:00 Fri BRT)**", monthly24),
+        monthly_row_text("**monthly day, 32 h (with the Thursday's daily)**", day32),
+        "",
+        "#### Every touch of the monthly day (32 h)",
+        "",
+        *touch_rows(day32),
+        "",
+        "#### The big wall by the settlement",
+        "",
+    ]
+    big_lines, big_json = big_wall_lines(ms, settle)
+    lines += [*big_lines, ""]
+    sidecar: dict[str, Any] = {
+        "window": [first.isoformat(), last.isoformat()],
+        "settlement": settle.isoformat(),
+        "walls": "minute",
+        "candles_5m": ms.window,
+        "covered": ms.covered,
+        "filler_candles": ms.fillers,
+        "patched_from_exchange": ms.patched,
+        "touches": len(ts),
+        "groups": {n: _group_json(by[n]) for n in order if n in by},
+        "ordinary_pooled": _group_json(ordinary),
+        "monthly_24h": _group_json(monthly24),
+        "monthly_day_32h": _group_json(day32),
+        "monthly_day_touches": [_touch_json(t) for t in sorted(day32, key=lambda t: t.time)],
+        "big_wall": big_json,
+    }
+    if hourly is not None:
+        past = [t for t in hourly if t.days_to_monthly == 0]
+        others = [t for t in hourly if t.days_to_monthly > 0]
+        comparable = [t for t in monthly24 if t.time < settle - timedelta(hours=8)]
+        pool_rows: list[tuple[str, list[Touch]]] = [
+            (f"monthly of {e:%d/%m} (hourly walls)", g)
+            for e, g in sorted(
+                {t.expiry: [x for x in past if x.expiry == t.expiry] for t in past}.items()
+            )
+        ]
+        pool_rows += [
+            (f"monthly of {settle:%d/%m}, the hours the hourly chains cover", comparable),
+            (f"monthly of {settle:%d/%m}, 24 h (per-minute walls)", monthly24),
+            ("**three monthly days pooled (25/12 at 24 h)**", past + monthly24),
+            ("other days, hourly path (10-07 → 12-19)", others),
+            ("ordinary days 20-23/12, per-minute walls", ordinary),
+        ]
+        lines += [
+            "#### The three monthly days pooled",
+            "",
+            "29/10 and 26/11 from the hourly path (their walls known 08:00 → 24:00 UTC only), "
+            "25/12 from the per-minute walls.",
+            "",
+            *MONTHLY_HEADER,
+            *(monthly_row_text(n, g) for n, g in pool_rows),
+            "",
+        ]
+        sidecar["pooled"] = {n: _group_json(g) for n, g in pool_rows}
+    return "\n".join(lines), sidecar
+
+
+def run_minute(
+    data_root: Path,
+    store: ResearchStore | None,
+    report: Path | None,
+    first: date,
+    last: date,
+    chart: Chart | None = None,
+) -> int:
+    """#287: the study on the recorder's per-minute walls (`data_root`: a read-only copy of the
+    recorder's data), with the hourly path's monthly days pooled when `store` is given."""
+    settle = monthly_after(ps._midnight(first))
+    try:
+        ms = study_minute(data_root, first, last, chart)
+        check_load(MINUTE_LOAD)
+        hourly = study(store, ps.FIRST, ps.LAST)[0] if store is not None else None
+    except TooBusy as e:
+        print(e)
+        return 3
+    text, sidecar = render_monthly(ms, settle, first, last, hourly)
+    print(text)
+    if report is not None:
+        write_block(report, text, MONTHLY_MARKS)
+        body = {"updated": date.today().isoformat(), "doc": str(report), **sidecar}
+        write_text(
+            report.with_name(MONTHLY_SIDECAR),
+            json.dumps(body, indent=2, ensure_ascii=False) + "\n",
+        )
     return 0

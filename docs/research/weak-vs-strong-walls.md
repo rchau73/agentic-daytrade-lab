@@ -2,10 +2,70 @@
 
 **Question (the owner, 24/12).** At a wall range whose next wall beyond (in the direction of a pass-through) is k× larger, does a reversal fail more often and does the price go to the big wall instead, most of all at the monthly expiry? The decision it feeds: at a range whose ratio is ≥ k, no reversal entry; re-entries in the trend still allowed (E4 §7).
 
-**Verdict: REJECT the ratio rule; ITERATE on the monthly expiry day.**
-Neither ratio separates pass-throughs from reversals: the AUC is **0.49 (GEX) and 0.49 (OI) in sample, 0.52 and 0.51 out of sample**, every 95 % interval straddles 0.5, and no k (1.5, 2, 3, 5) gives a pass-through difference whose by-day interval excludes zero in sample, let alone out of sample. The two in-sample hints (GEX ≥ 3: +13 pp, n 34; OI ≥ 5: +13 pp, n 20) reverse out of sample (−4 pp and −15 pp). The rule would cost real reversals: at OI ≥ 2 it skips 143 touches whose reversal reached X1 in sample (69 % of the touches it blocks), for no fewer pass-throughs. **No k; neither ratio** (OI is no better than GEX). The one place the owner's reading shows is **the monthly's expiry day**: pass-throughs were **68 % (n 22) on 29/10 and 56 % (n 9) on 26/11**, against 31 % and 42 % on the other days, and the next wall was reached by expiry 81–89 % of the time against 54–55 %. That is two days, one per sample, with every touch of a day sharing its trend: a hypothesis to test on the 25/12 and 29/01 monthlies with the live per-minute walls, not a rule. Nothing changes live.
+**Verdict (updated 26/12 with the 25/12 monthly, #287): REJECT the ratio rule; ITERATE on the monthly day's candidate rule. Nothing changes live.**
 
-**In the specialist's terms:** the ratio rule is **REJECT** (no separation in or out of sample, and it skips more good reversals than bad ones). "No reversal entry on the monthly's expiry day" is **ITERATE**: re-run this study on 25/12 and 29/01 (the recorder's minute walls, which also cover Thursday 21:00 → Friday 05:00 BRT, the last hours before settlement, missing here), and only then, if it holds, take it to the owner as a tier-2 proposal.
+- **The ratio rule (#280): REJECT.** Neither ratio separates pass-throughs from reversals (AUC 0.49–0.52, every interval straddles 0.5), no k works out of sample, and the rule skips more good reversals than bad ones. Details below, unchanged.
+- **"The monthly day is a pass-through day": not replicated on 25/12.** On the per-minute walls, the 25/12 monthly's 24 h had **29 % pass-throughs (4 of 14 resolved touches)**, *fewer* than the ordinary days 20–23/12 (**41 %, 34 of 82**) and about the same as the day after (20 %, 3 of 15). Pooled with 29/10 and 26/11 the three monthly days give 53 % [39, 67] (24 of 45), and 29/10 alone carries most of it.
+- **"The price seeks the big wall": held a third time.** The monthly's largest-GEX wall, the **50,000 call** (1.7–5.1 B GEX at its touches, ~2,500 BTC OI, against 0.1–0.6 B for the other ranges touched that day), was first reached at **12:10 BRT on Thursday 24/12** and again at **04:50 BRT on Friday 25/12, inside the settlement's averaging window** (high 50,243). Every touch of another range on the monthly day saw it reached by settlement (10 of 10; 52 % on 20–23/12). But it did not hold the price: it reversed three touches on Thursday (12:10, 14:15, 14:35 BRT, all to X1 and X2), and Deribit's delivery price was **49,697.15**, below the strike.
+- **The candidate rule's own case** ("on the monthly day, no reversal at a range between the price and the monthly's big wall"): on 25/12, 3 touches (the 49,000 call range under the 50,000 call, Thursday): 2 pass-throughs, 1 reversal to X1 and X2 (15:25 BRT), which the rule would have skipped. **Pooled over the three monthly days: 5 pass-throughs of 6 (83 % [44, 97]), 1 X1 reversal skipped**, against 37 % [31, 43] (n 265) on the other days of the hourly path and 62 % [39, 82] (n 16) on 20–23/12 with the per-minute walls.
+
+**How small n is.** Six touches on three days. Touches of one day share its trend, so the effective sample is closer to **3 than to 6**, and the Wilson interval above (which assumes independent touches) is too narrow. Against the per-minute ordinary days (62 %, n 16) the gap is 21 pp on 6 and 16 touches: nothing. Against the hourly path's other days (37 %) the gap is large, but those are different walls (hourly, repriced) from a different month. The rule's case also needs a ranked range between the price and the big wall: on 25/12 there was none in the last 8 hours (only the 50,000 call and the 49,000 put were ranked), so it can be absent on the very day.
+
+**What 29/01/2027 must show** (the same command on the recorder's walls) to take the rule to the owner as a tier-2 proposal:
+1. the monthly's largest-GEX wall reached by settlement (4 of 4 monthlies);
+2. in the rule's case, pass-throughs in at least 3 of every 4 resolved touches, so that the four days pooled reach **≥ 10 resolved touches with a Wilson lower bound above 43 %** (the other days' upper bound); with 4 new touches that means at least 3 pass-throughs (8 of 10: [49, 94]), and the January ordinary days, on the same per-minute walls, below that;
+3. at most one X1 reversal skipped per monthly day.
+
+If 29/01 has no touch in the rule's case, it stays ITERATE (26/02 next). If half or fewer of its rule-case touches pass through, **REJECT** the monthly rule too.
+
+**In the specialist's terms:** ratio rule **REJECT**; "no reversal on the monthly day" in general **REJECT as stated** (25/12 contradicts it: reversals worked, at the big wall too); the narrow candidate rule (no reversal at a range between the price and the monthly's big wall, re-entries in the trend allowed) **ITERATE**, not yet **PROPOSE TO THE OWNER**: it points the right way on all three days, on six touches.
+
+## The 25/12 monthly on the per-minute walls (#287)
+
+The live recorder's walls, every minute, and its 5-minute perpetual candles, 20/12 → 26/12, with the touches, outcomes and ratios defined as in #280 below. All times BRT; the monthly settled at 05:00 BRT on Friday 25/12 (08:00 UTC), and its walls were the 0DTE walls from 05:00 BRT on Thursday. The full generated tables are at the end (*Results, the 25/12 monthly*).
+
+| | touches | pass-through (of resolved) | reversal to X1 | big wall by expiry (touches of another range) | rule's case: touches | rule's case: pass-through | X1 reversals the rule skips |
+|---|---|---|---|---|---|---|---|
+| ordinary days 20–23/12 (UTC) | 83 | 41 % [31, 52] (34 of 82) | 58 % | 52 % (27 of 52) | 16 | 62 % [39, 82] | 6 |
+| Thursday 24/12, its own daily's walls (21:00 Wed → 05:00 Thu) | 4 | 25 % | 75 % | 2 of 2 | 0 | - | 0 |
+| **25/12 monthly's walls, 05:00 → 21:00 Thu** | 13 | 23 % [8, 50] (3 of 13) | 77 % | 10 of 10 | 3 | 2 of 3 | 1 |
+| **25/12 monthly's walls, 21:00 Thu → 05:00 Fri** (the hours the hourly chains miss) | 1 | 1 of 1 | 0 | - | 0 | - | 0 |
+| **25/12 monthly, 24 h** | 14 | 29 % [12, 55] (4 of 14) | 71 % | 100 % [72, 100] (10 of 10) | 3 | 2 of 3 | 1 |
+| after: 26/12's walls (05:00 Fri → 05:00 Sat) | 15 | 20 % [7, 45] (3 of 15) | 80 % | 67 % (6 of 9) | 4 | 0 of 4 | 4 |
+| monthly of 30/10 (hourly walls, #280) | 22 | 68 % [47, 84] | 32 % | 70 % (7 of 10) | 2 | 2 of 2 | 0 |
+| monthly of 27/11 (hourly walls, #280) | 9 | 56 % [27, 81] | 44 % | 50 % (4 of 8) | 1 | 1 of 1 | 0 |
+| **three monthly days pooled** ⚠ 3 days | 45 | 53 % [39, 67] | 47 % | 75 % [57, 87] (21 of 28) | 6 | **83 % [44, 97]** | 1 |
+| other days, hourly path 10-07 → 12-19 (#280) | 1,152 | 35 % [32, 38] | 64 % | 57 % (451 of 796) | 266 | 37 % [31, 43] | 168 |
+
+*Big wall* = the row's ranked wall with the largest GEX, either side (on the monthly day, the monthly's). *Big wall by expiry* differs from #280's *next wall by expiry* (81–89 % on 29/10 and 26/11): it is the largest wall, not the nearest one beyond. *Rule's case* = the big wall lies beyond the touched range on its own side (a call range below a big call wall), so the range sits between the price and the big wall and a reversal there trades away from it; a reversal at the big wall itself, or at a put range under the price (a buy toward a big call wall), is not the rule's case.
+
+**Every touch of the 25/12 monthly's walls** (the ratios read in the walls row of the minute before the touch candle):
+
+| touch | range | GEX | OI (BTC) | next wall beyond | GEX ratio | OI ratio | rule's case | outcome |
+|---|---|---|---|---|---|---|---|---|
+| 24/12 06:20 | put 48,000 | 319M | 428 | 47,000 | 0.76 | 1.18 | | reversal (X1, X2) |
+| 24/12 08:00 | put 48,000 | 316M | 428 | 45,000 | 1.18 | 9.53 | | reversal (X1, X2) |
+| 24/12 08:20 | put 48,000 | 325M | 428 | 47,000 | 0.70 | 1.20 | | reversal (X1, X2) |
+| 24/12 11:30 | put 48,000 | 397M | 500 | 45,000 | 0.98 | 7.98 | | reversal (X1, X2) |
+| 24/12 11:50 | call 49,000 | 473M | 592 | 50,000 | 2.29 | 4.24 | yes | pass-through |
+| 24/12 12:10 | call 50,000 (the big wall) | 1,721M | 2,512 | 52,000 | 0.32 | 1.11 | | reversal (X1, X2) |
+| 24/12 12:15 | put 49,000 | 141M | 228 | 48,000 | 1.08 | 2.20 | | reversal (X1, X2) |
+| 24/12 14:15 | call 50,000 (the big wall) | 2,184M | 2,516 | 52,000 | 0.26 | 1.10 | | reversal (X1, X2) |
+| 24/12 14:35 | call 50,000 (the big wall) | 2,174M | 2,516 | none | - | - | | reversal (X1, X2) |
+| 24/12 15:05 | put 49,000 | 193M | 228 | 48,000 | 1.14 | 2.35 | | pass-through |
+| 24/12 15:25 | call 49,000 | 505M | 592 | 50,000 | 2.36 | 4.21 | yes | reversal (X1, X2) |
+| 24/12 19:10 | call 49,000 | 576M | 552 | 50,000 | 1.84 | 4.60 | yes | pass-through |
+| 24/12 19:35 | put 49,000 | 203M | 228 | 48,000 | 1.19 | 2.41 | | reversal (X1, X2) |
+| 25/12 04:50 | call 50,000 (the big wall) | 5,084M | 2,563 | none | - | - | | pass-through |
+
+**What it says.**
+1. **The day was a pin under the big wall, not a run through the ranges.** Four reversals at the 48,000 put in the morning, the climb through the 49,000 call (a pass-through, the rule's case), three reversals at the 50,000 call in the afternoon, then a range between about 48,800 and 49,850 until the last half hour, when the perpetual spiked through 50,000 (04:50 BRT) and fell back to a 49,697 delivery price. Pass-throughs were rare (29 %), the big wall was always reached, and reversals at the big wall worked.
+2. **The owner's two readings split.** "The price seeks the big wall" held (reached on Thursday and again inside the settlement window). "No reversal, only re-entries" held only where the range lay between the price and the big wall (2 of 3 pass-throughs), and failed everywhere else on the day: at the big wall itself and at the put ranges, the reversals reached X1 and X2.
+3. **The GEX and OI ratios still say nothing on their own.** The three rule's-case touches had GEX ratios of 1.8–2.4 and OI ratios of 4.2–4.6 and split 2–1; the 48,000 put touches at OI ratios of 8–9.5 all reversed.
+4. **The hours the hourly chains miss (21:00 Thu → 05:00 Fri) held one touch**, the 04:50 pass-through at the big wall: the price stayed between the 49,000 put range and the 50,000 call range all night (its 21:00 dip into the put range belonged to the 19:35 touch, whose reversal ran until 21:40). The settlement's own hours mattered for whether the big wall was reached (it was, at 04:50), not for the touch statistics.
+5. **The after control (26/12's walls)** was a reversal day: 4 of 4 rule's-case touches reversed to X1, a reminder that the case does not imply a pass-through on an ordinary day.
+
+**Data notes.** The recorder's walls rows are used as the bot sees them (no basis shift; its spot ran a median 10 points under the perpetual). A touch candle uses the last row of a minute before its open, up to 30 minutes old (1,823 of 1,901 candles had one), and never a row whose expiry has settled. The recorder's 5-minute candles had **216 no-trade filler candles** (flat at the last price: its outages, among them 02:40–03:30 and 04:35–05:00 BRT on 25/12, the last 25 minutes before settlement); they were replaced by Deribit's public 5-minute candles of the perpetual (`--patch-candles`; where both exist they agree to the tick in the median). Without the patch the study would have said the big wall was *not* reached by settlement (the filler sat at 49,601).
 
 ## Main table
 
@@ -61,7 +121,8 @@ Code: `src/agentic_daytrade_lab/research/weak_walls.py` (`adl-research weak-wall
 
 ## Caveats
 
-- **The rebuilt chains never hold their own day's expiry.** Before 08:00 UTC (05:00 BRT) the 0DTE chain here is the next day's, so the "monthly expiry day" is the UTC Thursday (21:00 BRT Wednesday → 21:00 BRT Thursday) and the last hours before the Friday settlement are missing, the very hours the owner's 25/12 case is about. The recorder's minute walls have them.
+- **The rebuilt chains never hold their own day's expiry.** Before 08:00 UTC (05:00 BRT) the 0DTE chain here is the next day's, so the "monthly expiry day" is the UTC Thursday (21:00 BRT Wednesday → 21:00 BRT Thursday) and the last hours before the Friday settlement are missing, the very hours the owner's 25/12 case is about. The recorder's minute walls have them: #287's run on 25/12 covers them (one touch there).
+- **Two kinds of walls in the pooled monthly table.** 29/10 and 26/11 come from the hourly chains repriced every 5 minutes, 25/12 from the recorder's minute walls. They rank walls with the same code, but the minute walls' GEX and OI are fresh each minute.
 - **Hourly OI.** The OI is the last snapshot's (up to 90 minutes old); the GEX is repriced every 5 minutes, not every minute.
 - **Two monthly days.** 29/10 and 26/11, one per sample, 31 touches: one trending day can produce the whole effect. Do not read the monthly split as more than a lead.
 - **Touches are not independent** and many buckets were looked at (about 60 cells): the bootstrap by day handles the first; the second means one or two cells will look different by chance.
@@ -76,6 +137,17 @@ PYTHONPATH=src nice -n 19 .venv/bin/python -m agentic_daytrade_lab.research.cli 
 ```
 
 One process, about 30 s; it stops (exit 3) if the 1-minute load passes 10. It rewrites the block below and `weak-vs-strong-walls.json` beside this file.
+
+The 25/12 monthly on the recorder's per-minute walls (#287), from a read-only copy of the recorder's `data/` (`walls`, `candles`):
+
+```sh
+docker run --rm -v adl-btc_data:/d:ro alpine tar -C /d -cf - walls candles | tar -C /tmp/adl-data -xf -
+PYTHONPATH=src nice -n 19 .venv/bin/python -m agentic_daytrade_lab.research.cli weak-walls \
+    --walls minute --data-root /tmp/adl-data --first 2026-12-20 --last 2026-12-26 \
+    --patch-candles --report docs/research/weak-vs-strong-walls.md
+```
+
+About 30 s (most of it the hourly path, run again to pool its monthly days; `--no-pool` skips it); the load limit is 8. `--patch-candles` makes one public request to Deribit for the perpetual's 5-minute candles, to replace the recorder's filler candles. It rewrites the second block below and `weak-vs-strong-walls-monthly.json`. For 29/01/2027: `--first 2027-01-24 --last 2027-01-30`.
 
 ## Results (generated)
 
@@ -279,3 +351,73 @@ Per snapshot: the monthly's OI over the median OI of the daily (non-Friday) expi
 | 2026-11-27 | 529 | 80,049 | 1,510 | 62× | 58× | 72× | 105× |
 | 2026-12-25 | 518 | 203,299 | 1,371 | 151× | 156× | 136× | - |
 <!-- weak-walls:end -->
+
+## Results, the 25/12 monthly on the per-minute walls (generated, #287)
+
+<!-- weak-walls-monthly:start -->
+_Generated by `adl-research weak-walls --walls minute`, 2026-12-20 → 2026-12-26 (UTC days): 1,901 5-minute perpetual candles, 1,823 with a walls row at most 30 minutes old; 118 touches of ranked ranges. The recorder's no-trade filler candles (its outages) in the span read: 216, 216 slots patched from Deribit's own 5-minute candles. Monthly settlement 25/12 05:00 BRT._
+
+#### The monthly day and its controls (per-minute walls)
+
+Big wall = the row's largest-GEX ranked wall (either side); "big wall by expiry" is of the touches of another range. Rule's case = the big wall lies beyond the touched range on its side (a call range below a big call wall): the range is between the price and the big wall, and a reversal there trades away from it.
+
+| | touches | pass-through (of resolved) | reversal to X1 | reversal to X2 | unresolved | big wall by expiry | rule's case: touches | rule's case: pass-through | rule's case: X1 reversals |
+|---|---|---|---|---|---|---|---|---|---|
+| ordinary: Sun 20/12 (UTC day) ⚠ | 22 | 45 % [27, 65] | 55 % [35, 73] | 50 % [31, 69] | 0 | 40 % [17, 69] | 4 | 50 % [15, 85] | 2 |
+| ordinary: Mon 21/12 (UTC day) ⚠ | 11 | 36 % [15, 65] | 64 % [35, 85] | 45 % [21, 72] | 0 | 12 % [2, 47] | 1 | 100 % [21, 100] | 0 |
+| ordinary: Tue 22/12 (UTC day) ⚠ | 24 | 46 % [28, 65] | 54 % [35, 72] | 50 % [31, 69] | 0 | 35 % [17, 59] | 7 | 57 % [25, 84] | 3 |
+| ordinary: Wed 23/12 (UTC day) ⚠ | 26 | 36 % [20, 55] | 62 % [43, 78] | 69 % [50, 83] | 1 | 94 % [73, 99] | 4 | 75 % [30, 95] | 1 |
+| Thu, its own daily's walls (21:00 Wed → 05:00 Thu BRT) ⚠ | 4 | 25 % [5, 70] | 75 % [30, 95] | 50 % [15, 85] | 0 | 100 % [34, 100] | 0 | - | 0 |
+| monthly walls, 05:00 → 21:00 Thu BRT ⚠ | 13 | 23 % [8, 50] | 77 % [50, 92] | 77 % [50, 92] | 0 | 100 % [72, 100] | 3 | 67 % [21, 94] | 1 |
+| monthly walls, 21:00 Thu → 05:00 Fri BRT (missing from the hourly chains) ⚠ | 1 | 100 % [21, 100] | 0 % [0, 79] | 0 % [0, 79] | 0 | - | 0 | - | 0 |
+| after: the next day's walls (05:00 Fri → 05:00 Sat BRT) ⚠ | 15 | 20 % [7, 45] | 80 % [55, 93] | 53 % [30, 75] | 0 | 67 % [35, 88] | 4 | 0 % [0, 49] | 4 |
+| later (the day after's walls, partial) ⚠ | 2 | 0 % [0, 66] | 100 % [34, 100] | 50 % [9, 91] | 0 | - | 0 | - | 0 |
+| **ordinary days, pooled** | 83 | 41 % [31, 52] | 58 % [47, 68] | 55 % [45, 66] | 1 | 52 % [39, 65] | 16 | 62 % [39, 82] | 6 |
+| **monthly walls, 24 h (05:00 Thu → 05:00 Fri BRT)** ⚠ | 14 | 29 % [12, 55] | 71 % [45, 88] | 71 % [45, 88] | 0 | 100 % [72, 100] | 3 | 67 % [21, 94] | 1 |
+| **monthly day, 32 h (with the Thursday's daily)** ⚠ | 18 | 28 % [12, 51] | 72 % [49, 88] | 67 % [44, 84] | 0 | 100 % [76, 100] | 3 | 67 % [21, 94] | 1 |
+
+#### Every touch of the monthly day (32 h)
+
+| touch (BRT) | walls' expiry | range | GEX | OI (BTC) | next wall beyond | GEX ratio | OI ratio | big wall | rule's case | outcome | X1 / X2 | big wall by settlement |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 23/12 23:05 | 24/12 05:00 | put 47,000 (46,859-47,141) | 107M | 71 | 46,500 | 0.41 | 0.80 | call 47,500 |  | reversal | X1 / - | yes |
+| 24/12 02:20 | 24/12 05:00 | call 47,500 (47,358-47,642) | 488M | 240 | none | - | - | call 47,500 |  | pass-through | - / - | (it) |
+| 24/12 02:50 | 24/12 05:00 | call 48,000 (47,856-48,144) | 147M | 138 | none | - | - | call 48,000 |  | reversal | X1 / X2 | (it) |
+| 24/12 03:00 | 24/12 05:00 | put 47,500 (47,358-47,642) | 24M | 12 | 47,000 | 1.11 | 4.80 | call 48,000 |  | reversal | X1 / X2 | yes |
+| 24/12 06:20 | 25/12 05:00 | put 48,000 (47,856-48,144) | 319M | 428 | 47,000 | 0.76 | 1.18 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 24/12 08:00 | 25/12 05:00 | put 48,000 (47,856-48,144) | 316M | 428 | 45,000 | 1.18 | 9.53 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 24/12 08:20 | 25/12 05:00 | put 48,000 (47,856-48,144) | 325M | 428 | 47,000 | 0.70 | 1.20 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 24/12 11:30 | 25/12 05:00 | put 48,000 (47,856-48,144) | 397M | 500 | 45,000 | 0.98 | 7.98 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 24/12 11:50 | 25/12 05:00 | call 49,000 (48,853-49,147) | 473M | 592 | 50,000 | 2.29 | 4.24 | call 50,000 | yes | pass-through | - / - | yes |
+| 24/12 12:10 | 25/12 05:00 | call 50,000 (49,850-50,150) | 1,721M | 2,512 | 52,000 | 0.32 | 1.11 | call 50,000 |  | reversal | X1 / X2 | (it) |
+| 24/12 12:15 | 25/12 05:00 | put 49,000 (48,853-49,147) | 141M | 228 | 48,000 | 1.08 | 2.20 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 24/12 14:15 | 25/12 05:00 | call 50,000 (49,850-50,150) | 2,184M | 2,516 | 52,000 | 0.26 | 1.10 | call 50,000 |  | reversal | X1 / X2 | (it) |
+| 24/12 14:35 | 25/12 05:00 | call 50,000 (49,850-50,150) | 2,174M | 2,516 | none | - | - | call 50,000 |  | reversal | X1 / X2 | (it) |
+| 24/12 15:05 | 25/12 05:00 | put 49,000 (48,853-49,147) | 193M | 228 | 48,000 | 1.14 | 2.35 | call 50,000 |  | pass-through | - / - | yes |
+| 24/12 15:25 | 25/12 05:00 | call 49,000 (48,853-49,147) | 505M | 592 | 50,000 | 2.36 | 4.21 | call 50,000 | yes | reversal | X1 / X2 | yes |
+| 24/12 19:10 | 25/12 05:00 | call 49,000 (48,853-49,147) | 576M | 552 | 50,000 | 1.84 | 4.60 | call 50,000 | yes | pass-through | - / - | yes |
+| 24/12 19:35 | 25/12 05:00 | put 49,000 (48,853-49,147) | 203M | 228 | 48,000 | 1.19 | 2.41 | call 50,000 |  | reversal | X1 / X2 | yes |
+| 25/12 04:50 | 25/12 05:00 | call 50,000 (49,900-50,100) | 5,084M | 2,563 | none | - | - | call 50,000 |  | pass-through | - / - | (it) |
+
+#### The big wall by the settlement
+
+- **24 h before (05:00 BRT Thu)**: the big wall was the **call 48,000** (range 47,856-48,144, GEX 915M, OI 1,228 BTC; row of 24/12 05:00 BRT), the price 47,778. Its range was **reached at 24/12 05:00 BRT**; high 50,243, low 47,754, the last 5-minute close before 05:00 BRT 49,808.
+- **8 h before (21:00 BRT Thu)**: the big wall was the **call 50,000** (range 49,900-50,100, GEX 1,790M, OI 2,506 BTC; row of 24/12 21:00 BRT), the price 49,192. Its range was **reached at 25/12 04:50 BRT**; high 50,243, low 49,066, the last 5-minute close before 05:00 BRT 49,808.
+- The **call 48,000** was first the monthly's largest-GEX wall at 24/12 05:00 BRT (GEX 915M, OI 1,228 BTC); from then its range was first reached at 24/12 05:00 BRT.
+- The **call 50,000** was first the monthly's largest-GEX wall at 24/12 05:25 BRT (GEX 649M, OI 2,506 BTC); from then its range was first reached at 24/12 12:10 BRT.
+
+#### The three monthly days pooled
+
+29/10 and 26/11 from the hourly path (their walls known 08:00 → 24:00 UTC only), 25/12 from the per-minute walls.
+
+| | touches | pass-through (of resolved) | reversal to X1 | reversal to X2 | unresolved | big wall by expiry | rule's case: touches | rule's case: pass-through | rule's case: X1 reversals |
+|---|---|---|---|---|---|---|---|---|---|
+| monthly of 30/10 (hourly walls) ⚠ | 22 | 68 % [47, 84] | 32 % [16, 53] | 27 % [13, 48] | 0 | 70 % [40, 89] | 2 | 100 % [34, 100] | 0 |
+| monthly of 27/11 (hourly walls) ⚠ | 9 | 56 % [27, 81] | 44 % [19, 73] | 22 % [6, 55] | 0 | 50 % [22, 78] | 1 | 100 % [21, 100] | 0 |
+| monthly of 25/12, the hours the hourly chains cover ⚠ | 13 | 23 % [8, 50] | 77 % [50, 92] | 77 % [50, 92] | 0 | 100 % [72, 100] | 3 | 67 % [21, 94] | 1 |
+| monthly of 25/12, 24 h (per-minute walls) ⚠ | 14 | 29 % [12, 55] | 71 % [45, 88] | 71 % [45, 88] | 0 | 100 % [72, 100] | 3 | 67 % [21, 94] | 1 |
+| **three monthly days pooled (25/12 at 24 h)** | 45 | 53 % [39, 67] | 47 % [33, 61] | 40 % [27, 55] | 0 | 75 % [57, 87] | 6 | 83 % [44, 97] | 1 |
+| other days, hourly path (10-07 → 12-19) | 1152 | 35 % [32, 38] | 64 % [61, 67] | 56 % [53, 59] | 14 | 57 % [53, 60] | 266 | 37 % [31, 43] | 168 |
+| ordinary days 20-23/12, per-minute walls | 83 | 41 % [31, 52] | 58 % [47, 68] | 55 % [45, 66] | 1 | 52 % [39, 65] | 16 | 62 % [39, 82] | 6 |
+
+<!-- weak-walls-monthly:end -->
