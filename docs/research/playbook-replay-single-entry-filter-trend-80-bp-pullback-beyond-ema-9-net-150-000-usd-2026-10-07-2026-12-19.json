@@ -1,0 +1,162 @@
+{
+  "updated": "2026-12-26",
+  "doc": "docs/research/entry-filter.md",
+  "config": {
+    "name": "entry filter (trend ≥ 80 bp, pullback beyond EMA 9, net ≥ 150,000 USD)",
+    "entry_filter": true,
+    "trend_min_bp": 80.0,
+    "filter_min_net_usd": 150000.0
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 5,
+  "pnl_btc": -0.00864078493674401,
+  "mean_bp": -28.239669868314444,
+  "slices": {
+    "slices": 15,
+    "wins": 1,
+    "stopped": 13,
+    "stopped_median_points": -76.5,
+    "stopped_median_bp": -12.783450027572147,
+    "stopped_median_minutes": 7.0,
+    "win_median_points": 772.0,
+    "win_median_bp": 128.47181774308964,
+    "win_median_minutes": 229.0,
+    "payoff": 3.621452769934531
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 0,
+  "runner_goal_trades": 0,
+  "in_sample": {
+    "n": 3,
+    "small": true,
+    "win": 0.3333333333333333,
+    "e_bp": -19.273102256827872,
+    "e_bp_ci": [
+      -94.26094799336981,
+      55.71474347971407
+    ],
+    "gross_bp": -9.95365743234409,
+    "e_r": -0.2035053089461343,
+    "pf": 0.5315951778547963,
+    "payoff": 0.8220670652335184,
+    "slices": 2.0
+  },
+  "out_of_sample": {
+    "n": 2,
+    "small": true,
+    "win": 0.0,
+    "e_bp": -41.6895212855443,
+    "e_bp_ci": [
+      -91.33261345260453,
+      7.95357088151593
+    ],
+    "gross_bp": -31.705373972530566,
+    "e_r": -0.999998362296615,
+    "pf": 0.0,
+    "payoff": null,
+    "slices": 4.5
+  },
+  "all": {
+    "n": 5,
+    "small": true,
+    "win": 0.2,
+    "e_bp": -28.239669868314444,
+    "e_bp_ci": [
+      -73.50793457299716,
+      17.028594836368278
+    ],
+    "gross_bp": -18.654344048418682,
+    "e_r": -0.5221025302863266,
+    "pf": 0.2097474833768143,
+    "payoff": 0.8890448892545609,
+    "slices": 3.0
+  },
+  "counts": {
+    "filter: trend too weak (or the VWAP-reset hour)": 4873,
+    "filter: no pullback": 567,
+    "filter: flow too weak (or unknown)": 180,
+    "filter: kept": 5
+  },
+  "splits": {
+    "Session (UTC; Asia 00-08, Europe 08-13, US 13-21)": {
+      "Europe 08-13": {
+        "n": 2,
+        "small": true,
+        "win": 0.0,
+        "e_bp": -78.81902674234325,
+        "e_bp_ci": [
+          -101.94842860841251,
+          -55.68962487627399
+        ],
+        "gross_bp": -68.85345346907779,
+        "e_r": -0.9999994759629336,
+        "pf": 0.0,
+        "payoff": null,
+        "slices": 3.0
+      },
+      "US 13-21": {
+        "n": 1,
+        "small": true,
+        "win": 0.0,
+        "e_bp": -16.360947818347846,
+        "e_bp_ci": [
+          NaN,
+          NaN
+        ],
+        "gross_bp": -6.364129883289489,
+        "e_r": -0.9999973664057596,
+        "pf": 0.0,
+        "payoff": null,
+        "slices": 4.0
+      },
+      "late US 21-24": {
+        "n": 2,
+        "small": true,
+        "win": 0.5,
+        "e_bp": 16.40032598073106,
+        "e_bp_ci": [
+          -30.54309124638271,
+          63.34374320784483
+        ],
+        "gross_bp": 25.39965828967583,
+        "e_r": 0.19474183344999696,
+        "pf": 2.2837545934546504,
+        "payoff": 5.343975628420881,
+        "slices": 2.5
+      }
+    },
+    "Location (the decision's close; a setup trade: its first fill)": {
+      "between ranges": {
+        "n": 2,
+        "small": true,
+        "win": 0.0,
+        "e_bp": -49.08539787279651,
+        "e_bp_ci": [
+          -130.49164191253806,
+          32.32084616694504
+        ],
+        "gross_bp": -39.1049503479705,
+        "e_r": -0.6516968848040011,
+        "pf": 0.0,
+        "payoff": null,
+        "slices": 1.5
+      },
+      "in a range": {
+        "n": 3,
+        "small": true,
+        "win": 0.3333333333333333,
+        "e_bp": -14.342517865326394,
+        "e_bp_ci": [
+          -75.12365731207231,
+          46.438621581419525
+        ],
+        "gross_bp": -5.020606515384137,
+        "e_r": -0.4357062939412102,
+        "pf": 0.3464394887499231,
+        "payoff": 0.9679048290991327,
+        "slices": 4.0
+      }
+    }
+  }
+}
