@@ -713,9 +713,42 @@ def config_name(config: ReplayConfig) -> str:
             parts.append("last exit to the next range")
         elif name == "time_stop_all":
             parts.append(f"time stop on every slice at {value} closes")
-        elif name != "negative_gamma_min_net_usd":  # named with the buys; alone it does nothing
+        elif name == "entry_filter":
+            parts.append(
+                f"entry filter (trend ≥ {config.trend_min_bp:g} bp, {_pullback(config)}, "
+                f"net ≥ {config.filter_min_net_usd:,.0f} USD)"
+            )
+        elif name == "trend_pullback_setup":
+            alone = " alone" if config.only_trend_pullback else ""
+            parts.append(
+                f"trend pullback setup{alone} (trend ≥ {config.trend_min_bp:g} bp, "
+                f"{_pullback(config)}, RSI 30 s ≤ {config.rsi30_max:g}, net ≥ "
+                f"{config.setup_min_net_usd:,.0f} USD, stop ≥ {config.min_stop_points:g} points, "
+                f"{config.arm_minutes} min)"
+            )
+        elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
             parts.append(f"{name}={value}")
     return " + ".join(parts) or "baseline"
+
+
+ENTRY_OPTIONS = frozenset(
+    {
+        "negative_gamma_min_net_usd",
+        "trend_min_bp",
+        "pullback_sma20",
+        "filter_min_net_usd",
+        "only_trend_pullback",
+        "rsi30_max",
+        "setup_min_net_usd",
+        "min_stop_points",
+        "arm_minutes",
+    }
+)
+"""Options named with the rule they tune (`config_name`)."""
+
+
+def _pullback(config: ReplayConfig) -> str:
+    return "pullback beyond EMA 9 and SMA 20" if config.pullback_sma20 else "pullback beyond EMA 9"
 
 
 def config_block(config: ReplayConfig) -> list[str]:
@@ -836,6 +869,8 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
             f"{sum(t.all_time_stops for t in filled)} "
             f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
         )
+    entry_lines, entry_sidecar = entry_context(run, filled)
+    lines += entry_lines
     sidecar = {
         "config": {"name": cfg.name, **{k: _jsonable(v) for k, v in cfg.changed().items()}},
         "first": first.isoformat(),
@@ -853,7 +888,92 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
     if cfg.time_stop_all is not None:
         sidecar["time_stop_all_slices"] = sum(t.all_time_stops for t in filled)
         sidecar["time_stop_all_btc"] = sum(t.all_time_stops_btc for t in filled)
+    sidecar.update(entry_sidecar)
     return "\n".join(lines), sidecar
+
+
+def payoff(trades: Sequence[ReplayTrade]) -> float:
+    """The mean winning trade's bp over the mean losing trade's (a trade, not a slice)."""
+    wins = [t.bp for t in trades if t.pnl_btc > 0]
+    losses = [t.bp for t in trades if t.pnl_btc <= 0]
+    if not wins or not losses or statistics.fmean(losses) >= 0:
+        return math.nan
+    return statistics.fmean(wins) / -statistics.fmean(losses)
+
+
+def summary(trades: Sequence[ReplayTrade]) -> dict[str, Any]:
+    """A sample's figures for the sidecar (the report's main table reads them)."""
+    s = stats(trades)
+    if s is None:
+        return {"n": 0}
+    return {
+        "n": s.n,
+        "small": s.n < MIN_TRADES,
+        "win": s.win,
+        "e_bp": s.bp,
+        "e_bp_ci": list(s.bp_ci),
+        "gross_bp": s.gross_bp,
+        "e_r": s.r,
+        "pf": None if math.isinf(s.pf) else s.pf,
+        "payoff": _finite(payoff(trades)),
+        "slices": s.slices,
+    }
+
+
+def _finite(x: float) -> float | None:
+    return x if math.isfinite(x) else None
+
+
+def where(t: ReplayTrade) -> str:
+    return t.location or "unknown"
+
+
+ENTRY_SPLITS: list[tuple[str, Callable[[ReplayTrade], str]]] = [
+    ("Session (UTC; Asia 00-08, Europe 08-13, US 13-21)", lambda t: session(t.entry_time)),
+    ("Location (the decision's close; a setup trade: its first fill)", where),
+    ("Rule", lambda t: t.rule),
+    ("Side", lambda t: t.direction),
+]
+
+
+def entry_context(run: Run, filled: Sequence[ReplayTrade]) -> tuple[list[str], dict[str, Any]]:
+    """The n warning, the splits by session and location, and the entry options' tallies."""
+    samples = {
+        "in_sample": in_sample(filled),
+        "out_of_sample": out_of_sample(filled),
+        "all": list(filled),
+    }
+    lines: list[str] = []
+    small = [name.replace("_", " ") for name, ts in samples.items() if len(ts) < MIN_TRADES]
+    if small:
+        lines += [
+            "",
+            f"**n < {MIN_TRADES}** ({', '.join(small)}): too few trades to read an edge; the "
+            "CI says how little is known.",
+        ]
+    lines += ["", f"Trade payoff (mean win / mean loss, bp): in sample "
+              f"{payoff(samples['in_sample']):.2f}, out of sample "
+              f"{payoff(samples['out_of_sample']):.2f}, all {payoff(filled):.2f}."]  # fmt: skip
+    for title, key in ENTRY_SPLITS:
+        groups: dict[str, list[ReplayTrade]] = {}
+        for t in filled:
+            groups.setdefault(key(t), []).append(t)
+        lines += ["", f"**{title}**, all days", "", *table(sorted(groups.items()))]
+    if run.counts:
+        tallies = "; ".join(f"{k}: {v:,}" for k, v in sorted(run.counts.items()))
+        lines += ["", f"Entry options: {tallies}."]
+    sidecar: dict[str, Any] = {name: summary(ts) for name, ts in samples.items()}
+    sidecar["counts"] = dict(run.counts)
+    sidecar["splits"] = {
+        title: {
+            g: summary(ts)
+            for g, ts in sorted(
+                {key(t): [x for x in filled if key(x) == key(t)] for t in filled}.items()
+            )
+        }
+        for title, key in ENTRY_SPLITS[:2]
+    }
+    return lines, sidecar
 
 
 def _jsonable(value: Any) -> Any:

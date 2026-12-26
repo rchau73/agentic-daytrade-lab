@@ -55,6 +55,14 @@ way `bot/trader.py` calls it, bar by bar:
   (`reentry.time_stop_due`) closes the slice at that close less a tick, taker, and the build
   ends as at a stop; a slice that closed in its favour at any 30 s close before is free of it.
   The re-entries keep v3.31's own time stop besides;
+- **the owner's entry context of 2026-12-24** (research, off by default, `entry_features`):
+  `entry_filter` opens a bot decision's trade only when, at its 5-minute close, the trend
+  (close vs the session VWAP, in bp, in its favour) is at least `trend_min_bp`, the close is
+  beyond the EMA 9 against the trend (the pullback) and the flow gate's net in its favour is at
+  least `filter_min_net_usd`; `trend_pullback_setup` is a new entry rule, alongside the bot's or
+  alone (`only_trend_pullback`): a 5-minute close with the trend and the pullback arms it, and
+  after a 30 s RSI dip a stop entry one tick beyond the last 30 s candle enters once the gate is
+  go with `setup_min_net_usd` (`Replay._setup_30s`, the bot's exits after the fill);
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -100,6 +108,12 @@ from agentic_daytrade_lab.data.gexlevels import NEGATIVE
 from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.research import exits_v3_23
+from agentic_daytrade_lab.research.entry_features import (
+    Features5m,
+    live_net,
+    rsi30,
+    rsi_dipped,
+)
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
 from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback, reentry
@@ -212,10 +226,51 @@ class ReplayConfig:
     trade's favour (`reentry.time_stop_due`, the re-entries' rule); a 30 s close in its favour
     before then frees the slice of it. The first time stop ends the build, as a stop does.
     None: the bot's (only v3.31's re-entries have a time stop)."""
+    entry_filter: bool = False
+    """A research filter (the owner's entries of 2026-12-24, `entry_features`): a decision of the
+    bot opens its trade only when, at its 5-minute close, the trend is at least `trend_min_bp` in
+    its direction, the pullback holds (the close beyond the EMA 9 against the trend, the SMA 20
+    too with `pullback_sma20`) and the flow gate's net in its direction (the meter's scale,
+    `entry_features.live_net`) is at least `filter_min_net_usd`; otherwise it is skipped. Needs
+    the aggressor side: on a bar without it the flow is unknown and the entry is skipped.
+    False: the bot's entries."""
+    trend_min_bp: float = 50.0
+    """The trend the filter and the setup need: (5 m close - session VWAP) / VWAP, in bp, in the
+    trade's favour (none in the first hour after the 00:00 UTC VWAP reset)."""
+    pullback_sma20: bool = False
+    """The pullback also needs the 5 m close beyond the SMA 20 against the trend."""
+    filter_min_net_usd: float = 100_000.0
+    """The flow gate's net USD in the trade's direction the filter needs (the meter's scale)."""
+    trend_pullback_setup: bool = False
+    """A research entry rule (the owner's entries of 2026-12-24), alongside the bot's: a closed
+    5-minute candle with the trend at least `trend_min_bp` and the pullback arms that side; from
+    then, once a 30 s RSI 14 close has dipped to `rsi30_max` (a sell: 100 - it) and the gate is
+    go with at least `setup_min_net_usd` of net (the meter's scale), a stop entry one tick beyond
+    the last closed 30 s candle's high (a sell: low), its own stop one tick beyond its other
+    extreme, at least `min_stop_points` from the trigger, moved to each next 30 s candle while
+    those hold and cancelled when they do not. A fill spends the dip: the next slice needs a new
+    one. Up to 5 slices (C2's cap, every open slice to its own stop); the bot's exits (the range
+    the first fill is in, if any, is the trade's own range; X5 the next one beyond the price).
+    A stop or an exit ends the build, as the bot's; a 5-minute close with the trend failed, or
+    `arm_minutes` after the arming, disarms it (the build ends). Anywhere, not only at a range:
+    `ReplayTrade.location` records where the first slice filled. One trade at a time: while the
+    bot's trade is open the setup waits, and the reverse."""
+    only_trend_pullback: bool = False
+    """With `trend_pullback_setup`: the bot's own decisions open no trade (the setup alone)."""
+    rsi30_max: float = 40.0
+    setup_min_net_usd: float = 150_000.0
+    min_stop_points: float = 40.0
+    arm_minutes: int = 30
 
     def __post_init__(self) -> None:
         if self.time_stop_all is not None and self.time_stop_all < 1:
             raise ValueError(f"time_stop_all must be >= 1, not {self.time_stop_all}")
+        if self.only_trend_pullback and not self.trend_pullback_setup:
+            raise ValueError("only_trend_pullback needs trend_pullback_setup")
+        if self.arm_minutes < 5:
+            raise ValueError(f"arm_minutes must be >= 5, not {self.arm_minutes}")
+        if self.min_stop_points < 0:
+            raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
 
     def changed(self) -> dict[str, Any]:
         """The options set away from their defaults (the name aside): the report's config."""
@@ -226,6 +281,10 @@ class ReplayConfig:
             if f.name != "name" and getattr(self, f.name) != getattr(base, f.name)
         }
 
+
+TREND_PULLBACK = "trend pullback"
+"""The rule of a trade the `trend_pullback_setup` opened."""
+IN_A_RANGE, BETWEEN_RANGES, NO_WALLS = "in a range", "between ranges", "no walls row"
 
 NEGATIVE_GAMMA_FLOW = "allowed by the flow"
 """Appended to a negative-gamma buy's reason when `negative_gamma_buys="flow"` opened it."""
@@ -507,6 +566,11 @@ class ReplayTrade:
     runner_goal: float | None = None
     """`runner_to_next_range`: the near edge of the range after X5's where a resting last exit
     filled (None: none did)."""
+    location: str = ""
+    """Where the trade was entered: in a ranked wall range (either side), between ranges, or no
+    walls row: the decision's close (the bot's), the first fill (the setup's)."""
+    setup_stops: dict[str, float] = field(default_factory=dict)
+    """`trend_pullback_setup`: each filled slice's label -> its own stop."""
 
     @property
     def side(self) -> int:
@@ -551,7 +615,7 @@ class ReplayTrade:
         if not legs:
             return math.nan
         fee = config.taker_fee
-        own_stops = {**self.pb_stops, **self.re_stops}
+        own_stops = {**self.pb_stops, **self.re_stops, **self.setup_stops}
         own = [  # a pullback slice (#222) and a re-entry (#262) count to their own stops
             worst_case_loss([Leg(f.usd, f.price)], None, own_stops.get(f.label, self.stop),
                             config)
@@ -625,6 +689,8 @@ class Run:
     trades: list[ReplayTrade]
     days: list[DayBook]
     decisions: list[DecisionRecord]
+    counts: dict[str, int] = field(default_factory=dict)
+    """The research options' tallies: decisions the entry filter skipped, setups armed..."""
 
     @property
     def filled(self) -> list[ReplayTrade]:
@@ -658,6 +724,12 @@ class _Open:
     """The working re-entry's stop was moved by `reentry_min_stop_points`."""
     goal: float | None = None
     """`runner_to_next_range`: the last exit's target at the latest 30 s close, when moved."""
+    setup: bool = False
+    """Opened by `trend_pullback_setup` (its own entries, not `entries.on_close`)."""
+    own: tuple[float, float] | None = None
+    """A setup trade's own range: the ranked wall range its first fill was in (None: none)."""
+    setup_order: entries.Slice | None = None
+    """The setup's working stop entry (one bar: moved or cancelled at the next 30 s close)."""
 
     @property
     def side(self) -> exits.Side:
@@ -666,6 +738,16 @@ class _Open:
     @property
     def size(self) -> float:
         return 0.0 if self.position is None else self.position.size
+
+
+@dataclass
+class _Arm:
+    """`trend_pullback_setup`: the side a 5-minute close armed, and whether the 30 s RSI has
+    dipped since the arming or the last fill."""
+
+    direction: Direction
+    armed_at: datetime
+    dipped: bool = False
 
 
 class Admit(Protocol):
@@ -723,6 +805,9 @@ class Replay:
         self.buy = np.nan_to_num(b.buy).tolist()
         self.sell = np.nan_to_num(b.sell).tolist()
         self.agg = [bool(x) for x in series.aggressor]
+        need = self.cfg.entry_filter or self.cfg.trend_pullback_setup
+        self.f5 = Features5m.of(series.c5) if need else None
+        self.r30 = rsi30(self.c) if self.cfg.trend_pullback_setup else None
 
     # -- state helpers
     def _reset(self) -> None:
@@ -738,6 +823,9 @@ class Replay:
         self.decisions: list[DecisionRecord] = []
         self.fresh = False
         self.walls.reset()
+        self.arm: _Arm | None = None
+        self.row: WallRow | None = None
+        self.counts: dict[str, int] = {}
 
     def equity(self, price: float) -> float:
         return self.realized + self._open_pnl(price)
@@ -875,6 +963,7 @@ class Replay:
         self._end_build(op, why, when)
 
     def _end_build(self, op: _Open, why: str, when: datetime) -> None:
+        op.setup_order = None
         if op.build.ended is None:
             op.build = entries.end_build(op.build, why, when).build
         if not op.trade.ended:
@@ -892,6 +981,7 @@ class Replay:
             now = datetime.fromtimestamp(self.t[k] + 30, tz=UTC)
             five_close = k in self.s.closing
             row, self.fresh = self.walls.row(k, now, self.c[k], five_close)
+            self.row = row
             op = self.open
             stopped = stepped = False
             if op is not None:
@@ -906,7 +996,7 @@ class Replay:
                     self._time_stops(op, k, now)
                 if op.all_timers:
                     self._time_stops_all(op, k, now)
-                if op.build.ended is None and candle.end > op.build.decided_at:
+                if not op.setup and op.build.ended is None and candle.end > op.build.decided_at:
                     step = entries.on_close(
                         op.build,
                         candle,
@@ -925,13 +1015,20 @@ class Replay:
                     self._aim(op, k, row)
                 if op.size > EPS and row is not None and k >= 2:
                     self._x5(op, k, now, row)
-                if self.per_slice and op.size > EPS and candle.end > op.build.decided_at:
+                if (
+                    self.per_slice
+                    and not op.setup
+                    and op.size > EPS
+                    and candle.end > op.build.decided_at
+                ):
                     self._breakout_add(op, k, now, row)
                 if op.pb_check is not None and self.open is op:
                     self._pb_entry(op, k, now, row)
             five = self.s.closing.get(k)
             if five is not None:
                 self._on_5m(five, k, now, row)
+            if self.cfg.trend_pullback_setup:
+                self._setup_30s(k, now, row)
             op = self.open
             if self.book is not None and (op is not None or self.book.b_btc > 0):
                 state = self.account(now, self.c[k], self._walls_age(row, now))
@@ -952,7 +1049,7 @@ class Replay:
         if self.book is not None:
             self.book.end_equity = self.equity(self.c[stop_at - 1])
             self.days.append(self.book)
-        return Run(self.cfg, self.trades, self.days, self.decisions)
+        return Run(self.cfg, self.trades, self.days, self.decisions, self.counts)
 
     def _flags(self, state: AccountState) -> None:
         book = self.book
@@ -966,7 +1063,12 @@ class Replay:
         book.low_pct_b = min(book.low_pct_b, pnl / book.b_btc * 100)
 
     def _maybe_finish(self, op: _Open, now: datetime) -> None:
-        if op.build.ended is not None and op.build.pending is None and op.size <= EPS:
+        if (
+            op.build.ended is not None
+            and op.build.pending is None
+            and op.setup_order is None
+            and op.size <= EPS
+        ):
             op.trade.closed_at = now
             if op.position is not None:
                 op.trade.slices = len(op.position.slices)
@@ -998,6 +1100,8 @@ class Replay:
             stopped = self._add_fill(op, k, now) or stopped
         if op.pb is not None:
             stopped = self._pb_fill(op, k, now) or stopped
+        if op.setup_order is not None:
+            stopped = self._setup_fill(op, k, now) or stopped
         pending = op.build.pending
         if pending is not None and op.build.ended is None:
             trig, limit = pending.trigger, pending.limit
@@ -1105,7 +1209,7 @@ class Replay:
         if recent[0].end != recent[1].start or recent[1].end != recent[2].start:
             return
         ranges = self.X.wall_ranges(row, op.side)
-        own = (op.build.range_low, op.build.range_high)
+        own = self._own(op)
         settings = self.exit_settings
         if self.per_slice and op.goal is not None:  # the last exit rides to the next range
             if len(pos.open_slices) <= 1:
@@ -1123,14 +1227,19 @@ class Replay:
     def _aim(self, op: _Open, k: int, row: WallRow) -> None:
         """X5 and the range after it at this close (the last exit rests at X5's far edge)."""
         assert op.position is not None
-        own = (op.build.range_low, op.build.range_high)
+        own = self._own(op)
         ranges = exits.wall_ranges(row, op.side)
         op.position = exits.aim(op.position, ranges, own, self.c[k])
         if self.cfg.runner_to_next_range:
             op.position = self._next_range(op, ranges, own, self.c[k])
 
+    def _own(self, op: _Open) -> tuple[float, float] | None:
+        """The trade's own range for the exits: its decision's range (the bot's), or the range
+        a setup trade's first fill was in (None: between ranges)."""
+        return op.own if op.setup else (op.build.range_low, op.build.range_high)
+
     def _next_range(self, op: _Open, ranges: Sequence[tuple[float, float]],
-                    own: tuple[float, float], price: float) -> exits.Position:  # fmt: skip
+                    own: tuple[float, float] | None, price: float) -> exits.Position:  # fmt: skip
         """`runner_to_next_range`: X5 stretched so its far edge, where the last exit rests, is
         the near edge of the range after the first one beyond the trade's own range."""
         pos = op.position
@@ -1529,6 +1638,8 @@ class Replay:
         self._on_decision(decision, ind, k, now, row)
         if (self.cfg.pullback or self.cfg.averages_pullbacks) and ind is not None:
             self._pb_5m(ind, k, now, row)
+        if self.cfg.trend_pullback_setup:
+            self._setup_5m(five, now)
 
     def _negative_gamma_buy(self, d: Decision, k: int, now: datetime) -> Decision:
         """`negative_gamma_buys="flow"`: the playbook's negative-gamma block on a buy at a put
@@ -1588,6 +1699,7 @@ class Replay:
         direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
         if (
             op is not None
+            and not op.setup
             and op.build.ended is None
             and (not look or direction != op.trade.direction)
         ):
@@ -1606,6 +1718,13 @@ class Replay:
             build = entries.start_build(decision, number, swings=ind.swings)
         build = self._floor_stop(build, decision.snapshot.close)
         if self.admit is not None and not self.admit(k, decision, build, row):
+            self._record(decision, False)
+            return
+        if self.cfg.only_trend_pullback:
+            self._count("bot decisions not opened (the setup alone)")
+            self._record(decision, False)
+            return
+        if self.cfg.entry_filter and not self._filter_ok(direction, k, now):
             self._record(decision, False)
             return
         self._record(decision, True)
@@ -1628,6 +1747,7 @@ class Replay:
             aggressor=self.agg[k],
             walls_time=snap.walls_time,
             negative_gamma_flow=NEGATIVE_GAMMA_FLOW in decision.reason,
+            location=location(snap.close, row),
         )
         op = self.open = _Open(trade, build)
         step = entries.on_flow(
@@ -1637,6 +1757,190 @@ class Replay:
             now=now,
         )
         op.build = step.build
+
+    # -- the owner's entry context (research: `entry_filter`, `trend_pullback_setup`)
+    def _count(self, what: str) -> None:
+        self.counts[what] = self.counts.get(what, 0) + 1
+
+    def _net(self, k: int, direction: Direction, now: datetime) -> tuple[bool, float]:
+        """The gate at bar k's close in `direction` and its net in the meter's scale (USD);
+        (False, NaN) on a bar without the aggressor side."""
+        if not self.agg[k]:
+            return False, math.nan
+        gate = entries.flow_gate(self.real_flow(k), direction, now, self.entry_settings)
+        return gate.go, live_net(gate.net)
+
+    def _filter_ok(self, direction: Direction, k: int, now: datetime) -> bool:
+        """`entry_filter` at the decision's 5-minute close (bar k closes it)."""
+        f5 = self.f5
+        assert f5 is not None
+        five = self.s.closing[k]
+        cfg = self.cfg
+        if not f5.trend_ok(five, direction, cfg.trend_min_bp):
+            self._count("filter: trend too weak (or the VWAP-reset hour)")
+            return False
+        if not f5.pullback(five, direction, cfg.pullback_sma20):
+            self._count("filter: no pullback")
+            return False
+        _, net = self._net(k, direction, now)
+        if not (net >= cfg.filter_min_net_usd):  # NaN (no aggressor side) fails too
+            self._count("filter: flow too weak (or unknown)")
+            return False
+        self._count("filter: kept")
+        return True
+
+    def _setup_5m(self, five: int, now: datetime) -> None:
+        """`trend_pullback_setup` at a 5-minute close: disarm (the trend failed, or
+        `arm_minutes` passed), then arm a side whose setup holds."""
+        f5 = self.f5
+        assert f5 is not None
+        cfg = self.cfg
+        arm = self.arm
+        if arm is not None:
+            if not f5.trend_ok(five, arm.direction, cfg.trend_min_bp):
+                self._disarm(now, "setup disarmed: the 5-minute trend failed")
+            elif now - arm.armed_at >= timedelta(minutes=cfg.arm_minutes):
+                self._disarm(now, f"setup disarmed: {cfg.arm_minutes} minutes since it armed")
+        if self.arm is None:
+            side = f5.side(five, cfg.trend_min_bp, cfg.pullback_sma20)
+            if side is not None:
+                self.arm = _Arm(side, now)
+                self._count("setup: armed")
+
+    def _disarm(self, now: datetime, why: str) -> None:
+        self.arm = None
+        op = self.open
+        if op is None or not op.setup:
+            return
+        if op.position is None:  # nothing filled: no trade
+            self.open = None
+            return
+        self._end_build(op, why, now)
+        self._maybe_finish(op, now)
+
+    def _setup_30s(self, k: int, now: datetime, row: WallRow | None) -> None:
+        """`trend_pullback_setup` at a 30 s close: the RSI dip, then the stop entry one tick
+        beyond this candle's high (a buy), moved here from the last candle, or cancelled."""
+        arm = self.arm
+        if arm is None:
+            return
+        cfg = self.cfg
+        assert self.r30 is not None
+        if rsi_dipped(float(self.r30[k]), arm.direction, cfg.rsi30_max):
+            arm.dipped = True
+        op = self.open
+        if op is not None and (
+            not op.setup or op.trade.direction != arm.direction or op.build.ended is not None
+        ):
+            return  # the bot's trade, or a setup trade that builds no more
+        most = self.entry_settings.max_slices
+        if op is not None and op.position is not None and len(op.position.entered) >= most:
+            self._end_build(op, f"{most} slices filled (C2)", now)
+            return
+        go, net = self._net(k, arm.direction, now)
+        if not arm.dipped or not go or not (net >= cfg.setup_min_net_usd):
+            self._setup_cancel(op)
+            return
+        side = 1 if arm.direction == "buy" else -1
+        tick = cfg.tick
+        trigger = (self.h[k] if side == 1 else self.lo[k]) + side * tick
+        stop = (self.lo[k] if side == 1 else self.h[k]) - side * tick
+        far = trigger - side * cfg.min_stop_points
+        if side * (stop - far) > 0:  # nearer than the floor: moved away, on the tick grid
+            stop = (
+                math.floor(far / tick + EPS) * tick
+                if side == 1
+                else math.ceil(far / tick - EPS) * tick
+            )
+        held = (
+            ()
+            if op is None or op.position is None
+            else tuple((Leg(s.size, s.fill_price), s.stop) for s in op.position.slices
+                       if s.size > EPS)
+        )  # fmt: skip
+        context = self.context(now, trigger, row)
+        amount, refused = pullback.slice_amount(
+            context.account, held, trigger, stop, context.size.amount, self.const, None, now
+        )
+        if refused is not None:
+            self._count("setup: slice refused (C2 or the constitution)")
+            self._setup_cancel(op)
+            return
+        if op is None:
+            op = self.open = self._setup_open(arm.direction, k, now, row, stop)
+        limit = trigger + side * self.entry_settings.limit_offset_ticks * tick
+        op.setup_order = entries.Slice(0, trigger, limit, stop, amount, now)
+
+    def _setup_cancel(self, op: _Open | None) -> None:
+        if op is None or not op.setup:
+            return
+        op.setup_order = None
+        if op.position is None:  # nothing filled: the trade never was
+            self.open = None
+
+    def _setup_open(self, direction: Direction, k: int, now: datetime, row: WallRow | None,
+                    stop: float) -> _Open:  # fmt: skip
+        number = int(now.timestamp()) // 30  # never a 5-minute decision's (time // 300)
+        price = self.c[k]
+        why = f"stop {stop:,.1f} = one tick beyond the 30 s candle (at least the floor)"
+        build = Build(
+            trade=number, direction=direction, decided_at=now, range_low=price,
+            range_high=price, last_close=None, fixed_stop=stop, stop_reason=why,
+        )  # fmt: skip
+        trade = ReplayTrade(
+            number=number, direction=direction, decided_at=now, rule=TREND_PULLBACK,
+            reason="the owner's trend pullback: trend, pullback, 30 s RSI dip, flow",
+            regime=row.regime if row else None, rank=None, wall=None,
+            day_type=row.day_type if row else None, range_low=price, range_high=price,
+            stop=stop, stop_reason=why, aggressor=self.agg[k],
+            walls_time=row.time if row else None,
+        )  # fmt: skip
+        return _Open(trade, build, setup=True)
+
+    def _setup_fill(self, op: _Open, k: int, now: datetime) -> bool:
+        """The setup's stop entry in bar k (trigger + a tick, capped by its limit, stopped in the
+        same bar on the worse order). True when it was stopped in the bar."""
+        order = op.setup_order
+        assert order is not None
+        tick = self.cfg.tick
+        side = 1 if op.side == "long" else -1
+        o, h, lo = self.o[k], self.h[k], self.lo[k]
+        fav, adverse = (h, lo) if side == 1 else (lo, h)
+        op.setup_order = None  # one bar: filled now, or re-placed at this close
+        if side * (fav - order.trigger) < 0:
+            return False
+        price = (o if side * (o - order.trigger) >= 0 else order.trigger) + side * tick
+        if side * (price - order.limit) > 0:
+            if side * (adverse - order.limit) > 0:
+                return False  # gapped past its limit: no fill
+            price = order.limit
+        trade = op.trade
+        label = f"{trade.number}-s{len(trade.setup_stops) + 1}"
+        trade.setup_stops[label] = order.stop
+        op.fills_by_label[label] = price
+        self._fill(op, now, "entry", price, order.amount, None, False, "", label)
+        new = exits.Slice(label, price, order.amount, order.amount, order.stop)
+        if op.position is None:
+            own = wall_range_at(price, self.row)
+            op.own = own
+            low, high = own if own is not None else (price, price)
+            trade.range_low, trade.range_high = low, high
+            trade.location = location(price, self.row)
+            op.build = replace(op.build, range_low=low, range_high=high)
+            op.position = exits.Position(op.side, (new,), entry_range=own)
+        else:
+            op.position = replace(op.position, slices=(*op.position.slices, new))
+        if self.arm is not None:
+            self.arm.dipped = False  # the next slice needs a new dip
+        if not self.cfg.optimistic and side * (adverse - order.stop) <= 0:
+            self._fill(op, now, "stop", order.stop - side * tick, order.amount, price, False, "",
+                       label)  # fmt: skip
+            kept = tuple(replace(s, size=0.0) if s.label == label else s
+                         for s in op.position.slices)  # fmt: skip
+            op.position = replace(op.position, slices=kept)
+            return True
+        self._arm_time_stop(op, label, now)
+        return False
 
     def _floor_stop(self, build: Build, close: float) -> Build:
         """`min_stop_bp` (#231): the stop moved to that distance from the close when nearer."""
@@ -1666,6 +1970,22 @@ class Replay:
                 opened,
             )
         )
+
+
+def wall_range_at(price: float, row: WallRow | None) -> tuple[float, float] | None:
+    """The ranked wall range (either side, ranks 1-3) the price is in, borders included."""
+    for side in ("put", "call"):
+        for w in playbook.ranked_walls(row, side):
+            if w.low - EPS <= price <= w.high + EPS:
+                return (w.low, w.high)
+    return None
+
+
+def location(price: float, row: WallRow | None) -> str:
+    """In a ranked wall range, between the ranges, or no walls row."""
+    if row is None:
+        return NO_WALLS
+    return IN_A_RANGE if pullback.in_a_wall_range(price, row) else BETWEEN_RANGES
 
 
 # --------------------------------------------------------------------------- loading
