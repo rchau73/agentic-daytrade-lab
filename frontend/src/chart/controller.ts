@@ -52,6 +52,7 @@ import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfil
 import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { markerTooltips, stopLines, tradeMarkers } from "./trades";
 import { ManualPrimitive, type ManualHit, type ManualModel } from "./manualPrimitive";
+import { BotPrimitive, EMPTY_BOT, type BotModel } from "./botPrimitive";
 import { ManualGestures, type Keys, type ManualHandlers, type ManualInput } from "./manualGestures";
 import { debounce } from "../lib/debounce";
 import {
@@ -138,6 +139,9 @@ export interface ChartProbe {
   /** #270: the manual desk as drawn (lines, the preview, the line dragged), where each line and
    * X was drawn, and the keys held; null on a chart without manual trading. */
   manual(): (ManualModel & { hits: ManualHit[]; keys: Keys; dragging: string | null }) | null;
+  /** The bot's own trade as drawn (its position, stops, targets and resting entries), read only;
+   * null on a chart without it (15 min, 1 h). */
+  bot(): BotModel | null;
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -208,6 +212,9 @@ export class ChartController {
   private shadowTips = new Map<string, string>();
   private readonly profile: VolumeProfilePrimitive | null = null;
   private readonly manualLines: ManualPrimitive | null = null;
+  /** The bot's own trade lines (5 min and 30 s), read only, under the manual ones. */
+  private readonly botLines: BotPrimitive | null = null;
+  private botModel: BotModel = EMPTY_BOT;
   private readonly gestures: ManualGestures | null = null;
   private profileData: VolumeProfileData | null = null;
   private levelsData: Levels | null = null;
@@ -292,6 +299,11 @@ export class ChartController {
     // 5. the defended levels and shadow trades (#179), placed on x as the levels are
     this.shadow = new ShadowPrimitive((time) => this.levels.xOf(time));
     this.candles.attachPrimitive(this.shadow);
+    // the bot's own trade lines (read only), under the manual desk's
+    if (setup.manual && setup.signals) {
+      this.botLines = new BotPrimitive();
+      this.candles.attachPrimitive(this.botLines);
+    }
     // #270: the manual desk's lines over everything, and its gestures
     if (setup.manual) {
       this.manualLines = new ManualPrimitive();
@@ -502,6 +514,7 @@ export class ChartController {
       view: () => this.currentView(),
       volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
       volumeProfileAnchor: () => this.profile?.drawnAnchor() ?? null,
+      bot: () => this.botLines?.drawn() ?? null,
       manual: () => {
         if (!this.manualLines || !this.gestures) return null;
         const state = this.gestures.state();
@@ -525,7 +538,17 @@ export class ChartController {
     this.gestures?.sync(input);
   }
 
-  setManualHandlers(handlers: ManualHandlers | null): void {
+  /** The bot's own trade lines, as the "Trades" switch says. */
+  syncBot(model: BotModel): void {
+    this.botModel = model;
+    this.drawBot();
+  }
+
+  private drawBot(): void {
+    this.botLines?.setModel((this.switches?.trades ?? true) ? this.botModel : EMPTY_BOT);
+  }
+
+    setManualHandlers(handlers: ManualHandlers | null): void {
     this.gestures?.setHandlers(handlers);
   }
 
@@ -646,6 +669,7 @@ export class ChartController {
     this.drawStops();
     this.drawShadow();
     this.drawProfile();
+    this.drawBot();
   }
 
   /** The anchored volume profile (#247), as the "Volume profile" switch says. */

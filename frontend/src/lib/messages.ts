@@ -3,6 +3,8 @@
 // drawing numbers it may misread.
 import {
   SCHEMA_VERSION,
+  type BotOrderData,
+  type BotOrdersData,
   type CandleData,
   type FreshnessData,
   type IndicatorData,
@@ -34,10 +36,14 @@ export function parseMessage(text: string): Parsed {
   if (raw.v !== SCHEMA_VERSION) {
     return { ok: false, reason: "version", detail: `schema version ${String(raw.v)}` };
   }
-  // `sigma` (a day with no IV), `open_trade` (no open trade) and `manual_state` (#269: the bot
-  // never wrote one) may carry `data: null`.
+  // `sigma` (a day with no IV), `open_trade` (no open trade), `manual_state` (#269: the bot
+  // never wrote one) and `bot_orders` (the same) may carry `data: null`.
   const nullData =
-    (raw.type === "sigma" || raw.type === "open_trade" || raw.type === "manual_state") && raw.data === null;
+    (raw.type === "sigma" ||
+      raw.type === "open_trade" ||
+      raw.type === "manual_state" ||
+      raw.type === "bot_orders") &&
+    raw.data === null;
   if (typeof raw.asset !== "string" || typeof raw.ts !== "string" || !(isObject(raw.data) || nullData)) {
     return { ok: false, reason: "malformed", detail: "no asset, ts or data" };
   }
@@ -70,6 +76,10 @@ export function parseMessage(text: string): Parsed {
       if (nullData) return { ok: true, message: { v: 1, type: "manual_state", asset: raw.asset, ts: raw.ts, data: null } };
       if (!isManualState(data)) return bad("manual_state");
       return { ok: true, message: { v: 1, type: "manual_state", asset: raw.asset, ts: raw.ts, data } };
+    case "bot_orders":
+      if (nullData) return { ok: true, message: { v: 1, type: "bot_orders", asset: raw.asset, ts: raw.ts, data: null } };
+      if (!isBotOrders(data)) return bad("bot_orders");
+      return { ok: true, message: { v: 1, type: "bot_orders", asset: raw.asset, ts: raw.ts, data } };
     default:
       // A type this page does not draw: ignored.
       return { ok: false, reason: "unknown-type", detail: String(raw.type) };
@@ -232,6 +242,33 @@ function isManualOrder(d: unknown): d is ManualOrderData {
     typeof d.entry_label === "string" &&
     typeof d.pinned === "boolean" &&
     Array.isArray(d.levels)
+  );
+}
+
+function isBotOrder(d: unknown): d is BotOrderData {
+  return (
+    isObject(d) &&
+    typeof d.label === "string" &&
+    typeof d.trade_id === "string" &&
+    ROLES.has(d.role as string) &&
+    typeof d.kind === "string" &&
+    SIDES.has(d.side as string) &&
+    typeof d.type === "string" &&
+    ["price", "amount"].every((k) => num(d[k])) &&
+    ["slice", "step", "trigger_price"].every((k) => numOrNull(d[k])) &&
+    ORDER_STATUS.has(d.status as string) &&
+    Array.isArray(d.levels)
+  );
+}
+
+/** The bot's own resting orders: its trade's lines, read only. */
+function isBotOrders(d: Record<string, unknown>): d is Record<string, unknown> & BotOrdersData {
+  return (
+    (d.trade_id === null || typeof d.trade_id === "string") &&
+    (d.side === null || SIDES.has(d.side as string)) &&
+    typeof d.stale === "boolean" &&
+    Array.isArray(d.orders) &&
+    d.orders.every(isBotOrder)
   );
 }
 

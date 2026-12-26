@@ -337,6 +337,7 @@ class OpenTrade:
     meta: ExitMeta = ExitMeta()
     exit_steps: dict[str, int] = field(default_factory=dict)  # exit label -> step
     exit_levels: dict[str, tuple[str, ...]] = field(default_factory=dict)  # resting exit -> levels
+    exit_reasons: dict[str, str] = field(default_factory=dict)  # resting exit -> plan's reason
     closes: dict[str, str] = field(default_factory=dict)  # close-all label -> reason
     entry_marks: dict[str, str] = field(default_factory=dict)  # entry label -> "E1"...
     fills_seen: set[str] = field(default_factory=set)  # Deribit trade ids journaled
@@ -624,6 +625,9 @@ class Bot:
         await self.manual.run_commands(now)  # #269: the owner's clicks first, within a tick
         for candle in self._new_closes(now):
             await self._on_30s(candle, now)
+            # a close re-arms the 30 s entries and re-reads the targets: the monitor's lines
+            # move with this tick's state, not the next heartbeat's
+            self.manual.dirty = True
         await self._on_flow(now)
         await self._reentry_watch(now)
         await self._sync(now)
@@ -1994,6 +1998,7 @@ class Bot:
                 order = call.order
                 trade.exit_steps[call.label] = order.step
                 trade.exit_levels[call.label] = order.levels
+                trade.exit_reasons[call.label] = order.reason
                 self._journal_rest(
                     trade,
                     now,

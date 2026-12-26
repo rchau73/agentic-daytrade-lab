@@ -18,7 +18,8 @@ reads Deribit's raw channels (#102, `flow_feed.py`); the shadow detector's marks
 about once a second (#197, a `shadow` message, `shadow_live.py`). The top bar's account and
 gamma regime (#30) go out every 5 s on `/ws/account`. The bot's trade events and its open trade
 (#109) are read from its journal (`TradeJournal`) every publish and sent on `/ws/market`, and so
-is the manual desk's state (#269, `manual_state`) when the bot rewrites it.
+is the manual desk's state (#269, `manual_state`) when the bot rewrites it, with the bot's own
+resting orders (`bot_orders`, from the same file read, sent only when they change).
 No authentication yet: it listens on
 127.0.0.1 unless told otherwise. Needs the `monitor` extra (FastAPI, uvicorn).
 """
@@ -229,9 +230,7 @@ class MarketService:
         if self.trades is not None:
             out.extend(m.model_dump_json() for m in self.trades.snapshot(self.clock()))
         if self.manual is not None:
-            first = self.manual.message(self.clock(), force=True)
-            if first is not None:
-                out.append(first.model_dump_json())
+            out.extend(m.model_dump_json() for m in self.manual.messages(self.clock(), force=True))
         return out
 
     async def run_publisher(self) -> None:
@@ -257,14 +256,13 @@ class MarketService:
                     log.exception("could not read the bot's journal")
                     events = []
                 messages.extend(m.model_dump_json() for m in events)
-            if self.manual is not None:  # #269: the desk's state, when the bot rewrote it
+            if self.manual is not None:  # #269: the desk's state and the bot's orders, if changed
                 try:
-                    desk = self.manual.message(self.clock())
+                    desk = self.manual.messages(self.clock())
                 except Exception:
                     log.exception("could not read the manual state")
-                    desk = None
-                if desk is not None:
-                    messages.append(desk.model_dump_json())
+                    desk = []
+                messages.extend(m.model_dump_json() for m in desk)
             for text in messages:
                 self._send(text)
             await asyncio.sleep(self.settings.publish_every)

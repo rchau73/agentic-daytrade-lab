@@ -238,7 +238,7 @@ export function targetLevel(order: ManualOrderData): string {
   return order.levels.length > 0 ? order.levels.join("+") : `+${TARGET_POINTS}`;
 }
 
-function usd(amount: number): string {
+export function usd(amount: number): string {
   return `${amount.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD`;
 }
 
@@ -288,10 +288,13 @@ export function manualLines(
 
 // --- the position ----------------------------------------------------------------------------
 
+/** What a position line and its P&L read: the manual trade, or the bot's (its open-trade card). */
+export type PositionOf = Pick<ManualTradeData, "side" | "slices" | "open" | "average_entry" | "unrealized_pnl_usd">;
+
 /** The open manual trade's unrealised P&L in USD at `last` (the inverse perpetual: a long of
  * `open` USD from `entry` is worth `open × (last / entry − 1)` USD); the bot's own figure when
  * there is no last price yet. */
-export function livePnlUsd(trade: ManualTradeData, last: number | null | undefined): number | null {
+export function livePnlUsd(trade: PositionOf, last: number | null | undefined): number | null {
   const entry = trade.average_entry;
   if (entry === null || entry <= 0 || last === null || last === undefined || !(last > 0)) return trade.unrealized_pnl_usd;
   const move = last / entry - 1;
@@ -309,14 +312,27 @@ export interface PositionLine {
 /** The open manual trade's line, its P&L at `last`; null with no trade, nothing open or no entry. */
 export function positionLine(state: ManualStateData | null | undefined, last: number | null | undefined): PositionLine | null {
   const trade = state?.trade;
-  if (!state || !trade || !(trade.open > 0) || trade.average_entry === null) return null;
+  if (!state || !trade) return null;
+  return positionLineOf(trade, state.max_slices, last);
+}
+
+/** A position's line: solid at its average entry, "Long 2/5 · 400 USD · 48,215.5 · +1.20 USD",
+ * after `prefix` when given ("Bot · Long 2/5 · …"); null with nothing open or no entry. */
+export function positionLineOf(
+  trade: PositionOf,
+  maxSlices: number,
+  last: number | null | undefined,
+  prefix: string | null = null,
+): PositionLine | null {
+  if (!(trade.open > 0) || trade.average_entry === null) return null;
   const pnl = livePnlUsd(trade, last);
   const long = trade.side === "buy";
   return {
     price: trade.average_entry,
     long,
     text: [
-      `${long ? "Long" : "Short"} ${trade.slices}/${state.max_slices}`,
+      ...(prefix ? [prefix] : []),
+      `${long ? "Long" : "Short"} ${trade.slices}/${maxSlices}`,
       usd(trade.open),
       priceText(trade.average_entry),
       pnl === null ? "–" : formatPnlUsd(pnl),

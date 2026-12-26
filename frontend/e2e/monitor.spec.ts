@@ -60,7 +60,8 @@ test("Scenario: the stream drops", async ({ page }) => {
   // Given the back end loses Deribit: the page shows the data's age
   sockets.at(-1)!.send(freshness("reconnecting", 30));
   await expect(page.getByTestId("stream-banner")).toContainText("Stream lost 3600 s ago");
-  await expect(page.getByTestId("age-candles_30s")).toContainText("30 s");
+  // the age keeps counting on the page after the message (30 s, 31 s, ...): not an exact value (#229)
+  await expect(page.getByTestId("age-candles_30s")).toContainText(/\b3\d s\b/);
   await expect(page.getByTestId("below-top-bar")).toHaveClass(/opacity-45/);
   // and when the page loses the server, it reconnects by itself
   await sockets.at(-1)!.close();

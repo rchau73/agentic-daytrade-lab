@@ -214,6 +214,7 @@ export function manualState(over: Partial<ManualStateData> = {}): ManualStateDat
       goal_progress: null,
     },
     auto: { on: true, switch: "trading", since: null, by: null },
+    bot_orders: null,
     ...over,
   };
 }

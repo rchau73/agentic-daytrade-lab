@@ -48,6 +48,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentic_daytrade_lab.bot import evidence
+from agentic_daytrade_lab.bot.bot_orders import bot_orders
 from agentic_daytrade_lab.bot.journal import MANUAL, RESUME_DAYS, BotJournal, parse_time
 from agentic_daytrade_lab.bot.manual_channel import COMMAND_TTL, STATE_EVERY, Channel, ManualCommand
 from agentic_daytrade_lab.bot.stop_keeper import keep_stop
@@ -62,6 +63,7 @@ from agentic_daytrade_lab.execution.client import (
 from agentic_daytrade_lab.execution.state import OPEN_STATES, Adoption, Entry, EntryRequest, Fill
 from agentic_daytrade_lab.monitor.schema import (
     BotAutoData,
+    BotOrdersData,
     BotSwitch,
     ManualBookData,
     ManualOrderData,
@@ -1186,7 +1188,17 @@ class ManualDesk:
                 since=auto.since,
                 by=auto.by,
             ),
+            bot_orders=self._bot_orders(),
         )
+
+    def _bot_orders(self) -> BotOrdersData | None:
+        """The bot's own resting orders, for its lines on the monitor; None when they cannot be
+        built (shown only: the manual desk's state still goes out)."""
+        try:
+            return bot_orders(self.bot)
+        except Exception as error:
+            log.warning("manual: the bot's orders not built: %s", error)
+            return None
 
     def _trade_data(self, trade: ManualTrade, last: float | None) -> ManualTradeData:
         slices = [s for s in trade.slices.values() if self._fill(s)]

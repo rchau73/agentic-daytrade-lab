@@ -4,6 +4,7 @@
 // with its swing replaces the old one. The walls rows (#28) are kept by their `computed_at`,
 // oldest first, so a new row adds a band and the old ones stay in the history at their time.
 import type {
+  BotOrdersData,
   CandleData,
   CandleHistory,
   FreshnessData,
@@ -18,6 +19,7 @@ import type {
   WallsHistory,
 } from "../schema";
 import { toTime } from "./messages";
+import { trackBotMoves, type BotMoves } from "./botOrders";
 
 export const TIMEFRAMES: readonly Timeframe[] = ["5m", "30s", "15m", "1h"];
 
@@ -94,6 +96,10 @@ export class MarketStore {
   trades: Trades = { events: [], open: undefined, revision: 0 };
   /** The manual desk (#269): the bot's state for manual trading; the chart UI is #270. */
   manual: ManualStateData | null = null;
+  /** The bot's own resting orders (`bot_orders`): its trade's lines on the 5 min and 30 s charts. */
+  botOrders: BotOrdersData | null = null;
+  /** The orders the bot just moved, for their "moved from" tag (`lib/botOrders.ts`). */
+  botMoves: BotMoves = new Map();
 
   constructor() {
     for (const tf of TIMEFRAMES) {
@@ -157,6 +163,12 @@ export class MarketStore {
         events: mergeTradeEvents(this.trades.events, message.data),
         revision: this.trades.revision + 1,
       };
+      this.emit();
+      return;
+    }
+    if (message.type === "bot_orders") {
+      this.botMoves = trackBotMoves(this.botOrders, message.data, this.botMoves, receivedAt);
+      this.botOrders = message.data;
       this.emit();
       return;
     }
