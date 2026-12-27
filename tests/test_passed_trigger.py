@@ -277,8 +277,8 @@ def test_a_skipped_move_is_journaled(tmp_path: Path) -> None:
 
 
 def test_the_bot_journals_a_slice_sent_as_a_limit(tmp_path: Path) -> None:
-    """12:00: a buy stop at the close 43,607.5 (limit 43,617.5, the 10-point slip), the price already at 43,608.5:
-    a limit at 43,617.5 goes out, and the journal says why, once."""
+    """12:00: a buy stop at the close 43,607.5 (limit 43,617.5, the 10-point slip), the price
+    already at 43,608.5: a limit at 43,617.5 goes out, and the journal says why, once."""
 
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
