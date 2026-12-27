@@ -56,6 +56,7 @@ from agentic_daytrade_lab.research.playbook_replay import (
     first_bar_at,
     walls_for,
 )
+from agentic_daytrade_lab.research.second_flow import SecondFlow
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DERIBIT_PERP,
@@ -99,13 +100,20 @@ class Inputs:
     days: list[date]
     sec: SecondBars | None = None
     """The perpetual's 1 s bars from `first` to `last` (`entry_model="live_candle"`)."""
+    flow1s: SecondFlow | None = None
+    """The 1 s bars with their aggression, read a day at a time (#309's fast exit)."""
 
     def series(self, perp: bool = True) -> tuple[Series, dict[date, str]]:
-        return build_series(self.spot, self.perp if perp else None, self.days, sec=self.sec)
+        return build_series(self.spot, self.perp if perp else None, self.days, sec=self.sec,
+                            flow1s=self.flow1s)  # fmt: skip
 
 
 def load(
-    store: ResearchStore, first: date = FIRST, last: date = LAST, seconds: bool = False
+    store: ResearchStore,
+    first: date = FIRST,
+    last: date = LAST,
+    seconds: bool = False,
+    flow1s: bool = False,
 ) -> Inputs:
     a = datetime(first.year, first.month, first.day, tzinfo=UTC) - timedelta(days=WARM_DAYS)
     b = datetime(last.year, last.month, last.day, tzinfo=UTC) + timedelta(days=1)
@@ -116,7 +124,8 @@ def load(
     hourly = walls_history.load(store.root)
     days = [a.date() + timedelta(days=i) for i in range((b - a).days)]
     sec = store.load_seconds(DERIBIT_PERP_1S, _midnight(first), b) if seconds else None
-    return Inputs(spot, perp, dvol_t, dvol, chains, hourly, days, sec)
+    flow = SecondFlow.of_store(store.root) if flow1s else None
+    return Inputs(spot, perp, dvol_t, dvol, chains, hourly, days, sec, flow)
 
 
 def replay(
@@ -769,6 +778,16 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(f"first exit gains {value:.2%} beyond its fees")
         elif name == "min_gap_bp":
             parts.append(f"no trade when the gap to the next range < {value:g} bp")
+        elif name == "fast_no_progress_s":
+            parts.append(f"fast exit A: MFE < {config.fast_no_progress_bp:g} bp at {value} s")
+        elif name == "fast_flow_usd":
+            parts.append(
+                f"fast exit B: flow against ≥ {value:,.0f} USD in {config.fast_flow_window_s} s"
+            )
+        elif name == "fast_tight_bp":
+            parts.append(
+                f"fast exit C: stop {value:g} bp until MFE ≥ {config.fast_release_bp:g} bp"
+            )
         elif name in VOL_STOP_NAMES:  # #313
             parts.append(VOL_STOP_NAMES[name](config))
         elif name in SLICE_NAMES:  # #304
@@ -825,6 +844,10 @@ ENTRY_OPTIONS = frozenset(
         "breakout_min_net_usd",
         "arm_candles",
         "live_candle_all",
+        "fast_no_progress_bp",
+        "fast_flow_window_s",
+        "fast_release_bp",
+        "fast_horizon_s",
         "stop_atr_k",
         "us_open_minutes",
     }
@@ -878,7 +901,7 @@ def slice_results(trades: Sequence[ReplayTrade]) -> list[SliceResult]:
                     e.label, points, points / e.price * 1e4,
                     e.pnl_btc + sum(x.pnl_btc for x in closed),
                     (max(x.time for x in closed) - e.time).total_seconds() / 60,
-                    any(x.kind in ("stop", "time stop") for x in closed),
+                    any(x.kind in ("stop", "time stop", "fast exit") for x in closed),
                 )
             )  # fmt: skip
     return out
@@ -948,6 +971,16 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         f"{sum(t.re_widened for t in filled)}. Trades whose last exit aimed at the next range: "
         f"{len(goals)}.",
     ]
+    if cfg.fast_rule.on:
+        kinds: dict[str, int] = {}
+        for t in filled:
+            for kind, n in t.fast_exits.items():
+                kinds[kind] = kinds.get(kind, 0) + n
+        tally = ", ".join(f"{k} {v:,}" for k, v in sorted(kinds.items())) or "none"
+        lines[-1] += (
+            f" Slices closed by the fast exit (#309): {sum(kinds.values()):,} ({tally}; "
+            f"{sum(t.fast_exits_btc for t in filled):+.5f} BTC)."
+        )
     if cfg.time_stop_all is not None:
         lines[-1] += (
             f" Slices closed by the time stop on every slice ({cfg.time_stop_all} closes): "
@@ -1313,7 +1346,7 @@ def run_single(
     """One replay of `config` from `first` to `last`, C3-C5 out of the way."""
     live = config.entry_model == "live_candle"
     seconds = live or config.intra_candle  # #311 reads the touch on the 1 s bars
-    inputs = load(store, first, last, seconds=seconds)
+    inputs = load(store, first, last, seconds=seconds, flow1s=config.fast_rule.on)
     if not inputs.chains:
         print("no option chains: run `adl-history import` first")
         return 1
