@@ -67,6 +67,9 @@
     adl-research flow-labels --labels-dir /tmp/cases/flow-labels [--trade 5994544]  # #326
     adl-research flow-state --date 2026-12-27 --trade 5994517 --monitor http://127.0.0.1:8000 \
         --fetch-trades       # #325: the flow state's timeline (or --data-root, a recorder copy)
+    adl-research flow-state-gate --data-root <copy of data/> --dvol-root /tmp/dvol \
+        --report-json docs/research/flow-state-gate-exit.json [--trade 5994517 \
+        --trade-date 2026-12-27 --monitor http://127.0.0.1:8000]  # #341: the state as gate/exit
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -83,6 +86,7 @@ from typing import Any
 
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.deribit import DeribitPublic
+from agentic_daytrade_lab.monitor.schema import TradeReview
 from agentic_daytrade_lab.research import (
     averages_pullbacks,
     cross_asset,
@@ -94,6 +98,7 @@ from agentic_daytrade_lab.research import (
     fast_exit,
     flow_exits,
     flow_labels,
+    flow_state_gate,
     flow_state_replay,
     htf_confluence,
     maker_orders,
@@ -760,6 +765,24 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="else Deribit's public trades for the windows only (no DOM)",
     )
+    fg = sub.add_parser(
+        "flow-state-gate", help="#341: the flow state as the gate and the exit, replayed"
+    )
+    fg.add_argument(
+        "--data-root", type=Path, required=True,
+        help="a read-only copy of the recorder's data/: 30 s candles, walls rows, flow rows",
+    )  # fmt: skip
+    fg.add_argument("--dvol-root", type=Path, help="a research store with the DVOL (else --root)")
+    fg.add_argument("--start", type=datetime.fromisoformat, default=None,
+                    help="UTC, default the recorder's first flow day at 11:00")  # fmt: skip
+    fg.add_argument("--end", type=datetime.fromisoformat, default=None,
+                    help="UTC, default the last 30 s candle of the copy")  # fmt: skip
+    fg.add_argument("--cache", type=Path, default=None, help="a folder for the state tapes")
+    fg.add_argument("--report-json", type=Path, default=None, help="the sidecar to write")
+    fg.add_argument("--trade", action="append", default=[], help="a live trade (repeat)")
+    fg.add_argument("--trade-date", default=None, help="the live trades' closing day (UTC)")
+    fg.add_argument("--monitor", default="http://127.0.0.1:8000",
+                    help="the local monitor's trade review (read only)")  # fmt: skip
     return p
 
 
@@ -1066,12 +1089,56 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "flow-state-gate":
+        return _flow_state_gate(args, store)
     if args.command == "open-ranges":
         levels = open_grid.parse_levels(args.levels)
         if levels != open_ranges.PCTS:
             return open_grid.run(store, args.report, levels)
         return open_ranges.run(store, args.report, fetch_case=not args.no_case_fetch)
     return 2
+
+
+def _flow_state_gate(args: argparse.Namespace, store: ResearchStore) -> int:
+    """#341: the replay of the variants on the recorder's copy, then the live trades' what-if
+    (their review from the local monitor, the public trades of their window: no DOM)."""
+    fsg = flow_state_gate
+    candles = sorted((args.data_root / "candles" / "interval=30s"
+                      / f"instrument={fsg.INSTRUMENT}").glob("date=*"))  # fmt: skip
+    if not candles:
+        print(f"no 30 s candles under {args.data_root}")
+        return 1
+    first = date.fromisoformat(candles[0].name.removeprefix("date="))
+    start = (args.start or datetime(first.year, first.month, first.day, 11)).replace(tzinfo=UTC)
+    if args.end is not None:
+        end = args.end.replace(tzinfo=UTC)
+    else:
+        bars = fsg.recorder_bars(args.data_root, start, start + timedelta(days=60))
+        end = datetime.fromtimestamp(int(bars.t[-1]) + 30, tz=UTC)
+    dvol_store = ResearchStore(args.dvol_root) if args.dvol_root else store
+    inputs = fsg.load(args.data_root, store, dvol_store, start, end)
+    print(f"tapes {start:%Y-%m-%d %H:%M} -> {end:%Y-%m-%d %H:%M} UTC ...", flush=True)
+    tapes = fsg.tapes_for(args.data_root, start, end, args.cache)
+    results = fsg.study(inputs, tapes, progress=lambda m: print(m, flush=True))
+    text, sidecar = fsg.render(results, tapes, start, end)
+    print(text)
+    if args.trade:
+        day = args.trade_date or date.today().isoformat()
+        source = flow_state_replay.Source(fetch_trades=True)
+
+        def review(trade: str) -> TradeReview:
+            return flow_state_replay.review_from_monitor(args.monitor, trade, day)
+
+        lines, live = fsg.live_trades(args.trade, review, source.seconds, _brt)
+        print("\n".join(["", "### The live trades (public trades, 1 s, no DOM)", "", *lines]))
+        sidecar["live_trades"] = live
+    if args.report_json is not None:
+        fsg.write_sidecar(args.report_json, sidecar)
+    return 0
+
+
+def _brt(t: datetime) -> str:
+    return flow_state_replay.brt(t)
 
 
 if __name__ == "__main__":
