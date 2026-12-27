@@ -66,6 +66,9 @@ ALIASES: dict[str, Any] = {
     "ManualResultStatus": schema.ManualResultStatus,
     "BotSwitch": schema.BotSwitch,
     "TradeTargetAction": schema.TradeTargetAction,
+    "FlowLabelKind": schema.FlowLabelKind,
+    "XmarketInterval": schema.XmarketInterval,
+    "FlowStateName": schema.FlowStateName,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -82,10 +85,13 @@ HEADER = """\
 
 def render() -> str:
     lines = [HEADER, f"export const SCHEMA_VERSION = {schema.VERSION};", ""]
-    alias_of: dict[tuple[str, ...], str] = {}
+    alias_of: dict[frozenset[str], str] = {}
     for name, literal in ALIASES.items():
         values = tuple(str(v) for v in get_args(literal))
-        alias_of[values] = name
+        # by the set of values: Python caches `Literal`s regardless of order, so a field's
+        # `Literal["put", "call"]` may come back as an earlier `Literal["call", "put"]`, and the
+        # file would depend on what was imported first
+        alias_of[frozenset(values)] = name
         lines.append(f"export type {name} = {' | '.join(_quote(v) for v in values)};")
     lines.append("")
     for model in (
@@ -100,6 +106,10 @@ def render() -> str:
         *schema.VOLUME_PROFILE_EXPORTED,
         *schema.MANUAL_EXPORTED,
         *schema.REVIEW_EXPORTED,
+        *schema.FLOW_LABEL_EXPORTED,
+        *schema.XMARKETS_EXPORTED,
+        *schema.FLOW_STATE_EXPORTED,
+        *schema.REPLAY_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")
@@ -109,7 +119,7 @@ def render() -> str:
     return "\n".join(lines) + "\n"
 
 
-def _interface(model: type[BaseModel], alias_of: dict[tuple[str, ...], str]) -> list[str]:
+def _interface(model: type[BaseModel], alias_of: dict[frozenset[str], str]) -> list[str]:
     js = model.model_json_schema(mode="serialization")
     required = set(js.get("required", []))
     out = []
@@ -124,7 +134,7 @@ def _interface(model: type[BaseModel], alias_of: dict[tuple[str, ...], str]) -> 
     return out
 
 
-def _type(prop: dict[str, Any], alias_of: dict[tuple[str, ...], str]) -> str:
+def _type(prop: dict[str, Any], alias_of: dict[frozenset[str], str]) -> str:
     if "$ref" in prop:
         return str(prop["$ref"].rsplit("/", 1)[-1])
     if "anyOf" in prop:
@@ -133,7 +143,7 @@ def _type(prop: dict[str, Any], alias_of: dict[tuple[str, ...], str]) -> str:
         return _literal(prop["const"])
     if "enum" in prop:
         values = tuple(str(v) for v in prop["enum"])
-        return alias_of.get(values) or " | ".join(_literal(v) for v in prop["enum"])
+        return alias_of.get(frozenset(values)) or " | ".join(_literal(v) for v in prop["enum"])
     kind = prop.get("type")
     if kind == "array" and "prefixItems" in prop:  # a fixed-length tuple, e.g. a book level
         return "[" + ", ".join(_type(p, alias_of) for p in prop["prefixItems"]) + "]"

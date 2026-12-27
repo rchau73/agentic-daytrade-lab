@@ -31,6 +31,13 @@ export const MAX_TOASTS = 5;
 
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A guarded request's answer: its status (0: no answer), its JSON body and the `detail` words. */
+export interface GuardedAnswer {
+  http: number;
+  json: unknown;
+  detail: string | null;
+}
+
 export class ManualApi {
   private token: Promise<string> | null = null;
 
@@ -49,27 +56,36 @@ export class ManualApi {
     return this.token;
   }
 
-  /** POST `body` to `path` with the session's token; never throws: a network failure is http 0. */
-  async post(path: string, body?: object, retry = true): Promise<Answer> {
+  /** `method` `path` with the session's token (#326: the flow labels' writes reuse it); never
+   * throws: a network failure is http 0, with the error's words in `detail`. A 403 asks for a new
+   * token once and tries again (a monitor restart forgets the tokens). */
+  async request(method: string, path: string, body?: object, retry = true): Promise<GuardedAnswer> {
     let response: Response;
     try {
       const token = await this.session();
       response = await this.fetcher(path, {
-        method: "POST",
+        method,
         headers: { "Content-Type": "application/json", [TOKEN_HEADER]: token },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch (error: unknown) {
-      return { http: 0, result: null, detail: error instanceof Error ? error.message : String(error) };
+      return { http: 0, json: null, detail: error instanceof Error ? error.message : String(error) };
     }
     if (response.status === 403 && retry) {
-      this.token = null; // a monitor restart forgets the tokens: ask for a new one, once
-      return this.post(path, body, false);
+      this.token = null;
+      return this.request(method, path, body, false);
     }
-    const json = (await response.json().catch(() => null)) as (Partial<ManualResult> & { detail?: unknown }) | null;
+    const json = (await response.json().catch(() => null)) as unknown;
+    const raw = json && typeof json === "object" && "detail" in json ? json.detail : null;
+    return { http: response.status, json, detail: typeof raw === "string" ? raw : null };
+  }
+
+  /** POST `body` to `path` with the session's token; never throws: a network failure is http 0. */
+  async post(path: string, body?: object): Promise<Answer> {
+    const answer = await this.request("POST", path, body);
+    const json = answer.json as Partial<ManualResult> | null;
     const result = json && typeof json.status === "string" && typeof json.id === "string" ? (json as ManualResult) : null;
-    const detail = json && typeof json.detail === "string" ? json.detail : null;
-    return { http: response.status, result, detail };
+    return { http: answer.http, result, detail: answer.detail };
   }
 
   order(side: TradeSide, price: number | null, market: boolean): Promise<Answer> {

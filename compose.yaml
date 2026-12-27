@@ -88,8 +88,33 @@ services:
       start_period: 30m
       start_interval: 5s
 
+  # Cross-asset bars (#328): Binance's TradFi perpetuals (QQQ, SPY, IVV, IWM, the synthetic DXY's
+  # EURUSD/USDJPY/GBPUSD, TBT, TMF, UVXY, gold, oil), 1-minute and 30 s bars of the index and the
+  # traded price, under <data>/xmarkets/. Public market data: no key, no account, one WebSocket
+  # and a few REST calls after each reconnect; no setting beyond the shared ones. Nothing in the
+  # bot or trading/ reads these bars yet. Bounded: one small process, so CPU and memory are
+  # capped. SIGINT lets it write its last closed bars before it stops; the retention service
+  # deletes old days.
+  xmarkets:
+    <<: *recorder
+    command: ["adl-xmarkets", "record"]
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    cpus: 0.5
+    mem_limit: 384m
+    # Healthy: QQQ's newest 1-minute bar from the live stream ended under 2 minutes ago (a REST
+    # backfill does not count, #328). 2 retries: unhealthy ~3 minutes after the last live bar.
+    healthcheck:
+      test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "xmarkets", "QQQUSDT"]
+      interval: 30s
+      timeout: 30s
+      retries: 2
+      start_period: 180s        # the first bar closes after the first full minute
+      start_interval: 5s
+
   # Retention, once a day: roll old candles and walls up, delete raw flow past 90 days
-  # (ADL_RAW_FLOW_DAYS, #240) and the account's equity snapshots (#155) past 2 years, then guard
+  # (ADL_RAW_FLOW_DAYS, #240), the account's equity snapshots (#155) past 2 years and the cross-asset
+  # bars (#328: 30 s past 90 days, 1 min past 2 years), then guard
   # the disk: under 10 GB free it warns (the monitor's top bar shows it too), under 5 GB it deletes
   # the oldest raw flow days until 5 GB are free, never anything else. A sleep
   # loop rather than cron: the slim image has no cron daemon (and cron wants root); the job is

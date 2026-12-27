@@ -123,6 +123,22 @@ class DayDelta:
         return DayDeltaData(day=today, since=since, net=[])
 
 
+def tape_trade(trade: Trade) -> TapeTrade:
+    """One trade as the tapes get it, live or replayed (#330)."""
+    btc = trade.amount / trade.price
+    return TapeTrade(
+        id=trade.trade_id,
+        seq=trade.seq,
+        time=trade.time,
+        price=trade.price,
+        amount=trade.amount,
+        amount_btc=round(btc, SIZE_DP),
+        side=trade.side.value,
+        large=btc >= LARGE_BTC,
+        block=trade.off_book,
+    )
+
+
 def _midnight(day: date) -> datetime:
     return datetime.combine(day, time(0), tzinfo=UTC)
 
@@ -189,20 +205,7 @@ class Flow:
         if trade.seq and trade.seq <= self._last_seq:
             return
         self._last_seq = max(self._last_seq, trade.seq)
-        btc = trade.amount / trade.price
-        self._pending.append(
-            TapeTrade(
-                id=trade.trade_id,
-                seq=trade.seq,
-                time=trade.time,
-                price=trade.price,
-                amount=trade.amount,
-                amount_btc=round(btc, SIZE_DP),
-                side=trade.side.value,
-                large=btc >= LARGE_BTC,
-                block=trade.off_book,
-            )
-        )
+        self._pending.append(tape_trade(trade))
         if not trade.off_book:  # a buyer lifts the asks, a seller hits the bids
             self._traded.append((trade.time, trade.side is Side.SELL, trade.price, trade.amount))
 

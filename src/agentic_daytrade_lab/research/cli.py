@@ -66,6 +66,9 @@
     adl-research flow-exits --case-root /tmp/adl-case --report docs/research/flow-trailed-exits.md
     adl-research stable-walls --live-walls /tmp/walls --live-candles /tmp/candles30 \
         --first 2026-10-07 --report docs/research/stable-walls.md               # #249
+    adl-research flow-labels --labels-dir /tmp/cases/flow-labels [--trade 5994544]  # #326
+    adl-research flow-state --date 2026-12-27 --trade 5994517 --monitor http://127.0.0.1:8000 \
+        --fetch-trades       # #325: the flow state's timeline (or --data-root, a recorder copy)
 
 Everything is written under `--root` (default `research-data/`, git-ignored), never `data/`.
 Exports are only read.
@@ -92,6 +95,8 @@ from agentic_daytrade_lab.research import (
     exits_per_slice,
     fast_exit,
     flow_exits,
+    flow_labels,
+    flow_state_replay,
     htf_confluence,
     maker_orders,
     node_retest,
@@ -762,6 +767,34 @@ def _parser() -> argparse.ArgumentParser:
     nr.add_argument("--report", type=Path)
     nr.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
     nr.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    fl = sub.add_parser("flow-labels", help="#326: the owner's flow labels of trade playbacks")
+    fl.add_argument(
+        "--labels-dir",
+        type=Path,
+        required=True,
+        help="the monitor's flow-labels folder (a copy of the cases volume's flow-labels/)",
+    )
+    fl.add_argument("--asset", default="BTC")
+    fl.add_argument("--trade", default=None, help="one trade's number only")
+    fl.add_argument("--from", dest="first", type=date.fromisoformat, default=None)
+    fl.add_argument("--to", dest="last", type=date.fromisoformat, default=None)
+    fs = sub.add_parser(
+        "flow-state", help="#325: the flow state's timeline (shadow) for trades or a whole day"
+    )
+    fs.add_argument("--date", required=True, help="the trades' closing day, or the day (UTC)")
+    fs.add_argument("--trade", action="append", default=[], help="a bot trade number (repeat)")
+    fs.add_argument("--journal-root", type=Path, help="a copy of the bot's journal root")
+    fs.add_argument(
+        "--monitor", help="else the local monitor's trade review, e.g. http://127.0.0.1:8000"
+    )
+    fs.add_argument(
+        "--data-root", type=Path, help="a copy of the recorder's data/: the flow rows with the DOM"
+    )
+    fs.add_argument(
+        "--fetch-trades",
+        action="store_true",
+        help="else Deribit's public trades for the windows only (no DOM)",
+    )
     return p
 
 
@@ -1062,8 +1095,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         return pullback_slices.run(store, args.report)
     if args.command == "playbook-replay" and args.exits_per_slice:
         return exits_per_slice.run(store, args.report)
+    if args.command == "flow-labels":
+        labels = flow_labels.read_labels(
+            args.labels_dir, args.asset, trade=args.trade, first=args.first, last=args.last
+        )
+        print(flow_labels.text(labels))
+        return 0
     if args.command == "playbook-replay":
         return playbook_study.run(store, args.report, fetch=not args.no_journal)
+    if args.command == "flow-state":
+        source = flow_state_replay.Source(args.data_root, args.fetch_trades, args.root)
+        print(
+            flow_state_replay.run(
+                args.trade, args.date, source, args.journal_root, args.monitor, now
+            )
+        )
+        return 0
     if args.command == "open-ranges":
         levels = open_grid.parse_levels(args.levels)
         if levels != open_ranges.PCTS:

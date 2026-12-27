@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { DayRangeCard } from "./components/DayRangeCard";
+import { FlowStateChip } from "./components/FlowStateChip";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
@@ -32,7 +33,12 @@ import { useReview, type ReviewState } from "./lib/useReview";
 import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
 import type { ChartReview } from "./chart/PriceChart";
 import { EventLog, FlowStrip, PlaybackControls } from "./components/ReviewPlayback";
+import { LiveNotice, ReplayNotice } from "./components/ReplayNotice";
+import { useReplayFlow } from "./lib/useReplayFlow";
 import type { ReviewPlayer } from "./lib/reviewPlayer";
+import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabels";
+import { flowFlags, type FlowLabels } from "./lib/flowLabels";
+import { useFlowLabels } from "./lib/useFlowLabels";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
@@ -251,16 +257,21 @@ function Overview({
   const player = review.state === "ready" ? review.player : null;
   // #322: the targets and close known at the playback time; changes only at the trade's events
   const marks = useSyncExternalStore(player?.subscribe ?? noSubscribe, () => player?.marks ?? null);
+  // #326: the owner's flow labels of the reviewed trade, flags on both review charts
+  const flowLabels = useFlowLabels(review);
+  const labelSnap = useSyncExternalStore(flowLabels?.subscribe ?? noSubscribe, () => flowLabels?.snap ?? null);
+  const savedLabels = labelSnap?.labels ?? null;
+  const flags = useMemo(() => (savedLabels ? flowFlags(savedLabels) : []), [savedLabels]);
   const reviewFrom = review.state === "ready" ? review.data.window.from : null;
   const reviewTo = review.state === "ready" ? review.data.window.to : null;
   const chartReview = useMemo<ChartReview | null>(
     () =>
       reviewFrom !== null && reviewTo !== null && marks
-        ? { from: reviewFrom, to: reviewTo, targets: marks.targets, closedAt: marks.closedAt }
+        ? { from: reviewFrom, to: reviewTo, targets: marks.targets, closedAt: marks.closedAt, flags }
         : null,
-    [reviewFrom, reviewTo, marks],
+    [reviewFrom, reviewTo, marks, flags],
   );
-  usePlaybackKeys(visible ? player : null);
+  usePlaybackKeys(visible ? player : null, flowLabels);
   useEffect(() => {
     if (!visible) player?.pause(); // another page shows: the playback waits
   }, [visible, player]);
@@ -381,7 +392,16 @@ function Overview({
         streamLive={false}
         review={chartReview}
         footer={
-          player ? tf === "5m" ? <EventLog player={player} reducedMotion={reducedMotion} /> : <FlowStrip player={player} /> : undefined
+          player ? (
+            tf === "5m" ? (
+              <>
+                <EventLog player={player} reducedMotion={reducedMotion} />
+                {flowLabels && <FlowLabelLog labels={flowLabels} player={player} />}
+              </>
+            ) : (
+              <FlowStrip player={player} />
+            )
+          ) : undefined
         }
       />
     ) : (
@@ -407,21 +427,32 @@ function Overview({
     />
     );
   };
+  // #330: while a trade is played back, the DOM, the tapes and the meter replay the recorded book
+  // and trades at the playback time; before that (loading, or failed) they are live and say so
+  const replay = useReplayFlow(player);
+  const replayView = useSyncExternalStore(replay?.subscribe ?? noSubscribe, () => replay?.view ?? null);
+  const panelStore = replayView?.store ?? flowStore;
+  const flowNotice = (panel: "dom" | "tape") =>
+    replay ? <ReplayNotice replay={replay} panel={panel} /> : review.state !== "none" ? <LiveNotice /> : undefined;
+  const livePause = replay ? null : pause; // the live DOM's pause is not the playback's
+  const idle = replayView ? (replayView.status === "loading" ? "Loading the recording…" : "Nothing to replay here.") : undefined;
   const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
   const aggression = (grip?: ReactNode) => (
     <AggressionMeter
-      store={flowStore}
+      store={panelStore}
       minBtc={aggressionMin(filters)}
       halfLife={flowSettings.halfLife}
       onHalfLife={(halfLife) => onFlowSetting({ halfLife })}
       aggregate={flowSettings.aggregate}
       onAggregate={(aggregate) => onFlowSetting({ aggregate })}
       grip={grip}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const bigTape = (grip?: ReactNode) => (
     <TapeTable
-      store={flowStore}
+      store={panelStore}
       minBtc={filters.big}
       name="Big players"
       testId="tape-big"
@@ -429,13 +460,15 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
       grip={grip}
-      shadow={tape}
-      paused={pause !== null}
+      shadow={replay ? null : tape}
+      paused={livePause !== null}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const oneTape = (grip?: ReactNode) => (
     <TapeTable
-      store={flowStore}
+      store={panelStore}
       minBtc={filters.small}
       name="Times & Trades"
       testId="tape-small"
@@ -443,24 +476,28 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("small", btc)}
       grip={grip}
-      shadow={tape}
-      paused={pause !== null}
+      shadow={replay ? null : tape}
+      paused={livePause !== null}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const ladder = (depth: number, className?: string, grip?: ReactNode) => (
     <BookColumn
-      store={flowStore}
+      store={panelStore}
       depth={depth}
       autoCenter={flowSettings.autoCenter}
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
       className={className}
       grip={grip}
-      lane={switches.shadow ? { day: shadow, seen } : null}
+      lane={switches.shadow && !replay ? { day: shadow, seen } : null}
       compact={phone}
-      paused={pause !== null}
-      onPause={onPause}
-      selected={chosen}
-      footer={shadowFooter(phone)}
+      paused={livePause !== null}
+      onPause={replay ? undefined : onPause}
+      selected={replay ? null : chosen}
+      footer={replay ? null : shadowFooter(phone)}
+      notice={flowNotice("dom")}
+      idle={idle}
     />
   );
   const FILL = "min-h-0 flex-1";
@@ -479,6 +516,7 @@ function Overview({
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
             <DayRangeCard store={store} grip={grip} />
             <OpenTradeCard store={store} />
+            <FlowStateChip store={store} />
           </div>
         );
       case "aggression":
@@ -506,7 +544,7 @@ function Overview({
       <ManualToasts desk={desk} />
       <StreamBanner view={view} />
       <LevelsBanner store={store} />
-      <ReviewBanner review={review} />
+      <ReviewBanner review={review} labels={flowLabels} />
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         <IndicatorSwitches switches={switches} onToggle={onToggle} />
         <ShadowLevels day={shadow} />
@@ -540,6 +578,7 @@ function Overview({
             {chart("30s", true, "h-[420px]")}
             {manualPanels()}
             {aggression()}
+            <FlowStateChip store={store} />
             <PhoneSwitch
               labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
               panels={{
@@ -565,7 +604,7 @@ function Overview({
 
 /** #321: "Reviewing trade 5994517 · 27/12 04:05 BRT · Back to live", while a trade is reviewed;
  * #322: with the playback's controls once it loaded. */
-function ReviewBanner({ review }: { review: ReviewState }) {
+function ReviewBanner({ review, labels }: { review: ReviewState; labels: FlowLabels | null }) {
   if (review.state === "none") return null;
   const back = (
     <a
@@ -602,6 +641,7 @@ function ReviewBanner({ review }: { review: ReviewState }) {
         </span>
       </div>
       {review.state === "ready" && <PlaybackControls player={review.player} />}
+      {review.state === "ready" && labels && <FlowLabelControl labels={labels} player={review.player} />}
     </div>
   );
 }
@@ -609,9 +649,10 @@ function ReviewBanner({ review }: { review: ReviewState }) {
 const noSubscribe = () => () => {};
 
 /** #322: the playback's keys while a trade is reviewed and the Overview shows: Space plays or
- * pauses, ← / → step one 30 s candle, Shift+← / Shift+→ jump to the previous or next bot event.
- * Keys typed in a field (or Space on a focused button, which presses it) are left alone. */
-function usePlaybackKeys(player: ReviewPlayer | null) {
+ * pauses, ← / → step one 30 s candle, Shift+← / Shift+→ jump to the previous or next bot event;
+ * #326: L pauses and labels the moment's flow. Keys typed in a field (or Space on a focused
+ * button, which presses it) are left alone. */
+function usePlaybackKeys(player: ReviewPlayer | null, labels: FlowLabels | null) {
   useEffect(() => {
     if (!player) return;
     const onKey = (event: KeyboardEvent) => {
@@ -628,9 +669,12 @@ function usePlaybackKeys(player: ReviewPlayer | null) {
         const direction = event.key === "ArrowLeft" ? -1 : 1;
         if (event.shiftKey) player.jump(direction);
         else player.step(direction);
+      } else if ((event.key === "l" || event.key === "L") && labels && !event.shiftKey) {
+        event.preventDefault();
+        openLabel(labels, player);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [player]);
+  }, [player, labels]);
 }

@@ -343,6 +343,18 @@ def _time_span(path: Path) -> tuple[datetime, datetime] | None:
     return min(times).astimezone(UTC), max(times).astimezone(UTC)
 
 
+def _part_start(day_start: datetime, path: Path) -> datetime:
+    """When a part's first message was received, from its name `part-<HHMMSSffffff>.parquet`
+    (`FlowStore._write_part`); the day's start for any other name, so it is never ruled out."""
+    try:
+        clock = datetime.strptime(path.stem.removeprefix("part-"), "%H%M%S%f")
+    except ValueError:
+        return day_start
+    return day_start.replace(
+        hour=clock.hour, minute=clock.minute, second=clock.second, microsecond=clock.microsecond
+    )
+
+
 RAW_FLOW_SCHEMA = pa.schema(
     [
         ("received_at", pa.timestamp("us", tz="UTC")),
@@ -470,6 +482,68 @@ class FlowStore:
                 {"paths": [str(p) for p in parts]},
             ).fetchall()
         return [RawMessage(t.astimezone(UTC), c, d) for t, c, d in rows]
+
+    def raw_parts(self, instrument: str, start: datetime, end: datetime) -> list[Path]:
+        """The raw parts that can hold messages received in [start, end), oldest first (#330).
+
+        A part holds what was received from the time in its name (its first message) until the
+        next part's, or the end of its UTC day: so only the names are listed, no file is opened,
+        and a 5-minute span reads about six one-minute parts. A part whose name is not a time
+        is kept: it cannot be ruled out.
+        """
+        first, last = start.astimezone(UTC), end.astimezone(UTC)
+        parts: list[Path] = []
+        if first >= last:
+            return parts
+        day = first.date()
+        while day <= (last - timedelta(microseconds=1)).date():
+            day_start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+            named = sorted(
+                (_part_start(day_start, path), path)
+                for path in self._dir(instrument, "raw", day).glob("*.parquet")
+            )
+            for i, (begin, path) in enumerate(named):
+                until = named[i + 1][0] if i + 1 < len(named) else day_start + timedelta(days=1)
+                if begin < last and until > first:
+                    parts.append(path)
+            day += timedelta(days=1)
+        return parts
+
+    def read_raw_between(
+        self, instrument: str, start: datetime, end: datetime, channel_prefix: str = ""
+    ) -> list[RawMessage]:
+        """The raw messages received in [start, end) whose channel starts with `channel_prefix`,
+        in the order they were received; only the parts that can hold them are read (#330)."""
+        parts = self.raw_parts(instrument, start, end)
+        if not parts:
+            return []
+        with duckdb.connect() as db:
+            rows = db.execute(
+                "SELECT received_at, channel, data FROM read_parquet($paths) "
+                "WHERE received_at >= $lo AND received_at < $hi "
+                "AND starts_with(channel, $prefix) ORDER BY received_at",
+                {
+                    "paths": [str(p) for p in parts],
+                    "lo": start,
+                    "hi": end,
+                    "prefix": channel_prefix,
+                },
+            ).fetchall()
+        return [RawMessage(t.astimezone(UTC), c, d) for t, c, d in rows]
+
+    def raw_seconds(self, instrument: str, start: datetime, end: datetime) -> list[datetime]:
+        """The whole seconds in [start, end) in which a raw message was received, oldest first:
+        where the recorder ran (#330). Only the parts that can hold them are read."""
+        parts = self.raw_parts(instrument, start, end)
+        if not parts:
+            return []
+        with duckdb.connect() as db:
+            rows = db.execute(
+                "SELECT DISTINCT date_trunc('second', received_at) AS s FROM read_parquet($paths) "
+                "WHERE received_at >= $lo AND received_at < $hi ORDER BY s",
+                {"paths": [str(p) for p in parts], "lo": start, "hi": end},
+            ).fetchall()
+        return [s.astimezone(UTC) for (s,) in rows]
 
     def connect(self, instrument: str) -> duckdb.DuckDBPyConnection:
         """A DuckDB connection with views `flow_features` and `flow_raw` for research SQL.

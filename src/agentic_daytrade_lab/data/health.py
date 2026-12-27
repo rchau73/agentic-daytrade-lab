@@ -12,6 +12,12 @@ back here, so the two cannot drift apart unnoticed.
     python -m agentic_daytrade_lab.data.health walls BTC               # last wall row
     python -m agentic_daytrade_lab.data.health flow BTC-PERPETUAL      # last flow row (C10: 1 s)
     python -m agentic_daytrade_lab.data.health bot BTC --root /app/bot  # order client connected
+    python -m agentic_daytrade_lab.data.health xmarkets QQQUSDT    # newest live 1 min bar (#328)
+    python -m agentic_daytrade_lab.data.health xmarkets all        # every cross-asset symbol
+
+The cross-asset check reads the newest bar closed from the live stream, not the newest bar on
+disk: after each reconnect the recorder backfills from REST, which would keep the files fresh
+while the live stream writes nothing (27/12/2026, #328).
 
 The bot (#242) writes no market data: it stamps `<journal root>/health/<ASSET>.json` with the
 last time its order client was connected (`connected_at`), at most every few seconds, and only
@@ -37,6 +43,10 @@ MAX_AGE_S = {
     "flow": 1.0,
     # The bot's order client (#242): not connected for five minutes is a failure to look at.
     "bot": 300.0,
+    # The cross-asset recorder (#328): a live 1-minute bar is written ~3 s after its minute
+    # closes; two minutes allows one missed (`xmarkets.LIVE_MAX_AGE_S`). With 30 s checks and 2
+    # retries the container is unhealthy within about 3 minutes of the last live bar.
+    "xmarkets": 120.0,
 }
 
 
@@ -92,6 +102,27 @@ def bot_connected_at(root: Path, asset: str) -> datetime | None:
     return datetime.fromisoformat(json.loads(path.read_text())["connected_at"])
 
 
+def xmarkets_last_ends(root: Path) -> dict[str, datetime]:
+    """Each cross-asset symbol's newest 1-minute bar end, from the `latest.json` the
+    `xmarkets` recorder rewrites after each write (#328); empty before its first."""
+    path = root / "xmarkets" / "latest.json"
+    if not path.exists():
+        return {}
+    bars = json.loads(path.read_text()).get("bars", {})
+    return {str(s): datetime.fromisoformat(str(e)) for s, e in bars.items()}
+
+
+def xmarkets_live_ends(root: Path) -> dict[str, datetime]:
+    """Each cross-asset symbol's newest 1-minute bar end closed from the live stream (#328):
+    a REST backfill never moves it. Empty before the first live bar (or in a file written
+    before the live ends were kept)."""
+    path = root / "xmarkets" / "latest.json"
+    if not path.exists():
+        return {}
+    live = json.loads(path.read_text()).get("live", {})
+    return {str(s): datetime.fromisoformat(str(e)) for s, e in live.items()}
+
+
 def report(what: str, last: datetime | None, now: datetime, max_age_s: float) -> int:
     """Print the age; 0 when it is at most `max_age_s`, else 1 (the health-check convention)."""
     if last is None:
@@ -110,13 +141,24 @@ def check(kind: str, root: Path, name: str, now: datetime, max_age_s: float | No
         return report(f"{name} walls", walls_last_time(root, name, now), now, limit)
     if kind == "bot":
         return report(f"{name} bot connected", bot_connected_at(root, name), now, limit)
+    if kind == "xmarkets":
+        ends = xmarkets_live_ends(root)
+        if name != "all":
+            return report(f"{name} live 1m bars", ends.get(name), now, limit)
+        if not ends:
+            return report("xmarkets live 1m bars", None, now, limit)
+        codes = [report(f"{s} live 1m bars", e, now, limit) for s, e in sorted(ends.items())]
+        return max(codes)
     return report(f"{name} flow", flow_last_end(root, name), now, limit)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Exit 0 when a recorder's data is fresh.")
     parser.add_argument("kind", choices=sorted(MAX_AGE_S))
-    parser.add_argument("name", help="the instrument (candles, flow) or the asset (walls, bot)")
+    parser.add_argument(
+        "name",
+        help="the instrument (candles, flow), the asset (walls, bot), a symbol or 'all' (xmarkets)",
+    )
     parser.add_argument(
         "--root", default="data", help="where the Parquet files are (bot: the journal root)"
     )

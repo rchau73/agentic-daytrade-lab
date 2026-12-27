@@ -17,6 +17,7 @@ import { levelPrice } from "../lib/shadow";
 import { candleTime, newDraft, type CaseDraft } from "../lib/cases";
 import { CaseDialog } from "../components/CaseForm";
 import { profileLegend, profileTooltip } from "../lib/volumeProfile";
+import type { FlowFlag } from "../lib/flowLabels";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 
@@ -65,6 +66,8 @@ export interface ChartReview {
   to: number;
   targets: readonly TradeTargetChange[];
   closedAt: number | null;
+  /** #326: the owner's flow labels, flags on the time axis. */
+  flags?: readonly FlowFlag[];
 }
 
 const noSubscribe = () => () => {};
@@ -72,6 +75,7 @@ const noSnapshot = () => null;
 
 /** `PriceChart` and `HigherTimeframeChart` of the handoff: one component, panes or not. */
 const NO_CASES: readonly CaseData[] = [];
+const NO_FLAGS: readonly FlowFlag[] = [];
 
 export function PriceChart({
   store,
@@ -149,6 +153,11 @@ export function PriceChart({
     () =>
       controller.current?.syncReview(reviewTargets === null ? null : { targets: reviewTargets, closedAt: reviewClosed }),
     [reviewTargets, reviewClosed, store, tf, panes, signals, drawsProfile, reviewFrom, reviewTo],
+  );
+  const reviewFlags = review?.flags ?? NO_FLAGS;
+  useEffect(
+    () => controller.current?.syncFlowFlags(reviewFlags),
+    [reviewFlags, store, tf, panes, signals, drawsProfile, reviewFrom, reviewTo],
   );
   useEffect(() => controller.current?.setWallSet(wallSet), [wallSet, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(
@@ -237,6 +246,7 @@ export function PriceChart({
     switches.swings && "swings",
     signals && switches.trades && "the bot's signals, entries, exits and stops",
     review && switches.trades && "the reviewed trade's stops (red, dashed) and targets (green, dashed) where they rested over time",
+    !!review?.flags?.length && `your ${review.flags.length} flow labels, flagged on the time axis`,
     switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
