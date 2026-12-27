@@ -102,11 +102,13 @@ services:
     stop_grace_period: 30s
     cpus: 0.5
     mem_limit: 384m
-    healthcheck:                # healthy: QQQ's newest 1-minute bar ended under 3 minutes ago
+    # Healthy: QQQ's newest 1-minute bar from the live stream ended under 2 minutes ago (a REST
+    # backfill does not count, #328). 2 retries: unhealthy ~3 minutes after the last live bar.
+    healthcheck:
       test: ["CMD", "python", "-m", "agentic_daytrade_lab.data.health", "xmarkets", "QQQUSDT"]
       interval: 30s
       timeout: 30s
-      retries: 3
+      retries: 2
       start_period: 180s        # the first bar closes after the first full minute
       start_interval: 5s
 

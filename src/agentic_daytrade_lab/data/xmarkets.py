@@ -6,7 +6,14 @@ last traded price, each tagged with whether its underlying market is open.
 combined streams (`<symbol>@markPrice@1s`: the mark and the index price, every second;
 `<symbol>@kline_1m`: the traded price) and, after each (re)connect, a few public REST calls to
 backfill the minutes missed (`/fapi/v1/klines`, `/fapi/v1/indexPriceKlines`). A generic
-User-Agent (`deribit.USER_AGENT`), nothing about who runs it.
+User-Agent (`deribit.USER_AGENT`), nothing about who runs it. The stream is on Binance's
+`/market` path (`WS`): the legacy `/stream` path still accepts the connection but sends nothing.
+
+**Watchdog.** The live path is the one that can die quietly (a socket that is open and silent,
+or messages that close no bar), and a reconnect's backfill would hide it from a check on the bar
+files. So the stream reconnects after `IDLE_S` without a message, the recorder drops the stream
+and connects again after `STALL_S` without a live bar, and `latest.json` keeps each symbol's
+newest *live* bar end apart from the newest bar end: the health check reads the live one.
 
 **Bars.** Each bar holds the index price's open/high/low/close and the number of index updates
 in it, the last mark and funding rate, and the traded price's open/high/low/close, volume, quote
@@ -43,7 +50,8 @@ are missing; use its returns, never its level.
 
     xmarkets/QQQUSDT/date=2026-12-27.parquet       the 1-minute bars of a UTC day
     xmarkets/QQQUSDT/30s/date=2026-12-27.parquet   the 30-second bars
-    xmarkets/latest.json                           each symbol's newest 1-minute bar end (health)
+    xmarkets/latest.json                           each symbol's newest 1-minute bar end, and
+                                                   its newest one from the live stream (health)
 
 Retention (`clean_xmarkets`, from the daily `adl-candles retain`): 30 s bars 90 days (the 1-minute
 bars cover the same time), 1-minute bars two years, then deleted.
@@ -53,7 +61,7 @@ memory; the files are written once a minute in a worker thread, never on the eve
 
     adl-xmarkets record                                  # the recorder (the `xmarkets` service)
     adl-xmarkets backfill --start 2026-12-20 --end 2026-12-27   # 1-minute bars from REST
-    adl-xmarkets age [--symbol QQQUSDT]                  # health: 0 when the bars are fresh
+    adl-xmarkets age [--symbol QQQUSDT]                  # health: 0 when live bars are fresh
 """
 
 import argparse
@@ -64,7 +72,8 @@ import logging
 import math
 import re
 import time as clock_time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -84,7 +93,10 @@ from agentic_daytrade_lab.data.retention import MAX_AGE_DAYS, RAW_FLOW_DAYS, exp
 log = logging.getLogger(__name__)
 
 REST = "https://fapi.binance.com"
-WS = "wss://fstream.binance.com/stream"
+WS = "wss://fstream.binance.com/market/stream"
+"""Binance split the USDⓈ-M WebSocket by traffic (`/public`, `/market`, `/private`); mark price and
+klines are on `/market`. The legacy `/stream` path accepts the connection and then sends nothing
+(seen 27/12/2026, BTCUSDT too): the #328 recorder sat silent on it."""
 ONE_MINUTE = timedelta(minutes=1)
 THIRTY_S = timedelta(seconds=30)
 INTERVALS = (THIRTY_S, ONE_MINUTE)
@@ -95,7 +107,16 @@ MAX_BACKFILL = timedelta(hours=24)
 REST_LIMIT = 1500
 THIRTY_S_DAYS = RAW_FLOW_DAYS  # 90 days, as the candles' 30 s ladder step
 MAX_AGE_S = 180.0
-"""Health: a 1-minute bar is written ~3 s after its minute; three minutes allows one missed."""
+"""The monitor: a 1-minute bar is written ~3 s after its minute; three minutes allows one missed."""
+LIVE_MAX_AGE_S = 120.0
+"""Health: the newest bar from the live stream ends at most ~63 s ago when healthy; two minutes
+allows one missed. With the container's 30 s checks and 2 retries, a stalled live path turns
+the container unhealthy within about 3 minutes (`health.MAX_AGE_S["xmarkets"]`)."""
+IDLE_S = 30.0
+"""No message for this long on a subscription that sends a mark price every second: reconnect."""
+STALL_S = 90.0
+"""No live 1-minute bar closed for this long while messages arrive (one is due every minute, the
+joined one ~62 s after a connect at worst): drop the stream and connect again."""
 NEW_YORK = ZoneInfo("America/New_York")
 
 SessionKind = Literal["us_equity", "fx", "cme"]
@@ -871,11 +892,18 @@ class XmarketStore:
     def delete_day(self, symbol: str, interval: timedelta, day: date) -> None:
         self.path(symbol, interval, day).unlink(missing_ok=True)
 
-    def write_latest(self, ends: Mapping[str, datetime], now: datetime) -> None:
-        """Each symbol's newest 1-minute bar end, for the health check and the monitor."""
+    def write_latest(
+        self,
+        ends: Mapping[str, datetime],
+        now: datetime,
+        live: Mapping[str, datetime] | None = None,
+    ) -> None:
+        """Each symbol's newest 1-minute bar end (`bars`, the monitor) and its newest one closed
+        from the live stream (`live`, the health check: a backfill never moves it)."""
         payload = {
             "written_at": now.astimezone(UTC).isoformat(),
-            "bars": {s: e.astimezone(UTC).isoformat() for s, e in sorted(ends.items())},
+            "bars": _iso(ends),
+            "live": _iso(live or {}),
         }
         atomic.write_text(self.base / "latest.json", json.dumps(payload))
 
@@ -884,6 +912,10 @@ class XmarketStore:
             raise ValueError(f"not a symbol: {symbol!r}")
         folder = self.base / symbol
         return folder if interval == ONE_MINUTE else folder / "30s"
+
+
+def _iso(ends: Mapping[str, datetime]) -> dict[str, str]:
+    return {s: e.astimezone(UTC).isoformat() for s, e in sorted(ends.items())}
 
 
 def _row(bar: XBar) -> dict[str, Any]:
@@ -925,7 +957,23 @@ class Connected:
 
 
 StreamItem = Connected | MarkUpdate | KlineUpdate
-Stream = Callable[[], AsyncIterator[StreamItem]]
+Stream = Callable[[], AsyncGenerator[StreamItem]]
+
+
+class Socket(Protocol):
+    """The part of a WebSocket connection the stream uses."""
+
+    async def recv(self) -> str | bytes: ...
+
+
+Connect = Callable[[str], AbstractAsyncContextManager[Socket]]
+
+
+def connect_websocket(url: str) -> AbstractAsyncContextManager[Socket]:
+    """Binance's public stream: a ping every 20 s, messages up to 1 MiB."""
+    return websockets.connect(
+        url, ping_interval=20, ssl=TLS, max_size=2**20, user_agent_header=USER_AGENT
+    )
 
 
 def stream_url(symbols: Sequence[str], base: str = WS) -> str:
@@ -941,17 +989,27 @@ async def binance_stream(
     base: str = WS,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     max_wait_s: float = 60.0,
-) -> AsyncIterator[StreamItem]:
+    idle_s: float = IDLE_S,
+    connect: Connect = connect_websocket,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> AsyncGenerator[StreamItem]:
     """`Connected`, then the parsed updates; reconnects with a doubling wait (1 s to 60 s),
     reset only once a message has arrived (a server that accepts and drops at once is not
-    hammered). Binance closes every connection after 24 h: that is a reconnect too."""
+    hammered). Binance closes every connection after 24 h: that is a reconnect too. A socket
+    silent for `idle_s` is dropped and reconnected (the watchdog, #328): the mark price alone
+    sends a message a second per symbol, weekends included."""
     url = stream_url(symbols, base)
     wait = 1.0
     while True:
         try:
-            async with websockets.connect(url, ping_interval=20, ssl=TLS, max_size=2**20) as ws:
+            async with connect(url) as ws:
                 yield Connected(clock())
-                async for message in ws:
+                while True:
+                    try:
+                        message = await asyncio.wait_for(ws.recv(), timeout=idle_s)
+                    except TimeoutError:
+                        log.warning("Binance: no message for %.0f s; reconnecting", idle_s)
+                        break
                     wait = 1.0
                     try:
                         parsed = parse_message(json.loads(message))
@@ -960,10 +1018,9 @@ async def binance_stream(
                         continue
                     if parsed is not None:
                         yield parsed
-            log.warning("Binance closed the stream; reconnecting in %.0f s", wait)
         except (OSError, websockets.WebSocketException) as error:
             log.warning("Binance stream lost (%s); reconnecting in %.0f s", error, wait)
-        await asyncio.sleep(wait)
+        await sleep(wait)
         wait = min(wait * 2, max_wait_s)
 
 
@@ -988,8 +1045,16 @@ class XmarketsRecorder:
         grace: timedelta = GRACE,
         max_backfill: timedelta = MAX_BACKFILL,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        stall: timedelta = timedelta(seconds=STALL_S),
     ) -> None:
         self.store = store
+        self.stall = stall
+        self.live_ends: dict[str, datetime] = {}
+        """Each symbol's newest 1-minute bar end closed from the live stream (the health check)."""
+        self.reconnects = 0
+        """Streams the watchdog dropped because no live bar closed for `stall`."""
+        self._live_at: datetime | None = None
+        self._live_dirty = False
         self._sleep = sleep
         self._stream = stream
         self._backfill = backfill
@@ -1011,18 +1076,8 @@ class XmarketsRecorder:
         ticker = asyncio.create_task(self._every_second())
         ended = False
         try:
-            async for item in self._stream():
-                if isinstance(item, Connected):
-                    self._on_connect(item.at)
-                    continue
-                builder = self.builders.get(item.symbol)
-                if builder is None:
-                    continue
-                if isinstance(item, MarkUpdate):
-                    builder.add_mark(item)
-                else:
-                    builder.add_kline(item)
-            ended = True
+            while not ended:
+                ended = await self._consume()
         finally:
             ticker.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -1034,29 +1089,62 @@ class XmarketsRecorder:
                     await task
             await self.tick()
 
+    async def _consume(self) -> bool:
+        """One stream until it ends (True) or the watchdog drops it (False: connect again)."""
+        async with contextlib.aclosing(self._stream()) as items:
+            async for item in items:
+                if isinstance(item, Connected):
+                    self._on_connect(item.at)
+                    continue
+                if self._stalled(self.clock()):
+                    self.reconnects += 1
+                    log.warning(
+                        "Binance: messages arrive but no live bar closed for %.0f s; reconnecting",
+                        self.stall.total_seconds(),
+                    )
+                    return False
+                builder = self.builders.get(item.symbol)
+                if builder is None:
+                    continue
+                if isinstance(item, MarkUpdate):
+                    builder.add_mark(item)
+                else:
+                    builder.add_kline(item)
+        return True
+
+    def _stalled(self, now: datetime) -> bool:
+        return self._live_at is not None and now - self._live_at > self.stall
+
     async def tick(self) -> None:
         """Close the bars that are due, keep them, write what changed."""
         now = self.clock()
         for symbol, builder in self.builders.items():
             for bar in builder.close(now):
                 self._keep(symbol, bar)
+                if bar.interval_s == ONE_MINUTE.total_seconds():
+                    self._live_at = now
+                    self.live_ends[symbol] = max(self.live_ends.get(symbol, bar.end), bar.end)
+                    self._live_dirty = True
         await self.flush(now)
 
     async def flush(self, now: datetime) -> None:
-        if not self._dirty:
+        if not self._dirty and not self._live_dirty:
             return
         async with self._write_lock:
             dirty, self._dirty = self._dirty, set()
+            live_dirty, self._live_dirty = self._live_dirty, False
             jobs = [
                 (s, i, d, list(self.buffers[(s, i)][d].values()))
                 for s, i, d in sorted(dirty, key=lambda k: (k[0], k[1], k[2]))
             ]
             ends = self.latest_ends()
+            live = dict(self.live_ends)
             try:
-                await asyncio.to_thread(self._write, jobs, ends, now)
+                await asyncio.to_thread(self._write, jobs, ends, live, now)
             except Exception:
                 log.exception("writing the cross-asset bars failed; trying again next second")
                 self._dirty |= dirty
+                self._live_dirty |= live_dirty
                 return
             today = now.date()
             for key, days in self.buffers.items():
@@ -1079,12 +1167,13 @@ class XmarketsRecorder:
         self,
         jobs: list[tuple[str, timedelta, date, list[XBar]]],
         ends: Mapping[str, datetime],
+        live: Mapping[str, datetime],
         now: datetime,
     ) -> None:
         for symbol, interval, day, bars in jobs:
             self.store.write_day(symbol, interval, day, bars)
-        if ends:
-            self.store.write_latest(ends, now)
+        if ends or live:
+            self.store.write_latest(ends, now, live)
 
     def _keep(self, symbol: str, bar: XBar) -> None:
         interval = timedelta(seconds=bar.interval_s)
@@ -1112,6 +1201,7 @@ class XmarketsRecorder:
 
     def _on_connect(self, at: datetime) -> None:
         log.info("Binance stream connected at %s; backfilling the gap", f"{at:%H:%M:%S}")
+        self._live_at = self.clock()  # the watchdog counts from the connect
         for builder in self.builders.values():
             builder.reset(at)
         if self._backfill is None:
@@ -1202,9 +1292,9 @@ def main(argv: list[str] | None = None) -> int:
     fill = sub.add_parser("backfill", help="1-minute bars from Binance's public REST")
     fill.add_argument("--start", required=True, help="UTC day, e.g. 2026-12-20")
     fill.add_argument("--end", required=True, help="UTC day, exclusive")
-    age = sub.add_parser("age", help="exit 0 when the newest 1-minute bar is fresh")
+    age = sub.add_parser("age", help="exit 0 when the newest live 1-minute bar is fresh")
     age.add_argument("--symbol", default="QQQUSDT", help="a symbol, or 'all'")
-    age.add_argument("--max-age", type=float, help=f"seconds still healthy ({MAX_AGE_S:.0f})")
+    age.add_argument("--max-age", type=float, help=f"seconds still healthy ({LIVE_MAX_AGE_S:.0f})")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)

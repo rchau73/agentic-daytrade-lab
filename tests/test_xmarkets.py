@@ -7,7 +7,7 @@ function or `httpx.MockTransport`; the store is `tmp_path`; the clock is fixed.
 import asyncio
 import json
 import math
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -230,7 +230,7 @@ def test_parse_the_combined_stream() -> None:
 def test_one_websocket_for_every_symbol() -> None:
     url = stream_url(["QQQUSDT", "EURUSDUSDC"])
     assert url == (
-        "wss://fstream.binance.com/stream?streams=qqqusdt@markPrice@1s/qqqusdt@kline_1m/"
+        "wss://fstream.binance.com/market/stream?streams=qqqusdt@markPrice@1s/qqqusdt@kline_1m/"
         "eurusdusdc@markPrice@1s/eurusdusdc@kline_1m"
     )
 
@@ -457,11 +457,25 @@ def test_the_health_check_reads_what_the_recorder_writes(
     store = XmarketStore(tmp_path)
     assert health.check("xmarkets", tmp_path, "QQQUSDT", SESSION) == 1  # never recorded
     end = SESSION + ONE_MINUTE
-    store.write_latest({"QQQUSDT": end, "SPYUSDT": end - timedelta(minutes=5)}, end)
-    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=180)) == 0
-    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=181)) == 1
+    ends = {"QQQUSDT": end, "SPYUSDT": end - timedelta(minutes=5)}
+    store.write_latest(ends, end, live=ends)
+    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=120)) == 0
+    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=121)) == 1
     assert health.check("xmarkets", tmp_path, "all", end + timedelta(seconds=10)) == 1  # SPY
-    assert "SPYUSDT 1m bars" in capsys.readouterr().out
+    assert "SPYUSDT live 1m bars" in capsys.readouterr().out
+
+
+def test_the_health_check_ignores_bars_that_did_not_come_from_the_live_stream(
+    tmp_path: Path,
+) -> None:
+    """#328 follow-up: each reconnect backfills from REST, so fresh bar files alone do not
+    mean the live stream works; the check reads the newest live bar."""
+    store = XmarketStore(tmp_path)
+    end = SESSION + ONE_MINUTE
+    store.write_latest({"QQQUSDT": end}, end, live={"QQQUSDT": end - timedelta(minutes=20)})
+    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=5)) == 1
+    store.write_latest({"QQQUSDT": end}, end)  # a backfill before any live bar
+    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=5)) == 1
 
 
 # --- the recorder: a fake WebSocket and a fake REST --------------------------------------------
@@ -486,8 +500,8 @@ the recorder close and write its bars."""
 
 def fake_stream(
     script: Script, clock: FakeClock, recorder: Callable[[], XmarketsRecorder]
-) -> Callable[[], AsyncIterator[StreamItem]]:
-    async def stream() -> AsyncIterator[StreamItem]:
+) -> Callable[[], AsyncGenerator[StreamItem]]:
+    async def stream() -> AsyncGenerator[StreamItem]:
         for step in script:
             if isinstance(step, datetime):
                 clock.now = step
@@ -534,6 +548,7 @@ def test_a_qqq_minute_is_stored_within_5_s_of_its_close_flagged_in_session(
     assert stored[0].index_close == 680.59 and stored[0].last_close == 680.5
     latest = json.loads((tmp_path / "xmarkets/latest.json").read_text())
     assert latest["bars"] == {"QQQUSDT": "2026-12-18T15:01:00+00:00"}
+    assert latest["live"] == {"QQQUSDT": "2026-12-18T15:01:00+00:00"}
 
 
 def test_the_minute_is_on_disk_2_s_after_its_close(tmp_path: Path) -> None:
