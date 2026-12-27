@@ -42,6 +42,7 @@ from agentic_daytrade_lab.research.downloads import date_range
 from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.live_candle import SecondBars
 from agentic_daytrade_lab.research.playbook_replay import (
+    Fill,
     HourlyWalls,
     Replay,
     ReplayConfig,
@@ -747,6 +748,16 @@ def config_name(config: ReplayConfig) -> str:
                 f"{config.adverse_vol_frac:g} x median range), {config.arm_candles} "
                 f"candle{'s' if config.arm_candles > 1 else ''}{every}{market})"
             )
+        elif name == "exit_fee":
+            parts.append(f"first exit pays fees with a {value} exit")
+        elif name == "fee_scope":
+            parts.append(f"first exit pays its {value}'s fees")
+        elif name == "first_exit_averages":
+            parts.append("first exit at EMA 9 or SMA 20")
+        elif name == "first_exit_min_profit":
+            parts.append(f"first exit gains {value:.2%} beyond its fees")
+        elif name == "min_gap_bp":
+            parts.append(f"no trade when the gap to the next range < {value:g} bp")
         elif name in SLICE_NAMES:  # #304
             parts.append(SLICE_NAMES[name].format(value=value))
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
@@ -908,6 +919,9 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
             f"{sum(t.all_time_stops for t in filled)} "
             f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
         )
+    lines += ["", fee_line(filled)]
+    quartile_lines, edges = gap_quartile_lines(filled)
+    lines += quartile_lines
     delays = live_delays(filled)
     if cfg.entry_model == "live_candle":
         lines += ["", live_delay_line(delays)]
@@ -928,6 +942,8 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         "negative_gamma_trades": len(ng),
         "reentries_widened": sum(t.re_widened for t in filled),
         "runner_goal_trades": len(goals),
+        "fees": fee_summary(filled),
+        "gap_quartiles_in_sample_bp": edges,
     }
     if cfg.time_stop_all is not None:
         sidecar["time_stop_all_slices"] = sum(t.all_time_stops for t in filled)
@@ -937,6 +953,134 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
     sidecar.update(entry_sidecar)
     sidecar["slice_building"] = build_sidecar
     return "\n".join(lines), sidecar
+
+
+def first_exit_bp(t: ReplayTrade) -> float | None:
+    """The first exit's distance in bp from the entry of the slice it closed, on the trade's
+    side (the maker-exit question, 2026-12-26); None when no exit step 1 filled."""
+    entry = {x.label: x.price for x in t.entries}
+    for x in t.fills:
+        if x.kind == "step 1" and x.label in entry:
+            sign = 1 if t.direction == "buy" else -1
+            return sign * (x.price - entry[x.label]) / entry[x.label] * 1e4
+    return None
+
+
+def fee_summary(trades: Sequence[ReplayTrade]) -> dict[str, Any]:
+    """What the fees take, and how the first exit and the exit fills went (2026-12-26): the
+    first exit's fill share and median distance, the fees over the gross P&L, the exit fills
+    by fee (a resting limit as maker, a market exit as taker) and the stops."""
+    ts = [t for t in trades if t.entries]
+    dist = [d for t in ts if (d := first_exit_bp(t)) is not None]
+    exits_ = [x for t in ts for x in t.fills if x.kind.startswith("step")]
+    gross = sum(t.gross_btc for t in ts)
+    fees = sum(t.fees_btc for t in ts)
+    before = [t for t in ts if any(_before_range(x) for x in t.fills)]
+    plus_1r = [t for t in ts if _best_r(t) >= 1.0]
+    gave_back = [t for t in plus_1r if t.pnl_btc <= 0]
+    return {
+        "trades": len(ts),
+        "first_exit_filled": len(dist),
+        "first_exit_share": len(dist) / len(ts) if ts else None,
+        "first_exit_median_bp": statistics.median(dist) if dist else None,
+        "gross_btc": gross,
+        "fees_btc": fees,
+        "fees_of_gross": fees / gross if gross > 0 else None,
+        "fees_mean_bp": statistics.fmean(_gross_bp(t) - t.bp for t in ts) if ts else None,
+        "exit_fills_maker": sum(x.fee_btc == 0 for x in exits_),
+        "exit_fills_taker": sum(x.fee_btc > 0 for x in exits_),
+        "stops": sum(x.kind in ("stop", "time stop") for t in ts for x in t.fills),
+        "closes": sum(x.kind == "close" for t in ts for x in t.fills),
+        "exit_before_range": len(before),
+        "exit_before_range_share": len(before) / len(ts) if ts else None,
+        "reached_1r": len(plus_1r),
+        "gave_back": len(gave_back),
+        "gave_back_share": len(gave_back) / len(plus_1r) if plus_1r else None,
+    }
+
+
+def _before_range(x: Fill) -> bool:
+    """An exit that filled before the target range: a step at a ladder level (not X5, not the
+    runner)."""
+    return (
+        x.kind.startswith("step")
+        and bool(x.levels)
+        and not (set(x.levels.split("+")) & {"X5", "runner"})
+    )
+
+
+def _best_r(t: ReplayTrade) -> float:
+    risk = t.risk_btc(CONST)
+    return t.best_btc / risk if risk and risk > 0 and math.isfinite(t.best_btc) else math.nan
+
+
+def gap_quartiles(trades: Sequence[ReplayTrade]) -> list[float]:
+    """The gap's quartile edges (Q1, median, Q3) over `trades` with a next range."""
+    gaps = [t.gap_bp for t in trades if t.entries and t.gap_bp is not None]
+    if len(gaps) < 4:
+        return []
+    return [float(q) for q in statistics.quantiles(gaps, n=4)]
+
+
+def quartile_rows(
+    trades: Sequence[ReplayTrade], edges: Sequence[float]
+) -> list[tuple[str, list[ReplayTrade]]]:
+    """`trades` by the gap quartiles `edges` (taken from the in-sample half)."""
+    if not edges:
+        return []
+    bounds = [-math.inf, *edges, math.inf]
+    rows = []
+    for i in range(4):
+        lo, hi = bounds[i], bounds[i + 1]
+        span = f"< {hi:.0f}" if i == 0 else f">= {lo:.0f}" if i == 3 else f"{lo:.0f}-{hi:.0f}"
+        name = f"Q{i + 1}: {span} bp"
+        rows.append((name, [t for t in trades if t.gap_bp is not None and lo <= t.gap_bp < hi]))
+    return rows
+
+
+def fee_line(trades: Sequence[ReplayTrade]) -> str:
+    d = fee_summary(trades)
+    if not d["trades"]:
+        return "Fees and the first exit: no trades."
+    share = d["fees_of_gross"]
+    of_gross = (
+        f"{share:.0%} of the gross P&L" if share is not None else "the gross P&L is not positive"
+    )
+    median = d["first_exit_median_bp"]
+    return (
+        f"First exit filled in {d['first_exit_filled']} of {d['trades']} trades "
+        f"({d['first_exit_share']:.0%}), median {'-' if median is None else f'{median:+.1f}'} bp "
+        f"from its slice's entry. Fees {d['fees_btc']:.5f} BTC on a gross "
+        f"{d['gross_btc']:+.5f} BTC ({of_gross}; {d['fees_mean_bp']:.1f} bp a trade). Exit "
+        f"fills: {d['exit_fills_maker']} maker (resting limits, no fee), "
+        f"{d['exit_fills_taker']} taker (at market); stops {d['stops']}, close-alls {d['closes']}. "
+        f"At least one exit before the target range: {d['exit_before_range']} trades "
+        f"({_share(d['exit_before_range_share'])}). Giveback: {d['gave_back']} of the "
+        f"{d['reached_1r']} trades that were +1 R or more ended <= 0 "
+        f"({_share(d['gave_back_share'])})."
+    )
+
+
+def _share(x: float | None) -> str:
+    return "-" if x is None else f"{x:.0%}"
+
+
+def gap_quartile_lines(trades: Sequence[ReplayTrade]) -> tuple[list[str], list[float]]:
+    """The results by the gap's quartiles, the edges from the in-sample half."""
+    edges = gap_quartiles(in_sample(trades))
+    if not edges:
+        return [], []
+    head = (
+        f"**Gap quartiles** (edges from the in-sample half: {', '.join(f'{e:.0f}' for e in edges)}"
+        " bp)"
+    )
+    lines = ["", f"{head}, all days", "", *table(quartile_rows(trades, edges))]
+    lines += ["", f"{head}, out of sample", "", *table(quartile_rows(out_of_sample(trades), edges))]
+    ins = in_sample(trades)
+    kept = [(e, [t for t in ins if t.gap_bp is not None and t.gap_bp >= e]) for e in edges]
+    lines += ["", "In sample, the trades a gap filter at each edge would keep (the filter's X):",
+              "", *table([(f"gap >= {e:.0f} bp", ts) for e, ts in kept])]  # fmt: skip
+    return lines, edges
 
 
 def live_delays(trades: Sequence[ReplayTrade]) -> list[int]:
@@ -1005,11 +1149,30 @@ def where(t: ReplayTrade) -> str:
     return t.location or "unknown"
 
 
+def gap_band(t: ReplayTrade) -> str:
+    """The gap to the next wall range at the decision (the owner, 2026-12-26: "on low-volatility
+    days the walls are 500 USD apart")."""
+    g = t.gap_bp
+    if g is None:
+        return "no next range"
+    return "< 50 bp" if g < 50 else "50-100 bp" if g <= 100 else "> 100 bp"
+
+
+def dvol_band(t: ReplayTrade) -> str:
+    """The day's DVOL at 00:00 in C1's bands: <= 45 low, (45, 70] mid, > 70 high."""
+    d = t.dvol
+    if d is None:
+        return "unknown"
+    return "low (<= 45)" if d <= 45 else "mid (45-70)" if d <= 70 else "high (> 70)"
+
+
 ENTRY_SPLITS: list[tuple[str, Callable[[ReplayTrade], str]]] = [
     ("Session (UTC; Asia 00-08, Europe 08-13, US 13-21)", lambda t: session(t.entry_time)),
     ("Location (the decision's close; a setup trade: its first fill)", where),
     ("Rule", lambda t: t.rule),
     ("Side", lambda t: t.direction),
+    ("Gap from the entry range to the next wall range, at the decision", gap_band),
+    ("The day's DVOL (C1's bands)", dvol_band),
 ]
 
 

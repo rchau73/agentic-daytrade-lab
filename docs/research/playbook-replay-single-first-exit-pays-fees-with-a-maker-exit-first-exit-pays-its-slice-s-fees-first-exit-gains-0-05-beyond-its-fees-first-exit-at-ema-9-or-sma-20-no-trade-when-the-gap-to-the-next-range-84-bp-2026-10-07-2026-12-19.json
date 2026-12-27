@@ -1,0 +1,200 @@
+{
+  "updated": "2026-12-26",
+  "doc": "docs/research/maker-exit-fees.md",
+  "config": {
+    "name": "first exit pays fees with a maker exit + first exit pays its slice's fees + first exit gains 0.05% beyond its fees + first exit at EMA 9 or SMA 20 + no trade when the gap to the next range < 84 bp",
+    "exit_fee": "maker",
+    "fee_scope": "slice",
+    "first_exit_min_profit": 0.0005,
+    "first_exit_averages": true,
+    "min_gap_bp": 84.0
+  },
+  "first": "2026-10-07",
+  "last": "2026-12-19",
+  "trades": 360,
+  "pnl_btc": -0.12291912361204271,
+  "mean_bp": -7.297859413180207,
+  "slices": {
+    "slices": 813,
+    "wins": 284,
+    "stopped": 587,
+    "stopped_median_points": -51.0,
+    "stopped_median_bp": -8.25091125570514,
+    "stopped_median_minutes": 5.5,
+    "win_median_points": 140.25,
+    "win_median_bp": 22.65075609042151,
+    "win_median_minutes": 19.0,
+    "payoff": 1.2454089996237039
+  },
+  "negative_gamma_trades": 0,
+  "reentries_widened": 0,
+  "runner_goal_trades": 0,
+  "fees": {
+    "trades": 360,
+    "first_exit_filled": 150,
+    "first_exit_share": 0.4166666666666667,
+    "first_exit_median_bp": 29.93106918167652,
+    "gross_btc": 0.04232704521124687,
+    "fees_btc": 0.16524616882328957,
+    "fees_of_gross": 3.90403270529693,
+    "fees_mean_bp": 8.965344281234241,
+    "exit_fills_maker": 162,
+    "exit_fills_taker": 25,
+    "stops": 587,
+    "closes": 39,
+    "exit_before_range": 142,
+    "exit_before_range_share": 0.39444444444444443,
+    "reached_1r": 44,
+    "gave_back": 6,
+    "gave_back_share": 0.13636363636363635
+  },
+  "gap_quartiles_in_sample_bp": [
+    92.90686636430756,
+    122.731831859214,
+    139.00343026521807
+  ],
+  "in_sample": {
+    "n": 173,
+    "small": false,
+    "win": 0.4046242774566474,
+    "e_bp": -5.508673748001911,
+    "e_bp_ci": [
+      -9.705133922112868,
+      -1.3122135738909542
+    ],
+    "gross_bp": 3.5032232194508635,
+    "e_r": -0.28580134574156885,
+    "pf": 0.39764034942944493,
+    "payoff": 0.8728427286077627,
+    "slices": 2.3121387283236996
+  },
+  "out_of_sample": {
+    "n": 187,
+    "small": false,
+    "win": 0.34759358288770054,
+    "e_bp": -8.953095349414674,
+    "e_bp_ci": [
+      -14.261599833042858,
+      -3.6445908657864914
+    ],
+    "gross_bp": -0.030818526553728152,
+    "e_r": -0.2886661919839881,
+    "pf": 0.43489386488982384,
+    "payoff": 1.0103202055001803,
+    "slices": 2.2085561497326203
+  },
+  "all": {
+    "n": 360,
+    "small": false,
+    "win": 0.375,
+    "e_bp": -7.297859413180207,
+    "e_bp_ci": [
+      -10.714043569160555,
+      -3.88167525719986
+    ],
+    "gross_bp": 1.6674848680540342,
+    "e_r": -0.28728947420638107,
+    "pf": 0.4176766152341886,
+    "payoff": 0.933060281835751,
+    "slices": 2.2583333333333333
+  },
+  "counts": {
+    "decisions skipped: the gap to the next range < 84 bp": 3866
+  },
+  "splits": {
+    "Session (UTC; Asia 00-08, Europe 08-13, US 13-21)": {
+      "Asia 00-08": {
+        "n": 124,
+        "small": false,
+        "win": 0.3709677419354839,
+        "e_bp": -9.764034373617969,
+        "e_bp_ci": [
+          -14.584510370571063,
+          -4.943558376664875
+        ],
+        "gross_bp": -0.7011103077452855,
+        "e_r": -0.3464901726010379,
+        "pf": 0.2897760546921239,
+        "payoff": 0.6535139921437362,
+        "slices": 2.306451612903226
+      },
+      "Europe 08-13": {
+        "n": 70,
+        "small": true,
+        "win": 0.35714285714285715,
+        "e_bp": -11.331121562270715,
+        "e_bp_ci": [
+          -17.57252439895614,
+          -5.089718725585289
+        ],
+        "gross_bp": -2.3378127396628114,
+        "e_r": -0.40123335432946144,
+        "pf": 0.24373643494651945,
+        "payoff": 0.6059213575647228,
+        "slices": 2.1714285714285713
+      },
+      "US 13-21": {
+        "n": 122,
+        "small": false,
+        "win": 0.4262295081967213,
+        "e_bp": -3.6393998081036343,
+        "e_bp_ci": [
+          -10.012020895038368,
+          2.7332212788310994
+        ],
+        "gross_bp": 5.168429561459346,
+        "e_r": -0.16124100957056592,
+        "pf": 0.6252627868392721,
+        "payoff": 1.0390516008672628,
+        "slices": 2.1721311475409837
+      },
+      "late US 21-24": {
+        "n": 44,
+        "small": true,
+        "win": 0.2727272727272727,
+        "e_bp": -4.075087283378481,
+        "e_bp_ci": [
+          -17.69401049539634,
+          9.543835928639382
+        ],
+        "gross_bp": 5.007516271323279,
+        "e_r": -0.2886748032067531,
+        "pf": 0.5377723511825276,
+        "payoff": 2.1086358816559594,
+        "slices": 2.5
+      }
+    },
+    "Location (the decision's close; a setup trade: its first fill)": {
+      "between ranges": {
+        "n": 138,
+        "small": false,
+        "win": 0.391304347826087,
+        "e_bp": -7.270210551032963,
+        "e_bp_ci": [
+          -13.022508522769247,
+          -1.517912579296679
+        ],
+        "gross_bp": 1.4984932495571315,
+        "e_r": -0.19939186444387205,
+        "pf": 0.49800151021649625,
+        "payoff": 0.8896495297666978,
+        "slices": 2.0869565217391304
+      },
+      "in a range": {
+        "n": 222,
+        "small": false,
+        "win": 0.36486486486486486,
+        "e_bp": -7.31504654370417,
+        "e_bp_ci": [
+          -11.55666718470216,
+          -3.0734259027061794
+        ],
+        "gross_bp": 1.772533711984541,
+        "e_r": -0.34192852892361636,
+        "pf": 0.38182073416332646,
+        "payoff": 0.9609329466159017,
+        "slices": 2.364864864864865
+      }
+    }
+  }
+}

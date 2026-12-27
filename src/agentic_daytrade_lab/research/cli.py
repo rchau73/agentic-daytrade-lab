@@ -23,6 +23,7 @@
     adl-research weak-walls --walls minute --data-root <copy of data/> --first 2026-12-20 \
         --last 2026-12-26 --report docs/research/weak-vs-strong-walls.md       # #287
     adl-research htf-confluence --report docs/research/higher-timeframe-levels.md   # #296
+    adl-research node-retest --report docs/research/node-retest.md                  # #303
     adl-research playbook-replay --averages-pullbacks --report docs/research/averages-pullbacks.md
                                  [--first 2026-10-07 --last 2026-12-19]                  # #262
     adl-research playbook-replay --reentry-v331 --report docs/research/averages-pullbacks.md
@@ -44,6 +45,10 @@
     adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
         | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
+    adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
+        [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
+                                 # the first exit's fee test, maker exit or one slice's fees
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -78,6 +83,7 @@ from agentic_daytrade_lab.research import (
     flow_exits,
     htf_confluence,
     maker_orders,
+    node_retest,
     open_grid,
     open_ranges,
     playbook_study,
@@ -425,6 +431,39 @@ def _parser() -> argparse.ArgumentParser:
         "bar alone",
     )
     pr.add_argument(
+        "--exit-fee",
+        choices=("taker", "maker"),
+        default=ReplayConfig.exit_fee,
+        help="with --single: the fee the first exit's 'pays the fees' test charges the exit "
+        "side; 'maker' (0 %%): the resting limit fills as maker (the owner, 2026-12-26)",
+    )
+    pr.add_argument(
+        "--fee-scope",
+        choices=("trade", "slice"),
+        default=ReplayConfig.fee_scope,
+        help="with --single: the first exit gains the whole trade's round trip ('trade', the "
+        "bot's) or only its own slice's ('slice')",
+    )
+    pr.add_argument(
+        "--first-exit-averages",
+        action="store_true",
+        help="with --single: the first exit at the nearest fee-paying EMA 9 or SMA 20 (variant D)",
+    )
+    pr.add_argument(
+        "--first-exit-min-profit",
+        type=float,
+        default=ReplayConfig.first_exit_min_profit,
+        help="with --single: what the first exit gains beyond its fees, of the entry (0.0005 = "
+        "0.05 %%)",
+    )
+    pr.add_argument(
+        "--min-gap-bp",
+        type=float,
+        default=None,
+        help="with --single: no new trade when the gap from the entry range to the next wall "
+        "range is under this many bp",
+    )
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
@@ -533,6 +572,12 @@ def _parser() -> argparse.ArgumentParser:
     hc.add_argument("--report", type=Path)
     hc.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
     hc.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    nr = sub.add_parser(
+        "node-retest", help="#303: the retest of the VPVR node with the SMA 20, the flow decides"
+    )
+    nr.add_argument("--report", type=Path)
+    nr.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    nr.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
     return p
 
 
@@ -583,6 +628,11 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.favour_adds
         or args.dca != ReplayConfig.dca
         or args.gate_window != ReplayConfig.gate_window
+        or args.exit_fee != ReplayConfig.exit_fee
+        or args.fee_scope != ReplayConfig.fee_scope
+        or args.first_exit_averages
+        or args.first_exit_min_profit != ReplayConfig.first_exit_min_profit
+        or args.min_gap_bp is not None
     )
 
 
@@ -617,6 +667,11 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         favour_adds=args.favour_adds,
         dca=args.dca,
         gate_window=args.gate_window,
+        exit_fee=args.exit_fee,
+        fee_scope=args.fee_scope,
+        first_exit_averages=args.first_exit_averages,
+        first_exit_min_profit=args.first_exit_min_profit,
+        min_gap_bp=args.min_gap_bp,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
@@ -713,6 +768,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return weak_walls.run(store, args.report, first, last)
     if args.command == "htf-confluence":
         return htf_confluence.run(store, args.report, args.first, args.last)
+    if args.command == "node-retest":
+        return node_retest.run(store, args.report, args.first, args.last)
     if args.command == "volatility":
         return volatility.run(store, args.report)
     if args.command == "sweep-reclaim":
