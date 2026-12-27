@@ -825,7 +825,8 @@ class ReplayTrade:
     negative_gamma_flow: bool = False
     """Opened by `negative_gamma_buys="flow"`: a buy the playbook blocks in negative gamma."""
     re_widened: int = 0
-    """Filled re-entries whose stop `reentry_min_stop_points` moved away from the price."""
+    """Filled re-entries whose stop a floor moved away from the price (`reentry_min_stop_bp`, U1's
+    25 bp, `reentry_min_stop_points`, `stop_atr`)."""
     runner_goal: float | None = None
     """`runner_to_next_range`: the near edge of the range after X5's where a resting last exit
     filled (None: none did)."""
@@ -1008,7 +1009,7 @@ class _Open:
     the slice closes in its favour."""
     guarded: set[tuple[int, float]] = field(default_factory=set)  # (exit step, price) kept
     re_widened: bool = False
-    """The working re-entry's stop was moved by `reentry_min_stop_points`."""
+    """The working re-entry's stop was moved by a floor (`ReplayTrade.re_widened`)."""
     goal: float | None = None
     """`runner_to_next_range`: the last exit's target at the latest 30 s close, when moved."""
     setup: bool = False
@@ -1847,7 +1848,13 @@ class Replay:
         again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal):
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings, trigger=price)
-            stop, op.re_widened = self._reentry_floor(direction, price, stop, k, check)
+            raw = (
+                reentry.reentry_stop(direction, self.h[k], self.lo[k], self.cfg.tick)
+                if check.on_30s
+                else check.stop
+            )  # the 30 s bar's stop before any floor (U1's bp included)
+            stop, widened = self._reentry_floor(direction, price, stop, k, check)
+            op.re_widened = widened or stop != raw
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
                 op.pb = op.pb_live = op.pb_check = None
                 return
@@ -2646,6 +2653,7 @@ class Replay:
             )
             touch = op.pb_check if isinstance(op.pb_check, reentry.Signal) else None
             stop, widened = self._reentry_floor(trade.direction, trigger, floored, k - 1, touch)
+            widened = widened or stop != fill.stop
         else:
             stop = self._setup_floor(side, trigger, fill.stop)
         amount = self._live_amount(op, again, trigger, stop, order.amount, now)
