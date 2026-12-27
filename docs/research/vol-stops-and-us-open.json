@@ -1,0 +1,175 @@
+{
+  "updated": "2026-12-27",
+  "doc": "docs/research/vol-stops-and-us-open.md",
+  "first": "2026-10-07",
+  "split": "2026-11-26",
+  "last": "2026-12-19",
+  "variants_tried": 5,
+  "explored": {
+    "U1, stop ≥ 1.5 x ATR 14 5m (exploratory)": [
+      -13.358686667629838,
+      99
+    ],
+    "U1, stop ≥ 2 x ATR 14 5m (exploratory)": [
+      -11.394282807285915,
+      103
+    ],
+    "U1, stop ≥ 25 bp and ≥ 1 x ATR 14 5m (exploratory)": [
+      -7.350225885580314,
+      102
+    ]
+  },
+  "explored_second_look": {},
+  "chosen": "U1, stop ≥ 0.5 x ATR 14 5m",
+  "chosen_in_sample_bp": -9.727446839674693,
+  "grid_in_sample": {
+    "U1, stop ≥ 0.5 x ATR 14 5m": [
+      -9.727446839674693,
+      100
+    ],
+    "U1, stop ≥ 0.75 x ATR 14 5m": [
+      -11.66765393517604,
+      99
+    ],
+    "U1, stop ≥ 1 x ATR 14 5m": [
+      -12.686443900259341,
+      100
+    ],
+    "U1, stop ≥ 2 x ATR 14 30s": [
+      -10.2118454387151,
+      100
+    ],
+    "U1, stop ≥ 3 x ATR 14 30s": [
+      -12.64010431265549,
+      101
+    ]
+  },
+  "u1_in_sample": [
+    -6.679727614468929,
+    101
+  ],
+  "u1": {
+    "in_sample": {
+      "n": 592,
+      "bp": -5.182467322704718,
+      "bp_ci": [
+        -7.721172325462186,
+        -2.6437623199472493
+      ]
+    },
+    "out_of_sample": {
+      "n": 286,
+      "bp": -5.915947032244692,
+      "bp_ci": [
+        -11.043759239072468,
+        -0.7881348254169156
+      ]
+    }
+  },
+  "chosen_run": {
+    "in_sample": {
+      "n": 614,
+      "bp": -5.401641518260445,
+      "bp_ci": [
+        -7.82977816439326,
+        -2.97350487212763
+      ]
+    },
+    "out_of_sample": {
+      "n": 291,
+      "bp": -6.191709375131667,
+      "bp_ci": [
+        -11.207883786798511,
+        -1.1755349634648233
+      ]
+    }
+  },
+  "bot": {
+    "in_sample": {
+      "n": 630,
+      "bp": -5.443964605454303,
+      "bp_ci": [
+        -7.824483569933086,
+        -3.063445640975519
+      ]
+    },
+    "out_of_sample": {
+      "n": 300,
+      "bp": -5.535966696639895,
+      "bp_ci": [
+        -10.3188449623214,
+        -0.7530884309583907
+      ]
+    }
+  },
+  "only_us_open": {
+    "in_sample": {
+      "n": 19,
+      "bp": 0.3433488173251899,
+      "bp_ci": [
+        -25.151653189908476,
+        25.838350824558855
+      ]
+    },
+    "out_of_sample": {
+      "n": 7,
+      "bp": -7.3677600393849545,
+      "bp_ci": [
+        -33.07293828402428,
+        18.337418205254373
+      ]
+    }
+  },
+  "skip_us_open": {
+    "in_sample": {
+      "n": 586,
+      "bp": -5.343771944936563,
+      "bp_ci": [
+        -7.847977339758509,
+        -2.8395665501146174
+      ]
+    },
+    "out_of_sample": {
+      "n": 281,
+      "bp": -5.949521633962755,
+      "bp_ci": [
+        -11.142934123600963,
+        -0.7561091443245473
+      ]
+    }
+  },
+  "event_study": {
+    "US open (09:30 New York: 10:30 BRT to 01/11, 11:30 BRT after)": {
+      "days": 52,
+      "mean_range_ratio": 2.6520649756245698,
+      "walls_known_outside": 33,
+      "reached": 22,
+      "reversal_1r": 8,
+      "reversal_2r": 1
+    },
+    "Asia open (09:00 Tokyo: 21:00 BRT the day before)": {
+      "days": 52,
+      "mean_range_ratio": 1.3410010540299961,
+      "walls_known_outside": 25,
+      "reached": 15,
+      "reversal_1r": 9,
+      "reversal_2r": 7
+    },
+    "Europe open (08:00 London: 04:00 BRT to 25/10, 05:00 BRT after)": {
+      "days": 52,
+      "mean_range_ratio": 1.2864425237555868,
+      "walls_known_outside": 36,
+      "reached": 13,
+      "reversal_1r": 5,
+      "reversal_2r": 1
+    },
+    "mid-session (12:00 New York: 13:00 BRT to 01/11, 14:00 BRT after)": {
+      "days": 52,
+      "mean_range_ratio": 0.8848843087501647,
+      "walls_known_outside": 30,
+      "reached": 15,
+      "reversal_1r": 10,
+      "reversal_2r": 6
+    }
+  }
+}
