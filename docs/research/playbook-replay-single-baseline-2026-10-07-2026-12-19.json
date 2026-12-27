@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-26",
-  "doc": "docs/research/live-candle-entry.md",
+  "doc": "docs/research/maker-exit-fees.md",
   "config": {
     "name": "baseline"
   },
@@ -24,6 +24,30 @@
   "negative_gamma_trades": 0,
   "reentries_widened": 0,
   "runner_goal_trades": 0,
+  "fees": {
+    "trades": 860,
+    "first_exit_filled": 286,
+    "first_exit_share": 0.3325581395348837,
+    "first_exit_median_bp": 34.016024472298255,
+    "gross_btc": 0.06374598243388638,
+    "fees_btc": 0.31735074212207764,
+    "fees_of_gross": 4.9783645965644245,
+    "fees_mean_bp": 9.28495879323038,
+    "exit_fills_maker": 263,
+    "exit_fills_taker": 268,
+    "stops": 1350,
+    "closes": 97,
+    "exit_before_range": 222,
+    "exit_before_range_share": 0.25813953488372093,
+    "reached_1r": 109,
+    "gave_back": 18,
+    "gave_back_share": 0.1651376146788991
+  },
+  "gap_quartiles_in_sample_bp": [
+    21.89564313812811,
+    41.452495440225505,
+    83.8714465968975
+  ],
   "in_sample": {
     "n": 573,
     "small": false,

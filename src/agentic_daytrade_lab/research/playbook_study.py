@@ -1017,7 +1017,8 @@ def quartile_rows(
     rows = []
     for i in range(4):
         lo, hi = bounds[i], bounds[i + 1]
-        name = f"Q{i + 1}: {'' if i == 0 else f'{lo:.0f}'}-{'' if i == 3 else f'{hi:.0f}'} bp"
+        span = f"< {hi:.0f}" if i == 0 else f">= {lo:.0f}" if i == 3 else f"{lo:.0f}-{hi:.0f}"
+        name = f"Q{i + 1}: {span} bp"
         rows.append((name, [t for t in trades if t.gap_bp is not None and lo <= t.gap_bp < hi]))
     return rows
 

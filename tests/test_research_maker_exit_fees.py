@@ -239,10 +239,10 @@ def test_the_report_splits_by_gap_and_dvol_and_counts_the_giveback() -> None:
     edges = [10.0, 20.0, 30.0]
     rows = ps.quartile_rows(out.filled, edges)
     assert [name for name, _ in rows] == [
-        "Q1: -10 bp",
+        "Q1: < 10 bp",
         "Q2: 10-20 bp",
         "Q3: 20-30 bp",
-        "Q4: 30- bp",
+        "Q4: >= 30 bp",
     ]
 
 
