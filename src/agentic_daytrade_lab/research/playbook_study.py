@@ -767,10 +767,10 @@ def config_name(config: ReplayConfig) -> str:
             parts.append("the breakout add" if value else "no breakout add")
         elif name == "first_exit_min_profit":
             parts.append(f"first exit gains {value:.2%} beyond its fees")
-        elif name == "reentry_rules":
-            parts.append(f"{value} re-entries (RSI, stop, time stop)")
         elif name == "min_gap_bp":
             parts.append(f"no trade when the gap to the next range < {value:g} bp")
+        elif name in VOL_STOP_NAMES:  # #313
+            parts.append(VOL_STOP_NAMES[name](config))
         elif name in SLICE_NAMES:  # #304
             parts.append(SLICE_NAMES[name].format(value=value))
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
@@ -787,6 +787,31 @@ SLICE_NAMES = {
     "gate_window": "flow gate over the 30 s close",
 }
 """#304's options, named in a run's title."""
+
+
+def _band(c: ReplayConfig) -> str:
+    lo, hi = c.ema9_rsi_band or (0.0, 0.0)
+    return f"EMA 9 RSI {lo:g}-{hi:g} (a sell {100 - hi:g}-{100 - lo:g})"
+
+
+VOL_STOP_NAMES: dict[str, Callable[[ReplayConfig], str]] = {
+    "ema9_rsi_band": _band,
+    "reentry_time_stop": lambda c: (
+        "the re-entry time stop" if c.reentry_time_stop else "no re-entry time stop"
+    ),
+    "reentry_min_stop_bp": lambda c: (
+        "re-entry stop one tick beyond the 30 s candle"
+        if c.reentry_min_stop_bp is None
+        else f"re-entry stop ≥ {c.reentry_min_stop_bp:g} bp"
+    ),
+    "pullback_min_stop_bp": lambda c: f"pullback stop ≥ {c.pullback_min_stop_bp:g} bp",
+    "stop_atr": lambda c: f"stop ≥ {c.stop_atr_k:g} x ATR 14 {c.stop_atr} and the touch candle",
+    "us_open": lambda c: (
+        f"{'only' if c.us_open == 'only' else 'not'} in the first {c.us_open_minutes} min "
+        "after the NYSE open"
+    ),
+}
+"""#313's options, named in a run's title (`stop_atr_k`, `us_open_minutes` with their rule)."""
 
 ENTRY_OPTIONS = frozenset(
     {
@@ -805,6 +830,8 @@ ENTRY_OPTIONS = frozenset(
         "breakout_min_net_usd",
         "arm_candles",
         "live_candle_all",
+        "stop_atr_k",
+        "us_open_minutes",
     }
 )
 """Options named with the rule they tune (`config_name`)."""
