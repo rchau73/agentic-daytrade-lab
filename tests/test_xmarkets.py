@@ -21,6 +21,7 @@ from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.xmarkets import (
     BY_SYMBOL,
     DXY_SCALE,
+    GRACE,
     ONE_MINUTE,
     THIRTY_S,
     BinancePublic,
@@ -247,9 +248,9 @@ def test_a_minute_of_index_and_trades_becomes_one_bar_and_two_halves() -> None:
     bars.add_kline(kline(s + timedelta(seconds=20), s, 680.2, 680.5, 680.1, 680.4, 5, 2.0))
     bars.add_kline(kline(s + timedelta(seconds=40), s, 680.2, 680.5, 679.9, 680.0, 8, 3.5))
     bars.add_kline(kline(s + timedelta(seconds=60.2), s, 680.2, 680.6, 679.9, 680.6, 9, 4.0, True))
-    (first,) = bars.close(s + timedelta(seconds=61))  # the minute is within the grace
+    (first,) = bars.close(s + ONE_MINUTE + GRACE - timedelta(seconds=1))  # within the grace
     assert (first.start, first.interval_s) == (s, 30)
-    out = bars.close(s + timedelta(seconds=62))
+    out = bars.close(s + ONE_MINUTE + GRACE)
     assert [(b.start, b.interval_s) for b in out] == [(s, 60), (s + THIRTY_S, 30)]
     minute, second = out
     assert (minute.index_open, minute.index_close, minute.index_updates) == (680.0, 680.59, 60)
@@ -306,7 +307,7 @@ def test_after_a_reconnect_the_joined_bucket_has_no_index() -> None:
     bars.add_kline(kline(joined + timedelta(seconds=1), SESSION, 680.0, 681.0, 679.0, 680.5, 30))
     for update in minute_of_marks(SESSION + ONE_MINUTE, 681.0):
         bars.add_mark(update)
-    out = bars.close(SESSION + timedelta(minutes=2, seconds=3))
+    out = bars.close(SESSION + timedelta(minutes=2) + GRACE + timedelta(seconds=1))
     joined_minute = next(b for b in out if b.interval_s == 60 and b.start == SESSION)
     assert joined_minute.index_close is None and joined_minute.index_updates == 0
     assert joined_minute.last_close == 680.5  # the kline is cumulative: complete
@@ -319,7 +320,7 @@ def test_after_a_reconnect_the_joined_bucket_has_no_index() -> None:
 def test_a_late_update_for_a_closed_bar_is_dropped() -> None:
     bars = SymbolBars(QQQ)
     bars.add_mark(mark(SESSION + timedelta(seconds=1), 680.0))
-    assert len(bars.close(SESSION + timedelta(minutes=1, seconds=2))) == 2
+    assert len(bars.close(SESSION + ONE_MINUTE + GRACE)) == 2
     bars.add_mark(mark(SESSION + timedelta(seconds=59), 690.0))
     assert bars.late == 2 and bars.close(SESSION + timedelta(minutes=5)) == []
 
@@ -535,12 +536,12 @@ def run_recorder(
 def test_a_qqq_minute_is_stored_within_5_s_of_its_close_flagged_in_session(
     tmp_path: Path,
 ) -> None:
-    """Scenario: record QQQ during the US session (the 2 s timing: the next test)."""
+    """Scenario: record QQQ during the US session (the `GRACE` timing: the next test)."""
     script: Script = [Connected(SESSION - timedelta(seconds=1)), *minute_of_marks(SESSION, 680.0)]
     script += [
         kline(SESSION + timedelta(seconds=60.3), SESSION, 680, 681, 679, 680.5, 7, 2.0, True)
     ]
-    script += [SESSION + timedelta(seconds=62)]
+    script += [SESSION + ONE_MINUTE + GRACE]
     recorder = run_recorder(tmp_path, script, backfill=None)
     stored = recorder.store.read("QQQUSDT", ONE_MINUTE, SESSION, SESSION + ONE_MINUTE)
     assert len(stored) == 1
@@ -551,7 +552,7 @@ def test_a_qqq_minute_is_stored_within_5_s_of_its_close_flagged_in_session(
     assert latest["live"] == {"QQQUSDT": "2026-12-18T15:01:00+00:00"}
 
 
-def test_the_minute_is_on_disk_2_s_after_its_close(tmp_path: Path) -> None:
+def test_the_minute_is_on_disk_grace_after_its_close(tmp_path: Path) -> None:
     clock = FakeClock(SESSION)
     recorder = XmarketsRecorder(
         XmarketStore(tmp_path), fake_stream([], clock, lambda: recorder), None,
@@ -562,10 +563,10 @@ def test_the_minute_is_on_disk_2_s_after_its_close(tmp_path: Path) -> None:
     async def scenario() -> None:
         for update in minute_of_marks(SESSION, 680.0):
             recorder.builders["QQQUSDT"].add_mark(update)
-        clock.now = SESSION + timedelta(seconds=61)
+        clock.now = SESSION + ONE_MINUTE + GRACE - timedelta(seconds=1)
         await recorder.tick()
         assert not path.exists()
-        clock.now = SESSION + timedelta(seconds=62)
+        clock.now = SESSION + ONE_MINUTE + GRACE
         await recorder.tick()
         assert path.exists()
 
@@ -582,10 +583,10 @@ def test_a_gap_the_backfill_cannot_get_stays_a_gap(tmp_path: Path) -> None:
 
     back = SESSION + timedelta(minutes=4, seconds=0.5)
     script: Script = [Connected(SESSION - timedelta(seconds=1)), *minute_of_marks(SESSION, 680.0)]
-    script += [SESSION + timedelta(seconds=63)]
+    script += [SESSION + ONE_MINUTE + GRACE + timedelta(seconds=1)]
     script += [Connected(back), *minute_of_marks(SESSION + timedelta(minutes=4), 690.0)[1:]]
     script += minute_of_marks(SESSION + timedelta(minutes=5), 691.0)
-    script += [SESSION + timedelta(minutes=6, seconds=3)]
+    script += [SESSION + timedelta(minutes=6) + GRACE + timedelta(seconds=1)]
     recorder = run_recorder(tmp_path, script, failing)
     stored = recorder.store.read("QQQUSDT", ONE_MINUTE, SESSION, SESSION + timedelta(hours=1))
     assert [b.start for b in stored] == [
@@ -611,10 +612,13 @@ def test_a_backfill_fills_the_gap_and_the_joined_minute(tmp_path: Path) -> None:
         ]
 
     back = SESSION + timedelta(minutes=4, seconds=0.5)
-    script: Script = [*minute_of_marks(SESSION, 680.0), SESSION + timedelta(seconds=63)]
+    script: Script = [
+        *minute_of_marks(SESSION, 680.0),
+        SESSION + ONE_MINUTE + GRACE + timedelta(seconds=1),
+    ]
     script += [Connected(back), *minute_of_marks(SESSION + timedelta(minutes=4), 690.0)[1:]]
     script += minute_of_marks(SESSION + timedelta(minutes=5), 691.0)
-    script += [SESSION + timedelta(minutes=6, seconds=3)]
+    script += [SESSION + timedelta(minutes=6) + GRACE + timedelta(seconds=1)]
     recorder = run_recorder(tmp_path, script, rest)
     stored = recorder.store.read("QQQUSDT", ONE_MINUTE, SESSION, SESSION + timedelta(hours=1))
     by_start = {b.start: b for b in stored}

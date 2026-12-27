@@ -18,7 +18,7 @@ newest *live* bar end apart from the newest bar end: the health check reads the 
 **Bars.** Each bar holds the index price's open/high/low/close and the number of index updates
 in it, the last mark and funding rate, and the traded price's open/high/low/close, volume, quote
 volume and trade count. A bar is bucketed by Binance's own event time and closed by our clock
-`GRACE` (2 s) after its end, so a 1-minute bar is on disk about 3 s after the minute closes.
+`GRACE` (4 s) after its end, so a 1-minute bar is on disk about 5 s after the minute closes.
 - **Missing stays missing** (AGENTS.md rule 11). A bar with no index update has no index prices;
   a minute with no trade has no traded prices (volume 0, trades 0) - Binance's own kline repeats
   the previous close there, which is never stored as a price; a minute the stream and the
@@ -100,8 +100,10 @@ klines are on `/market`. The legacy `/stream` path accepts the connection and th
 ONE_MINUTE = timedelta(minutes=1)
 THIRTY_S = timedelta(seconds=30)
 INTERVALS = (THIRTY_S, ONE_MINUTE)
-GRACE = timedelta(seconds=2)
-"""How long after a bar's end it is closed: Binance's final kline arrives within about a second."""
+GRACE = timedelta(seconds=4)
+"""How long after a bar's end it is closed. Binance's final kline was seen 3.0 s after the minute
+(27/12/2026, #335): with 2 s it was dropped as late, with the bar's last trades. 4 s keeps it, and
+the bar is still on disk within the 5 s #328 asks."""
 MAX_BACKFILL = timedelta(hours=24)
 """The longest gap one reconnect asks REST for (one call per series at Binance's 1,500 limit)."""
 REST_LIMIT = 1500
