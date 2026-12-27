@@ -653,7 +653,7 @@ def render(
         vid: (r.counts.get("fast exit: slices on the 1 s path", 0),
               r.counts.get("fast exit: slices on the 30 s path (a second missing)", 0))
         for vid, r in {**ins, **{f"{k} (out)": v for k, v in outs.items()}}.items()
-        if vid != "baseline"
+        if not vid.startswith("baseline")
     }  # fmt: skip
     if paths:
         text = "; ".join(f"{vid} {a:,} / {b:,}" for vid, (a, b) in paths.items())
