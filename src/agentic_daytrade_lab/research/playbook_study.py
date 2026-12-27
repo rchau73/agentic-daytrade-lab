@@ -805,6 +805,7 @@ SLICE_NAMES = {
     "dca": "DCA both ways",
     "gate_window": "flow gate over the 30 s close",
     "intra_candle": "touch inside the forming 5-minute candle (#311)",
+    "intra_confirm": "the touch confirmed by a 30 s close ({value}, #319)",
 }
 """#304's options, named in a run's title."""
 
@@ -1046,6 +1047,7 @@ def intra_summary(trades: Sequence[ReplayTrade]) -> dict[str, Any]:
         "repaint": repaint,
         "repaint_filled": sum(t.intra_repaint_filled for t in trades),
         "repaint_share": repaint / total if total else None,
+        "waited": sum(t.intra_waits for t in trades),
     }
 
 
@@ -1057,6 +1059,12 @@ def intra_line(x: dict[str, Any]) -> str:
         f"{x['filled']['reentry']}), pullback slices armed {x['armed']['pullback']} (filled "
         f"{x['filled']['pullback']}); repainted (the close back across the average) "
         f"{x['repaint']} ({shown}), {x['repaint_filled']} of them after the fill."
+        + (
+            f" Touches waiting for a confirming 30 s close (#319): {x['waited']}, armed "
+            f"{sum(x['armed'].values())}."
+            if x["waited"]
+            else ""
+        )
     )
 
 

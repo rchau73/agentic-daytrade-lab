@@ -99,6 +99,11 @@ way `bot/trader.py` calls it, bar by bar:
   re-entries are (from that bar's close, the 30 s entry); the arming lapses at the 5-minute
   close, which cancels an unfilled order. A close across the average against the trade is a
   *repaint* (`ReplayTrade.intra_repaint`, `intra_repaint_filled` when the slice had filled);
+  with `intra_confirm` (#319, research, off by default) the touch waits instead: it arms only
+  at a later 30 s close inside the same 5-minute candle on the trade's side of the touched
+  average's forming value at that close ("close_back"), and beyond the touch bar's close too
+  ("close_beyond_touch"; `intra_candle.confirmed`), the rooms and the gate read at that close,
+  the 30 s entry from that bar; unconfirmed by the candle's last bar, it lapses;
 - **the slice-building variants of #304** (research, off by default, never the bot's rules):
   `breakout_ends_build=False` keeps the build open after the breakout add (variant A);
   `favour_adds` adds a slice on a trend-side pullback to EMA 9 or SMA 20, entered on 30 s as a
@@ -488,6 +493,13 @@ class ReplayConfig:
     SMA 20 inside the forming 5-minute candle, read on the 1 s bars (the 30 s bar without them).
     The bot's default since v3.37; off here so the baseline is the at-the-close rule (the
     comparison), `--intra-candle` turns it on. Needs the 1 s bars loaded (`Series.sec`)."""
+    intra_confirm: Literal["none", "close_back", "close_beyond_touch"] = "none"
+    """#319, research (needs `intra_candle`): a touch inside the forming candle arms only when a
+    later 30 s close inside the same 5-minute candle confirms it (`intra_candle.confirmed`):
+    "close_back" on the trade's side of the touched average's forming value, "close_beyond_touch"
+    that and beyond the touch bar's close in the trade's favour. "none": it arms at the touch
+    (v3.37). The entry, the lapse at the 5-minute close, U1's stop and no time stop are
+    unchanged."""
 
     @property
     def fast_rule(self) -> FastRule:
@@ -542,6 +554,8 @@ class ReplayConfig:
             raise ValueError(f"us_open_minutes must be >= 1, not {self.us_open_minutes}")
         if self.us_open != "all" and self.trend_pullback_setup:
             raise ValueError("us_open reads the bot's decisions only, not trend_pullback_setup")
+        if self.intra_confirm != "none" and not self.intra_candle:
+            raise ValueError("intra_confirm confirms the touch of intra_candle: it needs it")
 
     def v3_34(self) -> "ReplayConfig":
         """This config with v3.34's first exit and breakout add (`V3_34`): the old rule, for
@@ -954,6 +968,9 @@ class ReplayTrade:
     """Armings inside the candle whose 5-minute close came back across the average against the
     trade (the touch repainted), and of them those whose slice had filled."""
     intra_repaint_filled: int = 0
+    intra_waits: int = 0
+    """`intra_confirm` (#319): touches inside the candle that waited for a confirming 30 s close
+    (those confirmed are the armings above; the rest lapsed at the 5-minute candle's end)."""
 
     @property
     def side(self) -> int:
@@ -1137,6 +1154,9 @@ class _Open:
     intra_arm: reentry.Signal | None = None
     """...the arming inside that candle (kept after its fill, for the repaint count)."""
     intra_arm_filled: bool = False
+    intra_wait: "tuple[intra_candle.Touch, float] | None" = None
+    """`intra_confirm` (#319): a touch in the forming candle waiting for a confirming 30 s close,
+    and the touch bar's close."""
 
     @property
     def side(self) -> exits.Side:
@@ -2095,6 +2115,9 @@ class Replay:
         re_room, pb_room = self._intra_rooms(op, pos)
         if re_room is not None and pb_room is not None:
             return
+        if op.intra_wait is not None:
+            self._intra_confirm(op, k, now, re_room, pb_room)
+            return
         buy = op.trade.direction == "buy"
         secs = self._sec_bars(k)
         bars = (
@@ -2114,12 +2137,47 @@ class Replay:
         if found is None:
             return
         j, touch = found
+        if self.cfg.intra_confirm != "none":  # #319: wait for a later 30 s close
+            op.intra_wait = (touch, self.c[k])
+            op.trade.intra_waits += 1
+            return
         direction = op.trade.direction
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
         if not gate.go:
             self._count("intra-candle: a touch with the gate no-go")
             return
-        armed_at = self._at(k, j) if secs is not None else now
+        self._intra_arm(op, touch, seed, self._at(k, j) if secs is not None else now)
+
+    def _intra_confirm(
+        self, op: _Open, k: int, now: datetime, re_room: str | None, pb_room: str | None
+    ) -> None:
+        """#319: bar k's close against the touch waiting in this candle (`op.intra_wait`). A
+        close that confirms it (`intra_candle.confirmed`), with room for its kind and the gate
+        go at that close, arms it now; otherwise it waits for the next bar (no look-ahead: the
+        touch came from an earlier bar, the entry is from this bar's close on)."""
+        seed, wait = op.intra_seed, op.intra_wait
+        if seed is None or wait is None:
+            return
+        touch, touch_close = wait
+        if not intra_candle.confirmed(
+            seed, touch.level, self.c[k], touch_close, self.cfg.intra_confirm
+        ):
+            return
+        if (re_room if touch.kind == "reentry" else pb_room) is not None:
+            self._count("intra-candle: a confirming close with no room")
+            return
+        direction = op.trade.direction
+        gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
+        if not gate.go:
+            self._count("intra-candle: a confirming close with the gate no-go")
+            return
+        op.intra_wait = None
+        self._intra_arm(op, touch, seed, now)
+
+    def _intra_arm(
+        self, op: _Open, touch: intra_candle.Touch, seed: intra_candle.Seed, armed_at: datetime
+    ) -> None:
+        """The arming inside the candle (#311): `op.pb_check`, entered by `_pb_entry`."""
         signal = intra_candle.to_signal(touch, seed, armed_at, self.cfg.tick)
         op.pb_check, op.fa = signal, False
         op.intra_arm, op.intra_arm_filled = signal, False
@@ -2142,6 +2200,9 @@ class Replay:
         """At the 5-minute close ending an arming inside the candle (#311): a close back across
         its average against the trade is a repaint (the unfilled order is cancelled by the
         caller, as every arming lapses there)."""
+        if op.intra_wait is not None:
+            self._count("intra-candle: touches unconfirmed at the 5-minute close (lapsed)")
+        op.intra_wait = None
         arm, op.intra_arm = op.intra_arm, None
         if arm is None or not ind.candles or ind.candles[-1].end != arm.time + FIVE:
             return
