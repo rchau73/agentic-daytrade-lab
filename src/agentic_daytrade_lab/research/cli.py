@@ -49,6 +49,11 @@
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
                                  # the first exit's fee test, maker exit or one slice's fees
+    adl-research playbook-replay --single [--fast-no-progress-s 60 --fast-no-progress-bp 5] \
+        [--fast-flow-usd 150000] [--fast-tight-bp 8 --fast-release-bp 10] \
+        --first 2026-10-07 --last 2026-12-19 --report docs/research/fast-exit.md  # #309
+    adl-research fast-exit next | run --variant A-60-5 --sample in | report     # #309
+                                 # the fast exit's runs one at a time (cached), then the report
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -80,6 +85,7 @@ from agentic_daytrade_lab.research import (
     exit_merge,
     exits_beyond_range,
     exits_per_slice,
+    fast_exit,
     flow_exits,
     htf_confluence,
     maker_orders,
@@ -464,11 +470,52 @@ def _parser() -> argparse.ArgumentParser:
         "range is under this many bp",
     )
     pr.add_argument(
+        "--fast-no-progress-s",
+        type=_at_least_one,
+        default=None,
+        metavar="N",
+        help="with --single (#309 A): N s after a slice's fill, an MFE under "
+        "--fast-no-progress-bp closes it at market (1 s bars)",
+    )
+    pr.add_argument(
+        "--fast-no-progress-bp", type=float, default=ReplayConfig.fast_no_progress_bp,
+        help="with --fast-no-progress-s: the MFE (bp) the slice needs by then",
+    )  # fmt: skip
+    pr.add_argument(
+        "--fast-flow-usd",
+        type=float,
+        default=None,
+        help="with --single (#309 B): the decayed net flow against a slice (USD, the meter's "
+        "scale) that closes it in its first --fast-flow-window-s",
+    )
+    pr.add_argument(
+        "--fast-flow-window-s", type=_at_least_one, default=ReplayConfig.fast_flow_window_s,
+        help="with --fast-flow-usd: the seconds after the fill the flow is read",
+    )  # fmt: skip
+    pr.add_argument(
+        "--fast-tight-bp",
+        type=float,
+        default=None,
+        help="with --single (#309 C): a provisional stop this many bp from a slice's fill until "
+        "its MFE reaches --fast-release-bp",
+    )
+    pr.add_argument(
+        "--fast-release-bp", type=float, default=ReplayConfig.fast_release_bp,
+        help="with --fast-tight-bp: the MFE (bp) that releases the provisional stop",
+    )  # fmt: skip
+    pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
     pr.add_argument(
         "--last", type=date.fromisoformat, default=playbook_study.LAST, help="YYYY-MM-DD"
     )
+    fx_ = sub.add_parser("fast-exit", help="#309: the fast exit for slices that don't move")
+    fx_.add_argument("action", choices=("run", "next", "report"),
+                     help="run: one replay, cached; next: the next run the study needs; report: "
+                     "step 1 and the tables from the cached runs")  # fmt: skip
+    fx_.add_argument("--variant", default=None, help="run: baseline, A-60-5, B-150000, C-8-5...")
+    fx_.add_argument("--sample", choices=("in", "out"), default="in")
+    fx_.add_argument("--report", type=Path, default=Path("docs/research/fast-exit.md"))
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -633,6 +680,9 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.first_exit_averages
         or args.first_exit_min_profit != ReplayConfig.first_exit_min_profit
         or args.min_gap_bp is not None
+        or args.fast_no_progress_s is not None
+        or args.fast_flow_usd is not None
+        or args.fast_tight_bp is not None
     )
 
 
@@ -672,6 +722,12 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         first_exit_averages=args.first_exit_averages,
         first_exit_min_profit=args.first_exit_min_profit,
         min_gap_bp=args.min_gap_bp,
+        fast_no_progress_s=args.fast_no_progress_s,
+        fast_no_progress_bp=args.fast_no_progress_bp,
+        fast_flow_usd=args.fast_flow_usd,
+        fast_flow_window_s=args.fast_flow_window_s,
+        fast_tight_bp=args.fast_tight_bp,
+        fast_release_bp=args.fast_release_bp,
     )
     return replace(cfg, name=playbook_study.config_name(cfg))
 
@@ -736,6 +792,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             download=not args.no_download,
         )
         return flow_exits.run(store, plan, args.report)
+    if args.command == "fast-exit":
+        if args.action == "next":
+            todo = fast_exit.pending(store.root)
+            print("" if todo is None else f"{todo[0]} {todo[1]}")
+            return 0
+        if args.action == "report":
+            return fast_exit.report(store, args.report)
+        if args.variant is None:
+            print("fast-exit run needs --variant")
+            return 2
+        print(fast_exit.run_variant(store, args.variant, args.sample))
+        return 0
     if args.command == "pays-fees":
         # imported here: the models need the optional `ml` extra, the rest of the CLI does not
         from agentic_daytrade_lab.research import pays_fees_model
