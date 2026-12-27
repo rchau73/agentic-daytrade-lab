@@ -76,7 +76,7 @@ def jump() -> Bars:
     return bars(rows)
 
 
-# --- the defaults -------------------------------------------------------------------------------
+# --- the defaults ---------------------------------------------------------------------------------
 
 
 def test_the_options_are_off_by_default() -> None:
@@ -104,7 +104,7 @@ def test_the_options_validate() -> None:
         ReplayConfig(slip_pct=0.0)
 
 
-# --- the blocker tally --------------------------------------------------------------------------
+# --- the blocker tally ----------------------------------------------------------------------------
 
 
 def _event(kind: str, reason: str, **data: Any) -> entries.Event:
@@ -114,7 +114,8 @@ def _event(kind: str, reason: str, **data: Any) -> entries.Event:
 def test_blocker_names_each_no_slice_line() -> None:
     no = entries.NO_SLICE
     assert blocker(_event(no, "30 s close 1 not below ... (DCA): x")) == BLOCK_DCA
-    assert blocker(_event(no, "30 s close 1 outside the range and its edge [1, 2]: x")) == BLOCK_ZONE
+    zone = "30 s close 1 outside the range and its edge [1, 2]: x"
+    assert blocker(_event(no, zone)) == BLOCK_ZONE
     assert blocker(_event(no, "30 s close 1 at or beyond the trade's stop 0: x")) == BLOCK_STOP
     assert blocker(_event(no, "30 s close 1; flow gate no-go: decayed")) == BLOCK_GATE
     assert blocker(_event(entries.REFUSED, "x; refused by C2", rule="C2")) == "refused by C2"
@@ -159,7 +160,7 @@ def test_end_detail() -> None:
     assert sb.end_detail("") == "not ended (the trade closed first)"
 
 
-# --- the slip refusal ---------------------------------------------------------------------------
+# --- the slip refusal -----------------------------------------------------------------------------
 
 
 def test_the_slip_refusal_refuses_a_slice_passed_beyond_its_limit() -> None:
@@ -232,7 +233,7 @@ def test_the_build_survives_a_close_between_the_ranges() -> None:
     assert t1.blocks_next[BLOCK_ZONE] > t0.blocks_next[BLOCK_ZONE]
 
 
-# --- D: adds in favour until X1 ---------------------------------------------------------------------
+# --- D: adds in favour until X1 -------------------------------------------------------------------
 
 
 def test_the_zone_reaches_x1_on_the_favour_side() -> None:
@@ -259,7 +260,7 @@ def test_adds_in_favour_until_x1() -> None:
     assert fills(run(jump(), ReplayConfig(favour_until_x1=True))) == fills(run(jump()))
 
 
-# --- the CLI ------------------------------------------------------------------------------------------
+# --- the CLI --------------------------------------------------------------------------------------
 
 
 def test_the_cli_builds_the_variants() -> None:
