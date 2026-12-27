@@ -443,6 +443,10 @@ class ReplayConfig:
     breakout_add: bool = False
     """`ExitSettings.breakout_add`: the breakout add of #210 (E4 §6, v3.24-v3.34). False: the
     bot's since v3.35 (no add; the build goes on). `breakout_ends_build` matters only with it."""
+    wall_ladder: bool = False
+    """PRD v3.42 (2026-12-27): the exits after X1-X4 climb the next wall ranges (near edge, wall,
+    far edge, then the range after it), the bot's since 2026-12-27. False (the replay's default
+    until a study replays it, as `dca`): every one of them at X5, v3.24-v3.41."""
     min_gap_bp: float | None = None
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
@@ -1349,6 +1353,7 @@ class Replay:
                 first_exit_min_profit=self.cfg.first_exit_min_profit,
                 first_exit_levels=(exits.X1, exits.X2) if self.cfg.first_exit_averages else (),
                 breakout_add=self.cfg.breakout_add,
+                wall_ladder=self.cfg.wall_ladder,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
@@ -2134,7 +2139,7 @@ class Replay:
         back beyond it, EMA 9 beyond SMA 20 in the trade's favour, the gate go, a slice open, no
         exit at X5, fewer slices than the cap: armed for the next 30 s closes. True when armed."""
         pos = op.position
-        if pos is None or pos.size <= EPS or exits.X5 in pos.used:
+        if pos is None or pos.size <= EPS or exits.reached_x5(pos.used):
             return False
         cap = self.cfg.slice_cap or self.entry_settings.max_slices
         if len(pos.entered) + self._working(op) >= cap:
@@ -2177,7 +2182,7 @@ class Replay:
             op.re_state, ind, len(ind.candles) - 1, direction, since=op.build.decided_at,
             open_slices=len(pos.open_slices), working=working, gate=gate.go,
             settings=self.re_settings,
-            x5_taken=exits.X5 in pos.used, x5=pos.x5,
+            x5_taken=exits.reached_x5(pos.used), x5=pos.x5,
         )  # fmt: skip
         if check.signal is None:
             return False
@@ -2209,7 +2214,7 @@ class Replay:
             )  # the 30 s bar's stop before any floor (U1's bp included)
             stop, widened = self._reentry_floor(direction, price, stop, k, check)
             op.re_widened = widened or stop != raw
-            if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
+            if check.on_30s and exits.reached_x5(pos.used):  # X5 taken since it armed: no re-entry
                 op.pb = op.pb_live = op.pb_check = None
                 return
         elif isinstance(check, reentry.Signal):  # #311: a pullback slice armed inside the candle
@@ -2279,7 +2284,7 @@ class Replay:
             re_room = "no slice open"
         elif len(pos.open_slices) + self._working(op) >= self.re_settings.max_slices:
             re_room = f"{self.re_settings.max_slices} slices"
-        elif exits.X5 in pos.used:
+        elif exits.reached_x5(pos.used):
             re_room = "after X5"
         pb_room: str | None = None
         if not self.cfg.pullback:

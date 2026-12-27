@@ -54,6 +54,17 @@ from agentic_daytrade_lab.trading.exits import (
     x5_range,
 )
 
+
+@pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
+
 T0 = datetime(2026, 12, 18, 14, 0, tzinfo=UTC)
 FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)
@@ -69,9 +80,11 @@ V3_34 = ExitSettings(
     first_exit_min_profit=0.0,
     first_exit_levels=(),
     breakout_add=True,
+    wall_ladder=False,
 )
 """The first exit and the breakout add before PRD v3.35 (2026-12-27): the whole trade's taker
-fees, the ladder alone, the add on. The defaults are v3.35's since; the replay keeps this."""
+fees, the ladder alone, the add on, the last exits at X5 (before v3.42). The defaults are
+v3.35's since; the replay keeps this."""
 
 
 def label(i: int) -> str:

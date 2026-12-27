@@ -27,6 +27,17 @@ from tests.test_exits import V3_34 as V3_34_EXITS
 from tests.test_research_owner_variants import breakout, fills, run
 from tests.test_research_playbook_replay import walls_row
 
+
+@pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
+
 T = datetime(2026, 12, 26, 15, 0, tzinfo=UTC)
 ENTRY = 49_127.5  # trade 5994416, 26/12: 2 slices
 SMA20 = 49_216.8  # its SMA 20, dropped by v3.34's rule (it needed >= 49,226)
@@ -56,7 +67,7 @@ def test_the_live_defaults_are_variant_d() -> None:
     assert (s.exit_fee, s.maker_fee, s.fee_scope) == ("maker", 0.0, "slice")
     assert s.first_exit_min_profit == 0.0005 and s.first_exit_levels == (exits.X1, exits.X2)
     assert not s.breakout_add
-    assert s.version == "2026-12-27-first-exit-at-the-averages-and-no-breakout-add"
+    assert s.version == "2026-12-27-wall-exit-ladder"  # v3.42 since, on top of v3.35
     # the rest of the exits is as before
     assert s.beyond_entry_range and s.trend_side and s.taker_fee == 0.0005
     assert s.break_even_profit == 0.0005
