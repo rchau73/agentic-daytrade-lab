@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.38 (draft) · 2026-12-27 · owner: PM · status: approved on merge
+Version 3.39 (draft) · 2026-12-27 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -260,7 +260,7 @@ Win rate is reported for context only.
   (the RSI filters belong to re-entries only: once the market has taken a direction, EMA 9 and SMA 20 mark the pullback's limit; the first entry (§3) and the exits have no RSI filter, decided 2026-12-18)
   - VWAP, on a **retest**, with no RSI filter (decided 2026-12-23): after a 5-minute close through the VWAP in the trend's direction, a later candle reaches it again and closes back on the trend side (a rejection), with no close back across it in between. A touch with no earlier cross is not a VWAP re-entry. The entry and the stop follow the 30-second rules below (2026-12-24).
 - Each slice realised by an intermediate exit can be bought back, and the trade keeps cycling toward the wall range. This raises the trade's return on the same budget.
-- **The touch inside the forming 5-minute candle** (decided 2026-12-27, `decisions/2026-12-27-touch-inside-the-forming-candle.md`; live after its replay, #311). A re-entry or pullback slice at EMA 9 or SMA 20 is armed when the price touches the average **while the 5-minute candle is still forming**, not only at its close. It uses the averages and the RSI as of that moment (the forming candle at the last price), the RSI table and the strong-trend test of the last closed candle, and the flow gate go. The order then follows the 30-second entry below. The arming lapses at that 5-minute close, and a close across the average against the trade cancels an unfilled order.
+- **The touch inside the forming 5-minute candle** (decided 2026-12-27, `decisions/2026-12-27-touch-inside-the-forming-candle.md`; ~~live after its replay, #311~~ **off since 2026-12-27**: the replay with U1 was against it, `decisions/2026-12-27-intra-candle-touch-off.md`; built and kept behind `intra_candle`). A re-entry or pullback slice at EMA 9 or SMA 20 is armed when the price touches the average **while the 5-minute candle is still forming**, not only at its close. It uses the averages and the RSI as of that moment (the forming candle at the last price), the RSI table and the strong-trend test of the last closed candle, and the flow gate go. The order then follows the 30-second entry below. The arming lapses at that 5-minute close, and a close across the average against the trade cancels an unfilled order.
 - **Decided on 5 minutes, entered on 30 seconds** (decided 2026-12-24, `decisions/2026-12-24-reentry-on-30s-with-a-time-stop.md`):
   - the pullback is decided on a 5-minute close, which arms it until the next 5-minute close;
   - **a strong trend is required** at that close: the close, EMA 9 and SMA 20 in order on the trade's side, with the close below EMA 9 below SMA 20 for a short (mirrored for a long), the close on the trend side of the VWAP, and EMA 9 apart from SMA 20 by at least the average body of the last 5 candles;
