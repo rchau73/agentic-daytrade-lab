@@ -45,6 +45,7 @@
     adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
         | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
+    adl-research playbook-replay --single --pullback-live [--intra-candle]  # #311
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
@@ -74,6 +75,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.deribit import DeribitPublic
@@ -96,6 +98,7 @@ from agentic_daytrade_lab.research import (
     pullback_slices,
     stable_walls_study,
     sweep_reclaim,
+    vol_stops,
     volatility,
     walls_history,
     weak_walls,
@@ -108,7 +111,7 @@ from agentic_daytrade_lab.research.downloads import (
     rebuild_seconds,
     rebuild_trades,
 )
-from agentic_daytrade_lab.research.playbook_replay import ReplayConfig
+from agentic_daytrade_lab.research.playbook_replay import U1, ReplayConfig
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DEFAULT_ROOT,
@@ -218,6 +221,11 @@ def _parser() -> argparse.ArgumentParser:
                 "is #194's study",
             )
     sub.add_parser("walls-rebuild", help="#198: hourly walls from the copied option chains")
+    vs = sub.add_parser(
+        "vol-stops-us-open",
+        help="#313: volatility-scaled stops for the unified pullback rule, and the US open",
+    )
+    vs.add_argument("--report", type=Path)
     pr = sub.add_parser("playbook-replay", help="#198: the bot's playbook on the rebuilt walls")
     pr.add_argument("--report", type=Path)
     pr.add_argument(
@@ -406,6 +414,12 @@ def _parser() -> argparse.ArgumentParser:
         help="with --single (#304 B): the pullback slices of 2026-12-20 live, not in shadow",
     )
     pr.add_argument(
+        "--intra-candle",
+        action="store_true",
+        help="with --single (#311, PRD v3.37): the re-entries and pullback slices also armed by a "
+        "touch of EMA 9 / SMA 20 inside the forming 5-minute candle, on the 1 s bars",
+    )
+    pr.add_argument(
         "--slice-cap",
         type=_at_least_one,
         default=None,
@@ -452,8 +466,30 @@ def _parser() -> argparse.ArgumentParser:
     )
     pr.add_argument(
         "--first-exit-averages",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.first_exit_averages,
+        help="with --single: the first exit at the nearest fee-paying EMA 9 or SMA 20 (the bot's "
+        "since v3.35); --no-first-exit-averages: the ladder alone",
+    )
+    pr.add_argument(
+        "--breakout-add",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.breakout_add,
+        help="with --single: the breakout add of #210 (off since v3.35, the bot's)",
+    )
+    pr.add_argument(
+        "--pullback-rsi",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.pullback_rsi,
+        help="with --single --pullback-live: the EMA 9 touch needs the re-entries' RSI table "
+        "(v3.36, the bot's); --no-pullback-rsi: the 20/12 rule without it",
+    )
+    pr.add_argument(
+        "--v3-34",
         action="store_true",
-        help="with --single: the first exit at the nearest fee-paying EMA 9 or SMA 20 (variant D)",
+        help="with --single: v3.34's first exit (the whole trade's taker fees, the ladder) and "
+        "breakout add, the old rule for the comparison; it wins over --exit-fee, --fee-scope, "
+        "--first-exit-*, --breakout-add",
     )
     pr.add_argument(
         "--first-exit-min-profit",
@@ -503,6 +539,56 @@ def _parser() -> argparse.ArgumentParser:
         "--fast-release-bp", type=float, default=ReplayConfig.fast_release_bp,
         help="with --fast-tight-bp: the MFE (bp) that releases the provisional stop",
     )  # fmt: skip
+    pr.add_argument(
+        "--u1",
+        action="store_true",
+        help="with --single (#313): the unified pullback rule U1 of 2026-12-27 as the base: "
+        "EMA 9 RSI 50-60, no re-entry time stop, re-entry stop >= 25 bp, pullback slices live "
+        "(the options below change it)",
+    )
+    pr.add_argument(
+        "--ema9-rsi-band",
+        type=float,
+        nargs=2,
+        metavar=("LO", "HI"),
+        default=None,
+        help="with --single (#313): the EMA 9 RSI test of re-entries and pullback slices as a "
+        "band, a buy LO-HI, a sell 100-HI to 100-LO",
+    )
+    pr.add_argument(
+        "--reentry-time-stop",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="with --single (#313): the re-entries' time stop (the bot's); --no-...: none",
+    )
+    pr.add_argument(
+        "--reentry-min-stop-bp",
+        type=float,
+        default=None,
+        help="with --single (#313): each re-entry's stop at least this many bp from its trigger",
+    )
+    pr.add_argument(
+        "--pullback-min-stop-bp",
+        type=float,
+        default=None,
+        help="with --single (#313): the pullback slice's minimum stop in bp (the bot's 25)",
+    )
+    pr.add_argument(
+        "--stop-atr",
+        choices=("off", "5m", "30s"),
+        default=ReplayConfig.stop_atr,
+        help="with --single (#313 A): re-entry and pullback stops at least --stop-atr-k x ATR 14 "
+        "(5 m or 30 s, known at the order) and beyond the 5 m touch candle",
+    )
+    pr.add_argument("--stop-atr-k", type=float, default=ReplayConfig.stop_atr_k)
+    pr.add_argument(
+        "--us-open",
+        choices=("all", "only", "skip"),
+        default=ReplayConfig.us_open,
+        help="with --single (#313 B): new trades only in, or never in, the first "
+        "--us-open-minutes after the NYSE cash open (09:30 New York)",
+    )
+    pr.add_argument("--us-open-minutes", type=_at_least_one, default=ReplayConfig.us_open_minutes)
     pr.add_argument(
         "--first", type=date.fromisoformat, default=playbook_study.FIRST, help="YYYY-MM-DD"
     )
@@ -670,6 +756,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.arm_candles != ReplayConfig.arm_candles
         or args.live_candle_all
         or args.pullback_live
+        or args.intra_candle
         or args.slice_cap is not None
         or args.breakout_keeps_build
         or args.favour_adds
@@ -677,12 +764,24 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.gate_window != ReplayConfig.gate_window
         or args.exit_fee != ReplayConfig.exit_fee
         or args.fee_scope != ReplayConfig.fee_scope
-        or args.first_exit_averages
+        or args.first_exit_averages != ReplayConfig.first_exit_averages
         or args.first_exit_min_profit != ReplayConfig.first_exit_min_profit
+        or args.breakout_add != ReplayConfig.breakout_add
+        or args.pullback_rsi != ReplayConfig.pullback_rsi
+        or args.v3_34
         or args.min_gap_bp is not None
         or args.fast_no_progress_s is not None
         or args.fast_flow_usd is not None
         or args.fast_tight_bp is not None
+        or args.u1
+        or args.ema9_rsi_band is not None
+        or args.reentry_time_stop is not None
+        or args.reentry_min_stop_bp is not None
+        or args.pullback_min_stop_bp is not None
+        or args.stop_atr != ReplayConfig.stop_atr
+        or args.stop_atr_k != ReplayConfig.stop_atr_k
+        or args.us_open != ReplayConfig.us_open
+        or args.us_open_minutes != ReplayConfig.us_open_minutes
     )
 
 
@@ -711,7 +810,8 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         breakout_min_net_usd=args.breakout_min_net_usd,
         arm_candles=args.arm_candles,
         live_candle_all=args.live_candle_all,
-        pullback=args.pullback_live,
+        pullback=args.pullback_live or args.u1,
+        intra_candle=args.intra_candle,
         slice_cap=args.slice_cap,
         breakout_ends_build=not args.breakout_keeps_build,
         favour_adds=args.favour_adds,
@@ -721,6 +821,8 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         fee_scope=args.fee_scope,
         first_exit_averages=args.first_exit_averages,
         first_exit_min_profit=args.first_exit_min_profit,
+        breakout_add=args.breakout_add,
+        pullback_rsi=args.pullback_rsi,
         min_gap_bp=args.min_gap_bp,
         fast_no_progress_s=args.fast_no_progress_s,
         fast_no_progress_bp=args.fast_no_progress_bp,
@@ -728,7 +830,24 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         fast_flow_window_s=args.fast_flow_window_s,
         fast_tight_bp=args.fast_tight_bp,
         fast_release_bp=args.fast_release_bp,
+        stop_atr=args.stop_atr,
+        stop_atr_k=args.stop_atr_k,
+        us_open=args.us_open,
+        us_open_minutes=args.us_open_minutes,
     )
+    if args.u1:
+        cfg = replace(cfg, **U1)
+        if cfg.stop_atr != "off":  # the ATR floor replaces U1's 25 bp (#313 A)
+            cfg = replace(cfg, reentry_min_stop_bp=None, pullback_min_stop_bp=0.0)
+    vol: dict[str, Any] = {
+        "ema9_rsi_band": None if args.ema9_rsi_band is None else tuple(args.ema9_rsi_band),
+        "reentry_time_stop": args.reentry_time_stop,
+        "reentry_min_stop_bp": args.reentry_min_stop_bp,
+        "pullback_min_stop_bp": args.pullback_min_stop_bp,
+    }
+    cfg = replace(cfg, **{k: v for k, v in vol.items() if v is not None})
+    if args.v3_34:
+        cfg = cfg.v3_34()
     return replace(cfg, name=playbook_study.config_name(cfg))
 
 
@@ -850,6 +969,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return weekend_sigma.run(store, args.report)
     if args.command == "exit-merge":
         return exit_merge.run(store, args.report)
+    if args.command == "vol-stops-us-open":
+        return vol_stops.run(store, args.report)
     if args.command == "walls-rebuild":
         print(walls_history.rebuild(args.root))
         return 0

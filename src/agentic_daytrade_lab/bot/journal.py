@@ -48,6 +48,13 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | expiry, then its exit; `shadow: true`, `trade` "P-<trade>-<n>", the live |
 |                | trade in `live_trade`. Live mode: `pullback` (signal, ended), and the    |
 |                | slice's own `slice`/`moved`/`cancelled` lines with `pullback: true`      |
+| `reentry`      | re-entries (#262, #267, v3.34, `trading/reentry.py`): `signal`, `skipped`, |
+|                | `armed`, `adverse move`, `no pullback`, `not placed`, `filled`, `stop`,  |
+|                | `lapsed`, `time stop`. v3.37 (#311, `trading/intra_candle.py`): `armed   |
+|                | (intra-candle)` (a touch inside the forming 5-minute candle: `kind`      |
+|                | reentry or pullback, `touch_price`, `forming_ema9`, `forming_sma20`,     |
+|                | `forming_rsi`, `armed_at`), `skipped` with `intra_candle: true` (once a  |
+|                | candle), and at its close `lapsed` or `cancelled (close across)`         |
 
 **Test mode** (#227, PRD C12): every line of a test trade (any line whose int `trade` is one)
 carries `mode: "test"`, the `trade` line first. `BotJournal.test_trades` names them: the bot adds

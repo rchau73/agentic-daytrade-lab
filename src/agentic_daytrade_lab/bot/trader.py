@@ -64,7 +64,8 @@ account's change less the test trades' net P&L from the journal (`mode_ledger.py
 the balance), and the open test trade's floating P&L at the last 30 s close.
 
 **Pullback slices (#222, `trading/pullback.py`).** `pullback_settings.mode` (`ADL_PULLBACK_SLICES`):
-off; shadow (the default): at each 5-minute close of an open trade the detector reads the close,
+off; live (the default since PRD v3.36, 2026-12-27, the touch also needing the re-entries' RSI
+table at EMA 9); shadow: at each 5-minute close of an open trade the detector reads the close,
 and a signal is a hypothetical slice journalled with `shadow: true` against the trade, followed
 at each 30 s close to its own stop, its planned exit (1 = 1) or the trade's end, never an order;
 live: the signal stands until the next 5-minute close, its entry (a stop at the close, moved to
@@ -98,6 +99,20 @@ the entries' `slice` line. Once filled, `_reentry_time_stop` reads the 3rd 30 s 
 market (reduce-only), journaled `reentry time stop`. The timers live in memory: a restart in
 those 90 s leaves the slice to its stop and exits. `rules="v3.30"` keeps #262's entry at the
 5-minute close.
+
+**The touch inside the forming 5-minute candle (v3.37, #311, `trading/intra_candle.py`,
+`ReentrySettings.intra_candle`, on by default).** At each 5-minute close of an open trade the bot
+seeds the forming candle once (`intra_candle.seed_at`: the last EMA 9, the last 19 closes' sum,
+the RSI's Wilder averages, the strong-trend and lateral tests on the closed candles). Inside the
+candle, at most once a second, each flow second the tick already read (the build's gate; no read
+of its own) and each 30 s close inside it (its high or low, so no touch between the seconds read
+is missed) is tested against the forming EMA 9 / SMA 20 with the RSI table on the forming RSI
+(O(1) a price). A touch with the gate go arms the 30 s entry above (`pb_arm`, a re-entry or a
+pullback slice, journaled `armed (intra-candle)`), once a candle; the candle the touch is in is
+the first entry candle. At that 5-minute close the arming lapses, and a close back across the
+average against the trade cancels an unfilled order (`cancelled (close across)`). After the
+build has ended, the tick reads no flow, so the touch is seen at the 30 s closes. VWAP retests
+stay at the close. `intra_candle=False`: v3.36's behaviour exactly.
 
 **The anchored volume profile (#247, `data/volume_profile.py`).** At each 5-minute close the
 bot computes the profile anchored at the swing where the move started, journals it (`volume
@@ -192,6 +207,7 @@ from agentic_daytrade_lab.trading import (
     entry_filter,
     exit_orders,
     exits,
+    intra_candle,
     playbook,
     pullback,
     reentry,
@@ -358,6 +374,14 @@ class OpenTrade:
     """#267: each filled re-entry's label -> the 30 s close its time stop reads (None: done)."""
     re_watch: reentry.Watch | None = None
     """v3.34: the candle running after the re-entry's entry candle, while armed."""
+    intra_seed: intra_candle.Seed | None = None
+    """v3.37 (#311): the forming 5-minute candle's start values, from the last 5-minute close."""
+    intra_armed: datetime | None = None
+    """v3.37: the forming candle (its open) a touch inside it already armed: once a candle."""
+    intra_seen: datetime | None = None
+    """v3.37: the newest flow second the touch test read."""
+    intra_noted: datetime | None = None
+    """v3.37: the forming candle whose refused touch is journaled (once a candle)."""
     guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
     stop_closed: dict[str, str] = field(default_factory=dict)
     """C7 (#281): entry label -> the market close sent because its stop could not be placed."""
@@ -445,6 +469,11 @@ class Bot:
         """The last 30 s close: the guard keeps the resting exits on the right side of it."""
         self.re_second: datetime | None = None
         """v3.34: the second the re-entry's watch last read the flow (once a second)."""
+        self.tick_rows: list[FlowRow] | None = None
+        """The flow rows this tick already read (the build's gate, the re-entry's watch): the
+        touch inside the forming candle reads its prices from them, never the store (#311)."""
+        self.intra_second: datetime | None = None
+        """v3.37: the second the touch inside the forming candle was last tested."""
         self.manual = ManualDesk(self, manual_channel or Channel(journal.root, stores.asset))
         """The owner's manual trades from the monitor (#269, C13): executed here, one writer."""
         """Defended levels in shadow mode (#178): built without the order client, it only
@@ -614,6 +643,7 @@ class Bot:
     # --- the loop ---------------------------------------------------------------------------
 
     async def tick(self, now: datetime) -> None:
+        self.tick_rows = None
         self._watch_connection(now)
         await self._control(now)
         if self.account_at is None or now - self.account_at >= ACCOUNT_EVERY:
@@ -630,6 +660,7 @@ class Bot:
             self.manual.dirty = True
         await self._on_flow(now)
         await self._reentry_watch(now)
+        await self._intra_tick(now)
         await self._sync(now)
         await self.manual.sync(now)
         await self._lift_stop_halt(now)
@@ -844,6 +875,7 @@ class Bot:
         if trade is not None and trade is self.trade and candle.end > trade.build.decided_at:
             await self._breakout_add(trade, candle, now)
         if trade is not None and trade is self.trade:
+            await self._intra_30s(trade, candle, now)
             await self._pullback_30s(trade, candle, now)
         if candle.end == bucket_start(candle.end, FIVE_MIN):
             found = self.stores.closed(FIVE_MIN, candle.end - FIVE_MIN, candle.end)
@@ -893,9 +925,10 @@ class Bot:
         if not force and (flow_end is None or flow_end == self.flow_seen):
             return
         self.flow_seen = flow_end
+        rows = self.tick_rows = self.stores.flow_rows(now)
         step = entries.on_flow(
             trade.build,
-            flow=self.stores.flow_rows(now),
+            flow=rows,
             context=self._context(now),
             now=now,
             pending_filled=self.entry_orders.pending_filled(trade.build),
@@ -1348,19 +1381,23 @@ class Bot:
 
         The build ends first (its working entry cancelled). The add passes `check_order` and
         the drawdown cap (C2: the open slice at its stop and the add at its own); refused, it is
-        spent all the same. It works until the next 30 s close (`_settle_add`)."""
+        spent all the same. It works until the next 30 s close (`_settle_add`).
+
+        Off since PRD v3.35 (2026-12-27, `ExitSettings.breakout_add`): `exits.breakout_add` is
+        None, so no slice is added and the build is not ended."""
         position = self.position()
         if position is None or self.mode is not None or trade.add_label is not None:
             return
         low, high = trade.build.range_low, trade.build.range_high
-        if exits.breakout_add(position, candle, low, high) is None:
+        rules = self.exit_rules
+        if exits.breakout_add(position, candle, low, high, rules) is None:
             return
         if trade.build.ended is None:
             await self._end_build("breakout add: the build ends", now)
             position = self.position()
             if position is None:
                 return
-        add = exits.breakout_add(position, candle, low, high)
+        add = exits.breakout_add(position, candle, low, high, rules)
         if add is None:
             return
         trade.meta = replace(trade.meta, added=True)
@@ -1464,19 +1501,33 @@ class Bot:
         if trade is None or not ind.candles:
             return
         arm = trade.pb_arm
-        await self._pullback_cancel(trade, "not filled by the next 5-minute close", now)
-        if isinstance(arm, reentry.Signal) and arm.on_30s:  # v3.34: armed, never filled
+        intra = isinstance(arm, reentry.Signal) and arm.intra
+        across = self._intra_across(trade, arm, ind) if intra else None
+        why = "not filled by the next 5-minute close"
+        await self._pullback_cancel(trade, why if across is None else across, now)
+        if isinstance(arm, reentry.Signal) and arm.intra:  # v3.37 (#311): armed inside it
+            self.journal.write(now, reentry.EVENT, trade=trade.trade,
+                               status=intra_candle.LAPSED if across is None
+                               else intra_candle.CANCELLED,
+                               reason=f"{_arm_name(arm)} at {arm.level} armed inside the 5-minute "
+                               f"candle at {arm.armed_at:%H:%M:%S} UTC: "
+                               + ("no fill by its close, the arming lapses" if across is None
+                                  else f"{across}, the arming ends"),
+                               level=arm.level, kind=arm.kind, touch_time=arm.time,
+                               armed_at=arm.armed_at)  # fmt: skip
+        elif isinstance(arm, reentry.Signal) and arm.on_30s:  # v3.34: armed, never filled
             self.journal.write(now, reentry.EVENT, trade=trade.trade, status="lapsed",
                                reason=f"re-entry at {arm.level} armed at {arm.time:%H:%M} UTC: "
                                "no fill by the next 5-minute close, the arming lapses",
                                level=arm.level, touch_time=arm.time)  # fmt: skip
         trade.pb_arm, trade.re_watch = None, None
         armed = await self._reentry_5m(trade, ind, now)
+        i = len(ind.candles) - 1
+        walls = self.stores.walls_at(now) if settings.mode != "off" or self._intra_on() else None
+        inside = pullback.in_a_wall_range(ind.candles[i].close, walls)
+        self._intra_seed(trade, ind, inside)
         if settings.mode == "off":
             return
-        i = len(ind.candles) - 1
-        walls = self.stores.walls_at(now)
-        inside = pullback.in_a_wall_range(ind.candles[i].close, walls)
         reading = pullback.reading_at(ind, i, inside, settings)
         position = self.position()
         if reading is None or position is None:
@@ -1491,6 +1542,7 @@ class Bot:
             filled=len(position.entered),  # a trade is up to 5 slices entered (C2)
             gate=gate.go,
             settings=settings,
+            rsi_settings=self.reentry_settings,  # v3.36: the re-entries' RSI table
         )
         if not check.fired and not check.ended:
             return
@@ -1544,6 +1596,171 @@ class Bot:
         await self._pullback_place(trade, signal.close, now)
         return trade.pb_arm is not None
 
+    # --- the touch inside the forming 5-minute candle (v3.37, #311) ---------------------------
+
+    def _intra_on(self) -> bool:
+        settings = self.reentry_settings
+        return settings.intra_candle and settings.rules == "v3.31"
+
+    def _intra_seed(self, trade: OpenTrade, ind: IndicatorSet, in_range: bool) -> None:
+        """At a 5-minute close: the forming candle's seed (`intra_candle.seed_at`), once; every
+        price inside the candle is then O(1)."""
+        position = self.position()
+        if not self._intra_on() or position is None or position.size <= EPSILON:
+            trade.intra_seed = None
+            return
+        trade.intra_seed = intra_candle.seed_at(
+            ind,
+            trade.direction,
+            in_range=in_range,
+            settings=self.reentry_settings,
+            pullback_settings=self.pullback_settings,
+        )
+
+    @staticmethod
+    def _intra_across(
+        trade: OpenTrade, arm: pullback.Check | reentry.Signal | None, ind: IndicatorSet
+    ) -> str | None:
+        """At the 5-minute close that ends an arming inside the candle: why its close came back
+        across the average against the trade (the touch repainted), or None."""
+        if not isinstance(arm, reentry.Signal) or not ind.candles:
+            return None
+        i = len(ind.candles) - 1
+        average = ind.ema9[i] if arm.level == reentry.EMA9 else ind.sma20[i]
+        close = ind.candles[i].close
+        if average is None or not intra_candle.closed_across(trade.direction, close, average):
+            return None
+        side = "above" if trade.direction == "sell" else "below"
+        return (
+            f"the 5-minute close {close:g} came back {side} {arm.level} {average:,.1f}, against "
+            "the trade: the touch repainted"
+        )
+
+    def _intra_ready(self, trade: OpenTrade) -> intra_candle.Seed | None:
+        """The seed when a touch may arm now: the setting on, no arming standing, not paused,
+        not armed inside this candle already."""
+        seed = trade.intra_seed
+        if not self._intra_on() or seed is None or trade.pb_arm is not None:
+            return None
+        if self.mode is not None or trade.intra_armed == seed.start:
+            return None
+        return seed
+
+    async def _intra_30s(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
+        """At a 30 s close inside the forming 5-minute candle (not its last: that is the 5-minute
+        close): the candle's high (a short; its low for a long) against the forming averages, so
+        no touch between the seconds the bot read is missed. Armed as of this close."""
+        seed = self._intra_ready(trade)
+        if seed is None or candle.start < seed.start or candle.end >= seed.end:
+            return
+        extreme = candle.low if trade.direction == "buy" else candle.high
+        await self._intra_try(trade, seed, candle.open, extreme, candle.end, now)
+
+    async def _intra_tick(self, now: datetime) -> None:
+        """At most once a second: the flow seconds this tick already read (the build's gate or
+        the re-entry's watch: no store read of its own), each second's price against the
+        forming averages (`intra_candle.check`, O(1) a price)."""
+        trade, rows = self.trade, self.tick_rows
+        seed = None if trade is None else self._intra_ready(trade)
+        if trade is None or seed is None or not rows:
+            return
+        second = now.replace(microsecond=0)
+        if self.intra_second == second:
+            return
+        self.intra_second = second
+        for row in rows:
+            seen = trade.intra_seen
+            if row.time < seed.start or row.end >= seed.end or (seen and row.time <= seen):
+                continue
+            trade.intra_seen = row.time
+            price = reentry.row_price(row)
+            if price is None:
+                continue
+            if await self._intra_try(trade, seed, price, price, row.end, now):
+                return
+
+    def _re_room(self, trade: OpenTrade, position: exits.Position) -> str | None:
+        """Why a re-entry may not arm now (`reentry.assess`'s own checks), or None."""
+        settings = self.reentry_settings
+        working = 1 if trade.build.pending is not None else 0
+        if not settings.enabled:
+            return "re-entries off"
+        if not position.open_slices:
+            return "no slice open"
+        if len(position.open_slices) + working >= settings.max_slices:
+            return f"{settings.max_slices} slices"
+        if exits.X5 in position.used:
+            return "after X5"
+        return None
+
+    def _pb_room(self, trade: OpenTrade, position: exits.Position) -> str | None:
+        """Why a pullback slice may not arm now (`pullback.assess`'s own checks), or None."""
+        settings = self.pullback_settings
+        if settings.mode != "live":
+            return f"pullback slices {settings.mode}"
+        if trade.pb_state.ended is not None:
+            return "setup ended"
+        if len(position.entered) >= settings.max_slices:
+            return f"{settings.max_slices} slices"
+        return None
+
+    async def _intra_try(
+        self,
+        trade: OpenTrade,
+        seed: intra_candle.Seed,
+        open_: float,
+        extreme: float,
+        at: datetime,
+        now: datetime,
+    ) -> bool:
+        """The touch test on one price or bar seen at `at`; a touch with the gate go arms the
+        30 s entry (`trade.pb_arm`, journaled `armed (intra-candle)` with the forming values).
+        True when it armed."""
+        position = self.position()
+        if position is None or position.size <= EPSILON:
+            return False
+        check = intra_candle.check(
+            seed,
+            open_,
+            extreme,
+            reentry_room=self._re_room(trade, position),
+            pullback_room=self._pb_room(trade, position),
+            x5=trade.x5,
+            settings=self.reentry_settings,
+            pullback_settings=self.pullback_settings,
+        )
+        touch = check.touch
+        notes = list(check.notes)
+        if touch is not None:
+            rows = self.tick_rows if self.tick_rows is not None else self.stores.flow_rows(now)
+            gate = entries.flow_gate(rows, trade.direction, now, self.entry_settings)
+            if not gate.go:
+                notes.append(f"{touch.reason} (flow gate {gate.reason})")
+                touch = None
+        if touch is None:
+            if notes and trade.intra_noted != seed.start:  # once a candle
+                trade.intra_noted = seed.start
+                self.journal.write(now, reentry.EVENT, trade=trade.trade, status="skipped",
+                                   reason="no arming inside the forming candle: "
+                                   + "; ".join(notes), notes=notes,
+                                   intra_candle=True)  # fmt: skip
+            return False
+        signal = intra_candle.to_signal(touch, seed, at, self.reentry_settings.tick)
+        trade.pb_arm, trade.re_watch, trade.intra_armed = signal, None, seed.start
+        self.journal.write(now, reentry.EVENT, trade=trade.trade, status=intra_candle.ARMED,
+                           reason=touch.reason, armed_at=at, candle_start=seed.start,
+                           **touch.data())  # fmt: skip
+        return True
+
+    def _watch_stop(self, trade: OpenTrade, watch: reentry.Watch) -> float:
+        """The armed slice's own stop from the running candle: a re-entry's
+        (`reentry.fill_stop`), a pullback slice armed inside the candle its own 25 bp minimum
+        too (`intra_candle.watch_stop`)."""
+        arm, tick = trade.pb_arm, self.reentry_settings.tick
+        if not isinstance(arm, reentry.Signal):
+            return reentry.fill_stop(watch, tick)
+        return intra_candle.watch_stop(arm, watch, tick, self.pullback_settings)
+
     def _pullback_shadow_signal(
         self, trade: OpenTrade, check: pullback.Check, now: datetime
     ) -> None:
@@ -1582,7 +1799,7 @@ class Bot:
                 )  # fmt: skip
                 for line in lines:
                     self._write_shadow(line, now)
-        if trade.pb_arm is None or candle.end <= _arm_time(trade.pb_arm):
+        if trade.pb_arm is None or _before_arm(trade.pb_arm, candle.end):
             return
         if isinstance(trade.pb_arm, reentry.Signal) and trade.pb_arm.on_30s:
             await self._reentry_30s(trade, trade.pb_arm, candle, now)
@@ -1622,6 +1839,8 @@ class Bot:
             trade.pb_arm, trade.pb_label, trade.re_watch = None, None, None
             return
         if entry is not None and entry.state in OPEN_STATES:
+            if arm.intra and candle.end == arm.time + FIVE_MIN:
+                return  # #311: the 5-minute close cancels it, lapsed or closed across
             await self._pullback_cancel(
                 trade, "not filled by the next 30 s close, the watch starts again from it", now
             )
@@ -1640,7 +1859,7 @@ class Bot:
         trade.re_watch = watch
         median = "none" if watch.median_range is None else f"{watch.median_range:g}"
         self.journal.write(now, reentry.EVENT, trade=trade.trade, status="armed",
-                           reason=f"re-entry at {arm.level}: the entry candle closed at "
+                           reason=f"{_arm_name(arm)} at {arm.level}: the entry candle closed at "
                            f"{candle.close:g}; waiting for the next 30 s candle to move against "
                            f"the trade by {watch.threshold:g} (max({settings.adverse_frac:g} x "
                            f"its range {watch.entry_range:g}, {settings.adverse_vol_frac:g} x the "
@@ -1661,20 +1880,19 @@ class Bot:
         if self.re_second == second:
             return
         self.re_second = second
-        rows = self.stores.flow_rows(now)  # the one read a second, as the build's gate
+        rows = self.tick_rows = self.stores.flow_rows(now)  # the one read a second, as the gate
         entry = self.client.state.entries.get(watch.label) if watch.label else None
         if entry is not None and entry.filled > EPSILON:
             await self._reentry_filled(trade, watch, entry, rows, now, final=False)
             return
         watch = trade.re_watch = reentry.observe(watch, rows)
-        tick = self.reentry_settings.tick
         if entry is not None and entry.state in OPEN_STATES:
             gate = entries.flow_gate(rows, trade.direction, now, self.entry_settings)
             if not gate.go:
                 trade.re_watch = replace(watch, stopped=True, label=None)
                 await self._pullback_cancel(trade, f"flow gate {gate.reason}", now)
                 return
-            stop = reentry.fill_stop(watch, tick)
+            stop = self._watch_stop(trade, watch)
             if entry.stop is None and stop != entry.request.stop_price:
                 with contextlib.suppress(*ERRORS):  # before the fill: only the request changes
                     await self.client.move_stop(entry.label, stop)
@@ -1696,7 +1914,7 @@ class Bot:
                                **watch.data())  # fmt: skip
         if not watch.far_side:
             return  # the price is back across the trigger: wait for it on the far side
-        why = await self._pullback_place(trade, watch.close, now, reentry.fill_stop(watch, tick))
+        why = await self._pullback_place(trade, watch.close, now, self._watch_stop(trade, watch))
         if trade.pb_arm is None:  # a C-rule refusal spends the signal
             trade.re_watch = None
         elif why is None and trade.pb_label is not None:
@@ -1731,7 +1949,7 @@ class Bot:
         if not final and not covered and now - fill_at < FILL_STOP_WAIT:
             trade.re_watch = watch
             return
-        stop = reentry.fill_stop(watch, self.reentry_settings.tick)
+        stop = self._watch_stop(trade, watch)
         current = entry.stop.trigger_price if entry.stop is not None else entry.request.stop_price
         if stop != current:
             try:
@@ -1808,7 +2026,8 @@ class Bot:
         settings = self.entry_settings
         offset = settings.limit_offset_ticks * settings.tick
         limit = price + offset if trade.direction == "buy" else price - offset
-        again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
+        again = _is_reentry(check)  # a re-entry: v3.31 30 s stop, v3.30 fixed (#311: not a
+        # pullback slice armed inside the candle, which keeps the pullback slice's rules)
         if own_stop is not None:
             stop = own_stop
         elif isinstance(check, reentry.Signal):
@@ -1831,7 +2050,8 @@ class Bot:
         most = self.reentry_settings.max_slices if again else self.pullback_settings.max_slices
         if count + working >= most:
             return limit, stop, 0.0, f"{most} slices"
-        if isinstance(check, reentry.Signal) and check.on_30s and exits.X5 in position.used:
+        on_30s = isinstance(check, reentry.Signal) and check.on_30s
+        if again and on_30s and exits.X5 in position.used:
             return limit, stop, 0.0, "after X5: no re-entry"
         if again and not reentry.safe_trigger(trade.direction, price, stop):
             return limit, stop, 0.0, f"the price {price:g} is past its stop {stop:g}"
@@ -1897,7 +2117,7 @@ class Bot:
             return f"the order client refused ({error})"
         self.entry_orders.labels[(trade.trade, number)] = entry.label
         trade.pb_label = entry.label
-        if isinstance(check, reentry.Signal):  # its own stop: no break-even move (#262)
+        if _is_reentry(check):  # its own stop: no break-even move (#262)
             trade.meta = replace(trade.meta, own_stops=trade.meta.own_stops | {entry.label})
             self.journal.write(now, bj.EXIT_STATE, trade=trade.trade, **asdict(trade.meta))
         self._journal_late(trade, now)
@@ -2464,20 +2684,32 @@ def _entry_rule(decision: Decision) -> tuple[str, Direction] | None:
     return str(decision.rule), "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
 
 
-def _arm_time(arm: pullback.Check | reentry.Signal) -> datetime:
-    """The 5-minute close a live signal was decided at."""
-    return arm.time if isinstance(arm, reentry.Signal) else arm.reading.time
+def _before_arm(arm: pullback.Check | reentry.Signal, end: datetime) -> bool:
+    """A 30 s candle closing at `end` comes before the live signal: at or before the 5-minute
+    close it was decided at; an arming inside the forming candle (#311), before the touch was
+    seen (the candle the touch is in is the first entry candle)."""
+    if isinstance(arm, reentry.Signal) and arm.intra and arm.armed_at is not None:
+        return end < arm.armed_at
+    return end <= (arm.time if isinstance(arm, reentry.Signal) else arm.reading.time)
+
+
+def _is_reentry(arm: pullback.Check | reentry.Signal | None) -> bool:
+    """A re-entry's signal (§7), not a pullback slice's (one armed inside the candle included)."""
+    return isinstance(arm, reentry.Signal) and arm.is_reentry
 
 
 def _arm_name(arm: pullback.Check | reentry.Signal | None) -> str:
-    return "re-entry" if isinstance(arm, reentry.Signal) else "pullback slice"
+    return "re-entry" if _is_reentry(arm) else "pullback slice"
 
 
 def _arm_flag(arm: pullback.Check | reentry.Signal | None) -> dict[str, Any]:
-    """The entry lines' flag: `reentry` (#262, with its level) or `pullback` (#222)."""
-    if isinstance(arm, reentry.Signal):
-        return {"reentry": True, "level": arm.level}
-    return {"pullback": True}
+    """The entry lines' flag: `reentry` (#262, with its level) or `pullback` (#222); an arming
+    inside the forming candle (#311) also `intra_candle`."""
+    intra = {"intra_candle": True} if isinstance(arm, reentry.Signal) and arm.intra else {}
+    if _is_reentry(arm):
+        assert isinstance(arm, reentry.Signal)
+        return {"reentry": True, "level": arm.level, **intra}
+    return {"pullback": True, **intra}
 
 
 def adoption(journaled: JournaledTrade, instrument: str) -> Adoption:

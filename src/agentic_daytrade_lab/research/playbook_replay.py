@@ -16,9 +16,15 @@ way `bot/trader.py` calls it, bar by bar:
   each fill with `exits.on_exit_fill`: one exit per slice, the first one paying the fees, the
   last at X5, the merge rule, the break-even that pays its fees after the first exit, #210;
   no exit level inside the entry range, #246, `beyond_range`);
-- **the breakout add** (#210): at a 30 s close, a 1-slice trade's close outside its range in its
-  favour (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that
-  close with its stop at the candle's extreme; it fills in the next bar or is cancelled;
+- **the first exit at the averages** (PRD v3.35, 2026-12-27, the bot's rule and the default):
+  the first exit is the nearest EMA 9 or SMA 20 paying its own slice's fees with a maker exit,
+  plus 0.05 %, else the ladder (`ExitSettings.first_exit_levels`); `V3_34` (or
+  `ReplayConfig.v3_34()`) replays the rule before it, the whole trade's taker fees, for the
+  comparison;
+- **the breakout add** (#210; off since PRD v3.35, `breakout_add=True` and `V3_34` replay it):
+  at a 30 s close, a 1-slice trade's close outside its range in its favour
+  (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that close
+  with its stop at the candle's extreme; it fills in the next bar or is cancelled;
 - **pullback slices** (#222, `pullback=True`, live mode's rules): at each 5-minute close of an
   open trade `pullback.assess` reads the close (the flow gate at that bar); a signal places a
   stop entry at the close with its own stop (`pullback.pullback_stop` from its trigger), sized by
@@ -76,6 +82,16 @@ way `bot/trader.py` calls it, bar by bar:
   position's stops and resting exits are read second by second in a 30 s bar that reaches a
   stop: the worse order only inside one second. Where a candle has no 1 s bars (spot days, gaps),
   the entry is today's;
+- **the touch inside the forming 5-minute candle** (PRD v3.37, #311, `intra_candle=True`; off
+  by default here, so the baseline stays the at-the-close rule; the bot's default is on): at each
+  30 s bar inside a forming 5-minute candle (not its last), with no arming standing and none yet
+  in that candle, its 1 s bars second by second (the 30 s bar where a second is missing) against
+  the forming EMA 9 and SMA 20 (`intra_candle.check`, seeded at the 5-minute close): a touch with
+  the RSI table on the forming RSI, the strong-trend and lateral tests on the closed candles and
+  the gate go (read at that bar's close) arms a re-entry or a pullback slice, entered as the
+  re-entries are (from that bar's close, the 30 s entry); the arming lapses at the 5-minute
+  close, which cancels an unfilled order. A close across the average against the trade is a
+  *repaint* (`ReplayTrade.intra_repaint`, `intra_repaint_filled` when the slice had filled);
 - **the slice-building variants of #304** (research, off by default, never the bot's rules):
   `breakout_ends_build=False` keeps the build open after the breakout add (variant A);
   `favour_adds` adds a slice on a trend-side pullback to EMA 9 or SMA 20, entered on 30 s as a
@@ -97,6 +113,13 @@ way `bot/trader.py` calls it, bar by bar:
   trigger inside the fill's own bar is booked at the start of the next. A slice with a second
   missing in its window is read on the 30 s bars (counted): A and B at a 30 s close, C as a stop
   in the bar (before the resting exits);
+- **the unified pullback rule and its stops of #313** (research, off by default, never the bot's
+  rules): `ema9_rsi_band` reads the EMA 9 RSI test of the re-entries and the pullback slices as a
+  band (U1: 50-60, a sell 40-50); `reentry_time_stop=False` drops the re-entries' time stop;
+  `reentry_min_stop_bp` floors a re-entry's stop in bp; `stop_atr` floors both kinds' stops at
+  `stop_atr_k` x ATR 14 (5 m or 30 s, known when the stop is set) and one tick beyond the 5 m
+  touch candle; `us_open` opens new trades only in, or never in, the first `us_open_minutes`
+  after the NYSE cash open (`research/market_hours.py`). `U1` and `atr_stops` build the runs;
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -139,7 +162,7 @@ from agentic_daytrade_lab.config import NYSE_HOLIDAYS
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE
-from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set
+from agentic_daytrade_lab.data.indicators import IndicatorSet, atr, indicator_set
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.research import exits_v3_23
 from agentic_daytrade_lab.research.entry_features import (
@@ -155,6 +178,7 @@ from agentic_daytrade_lab.research.live_candle import (
     first_stop,
     live_candle_entry,
 )
+from agentic_daytrade_lab.research.market_hours import in_open_window
 from agentic_daytrade_lab.research.second_flow import (
     TIGHT_STOP,
     Due,
@@ -167,7 +191,15 @@ from agentic_daytrade_lab.research.second_flow import (
 from agentic_daytrade_lab.research.second_flow import due as fast_due
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
-from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback, reentry
+from agentic_daytrade_lab.trading import (
+    continuation,
+    entries,
+    exits,
+    intra_candle,
+    playbook,
+    pullback,
+    reentry,
+)
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -237,7 +269,12 @@ class ReplayConfig:
     """Half size on quiet days (PRD v3.25 C2, #214): a slice is B / 10 on a weekend, an NYSE
     holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
     pullback: bool = False
-    """Pullback slices (#222) as live mode would place them (needs the per-slice exits)."""
+    """Pullback slices (#222) as live mode would place them (needs the per-slice exits). Live in
+    the bot since PRD v3.36 (2026-12-27); off here by default, so the replay's baseline stays
+    comparable with the earlier runs: `--pullback-live` turns them on."""
+    pullback_rsi: bool = True
+    """PRD v3.36: a pullback slice's EMA 9 touch needs the re-entries' RSI table (≥ 65 for a long,
+    ≤ 35 for a short), the bot's rule. False: the 20/12 rule without it (#304 B's runs)."""
     beyond_range: bool = True
     """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
     levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
@@ -369,19 +406,22 @@ class ReplayConfig:
     re-entries, `favour_adds`). "decayed": the last 6 bars decayed with the 15 s half-life (the
     bot's rule as the replay reads it at a 30 s close). "close30": the closing 30 s bar's buy
     and sell aggression alone, equal weights over its 30 s (a gate smoothed over the close)."""
-    exit_fee: Literal["taker", "maker"] = "taker"
-    """The owner's question of 2026-12-26 (`ExitSettings.exit_fee`): which fee the first exit's
-    "pays the fees" test charges the exit side. "taker": the bot's (§6); "maker": `maker_fee`,
-    as the resting limit fills. Only the test: the P&L charges each fill as it filled."""
-    fee_scope: Literal["trade", "slice"] = "trade"
-    """2026-12-26 (`ExitSettings.fee_scope`): the first exit must gain the whole trade's round
-    trip ("trade", the bot's) or only its own slice's ("slice")."""
-    first_exit_min_profit: float = 0.0
-    """Variant D (the owner, 2026-12-26 20:15, `ExitSettings.first_exit_min_profit`): what the
-    first exit must gain beyond the fees, of the slice's entry price. 0: the bot's."""
-    first_exit_averages: bool = False
-    """Variant D (`ExitSettings.first_exit_levels`): the first exit at the nearest fee-paying
-    EMA 9 or SMA 20 ("keep the intermediate exits"). False: the bot's ladder."""
+    exit_fee: Literal["taker", "maker"] = "maker"
+    """`ExitSettings.exit_fee`: which fee the first exit's "pays the fees" test charges the exit
+    side. "maker" (the bot's since PRD v3.35, 2026-12-27): `maker_fee`, as the resting limit
+    fills; "taker": v3.34's. Only the test: the P&L charges each fill as it filled."""
+    fee_scope: Literal["trade", "slice"] = "slice"
+    """`ExitSettings.fee_scope`: the first exit must gain only its own slice's round trip
+    ("slice", the bot's since v3.35) or the whole trade's ("trade", v3.34)."""
+    first_exit_min_profit: float = 0.0005
+    """`ExitSettings.first_exit_min_profit`: what the first exit must gain beyond the fees, of
+    the slice's entry price (0.05 %, the bot's since v3.35; 0 in v3.34)."""
+    first_exit_averages: bool = True
+    """`ExitSettings.first_exit_levels`: the first exit at the nearest fee-paying EMA 9 or
+    SMA 20 ("keep the intermediate exits", the bot's since v3.35). False: v3.34's ladder."""
+    breakout_add: bool = False
+    """`ExitSettings.breakout_add`: the breakout add of #210 (E4 §6, v3.24-v3.34). False: the
+    bot's since v3.35 (no add; the build goes on). `breakout_ends_build` matters only with it."""
     min_gap_bp: float | None = None
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
@@ -402,6 +442,42 @@ class ReplayConfig:
     None: off."""
     fast_release_bp: float = 10.0
     fast_horizon_s: int = 1800
+
+    ema9_rsi_band: tuple[float, float] | None = None
+    """#313, the unified pullback rule (U1 of 2026-12-27), research: the EMA 9 RSI test of the
+    re-entries and the pullback slices (`reentry.settings_filter`, both read it) as a band
+    (lo, hi): a buy needs lo <= RSI <= hi, a sell 100 - hi <= RSI <= 100 - lo (U1: (50, 60)).
+    None: the bot's table (>= 65 for a buy, <= 35 for a sell)."""
+    reentry_time_stop: bool = True
+    """#313: the v3.31 re-entries' time stop (`ReentrySettings.time_stop_candles`, the bot's).
+    False (U1): none (`reentry.time_stop_at` gives None)."""
+    reentry_min_stop_bp: float | None = None
+    """#313, a research floor like `reentry_min_stop_points`, in bp of the entry trigger: each
+    re-entry's own stop at least this far from it (U1: 25). None: the bot's."""
+    pullback_min_stop_bp: float = 25.0
+    """#313: `PullbackSettings.min_stop_bp`, the pullback slice's stop at least this many bp from
+    its trigger (the bot's 25). The ATR variants set it to 0 (the ATR floor replaces it)."""
+    stop_atr: Literal["off", "5m", "30s"] = "off"
+    """#313 A, research: the volatility-scaled stop of the re-entries and the pullback slices.
+    "5m" / "30s": each one's own stop at least `stop_atr_k` x ATR 14 (Wilder, of the closed 5 m
+    candles / 30 s bars known when the stop is set, no look-ahead) from its trigger, and at least
+    one tick beyond the 5 m touch candle (the farther of those and the stop it already has).
+    "off": the bot's stops (and the bp or point floors above)."""
+    stop_atr_k: float = 1.0
+    """#313 A: the multiple of the ATR 14 in `stop_atr` (the issue: 0.5, 0.75, 1 on 5 m; 2, 3 on
+    30 s)."""
+    us_open: Literal["all", "only", "skip"] = "all"
+    """#313 B, research: new trades and the NYSE cash open (09:30 New York, from `zoneinfo`, on
+    the US trading days: no weekend, no NYSE holiday). "only": a decision opens a trade only when
+    its 5-minute close is within `us_open_minutes` after the open (no new trade outside; an open
+    trade is managed as usual); "skip": never within them. "all": the bot's."""
+    us_open_minutes: int = 15
+    """#313 B: the window after the NYSE open `us_open` reads, in minutes."""
+    intra_candle: bool = False
+    """PRD v3.37 (#311): the re-entries and the pullback slices also armed by a touch of EMA 9 /
+    SMA 20 inside the forming 5-minute candle, read on the 1 s bars (the 30 s bar without them).
+    The bot's default since v3.37; off here so the baseline is the at-the-close rule (the
+    comparison), `--intra-candle` turns it on. Needs the 1 s bars loaded (`Series.sec`)."""
 
     @property
     def fast_rule(self) -> FastRule:
@@ -441,13 +517,26 @@ class ReplayConfig:
             raise ValueError("only_trend_pullback needs trend_pullback_setup")
         if self.arm_minutes < 5:
             raise ValueError(f"arm_minutes must be >= 5, not {self.arm_minutes}")
-        first = self.first_exit_min_profit != 0 or self.first_exit_averages
-        if (self.exit_fee != "taker" or self.fee_scope != "trade" or first) and (
-            self.exits != "per_slice"
-        ):
+        if self.exits != "per_slice" and any(
+            getattr(self, name) != getattr(ReplayConfig, name) for name in V3_35_FIELDS
+        ):  # exits_v3_23 has neither switch: one set away from its default would do nothing
             raise ValueError("exit_fee, fee_scope and the first exit's switches need per_slice")
         if self.min_stop_points < 0:
             raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
+        band = self.ema9_rsi_band
+        if band is not None and not 0 <= band[0] <= band[1] <= 100:
+            raise ValueError(f"ema9_rsi_band must be 0 <= lo <= hi <= 100, not {band}")
+        if self.stop_atr_k <= 0 or self.pullback_min_stop_bp < 0:
+            raise ValueError("stop_atr_k must be > 0 and pullback_min_stop_bp >= 0")
+        if self.us_open_minutes < 1:
+            raise ValueError(f"us_open_minutes must be >= 1, not {self.us_open_minutes}")
+        if self.us_open != "all" and self.trend_pullback_setup:
+            raise ValueError("us_open reads the bot's decisions only, not trend_pullback_setup")
+
+    def v3_34(self) -> "ReplayConfig":
+        """This config with v3.34's first exit and breakout add (`V3_34`): the old rule, for
+        the comparisons with v3.35's."""
+        return replace(self, **{name: getattr(V3_34, name) for name in V3_35_FIELDS})
 
     def changed(self) -> dict[str, Any]:
         """The options set away from their defaults (the name aside): the report's config."""
@@ -457,6 +546,48 @@ class ReplayConfig:
             for f in fields(self)
             if f.name != "name" and getattr(self, f.name) != getattr(base, f.name)
         }
+
+
+V3_35_FIELDS = (
+    "exit_fee",
+    "fee_scope",
+    "first_exit_min_profit",
+    "first_exit_averages",
+    "breakout_add",
+)
+"""The options PRD v3.35 (2026-12-27) changed: the first exit at the averages and no breakout
+add. `ReplayConfig`'s defaults are v3.35's, the bot's."""
+
+V3_34 = ReplayConfig(
+    exit_fee="taker",
+    fee_scope="trade",
+    first_exit_min_profit=0.0,
+    first_exit_averages=False,
+    breakout_add=True,
+)
+"""The old rule, for the comparisons: the first exit at the first ladder level paying the whole
+trade's taker fees, and the breakout add (v3.24-v3.34). The rest is the defaults;
+`ReplayConfig.v3_34` applies it to any config."""
+
+
+U1: dict[str, Any] = {
+    "ema9_rsi_band": (50.0, 60.0),
+    "reentry_time_stop": False,
+    "reentry_min_stop_bp": 25.0,
+    "pullback": True,
+}
+"""#313: the unified pullback rule U1 of 2026-12-27 (the PM's run), as options: the EMA 9 RSI
+band 50-60 (a sell 40-50) for the re-entries and the pullback slices, the SMA 20 band 40-60 (the
+bot's), no re-entry time stop, each re-entry's stop at least 25 bp from its trigger (the pullback
+slices' is already), the pullback slices live. `replace(config, **U1)`."""
+
+
+def atr_stops(config: ReplayConfig, frame: Literal["5m", "30s"], k: float) -> ReplayConfig:
+    """#313 A: `config` with the stop at least k x ATR 14 on `frame` and beyond the 5 m touch
+    candle in place of the 25 bp minimum (of the re-entries and the pullback slices)."""
+    return replace(
+        config, stop_atr=frame, stop_atr_k=k, reentry_min_stop_bp=None, pullback_min_stop_bp=0.0
+    )
 
 
 TREND_PULLBACK = "trend pullback"
@@ -793,6 +924,14 @@ class ReplayTrade:
     """#309: slices closed by the fast exit, by rule ("no progress", "opposing flow", "tight
     stop"), and their P&L in BTC (the exit's fee included)."""
     fast_exits_btc: float = 0.0
+    intra_armed: dict[str, int] = field(default_factory=dict)
+    """`intra_candle` (#311): armings inside the forming candle by kind ("reentry", "pullback"),
+    and the slices they filled."""
+    intra_fills: dict[str, int] = field(default_factory=dict)
+    intra_repaint: int = 0
+    """Armings inside the candle whose 5-minute close came back across the average against the
+    trade (the touch repainted), and of them those whose slice had filled."""
+    intra_repaint_filled: int = 0
 
     @property
     def side(self) -> int:
@@ -971,6 +1110,11 @@ class _Open:
     """#309: each open slice's label -> when and where its fast exit fires."""
     fast_fired: bool = False
     """A fast exit closed a slice in the bar being replayed (the build ends after it)."""
+    intra_seed: intra_candle.Seed | None = None
+    """`intra_candle` (#311): the forming 5-minute candle's seed, from the last 5-minute close."""
+    intra_arm: reentry.Signal | None = None
+    """...the arming inside that candle (kept after its fill, for the repaint count)."""
+    intra_arm_filled: bool = False
 
     @property
     def side(self) -> exits.Side:
@@ -1058,6 +1202,7 @@ class Replay:
                 fee_scope=self.cfg.fee_scope,
                 first_exit_min_profit=self.cfg.first_exit_min_profit,
                 first_exit_levels=(exits.X1, exits.X2) if self.cfg.first_exit_averages else (),
+                breakout_add=self.cfg.breakout_add,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
@@ -1067,7 +1212,25 @@ class Replay:
         self.re_settings = reentry.ReentrySettings(
             enabled=self.cfg.averages_pullbacks and self.per_slice and rules != "off",
             rules="v3.30" if rules == "v3.30" else "v3.31",
+            time_stop_candles=(
+                reentry.DEFAULT_REENTRY.time_stop_candles if self.cfg.reentry_time_stop else None
+            ),
         )
+        self.pb_settings = pullback.PullbackSettings(
+            rsi_table=self.cfg.pullback_rsi, min_stop_bp=self.cfg.pullback_min_stop_bp
+        )
+        self.atr_stop: list[float | None] = []
+        """#313 A: per 30 s bar k, the ATR 14 known at its close (`stop_atr`), else empty."""
+        if self.cfg.stop_atr == "30s":
+            self.atr_stop = atr(series.c30)
+        elif self.cfg.stop_atr == "5m":
+            atr5 = atr(series.c5)
+            self.atr_stop = [None] * len(series.c30)
+            j = -1
+            for k in range(len(series.c30)):  # the last 5-minute candle closed by bar k
+                while j + 1 < len(series.five_last) and series.five_last[j + 1] <= k:
+                    j += 1
+                self.atr_stop[k] = atr5[j] if j >= 0 else None
         b = series.bars
         self.t = [int(x) for x in b.t]
         self.o = b.o.tolist()
@@ -1083,6 +1246,8 @@ class Replay:
         sec = series.sec
         self.live = self.cfg.entry_model == "live_candle" and sec is not None and len(sec) > 0
         """The owner's live-candle entry, with the 1 s bars to read it on."""
+        self.sec_ok = sec is not None and len(sec) > 0
+        """The 1 s bars are loaded (`intra_candle` reads them without the live-candle entry)."""
         self._sec_cache: tuple[int, tuple[list[float], ...] | None] = (-1, None)
         rule = self.cfg.fast_rule
         self.fast: FastRule | None = rule if rule.on else None
@@ -1323,6 +1488,8 @@ class Replay:
                     and candle.end > op.build.decided_at
                 ):
                     self._breakout_add(op, k, now, row)
+                if self.cfg.intra_candle and not five_close and self.open is op:
+                    self._intra(op, k, now)  # #311: a touch inside the forming candle arms
                 if op.pb_check is not None and self.open is op:
                     self._pb_entry(op, k, now, row)
             five = self.s.closing.get(k)
@@ -1594,7 +1761,8 @@ class Replay:
         if pos is None:
             return
         candle = self.s.c30[k]
-        add = exits.breakout_add(pos, candle, op.build.range_low, op.build.range_high)
+        low, high = op.build.range_low, op.build.range_high
+        add = exits.breakout_add(pos, candle, low, high, self.exit_settings)
         if add is None:
             return
         if self.cfg.breakout_ends_build:
@@ -1677,14 +1845,21 @@ class Replay:
         if op.pb is not None or armed_30s:
             if op.fa:
                 op.trade.fa_unfilled += 1
-            elif isinstance(op.pb_check, reentry.Signal):
+            elif _is_re(op.pb_check):
                 op.trade.re_unfilled += 1
             else:
                 op.trade.pb_unfilled += 1
+        self._intra_close(op, ind)
         op.pb, op.pb_check, op.pb_live, op.fa = None, None, None, False
         pos = op.position
         if pos is None or not ind.candles:
             return
+        if self.cfg.intra_candle:
+            close = ind.candles[-1].close
+            op.intra_seed = intra_candle.seed_at(
+                ind, op.trade.direction, in_range=pullback.in_a_wall_range(close, row),
+                settings=self.re_settings, pullback_settings=self.pb_settings,
+            )  # fmt: skip
         armed = self._re_5m(op, ind, k, now, row)
         if not armed and self.cfg.favour_adds:
             armed = self._fa_5m(op, ind, k, now)
@@ -1692,15 +1867,17 @@ class Replay:
             return
         i = len(ind.candles) - 1
         inside = pullback.in_a_wall_range(ind.candles[i].close, row)
-        reading = pullback.reading_at(ind, i, inside)
+        settings = self.pb_settings
+        reading = pullback.reading_at(ind, i, inside, settings)
         if reading is None:
             return
         direction = op.trade.direction
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
         open_n = len(pos.entered)  # a trade is up to 5 slices entered (C2)
         op.pb_state, check = pullback.assess(
-            op.pb_state, reading, direction, filled=open_n, gate=gate.go
-        )
+            op.pb_state, reading, direction, filled=open_n, gate=gate.go, settings=settings,
+            rsi_settings=self._rsi_settings(reading.rsi, direction),  # v3.36: the re-entries'
+        )  # fmt: skip
         if check.ended:
             op.trade.pb_ended = True
         if not check.fired:
@@ -1758,7 +1935,8 @@ class Replay:
         op.re_state, check = reentry.assess(
             op.re_state, ind, len(ind.candles) - 1, direction, since=op.build.decided_at,
             open_slices=len(pos.open_slices), working=working, gate=gate.go,
-            settings=self.re_settings, x5_taken=exits.X5 in pos.used, x5=pos.x5,
+            settings=self._rsi_settings(ind.rsi14[len(ind.candles) - 1], direction),
+            x5_taken=exits.X5 in pos.used, x5=pos.x5,
         )  # fmt: skip
         if check.signal is None:
             return False
@@ -1780,15 +1958,20 @@ class Replay:
         price = self.c[k]
         side = 1 if direction == "buy" else -1
         limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
-        again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
-        if isinstance(check, reentry.Signal):
+        again = _is_re(check)  # a re-entry: v3.31 30 s stop, v3.30 fixed
+        if isinstance(check, reentry.Signal) and again:
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
-            stop, op.re_widened = self._reentry_floor(direction, price, stop)
+            stop, op.re_widened = self._reentry_floor(direction, price, stop, k, check)
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
                 op.pb = op.pb_live = op.pb_check = None
                 return
+        elif isinstance(check, reentry.Signal):  # #311: a pullback slice armed inside the candle
+            extreme = self.lo[k] if direction == "buy" else self.h[k]  # the 30 s entry bar's
+            stop = pullback.pullback_stop(direction, extreme, price, self.pb_settings)
+            stop, _ = self._atr_floor(direction, price, stop, k, None)
         else:
-            stop = pullback.pullback_stop(direction, check.extreme, price)
+            stop = pullback.pullback_stop(direction, check.extreme, price, self.pb_settings)
+            stop, _ = self._atr_floor(direction, price, stop, k, None)
         working = self._working(op)
         if self._capped(op, working=working):
             op.pb = op.pb_live = None  # the cap: nothing placed; the signal stands
@@ -1825,7 +2008,8 @@ class Replay:
         if op.pb is not None and amount < op.pb.amount - EPS:
             op.pb = op.pb_live = None
             return
-        if isinstance(check, reentry.Signal) and check.on_30s and self._secs(k + 1) is not None:
+        on_30s = isinstance(check, reentry.Signal) and check.on_30s
+        if again and on_30s and self._secs(k + 1) is not None:
             # the owner's entry: armed on the next candle, read on its 1 s bars (`_live_fill`)
             live = op.pb_live
             if live is not None and amount < live.amount - EPS:
@@ -1837,6 +2021,105 @@ class Replay:
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
+
+    def _intra_rooms(self, op: _Open, pos: exits.Position) -> tuple[str | None, str | None]:
+        """Why a re-entry / a pullback slice may not arm inside the candle now (the at-close
+        rules' own checks), or None for each."""
+        re_room: str | None = None
+        if not self.re_settings.enabled or self.re_settings.rules != "v3.31":
+            re_room = "re-entries off"
+        elif not pos.open_slices:
+            re_room = "no slice open"
+        elif len(pos.open_slices) + self._working(op) >= self.re_settings.max_slices:
+            re_room = f"{self.re_settings.max_slices} slices"
+        elif exits.X5 in pos.used:
+            re_room = "after X5"
+        pb_room: str | None = None
+        if not self.cfg.pullback:
+            pb_room = "pullback slices off"
+        elif op.pb_state.ended is not None:
+            pb_room = "setup ended"
+        elif len(pos.entered) >= self.pb_settings.max_slices:
+            pb_room = f"{self.pb_settings.max_slices} slices"
+        if self._capped(op, working=self._working(op)):
+            re_room = pb_room = "slice cap"
+        return re_room, pb_room
+
+    def _intra(self, op: _Open, k: int, now: datetime) -> None:
+        """`intra_candle` (#311) in bar k, inside the forming 5-minute candle: its 1 s bars in
+        order (the 30 s bar when one is missing) against the forming averages; the first touch
+        that passes, with the gate go at the bar's close, arms (`op.pb_check`); `_pb_entry` then
+        places the 30 s entry at this bar's close, as a re-entry's."""
+        seed, pos = op.intra_seed, op.position
+        if seed is None or pos is None or pos.size <= EPS:
+            return
+        if op.pb_check is not None or op.pb is not None or op.pb_live is not None:
+            return
+        start = datetime.fromtimestamp(self.t[k], tz=UTC)
+        if start < seed.start or start + THIRTY >= seed.end:
+            return
+        if op.intra_arm is not None and op.intra_arm.time == seed.start:
+            return  # once a candle
+        re_room, pb_room = self._intra_rooms(op, pos)
+        if re_room is not None and pb_room is not None:
+            return
+        buy = op.trade.direction == "buy"
+        secs = self._sec_bars(k)
+        bars = (
+            list(zip(secs[0], secs[1], secs[2], strict=True))
+            if secs is not None
+            else [(self.o[k], self.h[k], self.lo[k])]
+        )
+        found: tuple[int, intra_candle.Touch] | None = None
+        for second, (o, h, lo) in enumerate(bars):
+            touch = intra_candle.check(
+                seed, o, lo if buy else h, reentry_room=re_room, pullback_room=pb_room,
+                x5=pos.x5, settings=self.re_settings, pullback_settings=self.pb_settings,
+            ).touch  # fmt: skip
+            if touch is not None:
+                found = (second, touch)
+                break
+        if found is None:
+            return
+        j, touch = found
+        direction = op.trade.direction
+        gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
+        if not gate.go:
+            self._count("intra-candle: a touch with the gate no-go")
+            return
+        armed_at = self._at(k, j) if secs is not None else now
+        signal = intra_candle.to_signal(touch, seed, armed_at, self.cfg.tick)
+        op.pb_check, op.fa = signal, False
+        op.intra_arm, op.intra_arm_filled = signal, False
+        armed = op.trade.intra_armed
+        armed[touch.kind] = armed.get(touch.kind, 0) + 1
+        if touch.kind == "reentry":
+            op.trade.re_signals += 1
+        else:
+            op.trade.pb_signals += 1
+
+    def _intra_filled(self, op: _Open) -> None:
+        """The slice the arming inside the candle placed filled (#311)."""
+        arm = op.pb_check
+        if isinstance(arm, reentry.Signal) and arm.intra:
+            op.intra_arm_filled = True
+            fills = op.trade.intra_fills
+            fills[arm.kind] = fills.get(arm.kind, 0) + 1
+
+    def _intra_close(self, op: _Open, ind: IndicatorSet) -> None:
+        """At the 5-minute close ending an arming inside the candle (#311): a close back across
+        its average against the trade is a repaint (the unfilled order is cancelled by the
+        caller, as every arming lapses there)."""
+        arm, op.intra_arm = op.intra_arm, None
+        if arm is None or not ind.candles or ind.candles[-1].end != arm.time + FIVE:
+            return
+        i = len(ind.candles) - 1
+        average = ind.ema9[i] if arm.level == reentry.EMA9 else ind.sma20[i]
+        if average is None:
+            return
+        if intra_candle.closed_across(arm.direction, ind.candles[i].close, average):
+            op.trade.intra_repaint += 1
+            op.trade.intra_repaint_filled += op.intra_arm_filled
 
     def _working(self, op: _Open) -> int:
         """The build's working entry (0 or 1)."""
@@ -1861,22 +2144,72 @@ class Replay:
             and self._capped(op)
         )
 
-    def _reentry_floor(self, direction: Direction, price: float,
-                       stop: float) -> tuple[float, bool]:  # fmt: skip
-        """`reentry_min_stop_points` (v3.31 re-entries only): the stop at least that far from
-        the entry trigger, on the tick away from it. Returns the stop and whether it moved."""
-        floor = self.cfg.reentry_min_stop_points
-        if floor is None or self.re_settings.rules != "v3.31":
+    def _reentry_floor(self, direction: Direction, price: float, stop: float,
+                       k: int | None = None,
+                       touch: reentry.Signal | None = None) -> tuple[float, bool]:  # fmt: skip
+        """The v3.31 re-entries' research floors: the stop at least `reentry_min_stop_points`
+        and `reentry_min_stop_bp` from the entry trigger, and `stop_atr`'s (`_atr_floor`, read at
+        bar k's close, beyond the 5 m touch candle of `touch`), on the tick away from it.
+        Returns the stop and whether it moved."""
+        if self.re_settings.rules != "v3.31":
             return stop, False
         side = 1 if direction == "buy" else -1
-        far = price - side * floor
-        if side * (stop - far) <= 0:
+        dist = 0.0
+        if self.cfg.reentry_min_stop_points is not None:
+            dist = max(dist, self.cfg.reentry_min_stop_points)
+        if self.cfg.reentry_min_stop_bp is not None:
+            dist = max(dist, price * self.cfg.reentry_min_stop_bp / 1e4)
+        moved = False
+        if dist > 0:
+            far = self._on_tick(side, price - side * dist)
+            if side * (stop - far) > 0:
+                stop, moved = far, True
+        stop, atr_moved = self._atr_floor(direction, price, stop, k, touch)
+        return stop, moved or atr_moved
+
+    def _atr_floor(self, direction: Direction, price: float, stop: float, k: int | None,
+                   touch: reentry.Signal | None) -> tuple[float, bool]:  # fmt: skip
+        """`stop_atr` (#313 A): the stop at least `stop_atr_k` x the ATR 14 known at bar k's
+        close from the trigger `price`, and one tick beyond the 5 m touch candle (`touch`; a
+        pullback slice's stop is already beyond its own), whichever is farthest. An ATR not yet
+        known (the warm-up) adds no floor. Returns the stop and whether it moved."""
+        if self.cfg.stop_atr == "off" or k is None:
             return stop, False
+        side = 1 if direction == "buy" else -1
+        candidates = [stop]
+        if touch is not None:
+            candidates.append(reentry.reentry_stop(direction, touch.high, touch.low, self.cfg.tick))
+        a = self.atr_stop[k] if 0 <= k < len(self.atr_stop) else None
+        if a is not None:
+            candidates.append(self._on_tick(side, price - side * self.cfg.stop_atr_k * a))
+        far = min(candidates) if side == 1 else max(candidates)
+        return far, side * (stop - far) > EPS
+
+    def _on_tick(self, side: int, price: float) -> float:
+        """`price` on the tick grid, rounded away from the market on a `side` trade's stop."""
         tick = self.cfg.tick
-        far = (
-            math.floor(far / tick + EPS) * tick if side == 1 else math.ceil(far / tick - EPS) * tick
+        if side == 1:
+            return math.floor(price / tick + EPS) * tick
+        return math.ceil(price / tick - EPS) * tick
+
+    def _rsi_settings(self, rsi: float | None, direction: Direction) -> reentry.ReentrySettings:
+        """The re-entry settings the RSI test at this close reads (#313, `ema9_rsi_band`): with
+        a band, the EMA 9 threshold set to its low end when the RSI is inside the band, else to
+        one no RSI meets (so the SMA 20 and VWAP tests still run). The bot's table without one."""
+        band = self.cfg.ema9_rsi_band
+        if band is None:
+            return self.re_settings
+        lo, hi = band
+        if direction == "buy":
+            inside = rsi is not None and lo - EPS <= rsi <= hi + EPS
+            # model_copy skips validation: an infinite threshold is the "no RSI meets it"
+            return self.re_settings.model_copy(
+                update={"ema9_buy_rsi_min": lo if inside else math.inf}
+            )
+        inside = rsi is not None and 100 - hi - EPS <= rsi <= 100 - lo + EPS
+        return self.re_settings.model_copy(
+            update={"ema9_sell_rsi_max": 100 - lo if inside else -math.inf}
         )
-        return far, True
 
     def _time_stops(self, op: _Open, k: int, now: datetime) -> None:
         """#267: each filled re-entry whose time-stop close is this bar's (or passed): a close
@@ -2049,8 +2382,9 @@ class Replay:
             if side * (adverse - pb.limit) > 0:
                 return False  # gapped past its limit: no fill
             price = pb.limit
-        again = isinstance(op.pb_check, reentry.Signal)
+        again = _is_re(op.pb_check)
         fa, op.fa = op.fa, False
+        self._intra_filled(op)
         if fa:  # #304: entered as a re-entry, its own stop, no time stop
             op.trade.fa_fills += 1
             label = f"{op.trade.number}-fa{op.trade.fa_fills}"
@@ -2232,6 +2566,10 @@ class Replay:
         if self.cfg.entry_filter and not self._filter_ok(direction, k, now):
             self._record(decision, False)
             return
+        if not self._us_open_ok(now):
+            self._count(f"decisions skipped: us_open={self.cfg.us_open}")
+            self._record(decision, False)
+            return
         gap = next_gap_bp(direction, (build.range_low, build.range_high), row, self.c[k])
         if self.cfg.min_gap_bp is not None and (gap is None or gap < self.cfg.min_gap_bp):
             self._count(
@@ -2273,6 +2611,13 @@ class Replay:
             now=now,
         )
         op.build = step.build
+
+    def _us_open_ok(self, now: datetime) -> bool:
+        """`us_open` (#313 B): whether a decision at `now` may open a trade."""
+        if self.cfg.us_open == "all":
+            return True
+        inside = in_open_window(now, self.cfg.us_open_minutes)
+        return inside if self.cfg.us_open == "only" else not inside
 
     # -- the owner's entry context (research: `entry_filter`, `trend_pullback_setup`)
     def _count(self, what: str) -> None:
@@ -2485,6 +2830,19 @@ class Replay:
         self._sec_cache = (k, out)
         return out
 
+    def _sec_bars(self, k: int) -> tuple[list[float], ...] | None:
+        """Bar k's 30 one-second bars whenever they are loaded (`intra_candle`), live candle or
+        not; None as `_secs` says (no such bar, a spot bar, a second missing)."""
+        if not self.sec_ok or k >= len(self.t) or not self.agg[k]:
+            return None
+        if self._sec_cache[0] == k:
+            return self._sec_cache[1]
+        sec = self.s.sec
+        assert sec is not None
+        out = sec.candle(self.t[k])
+        self._sec_cache = (k, out)
+        return out
+
     def _at(self, k: int, second: int) -> datetime:
         """The end of the second `second` (0-29) of bar k."""
         return datetime.fromtimestamp(self.t[k] + second + 1, tz=UTC)
@@ -2626,7 +2984,8 @@ class Replay:
         trigger, price = fill.trigger, fill.price
         widened = False
         if again:
-            stop, widened = self._reentry_floor(trade.direction, trigger, fill.stop)
+            touch = op.pb_check if isinstance(op.pb_check, reentry.Signal) else None
+            stop, widened = self._reentry_floor(trade.direction, trigger, fill.stop, k - 1, touch)
         else:
             stop = self._setup_floor(side, trigger, fill.stop)
         amount = self._live_amount(op, again, trigger, stop, order.amount, now)
@@ -2638,6 +2997,7 @@ class Replay:
         when = self._at(k, fill.offset)
         self._count("live candle: filled")
         if again:
+            self._intra_filled(op)
             op.pb_live, op.pb_check = None, None
             trade.re_fills += 1
             trade.re_widened += widened
@@ -2860,3 +3220,9 @@ def walls_for(rows: Sequence[WallRow], spot: Bars, sources: dict[date, str]) -> 
 
 def first_bar_at(series: Series, when: datetime) -> int:
     return int(np.searchsorted(series.bars.t, int(when.timestamp())))
+
+
+def _is_re(arm: pullback.Check | reentry.Signal | None) -> bool:
+    """A re-entry's (or a favour add's) signal, not a pullback slice's: one armed inside the
+    candle keeps the pullback slice's rules (#311)."""
+    return isinstance(arm, reentry.Signal) and arm.is_reentry

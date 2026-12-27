@@ -87,6 +87,27 @@ def rsi(closes: Sequence[float], period: int) -> list[float | None]:
     return out
 
 
+def rsi_averages(closes: Sequence[float], period: int) -> tuple[float, float] | None:
+    """The Wilder average gain and loss behind `rsi(closes, period)[-1]`, the same steps; None
+    while it is not warm. A forming candle's RSI goes on from them in O(1) (#311,
+    `trading/intra_candle.py`)."""
+    _require_period(period)
+    if len(closes) <= period:
+        return None
+    changes = [b - a for a, b in itertools.pairwise(closes)]
+    gain = sum(max(c, 0.0) for c in changes[:period]) / period
+    loss = sum(max(-c, 0.0) for c in changes[:period]) / period
+    for change in changes[period:]:
+        gain = (gain * (period - 1) + max(change, 0.0)) / period
+        loss = (loss * (period - 1) + max(-change, 0.0)) / period
+    return gain, loss
+
+
+def rsi_value(gain: float, loss: float) -> float:
+    """The RSI of a Wilder average gain and loss (`rsi`'s, including its 50 and 100 cases)."""
+    return _rsi_value(gain, loss)
+
+
 def _rsi_value(gain: float, loss: float) -> float:
     if loss == 0:
         return 50.0 if gain == 0 else 100.0

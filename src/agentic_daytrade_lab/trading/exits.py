@@ -89,11 +89,12 @@ The rules as implemented (a long; a short mirrors every comparison):
   target behind the entry loses its order.
 - **The fees** (`round_trip_fees`): the taker fee (`taker_fee`, 0.05 %) on each side of every
   slice entered, on the inverse contract: filled x fee x (1 / fill + 1 / exit price) BTC. The
-  exiting slice's gain is its open size x (1 / fill - 1 / exit price) BTC. Two research
-  switches, off in the bot (`ExitSettings.exit_fee`, `fee_scope`; `exit_fees`): the exit side
-  at the maker fee, and only the exiting slice's own round trip; variant D adds a minimal
-  profit (`first_exit_min_profit`) and takes the first exit at an average
-  (`first_exit_levels`).
+  exiting slice's gain is its open size x (1 / fill - 1 / exit price) BTC. Since PRD v3.35
+  (2026-12-27, variant D; `exit_fees`) the "pays the fees" test counts only the exiting slice's
+  own round trip (`fee_scope="slice"`), the exit side at the maker fee (`exit_fee="maker"`: the
+  resting limit), plus 0.05 % (`first_exit_min_profit`), and the first exit is the nearest
+  fee-paying EMA 9 or SMA 20 (`first_exit_levels`), else the ladder. v3.34's test (the whole
+  trade's taker fees, the ladder alone) stays reachable through the settings, for the replay.
 - **A fill, partial included** (`on_exit_fill`), takes its exit: its levels are used, a slice it
   left partly open keeps its remainder resting at the same exit (`closing`), and every open
   slice's stop moves to the break-even that pays its fees.
@@ -110,7 +111,8 @@ The rules as implemented (a long; a short mirrors every comparison):
   `_ordered` has no exit until X5 is taken. Then its target is the wall range after X5's: a
   5-minute close inside or past it sells the rest. Until then, on each 5-minute close, its stop
   trails to the open of the latest *impulsive* candle (`ImpulseRule`), when that is better.
-- **The breakout add** (`breakout_add`): one slice entered, still open, no exit taken and no add
+- **The breakout add** (`breakout_add`; off since PRD v3.35, `ExitSettings.breakout_add`, the
+  replay keeps it as an option): one slice entered, still open, no exit taken and no add
   yet; a 30-second close above the trade's range top. The add is one more slice (B / 5): a
   buy-stop at that close (the entries' mechanics), its stop the low of that 30-second candle
   (the candle before the add fills), once per trade. Stopped, the trade is back to one slice:
@@ -195,22 +197,29 @@ class ExitSettings:
     trend_side: bool = True
     """§5 (2026-12-23, #262): X1-X3 are exits only on the target side of the 5-minute close.
     False: the rule before it (a research switch for the replay's comparison)."""
-    exit_fee: Literal["taker", "maker"] = "taker"
-    """What `pays_fees` charges the exit itself: "taker" (§6 as written: the exit at
-    `taker_fee`), or "maker" (a research switch, the owner's question of 2026-12-26: the
-    resting exit is a limit that fills as maker, at `maker_fee`; the entries stay taker)."""
+    exit_fee: Literal["taker", "maker"] = "maker"
+    """What `pays_fees` charges the exit itself: "maker" (§6 since v3.35, 2026-12-27: the
+    resting exit is a limit that fills as maker, at `maker_fee`; the entries stay taker), or
+    "taker" (§6 before it, v3.34: the exit at `taker_fee`)."""
     maker_fee: float = 0.0
-    """The maker fee a side (BTC-PERPETUAL: 0 %), read only with `exit_fee="maker"`."""
-    fee_scope: Literal["trade", "slice"] = "trade"
-    """Whose fees the first exit must gain: "trade" (§6 as written: every slice entered), or
-    "slice" (a research switch, 2026-12-26: only the exiting slice's own round trip)."""
-    first_exit_min_profit: float = 0.0
-    """A research switch (the owner, 2026-12-26 20:15, variant D): what the first exit must gain
-    beyond the fees, of the exiting slice's entry price (0: §6 as written)."""
-    first_exit_levels: tuple[str, ...] = ()
-    """A research switch (variant D): the first exit is the nearest fee-paying target holding one
-    of these levels (D: X1, X2, "keep the intermediate exits"); none pays, the ladder as §6.
-    (): §6 as written."""
+    """The maker fee a side (BTC-PERPETUAL: 0 %), read only with `exit_fee="maker"`. A rebate
+    the account may quote is not counted: the test stays at 0 or above."""
+    fee_scope: Literal["trade", "slice"] = "slice"
+    """Whose fees the first exit must gain: "slice" (§6 since v3.35: only the exiting slice's
+    own round trip), or "trade" (v3.34: every slice entered)."""
+    first_exit_min_profit: float = 0.0005
+    """What the first exit must gain beyond the fees, of the exiting slice's entry price (§6
+    since v3.35: 0.05 %, the owner's variant D of 2026-12-26 20:15; 0 in v3.34)."""
+    first_exit_levels: tuple[str, ...] = (X1, X2)
+    """The first exit is the nearest fee-paying target holding one of these levels (§6 since
+    v3.35: X1 EMA 9, X2 SMA 20, "keep the intermediate exits"); none pays, the ladder as before.
+    (): the ladder alone (v3.34)."""
+    breakout_add: bool = False
+    """§6 since v3.35 (2026-12-27): no breakout add, so a 30 s close outside the range in the
+    trade's favour adds no slice and does not end the build. True: the add of #210 (v3.24-v3.34),
+    kept for the replay's comparisons."""
+    version: str = "2026-12-27-first-exit-at-the-averages-and-no-breakout-add"
+    """The decision these defaults implement (`docs/product/decisions/`)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
 
@@ -494,10 +503,11 @@ def slice_gain(position: Position, s: Slice, price: float) -> float:
 def exit_fees(
     position: Position, s: Slice, price: float, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> float:
-    """BTC: the fees an exit at `price` closing slice `s` must gain (§6). The defaults are §6
-    as written, `round_trip_fees`: every slice entered, taker on both sides. The research
-    switches (2026-12-26): `exit_fee="maker"` charges the exit side at `maker_fee` (the
-    entries stay taker); `fee_scope="slice"` counts only slice `s`'s own round trip."""
+    """BTC: the fees an exit at `price` closing slice `s` must gain (§6), plus
+    `first_exit_min_profit`. The defaults are v3.35's (2026-12-27): slice `s`'s own round trip
+    (`fee_scope="slice"`), its entry at the taker fee and the exit at `maker_fee`
+    (`exit_fee="maker"`). v3.34's (`"taker"`, `"trade"`): `round_trip_fees`, every slice
+    entered, taker on both sides."""
     profit = s.size * settings.first_exit_min_profit / s.fill_price
     if settings.exit_fee == "taker" and settings.fee_scope == "trade":
         return round_trip_fees(position, price, settings) + profit
@@ -510,8 +520,8 @@ def exit_fees(
 def pays_fees(
     position: Position, s: Slice, price: float, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
 ) -> bool:
-    """§6: an exit at `price` closing slice `s` gains at least the whole trade's taker fees
-    (`exit_fees`: the research switches change whose fees, at what rate, and a profit on top)."""
+    """§6: an exit at `price` closing slice `s` gains at least `exit_fees` (v3.35: its own
+    round trip with a maker exit, plus 0.05 %; v3.34: the whole trade's taker fees)."""
     return slice_gain(position, s, price) >= exit_fees(position, s, price, settings) - EPSILON
 
 
@@ -617,10 +627,10 @@ def _assign(
         key=lambda t: (t.price if side == "long" else -t.price, LADDER.index(t.levels[0])),
     )
     first = position.steps_taken == 0 and not position.closing
-    # the first exit is the first level paying the trade's fees; the next ones follow it, so a
-    # level that does not pay (one the price has left behind) is no exit either
+    # the first exit is the first level paying the fees; the next ones follow it, so a level
+    # that does not pay (one the price has left behind) is no exit either
     ladder = [t for t in ladder if pays_fees(position, rest[0], t.price, settings)]
-    if first and settings.first_exit_levels:  # variant D: the first exit at an average
+    if first and settings.first_exit_levels:  # v3.35 (variant D): the first exit at an average
         at = [i for i, t in enumerate(ladder) if set(t.levels) & set(settings.first_exit_levels)]
         if at:
             ladder = ladder[at[0] :]
@@ -1073,11 +1083,20 @@ def on_close_30s(
 
 
 def breakout_add(
-    position: Position, candle: Candle, range_low: float, range_high: float
+    position: Position,
+    candle: Candle,
+    range_low: float,
+    range_high: float,
+    settings: ExitSettings = DEFAULT_EXIT_SETTINGS,
 ) -> BreakoutAdd | None:
     """§6 (#210): a 1-slice trade's 30-second close outside its wall range in its favour (above
     the top for a long, below the bottom for a short) adds one slice: a stop entry at that close,
-    its stop at that candle's low (high for a short). Once per trade, before any exit."""
+    its stop at that candle's low (high for a short). Once per trade, before any exit.
+
+    Off since PRD v3.35 (2026-12-27, `ExitSettings.breakout_add`): always None, so the bot adds
+    no slice and its build goes on; the replay can switch it back on."""
+    if not settings.breakout_add:
+        return None
     if position.added or position.steps_taken > 0 or position.closing:
         return None
     if len(position.entered) != 1 or len(position.open_slices) != 1:

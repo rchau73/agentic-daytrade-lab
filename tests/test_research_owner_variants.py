@@ -232,12 +232,13 @@ def test_the_last_exit_rides_to_the_next_range() -> None:
     edge (Call 1's top, 46,092); with the variant at the near edge of the range after it (Call 2's
     bottom, 46,407), where it fills on the rise."""
     b = breakout()
-    base = run(b, two_calls(START))
+    add = ReplayConfig(breakout_add=True)  # v3.35 (2026-12-27): the add is off by default
+    base = run(b, two_calls(START), add)
     [t0, *_] = base.filled
     assert len(t0.entries) == 2 and t0.runner_goal is None
     assert max(f.price for f in t0.fills if f.levels == "X5") == pytest.approx(46_092.0)
 
-    on = run(b, two_calls(START), ReplayConfig(runner_to_next_range=True))
+    on = run(b, two_calls(START), replace(add, runner_to_next_range=True))
     [t1, *_] = on.filled
     goal = 46_500.0 * 0.998
     assert t1.runner_goal == pytest.approx(goal)
@@ -322,7 +323,8 @@ def test_the_report_has_the_config_block(tmp_path: Path) -> None:
 
 def test_slice_figures() -> None:
     """Points on the trade's side from the USD-weighted exit, held minutes, stopped or not."""
-    out = run(breakout(), two_calls(START), ReplayConfig(runner_to_next_range=True))
+    on = ReplayConfig(runner_to_next_range=True, breakout_add=True)  # v3.35: the add switched on
+    out = run(breakout(), two_calls(START), on)
     results = ps.slice_results(out.filled)
     assert len(results) == sum(len(t.entries) for t in out.filled)
     t = out.filled[0]

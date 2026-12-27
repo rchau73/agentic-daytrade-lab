@@ -42,6 +42,8 @@ from agentic_daytrade_lab.research.downloads import date_range
 from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.live_candle import SecondBars
 from agentic_daytrade_lab.research.playbook_replay import (
+    V3_34,
+    V3_35_FIELDS,
     Fill,
     HourlyWalls,
     Replay,
@@ -719,9 +721,14 @@ SINGLE_KEY = "playbook-replay-single"
 
 
 def config_name(config: ReplayConfig) -> str:
-    """A run's name from the options it changes: "baseline" when none."""
+    """A run's name from the options it changes: "baseline" when none (v3.35's rules, the
+    bot's); v3.34's first exit and breakout add together are named as one option."""
     parts = []
-    for name, value in config.changed().items():
+    changed = config.changed()
+    if all(getattr(config, n) == getattr(V3_34, n) for n in V3_35_FIELDS):
+        parts.append("v3.34 first exit and breakout add")
+        changed = {k: v for k, v in changed.items() if k not in V3_35_FIELDS}
+    for name, value in changed.items():
         if name == "negative_gamma_buys":
             parts.append(
                 f"negative-gamma buys on flow ≥ {config.negative_gamma_min_net_usd:,.0f} USD"
@@ -762,7 +769,11 @@ def config_name(config: ReplayConfig) -> str:
         elif name == "fee_scope":
             parts.append(f"first exit pays its {value}'s fees")
         elif name == "first_exit_averages":
-            parts.append("first exit at EMA 9 or SMA 20")
+            parts.append("first exit at EMA 9 or SMA 20" if value else "first exit on the ladder")
+        elif name == "pullback_rsi":
+            parts.append(f"pullback slices {'with' if value else 'without'} the RSI table")
+        elif name == "breakout_add":
+            parts.append("the breakout add" if value else "no breakout add")
         elif name == "first_exit_min_profit":
             parts.append(f"first exit gains {value:.2%} beyond its fees")
         elif name == "min_gap_bp":
@@ -777,6 +788,8 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(
                 f"fast exit C: stop {value:g} bp until MFE ≥ {config.fast_release_bp:g} bp"
             )
+        elif name in VOL_STOP_NAMES:  # #313
+            parts.append(VOL_STOP_NAMES[name](config))
         elif name in SLICE_NAMES:  # #304
             parts.append(SLICE_NAMES[name].format(value=value))
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
@@ -791,8 +804,28 @@ SLICE_NAMES = {
     "favour_adds": "favour adds (EMA 9 / SMA 20 pullbacks, 30 s entry)",
     "dca": "DCA both ways",
     "gate_window": "flow gate over the 30 s close",
+    "intra_candle": "touch inside the forming 5-minute candle (#311)",
 }
 """#304's options, named in a run's title."""
+
+
+def _band(c: ReplayConfig) -> str:
+    lo, hi = c.ema9_rsi_band or (0.0, 0.0)
+    return f"EMA 9 RSI {lo:g}-{hi:g} (a sell {100 - hi:g}-{100 - lo:g})"
+
+
+VOL_STOP_NAMES: dict[str, Callable[[ReplayConfig], str]] = {
+    "ema9_rsi_band": _band,
+    "reentry_time_stop": lambda c: "no re-entry time stop",
+    "reentry_min_stop_bp": lambda c: f"re-entry stop ≥ {c.reentry_min_stop_bp:g} bp",
+    "pullback_min_stop_bp": lambda c: f"pullback stop ≥ {c.pullback_min_stop_bp:g} bp",
+    "stop_atr": lambda c: f"stop ≥ {c.stop_atr_k:g} x ATR 14 {c.stop_atr} and the touch candle",
+    "us_open": lambda c: (
+        f"{'only' if c.us_open == 'only' else 'not'} in the first {c.us_open_minutes} min "
+        "after the NYSE open"
+    ),
+}
+"""#313's options, named in a run's title (`stop_atr_k`, `us_open_minutes` with their rule)."""
 
 ENTRY_OPTIONS = frozenset(
     {
@@ -815,6 +848,8 @@ ENTRY_OPTIONS = frozenset(
         "fast_flow_window_s",
         "fast_release_bp",
         "fast_horizon_s",
+        "stop_atr_k",
+        "us_open_minutes",
     }
 )
 """Options named with the rule they tune (`config_name`)."""
@@ -953,6 +988,8 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
             f"({sum(t.all_time_stops_btc for t in filled):+.5f} BTC)."
         )
     lines += ["", fee_line(filled)]
+    if cfg.intra_candle:
+        lines += ["", intra_line(intra_summary(filled))]
     quartile_lines, edges = gap_quartile_lines(filled)
     lines += quartile_lines
     delays = live_delays(filled)
@@ -983,9 +1020,38 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         sidecar["time_stop_all_btc"] = sum(t.all_time_stops_btc for t in filled)
     if cfg.entry_model == "live_candle":
         sidecar["live_delays"] = delay_summary(delays)
+    if cfg.intra_candle:
+        sidecar["intra_candle"] = intra_summary(filled)
     sidecar.update(entry_sidecar)
     sidecar["slice_building"] = build_sidecar
     return "\n".join(lines), sidecar
+
+
+def intra_summary(trades: Sequence[ReplayTrade]) -> dict[str, Any]:
+    """#311: the armings inside the forming candle by kind, the slices they filled, and the
+    repaints (the 5-minute close came back across the average against the trade)."""
+    armed = {k: sum(t.intra_armed.get(k, 0) for t in trades) for k in ("reentry", "pullback")}
+    fills = {k: sum(t.intra_fills.get(k, 0) for t in trades) for k in ("reentry", "pullback")}
+    total = sum(armed.values())
+    repaint = sum(t.intra_repaint for t in trades)
+    return {
+        "armed": armed,
+        "filled": fills,
+        "repaint": repaint,
+        "repaint_filled": sum(t.intra_repaint_filled for t in trades),
+        "repaint_share": repaint / total if total else None,
+    }
+
+
+def intra_line(x: dict[str, Any]) -> str:
+    share = x["repaint_share"]
+    shown = "n/a" if share is None else f"{share:.0%}"
+    return (
+        f"Inside the forming candle (#311): re-entries armed {x['armed']['reentry']} (filled "
+        f"{x['filled']['reentry']}), pullback slices armed {x['armed']['pullback']} (filled "
+        f"{x['filled']['pullback']}); repainted (the close back across the average) "
+        f"{x['repaint']} ({shown}), {x['repaint_filled']} of them after the fill."
+    )
 
 
 def first_exit_bp(t: ReplayTrade) -> float | None:
@@ -1279,11 +1345,12 @@ def run_single(
 ) -> int:
     """One replay of `config` from `first` to `last`, C3-C5 out of the way."""
     live = config.entry_model == "live_candle"
-    inputs = load(store, first, last, seconds=live, flow1s=config.fast_rule.on)
+    seconds = live or config.intra_candle  # #311 reads the touch on the 1 s bars
+    inputs = load(store, first, last, seconds=seconds, flow1s=config.fast_rule.on)
     if not inputs.chains:
         print("no option chains: run `adl-history import` first")
         return 1
-    if live:
+    if seconds:
         have = set(store.days(DERIBIT_PERP_1S, ONE_S))
         missing = [d for d in date_range(first, last) if d not in have]
         print(f"1 s bars: {len(have & set(date_range(first, last)))} days of "
