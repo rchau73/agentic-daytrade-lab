@@ -31,6 +31,8 @@ import { navigate, useLocation } from "./lib/route";
 import { useReview, type ReviewState } from "./lib/useReview";
 import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
 import type { ChartReview } from "./chart/PriceChart";
+import { EventLog, FlowStrip, PlaybackControls } from "./components/ReviewPlayback";
+import type { ReviewPlayer } from "./lib/reviewPlayer";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
@@ -211,6 +213,7 @@ export function App() {
           cases={cases}
           tradingMode={tradingMode}
           search={overviewSearch}
+          visible={route === "overview"}
         />
       </div>
       {route === "detail" && <DetailPage search={search} />}
@@ -230,6 +233,7 @@ function Overview({
   cases,
   tradingMode,
   search,
+  visible,
 }: {
   breakpoint: Breakpoint | null;
   layout: Layout | null;
@@ -238,22 +242,29 @@ function Overview({
   tradingMode: TradingModeState;
   /** The Overview's query: `?trade=&date=` reviews a past trade (#321). */
   search: string;
+  /** Whether the Overview shows (it stays mounted, hidden, under the other pages). */
+  visible: boolean;
 }) {
   const store = useMarket();
   const review = useReview(search);
   const reviewing = review.state === "loading" || review.state === "ready" ? review : null;
+  const player = review.state === "ready" ? review.player : null;
+  // #322: the targets and close known at the playback time; changes only at the trade's events
+  const marks = useSyncExternalStore(player?.subscribe ?? noSubscribe, () => player?.marks ?? null);
+  const reviewFrom = review.state === "ready" ? review.data.window.from : null;
+  const reviewTo = review.state === "ready" ? review.data.window.to : null;
   const chartReview = useMemo<ChartReview | null>(
     () =>
-      review.state === "ready"
-        ? {
-            from: review.data.window.from,
-            to: review.data.window.to,
-            targets: review.frame.targets,
-            closedAt: review.frame.closedAt,
-          }
+      reviewFrom !== null && reviewTo !== null && marks
+        ? { from: reviewFrom, to: reviewTo, targets: marks.targets, closedAt: marks.closedAt }
         : null,
-    [review],
+    [reviewFrom, reviewTo, marks],
   );
+  usePlaybackKeys(visible ? player : null);
+  useEffect(() => {
+    if (!visible) player?.pause(); // another page shows: the playback waits
+  }, [visible, player]);
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const desk = useManualDesk(store);
   const flowStore = useFlow();
   const accountStore = useAccount();
@@ -349,7 +360,7 @@ function Overview({
 
   // On the grid a chart fills its panel; on the phone it keeps the handoff's heights.
   const chart = (tf: Timeframe, panes: boolean, height: string, grip?: ReactNode) => {
-    // #321: the 5 min and 30 s charts frozen on the reviewed trade; the others stay live
+    // #321: the 5 min and 30 s charts on the reviewed trade (#322: played back); the others stay live
     return reviewing !== null && (REVIEW_TIMEFRAMES as readonly Timeframe[]).includes(tf) ? (
       <PriceChart
         key={`review-${tf}`}
@@ -369,6 +380,9 @@ function Overview({
         onWallSet={tf === "5m" ? onWallSet : undefined}
         streamLive={false}
         review={chartReview}
+        footer={
+          player ? tf === "5m" ? <EventLog player={player} reducedMotion={reducedMotion} /> : <FlowStrip player={player} /> : undefined
+        }
       />
     ) : (
     <PriceChart
@@ -549,7 +563,8 @@ function Overview({
   );
 }
 
-/** #321: "Reviewing trade 5994517 · 27/12 04:05 BRT · Back to live", while a trade is reviewed. */
+/** #321: "Reviewing trade 5994517 · 27/12 04:05 BRT · Back to live", while a trade is reviewed;
+ * #322: with the playback's controls once it loaded. */
 function ReviewBanner({ review }: { review: ReviewState }) {
   if (review.state === "none") return null;
   const back = (
@@ -570,20 +585,52 @@ function ReviewBanner({ review }: { review: ReviewState }) {
     review.state === "ready" ? reviewTitle(review.data.review) : `Reviewing trade ${review.ref.trade}`;
   return (
     <div
-      role="status"
       className={`flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border px-3 py-1.5 text-[12px] ${
         review.state === "error" ? "border-warn/60 bg-warn/10" : "border-info/60 bg-info/10"
       }`}
       data-testid="review-banner"
     >
-      <b data-testid="review-title">{title}</b>
-      <span aria-hidden="true">·</span>
-      {back}
-      <span className="text-muted" data-testid="review-detail">
-        {review.state === "ready" && reviewDetail(review.data)}
-        {review.state === "loading" && "Loading the trade, its candles and its walls…"}
-        {review.state === "error" && `Could not load it (${review.failed}); the charts stay live.`}
-      </span>
+      {/* the status apart from the controls: the playback's clock is never read out each frame */}
+      <div role="status" className="flex flex-wrap items-center gap-2">
+        <b data-testid="review-title">{title}</b>
+        <span aria-hidden="true">·</span>
+        {back}
+        <span className="text-muted" data-testid="review-detail">
+          {review.state === "ready" && reviewDetail(review.data)}
+          {review.state === "loading" && "Loading the trade, its candles and its walls…"}
+          {review.state === "error" && `Could not load it (${review.failed}); the charts stay live.`}
+        </span>
+      </div>
+      {review.state === "ready" && <PlaybackControls player={review.player} />}
     </div>
   );
+}
+
+const noSubscribe = () => () => {};
+
+/** #322: the playback's keys while a trade is reviewed and the Overview shows: Space plays or
+ * pauses, ← / → step one 30 s candle, Shift+← / Shift+→ jump to the previous or next bot event.
+ * Keys typed in a field (or Space on a focused button, which presses it) are left alone. */
+function usePlaybackKeys(player: ReviewPlayer | null) {
+  useEffect(() => {
+    if (!player) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      if (target?.closest("dialog")) return;
+      if (event.key === " ") {
+        if (target && ["BUTTON", "A"].includes(target.tagName)) return;
+        event.preventDefault();
+        player.toggle();
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const direction = event.key === "ArrowLeft" ? -1 : 1;
+        if (event.shiftKey) player.jump(direction);
+        else player.step(direction);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [player]);
 }

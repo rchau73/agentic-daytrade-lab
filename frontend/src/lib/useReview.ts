@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { MarketStore } from "./market";
-import { frameStore, loadReview, reviewAt, reviewOf, type ReviewData, type ReviewFrame, type ReviewRef } from "./tradeReview";
+import { animationFrames, ReviewPlayer } from "./reviewPlayer";
+import { loadReview, reviewOf, type ReviewData, type ReviewRef } from "./tradeReview";
 
 /** The Overview's trade review (#321), by the URL: none, loading, ready (the data loaded once,
- * its frame at the window's end and a store holding it) or failed. */
+ * its player, #322, opening at the window's end, and the store it fills) or failed. */
 export type ReviewState =
   | { state: "none" }
   | { state: "loading"; ref: ReviewRef; store: MarketStore }
-  | { state: "ready"; ref: ReviewRef; data: ReviewData; frame: ReviewFrame; store: MarketStore }
+  | { state: "ready"; ref: ReviewRef; data: ReviewData; player: ReviewPlayer; store: MarketStore }
   | { state: "error"; ref: ReviewRef; failed: string };
 
 type Loaded = { key: string; data: ReviewData } | { key: string; failed: string };
@@ -37,15 +38,14 @@ export function useReview(search: string): ReviewState {
   }, [ref]);
   const current = loaded !== null && loaded.key === key ? loaded : null;
   const data = current && "data" in current ? current.data : null;
-  // #321 draws the frame at the window's end; a playback would move this time
-  const frame = useMemo(() => (data ? reviewAt(data, data.window.to) : null), [data]);
-  // a fresh empty store per trade while it loads ("Loading the 5 min history…"), then the frame's
-  const store = useMemo(
-    () => (ref !== null && frame && data ? frameStore(frame, data.review.asset) : new MarketStore()),
-    [frame, data, ref],
-  );
+  // #322: one player per loaded trade, opening paused at the window's end (#321's frame); its
+  // clock stops when the review goes away
+  const player = useMemo(() => (data ? new ReviewPlayer(data, animationFrames) : null), [data]);
+  useEffect(() => (player ? () => player.stop() : undefined), [player]);
+  // a fresh empty store per trade while it loads ("Loading the 5 min history…"), then the player's
+  const store = useMemo(() => (ref !== null && player ? player.store : new MarketStore()), [player, ref]);
   if (ref === null) return { state: "none" };
   if (current && "failed" in current) return { state: "error", ref, failed: current.failed };
-  if (data && frame) return { state: "ready", ref, data, frame, store };
+  if (data && player) return { state: "ready", ref, data, player, store };
   return { state: "loading", ref, store };
 }

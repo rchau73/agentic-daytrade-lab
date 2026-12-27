@@ -1,6 +1,6 @@
 // #321: a trade clicked on the Performance page opens the Overview with the 5 min and 30 s
-// charts frozen on it (its entries, exits, stops and targets), a banner, "Back to live", and the
-// browser's Back. Against the mocked API (e2e/fixtures.ts); what the charts drew is read from
+// charts on it (its entries, exits, stops and targets), a banner, "Back to live", and the
+// browser's Back; #322: its playback (events, steps, play and pause). Against the mocked API (e2e/fixtures.ts); what the charts drew is read from
 // their test hook.
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
@@ -62,7 +62,7 @@ test("Scenario: open a past trade, then back to live", async ({ page }) => {
   // Given the Performance page shows trade 5992083, when I click it
   await page.getByTestId("review-5992083").click();
 
-  // Then the Overview opens frozen on it, with its banner in BRT
+  // Then the Overview opens on it (paused at the window's end), with its banner in BRT
   await expect(page).toHaveURL(/\/\?trade=5992083&date=2026-12-18$/);
   expect(asked).toEqual(["?trade=5992083&date=2026-12-18"]);
   const banner = page.getByTestId("review-banner");
@@ -86,6 +86,27 @@ test("Scenario: open a past trade, then back to live", async ({ page }) => {
   expect(thirty.targets[1]?.points.at(-1)).toEqual({ time: T + 1200, price: 98_660 });
   await expect.poll(async () => (await page.evaluate(() => window.__adlCharts?.["5m"]?.trades() ?? null))?.targets.length).toBe(2);
   await page.screenshot({ path: "test-results/review-mode.png" });
+
+  // #322: it opens paused at the window's end; "previous event" walks back through the journal,
+  // and nothing after the playback time is drawn
+  await expect(page.getByTestId("playback-time")).toHaveText("10:50:01 BRT");
+  await page.getByTestId("playback-prev-event").click(); // 10:20:00: the stop fired
+  await page.getByTestId("playback-prev-event").click(); // 10:15:00: X2 moved
+  await expect(page.getByTestId("playback-time")).toHaveText("10:15:00 BRT");
+  await expect(page.getByTestId("event-log-latest")).toHaveText("10:15:00 X2 moved to 98,660.0");
+  await expect.poll(async () => (await drawn())?.markers.map((m) => m.text)).toEqual(["Look to buy", "E1", "X1"]);
+  await expect.poll(async () => (await drawn())?.targets.map((t) => t.points.at(-1)?.price)).toEqual([98_640, 98_660]);
+  // Given it is paused, when I press → it steps one 30 s candle; Space plays at the speed chosen
+  await page.getByTestId("playback-speed-20").click();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("playback-time")).toHaveText("10:15:30 BRT");
+  await page.getByTestId("review-title").click(); // focus off the buttons: Space is the page's
+  await page.keyboard.press(" ");
+  await expect(page.getByTestId("playback-play")).toHaveText("❚❚ Pause");
+  await expect(page.getByTestId("playback-time")).not.toHaveText("10:15:30 BRT");
+  await page.keyboard.press(" ");
+  await expect(page.getByTestId("playback-play")).toHaveText("▶ Play");
+  await expect(page.getByTestId("flow-strip")).toBeVisible();
 
   // When I click "Back to live", both charts stream again, and Back returns to the review
   await page.getByTestId("review-back").click();
