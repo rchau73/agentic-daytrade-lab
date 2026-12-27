@@ -6,6 +6,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from agentic_daytrade_lab.bot.bot_orders import _entry_kind, _entry_order
 from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.manual_channel import Channel
@@ -20,6 +22,17 @@ from agentic_daytrade_lab.monitor.schema import (
 from agentic_daytrade_lab.trading import reentry
 from tests.test_bot import NOON, RUN, World, open_trade, run
 from tests.test_manual import command, fill_stop_limit, fresh_state, market_5m, monitor, started
+
+
+@pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
 
 NOW = NOON + timedelta(minutes=3)
 

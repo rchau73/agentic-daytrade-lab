@@ -1614,7 +1614,7 @@ class Bot:
             working=working,
             gate=gate.go,
             settings=self.reentry_settings,
-            x5_taken=exits.X5 in position.used,  # #267
+            x5_taken=exits.reached_x5(position.used),  # #267; v3.42's wall ladder
             x5=trade.x5,
         )
         if check.signal is None:
@@ -1724,7 +1724,7 @@ class Bot:
             return "no slice open"
         if len(position.open_slices) + working >= settings.max_slices:
             return f"{settings.max_slices} slices"
-        if exits.X5 in position.used:
+        if exits.reached_x5(position.used):
             return "after X5"
         return None
 
@@ -2100,7 +2100,7 @@ class Bot:
         if count + working >= most:
             return limit, stop, 0.0, f"{most} slices"
         on_30s = isinstance(check, reentry.Signal) and check.on_30s
-        if again and on_30s and exits.X5 in position.used:
+        if again and on_30s and exits.reached_x5(position.used):
             return limit, stop, 0.0, "after X5: no re-entry"
         if again and not reentry.safe_trigger(trade.direction, price, stop):
             return limit, stop, 0.0, f"the price {price:g} is past its stop {stop:g}"

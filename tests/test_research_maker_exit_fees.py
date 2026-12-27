@@ -53,7 +53,10 @@ def test_the_defaults_are_section_6_as_written() -> None:
             assert exit_fees(p, p.slices[0], price, V3_34) == round_trip_fees(p, price)
     # the replay's settings are the bot's but for the replay's own fee quote
     replay = Replay(series_of(breakout()), WALLS, DVOL_T, DVOL)
-    assert replay.exit_settings == replace(DEFAULT_EXIT_SETTINGS, taker_fee=0.0005)
+    # but the wall ladder (PRD v3.42): the replay keeps X5 until a study replays it
+    assert replay.exit_settings == replace(
+        DEFAULT_EXIT_SETTINGS, taker_fee=0.0005, wall_ladder=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -190,7 +193,8 @@ def test_d_needs_the_slices_entry_fee_and_a_minimal_profit() -> None:
     big = position(n=5)
     assert pays_fees(big, big.slices[0], 40_040.1, D)
     assert not pays_fees(big, big.slices[0], 40_040.1, V3_34)  # v3.34's: ~ 5 x 0.1 %
-    assert replace(DEFAULT_EXIT_SETTINGS, version=D.version) == D  # v3.35: D is the default
+    # v3.35: D is the default (v3.42 adds the wall ladder on top)
+    assert replace(DEFAULT_EXIT_SETTINGS, version=D.version, wall_ladder=False) == D
 
 
 def test_d_takes_the_first_exit_at_an_average_not_a_nearer_vwap() -> None:

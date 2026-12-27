@@ -144,6 +144,21 @@ EPSILON = 1e-9
 X1, X2, X3, X4, X5 = "X1", "X2", "X3", "X4", "X5"
 LADDER = (X1, X2, X3, X4)
 """The levels a 5-minute close reads, in the ladder's order. X5 is the next wall range."""
+X5_EDGE, X5_WALL = "X5-edge", "X5-wall"
+X6_EDGE, X6_WALL, X6 = "X6-edge", "X6-wall", "X6"
+WALL_LADDER = (X5_EDGE, X5_WALL, X5, X6_EDGE, X6_WALL, X6)
+"""PRD v3.42 (2026-12-27, `decisions/2026-12-27-wall-exit-ladder.md`): the exits after X1-X4
+climb the next wall ranges: X5's range's near edge (its bottom for a long), its wall (the
+range's middle), its far edge (X5), then the same three levels of the range after it (X6)."""
+X5_FAMILY = frozenset(WALL_LADDER)
+
+
+def reached_x5(used: frozenset[str] | set[str]) -> bool:
+    """The trade took an exit in the next wall range or beyond (X5's range, v3.42's ladder):
+    the runner's phase may start and no re-entry follows (2026-12-24)."""
+    return bool(X5_FAMILY & set(used))
+
+
 MERGEABLE = (X1, X2, X3)
 """EMA 9, SMA 20 and VWAP: the levels that merge when close (PRD §5)."""
 RUNNER = "runner"
@@ -218,7 +233,10 @@ class ExitSettings:
     """§6 since v3.35 (2026-12-27): no breakout add, so a 30 s close outside the range in the
     trade's favour adds no slice and does not end the build. True: the add of #210 (v3.24-v3.34),
     kept for the replay's comparisons."""
-    version: str = "2026-12-27-first-exit-at-the-averages-and-no-breakout-add"
+    wall_ladder: bool = True
+    """§6 since v3.42 (2026-12-27): the exits after X1-X4 take `WALL_LADDER`'s levels in order,
+    one slice each. False: every one of them rests at X5 (v3.24-v3.41), for the replay."""
+    version: str = "2026-12-27-wall-exit-ladder"
     """The decision these defaults implement (`docs/product/decisions/`)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
 
@@ -547,7 +565,11 @@ def has_runner(position: Position, settings: ExitSettings = DEFAULT_EXIT_SETTING
 
 def runner_phase(position: Position, settings: ExitSettings = DEFAULT_EXIT_SETTINGS) -> bool:
     """X5 is taken and the runner is all that is left."""
-    return has_runner(position, settings) and X5 in position.used and len(position.open_slices) == 1
+    return (
+        has_runner(position, settings)
+        and reached_x5(position.used)
+        and len(position.open_slices) == 1
+    )
 
 
 def limit_price(side: Side, level: float, tick: float) -> float:
@@ -571,6 +593,7 @@ def resting_exits(
     found = _level_prices(position, market)
     if position.x5 is not None:
         found[X5] = _far(side, position.x5)
+    found.update({t.levels[0]: t.price for t in wall_levels(position, market, settings)})
     out: list[RestingExit] = []
     by_label = {s.label: s for s in position.open_slices}
     held: set[str] = set()
@@ -635,6 +658,11 @@ def _assign(
         if at:
             ladder = ladder[at[0] :]
     x5 = None if position.x5 is None else Target((X5,), _far(side, position.x5))
+    walls = [
+        t
+        for t in wall_levels(position, market, settings)
+        if pays_fees(position, rest[0], t.price, settings)
+    ]
     if first and len(position.open_slices) == 1 and not has_runner(position, settings):
         x4 = [t for t in ladder if t.levels == (X4,)]
         if x4:
@@ -642,13 +670,46 @@ def _assign(
         return [(rest[0], x5, "one slice: no fee-paying X4, the next wall range")]
     out: list[tuple[Slice, Target | None, str]] = []
     k = len(rest)
+    w = 0  # the wall ladder's next level (v3.42)
     for i, s in enumerate(rest):
         if i < k - 1 and i < len(ladder):
             why = "the first level paying the fees" if first and i == 0 else "the next level"
             out.append((s, ladder[i], why))
+        elif settings.wall_ladder and walls:
+            out.append((s, walls[min(w, len(walls) - 1)], "the wall ladder: the next wall level"))
+            w += 1
         else:
             out.append((s, x5, "the last exit: the next wall range"))
     return out
+
+
+def wall_levels(
+    position: Position, market: Market5m, settings: ExitSettings = DEFAULT_EXIT_SETTINGS
+) -> list[Target]:
+    """v3.42's wall ladder (`WALL_LADDER`): X5's range's near edge, its wall (the middle), its
+    far edge (X5), then the range after it, in the order price meets them; a level used, behind
+    the entry, or that the 5-minute close has reached is skipped. Off, or no X5: []."""
+    if not settings.wall_ladder or position.x5 is None:
+        return []
+    side = position.side
+    found: list[tuple[str, float]] = []
+    for names, r in (
+        ((X5_EDGE, X5_WALL, X5), position.x5),
+        ((X6_EDGE, X6_WALL, X6), position.beyond_x5),
+    ):
+        if r is None:
+            continue
+        found += [
+            (names[0], _near(side, r)),
+            (names[1], (r[0] + r[1]) / 2),
+            (names[2], _far(side, r)),
+        ]
+    entry = position.average_entry
+    return [
+        Target((n,), p)
+        for n, p in found
+        if n not in position.used and _beyond(side, p, entry) and _beyond(side, p, market.close)
+    ]
 
 
 def _ordered(position: Position) -> list[Slice]:
@@ -737,7 +798,7 @@ def on_exit_fill(
         current=levels,
         closing=closing,
     )
-    if X5 in levels and after.runner_target is None:
+    if reached_x5(set(levels)) and after.runner_target is None:
         after = replace(after, runner_target=after.beyond_x5)
     exit_step = ExitStep(
         step=step,

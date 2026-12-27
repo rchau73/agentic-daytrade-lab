@@ -11,6 +11,7 @@ import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from pydantic import SecretStr
 
 from agentic_daytrade_lab.bot.control import Control
@@ -31,6 +32,17 @@ from agentic_daytrade_lab.trading import exits
 from agentic_daytrade_lab.trading.entries import Build
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 from tests.test_bot import book
+
+
+@pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
 
 FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)

@@ -40,6 +40,12 @@ export const LEVEL_NAMES: Readonly<Record<string, string>> = {
   X3: "VWAP",
   X4: "swing",
   X5: "wall range",
+  // PRD v3.42's wall ladder (`trading/exits.py` WALL_LADDER): the next ranges' levels
+  "X5-edge": "next range edge",
+  "X5-wall": "next wall",
+  "X6-edge": "range after edge",
+  "X6-wall": "range after wall",
+  X6: "range after",
 };
 
 /** "X2 SMA 20"; merged levels "X1 EMA 9 + X2 SMA 20"; none: "". */

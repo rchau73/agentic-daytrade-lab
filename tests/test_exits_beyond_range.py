@@ -27,6 +27,17 @@ from agentic_daytrade_lab.trading.exits import (
 )
 from tests.test_exits import V3_34
 
+
+@pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
+
 T0 = datetime(2026, 12, 22, 20, 25, tzinfo=UTC)
 PUT_RANGE = (46_360.0, 46_640.0)  # the long's entry range (the issue's example)
 CALL_RANGE = (47_400.0, 47_600.0)  # the short's entry range

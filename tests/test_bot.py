@@ -39,6 +39,16 @@ from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 
 
 @pytest.fixture(autouse=True)
+def _the_v3_41_last_exit_at_x5(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These scenarios were written for the last exits at X5 (v3.24-v3.41). PRD v3.42
+    (2026-12-27) spreads them over the next wall ranges by default (`wall_ladder`); the
+    scenarios keep X5, and `tests/test_wall_exit_ladder.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import exits as _exits
+
+    monkeypatch.setitem(vars(_exits.DEFAULT_EXIT_SETTINGS), "wall_ladder", False)
+
+
+@pytest.fixture(autouse=True)
 def _the_2026_12_18_dca_order(monkeypatch: pytest.MonkeyPatch) -> None:
     """These bot scenarios were written for the 2026-12-18 DCA order (E2-E5 only beyond the
     previous fill against the trade). PRD v3.40 (2026-12-27) removed it by default; the
