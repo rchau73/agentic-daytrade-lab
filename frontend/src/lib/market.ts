@@ -137,6 +137,24 @@ export class MarketStore {
     this.commit(tf, { bars, loaded: true, reset: true });
   }
 
+  /** #322: the trade playback's candles for one timeframe, replacing the series outright: a
+   * seek back drops the bars after the new time (`loadHistory` would keep them). */
+  replaceHistory(history: CandleHistory): void {
+    this.index[history.tf] = new Map();
+    this.loadHistory(history);
+  }
+
+  /** #322: the trade playback's walls rows, replacing the list outright. */
+  replaceWalls(walls: WallsData[]): void {
+    this.setWalls(walls);
+  }
+
+  /** #322: the trade playback's marks, replacing the list outright. */
+  replaceTradeEvents(events: TradeEventData[]): void {
+    this.trades = { ...this.trades, events, revision: this.trades.revision + 1 };
+    this.emit();
+  }
+
   /** `GET /api/walls`: the window's rows, merged with any the stream already sent. */
   loadWalls(history: WallsHistory): void {
     this.setWalls(mergeWalls(this.levels.walls, history.walls));

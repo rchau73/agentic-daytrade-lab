@@ -56,6 +56,8 @@ interface Props {
    * trade's target changes and its close. `store` then holds the review's frame, not the live
    * stream; the live bot lines are not drawn. Absent: the live chart, as before. */
   review?: ChartReview | null;
+  /** #322: under the chart (the review's event log and 30 s flow); absent: nothing. */
+  footer?: ReactNode;
 }
 
 export interface ChartReview {
@@ -90,6 +92,7 @@ export function PriceChart({
   desk: deskProp,
   streamLive = true,
   review = null,
+  footer,
 }: Props) {
   const desk = drawsManual(tf) ? deskProp : undefined;
   const drawsProfile = profileOn(tf);
@@ -281,7 +284,7 @@ export function PriceChart({
         </span>
         {review && (
           <span className="rounded-full border border-info/60 px-1.5 text-info" data-testid={`review-chip-${tf}`}>
-            Review · frozen
+            Review · replay
           </span>
         )}
         {late && sigmaShown && (
@@ -404,6 +407,7 @@ export function PriceChart({
           </div>
         )}
       </div>
+      {footer}
     </section>
   );
 }

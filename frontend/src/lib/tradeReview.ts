@@ -7,8 +7,13 @@
 // (`GET /api/candles?from=&to=`), the walls of the window (`GET /api/walls?from=&to=`) and the
 // volume profile as it stood at the first fill (`GET /api/volume-profile?at=`). Everything the
 // charts draw comes from `reviewAt(data, t)`: the candles, indicators, walls, markers, stops and
-// targets known at `t`. The review calls it with `t` = the window's end; a later playback (the
-// story after #321) moves `t` without loading anything again.
+// targets known at `t`. The review opens with `t` = the window's end; the playback (#322,
+// `lib/reviewPlayer.ts`) only moves `t`, without loading anything again.
+//
+// "Known at `t`" (#322): a candle shows once it closed (start + its step ≤ `t`), with its stored
+// indicators; the 5 min candle still forming at `t` is built from the 30 s candles already closed
+// inside it (no 1 s bars are served), with no indicator; a swing shows only once the candles that
+// confirm it closed. Nothing from after `t` leaks into the frame.
 //
 // Missing candles stay missing: the frame only cuts what the server sent, never fills a gap.
 import type {
@@ -33,8 +38,14 @@ export type ReviewTimeframe = (typeof REVIEW_TIMEFRAMES)[number];
 /** The window: an hour before the first fill (or the decision), 30 min after the close. */
 export const BEFORE_S = 3600;
 export const AFTER_S = 1800;
-/** The 5 min chart loads a little more around it, to pan to (the frame still opens on the window). */
-export const LOAD_MARGIN_S: Record<ReviewTimeframe, number> = { "5m": 2 * 3600, "30s": 0 };
+/** The 5 min chart loads a little more around it, to pan to (the frame still opens on the window);
+ * the 30 s chart one 5 min candle more, so the 5 min candle forming at the window's start is
+ * built whole (#322). */
+export const LOAD_MARGIN_S: Record<ReviewTimeframe, number> = { "5m": 2 * 3600, "30s": 300 };
+/** Each review chart's candle, in seconds. */
+export const STEP_S: Record<ReviewTimeframe, number> = { "5m": 300, "30s": 30 };
+/** The candles after a swing that confirm it (`IndicatorData.swing`: 5 on 5 min, 2 on 30 s). */
+export const SWING_LAG: Record<ReviewTimeframe, number> = { "5m": 5, "30s": 2 };
 
 const TRADE_ID = /^\d{1,20}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -90,19 +101,88 @@ export interface ReviewFrame {
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-/** The candles and indicators that started before `t`: nothing after it, no gap filled. */
-function historyAt(history: CandleHistory, t: number): CandleHistory {
-  const before = (x: CandleData | IndicatorData) => toTime(x.start) < t;
-  return { ...history, candles: history.candles.filter(before), indicators: history.indicators.filter(before) };
+/** When a candle (or its indicator) is known: at its close. */
+export function closesAt(start: string, tf: ReviewTimeframe): number {
+  return toTime(start) + STEP_S[tf];
+}
+
+/** When an indicator's swing is known: once the candles confirming it closed. */
+export function swingKnownAt(start: string, tf: ReviewTimeframe): number {
+  return toTime(start) + (SWING_LAG[tf] + 1) * STEP_S[tf];
+}
+
+/** An indicator as known at `t`: its swing hidden until confirmed. */
+export function indicatorAt(indicator: IndicatorData, tf: ReviewTimeframe, t: number): IndicatorData {
+  return indicator.swing !== null && swingKnownAt(indicator.start, tf) > t ? { ...indicator, swing: null } : indicator;
+}
+
+/** The 5 min candle forming at `t`, built from the 30 s candles closed inside it: open of the
+ * first, high and low of all, close of the last, volumes summed; null when none closed yet, or
+ * when the server has no 5 min candle there (a gap stays a gap). */
+export function formingCandle(fives: readonly CandleData[], thirties: readonly CandleData[], t: number): CandleData | null {
+  const five = fives.find((c) => toTime(c.start) < t && t < closesAt(c.start, "5m"));
+  if (!five) return null;
+  const from = toTime(five.start);
+  const inside = thirties.filter((c) => toTime(c.start) >= from && closesAt(c.start, "30s") <= t && toTime(c.start) < from + STEP_S["5m"]);
+  return buildForming(five, inside);
+}
+
+/** The forming candle from its closed 30 s candles, oldest first (null for none). */
+export function buildForming(five: CandleData, inside: readonly CandleData[]): CandleData | null {
+  const first = inside[0];
+  const last = inside.at(-1);
+  if (!first || !last) return null;
+  let high = -Infinity;
+  let low = Infinity;
+  let volume = 0;
+  let buy = 0;
+  let sell = 0;
+  let btc = 0;
+  for (const c of inside) {
+    high = Math.max(high, c.high);
+    low = Math.min(low, c.low);
+    volume += c.volume;
+    buy += c.buy_volume;
+    sell += c.sell_volume;
+    btc += c.volume_btc;
+  }
+  return {
+    tf: five.tf,
+    start: five.start,
+    open: first.open,
+    high,
+    low,
+    close: last.close,
+    volume,
+    buy_volume: buy,
+    sell_volume: sell,
+    volume_btc: btc,
+    closed: false,
+  };
+}
+
+/** The closed candles and their indicators at `t` (swings as known then): nothing after it, no
+ * gap filled. */
+function historyAt(history: CandleHistory, tf: ReviewTimeframe, t: number): CandleHistory {
+  return {
+    ...history,
+    candles: history.candles.filter((c) => closesAt(c.start, tf) <= t),
+    indicators: history.indicators.filter((i) => closesAt(i.start, tf) <= t).map((i) => indicatorAt(i, tf, t)),
+  };
 }
 
 /** The one "as of `t`" function: the candles, indicators, walls, marks and target changes known
- * at `t`. #321 calls it with the window's end. */
+ * at `t`. The review opens at the window's end; the playback (#322) moves `t`. */
 export function reviewAt(data: ReviewData, t: number): ReviewFrame {
   const closed = data.review.closed_at === null ? null : toTime(data.review.closed_at);
+  const five = historyAt(data.candles["5m"], "5m", t);
+  const forming = formingCandle(data.candles["5m"].candles, data.candles["30s"].candles, t);
   return {
     t,
-    candles: { "5m": historyAt(data.candles["5m"], t), "30s": historyAt(data.candles["30s"], t) },
+    candles: {
+      "5m": forming ? { ...five, candles: [...five.candles, forming] } : five,
+      "30s": historyAt(data.candles["30s"], "30s", t),
+    },
     walls: data.walls.walls.filter((w) => toTime(w.computed_at) <= t),
     events: data.review.events.filter((e) => toTime(e.time) <= t),
     targets: data.review.targets.filter((c) => toTime(c.time) <= t),
@@ -183,7 +263,7 @@ export function reviewDetail(data: ReviewData): string {
     r.mode === "test" ? "Test trade" : null,
     side,
     span,
-    "the 5 min and 30 s charts are frozen on it; the rest of the page is live",
+    "the 5 min and 30 s charts replay it; the rest of the page is live",
     missing.length ? `no ${missing.join(" or ")} candles kept for this window (the monitor keeps 7 days)` : null,
     "the day σ lines are not drawn (no history)",
     data.profile?.found ? "volume profile as of the first fill" : null,

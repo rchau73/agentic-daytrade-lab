@@ -608,7 +608,16 @@ export class ChartController {
     this.price = series.bars.findLast((b) => b.candle)?.candle?.close ?? null;
     this.levels.setContext(this.price, this.levelsData?.sigma ?? null);
     const last = series.bars.at(-1);
-    if (!last) return;
+    if (!last) {
+      // #322: a playback seeking back before its first candle empties the chart
+      if (full) {
+        for (const s of [this.candles, ...this.lines.values(), this.volume, this.delta]) s?.setData([]);
+        this.drawMarkers();
+        this.drawStops();
+        this.drawTargets();
+      }
+      return;
+    }
     // #218: a full redraw after the chart was framed (a reconnect reloads the history) keeps the
     // zoom the owner had.
     const kept = full && this.framed ? this.currentView() : null;
