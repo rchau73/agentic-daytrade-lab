@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CandleData, CandleHistory, IndicatorData, TradeEventData, TradeReview, TradeTargetChange } from "../schema";
+import type { CandleData, FlowStateChange, CandleHistory, IndicatorData, TradeEventData, TradeReview, TradeTargetChange } from "../schema";
 import {
   advance,
   countAtOrBefore,
@@ -52,6 +52,7 @@ const REVIEW: TradeReview = {
   ],
   days_read: ["2026-12-27"],
   as_of: "2026-12-27T12:00:00.000Z",
+  flow_states: [],
 };
 
 function candle(tf: "5m" | "30s", start: number, close: number): CandleData {
@@ -229,6 +230,29 @@ describe("the bot's events to jump between", () => {
       "X1 moved to 87,080.0",
       "X1 filled at 87,000.0",
     ]);
+  });
+
+  it("logs the journaled flow state changes in time order, with their evidence (#325)", () => {
+    const change = (time: string, state: FlowStateChange["state"], previous: FlowStateChange["previous"], rr: number | null) => ({
+      time, at: time, direction: "buy" as const, state, previous, score: 0, evidence: [`evidence ${state}`],
+      target: null, stop: null, reward_pts: null, risk_pts: null, rr,
+    });
+    const review = {
+      ...REVIEW,
+      flow_states: [change("2026-12-27T07:05:30.000Z", "neutral", null, null), change("2026-12-27T07:07:00.000Z", "against", "neutral", 0.62)],
+    };
+    const lines = logLines(review);
+    expect(lines.map((l) => l.text)).toEqual([
+      "Look to buy at 87,000.0",
+      "Flow neutral",
+      "E1 filled 200 USD at 87,000.0",
+      "Stop at 86,900.0",
+      "X1 placed at 87,100.0",
+      "Flow against (was neutral) · rr 0.62",
+      "X1 moved to 87,080.0",
+      "X1 filled at 87,000.0",
+    ]);
+    expect(lines.find((l) => l.text.startsWith("Flow against"))?.reason).toBe("evidence against");
   });
 });
 

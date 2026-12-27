@@ -8,7 +8,9 @@ on it. The candles and the walls come from the history APIs (`/api/candles`, `/a
   resting stops), as the live stream sends them (`trades.trade_event`);
 - every change of its exit targets: the `exit order` lines (`place`, `move`, `cancel`, `skip`)
   and the closing `fill` lines, so the page can draw each target as a step line over time;
-- its `trade` line (side, rule, the decision's time and reason) and its `trade closed` line.
+- its `trade` line (side, rule, the decision's time and reason) and its `trade closed` line;
+- its `flow state` lines (#325): each change of its flow state in shadow, with the evidence and
+  the risk/return left, for the playback's event log.
 
 **Bounded.** It never scans the history: it reads the day asked (the trade's closing day, as the
 Performance page gives it) and, only until it finds the trade's first line, at most
@@ -24,6 +26,7 @@ from typing import Any
 from agentic_daytrade_lab.bot.journal import (
     EXIT_ORDER,
     FILL,
+    FLOW_STATE,
     MARK,
     TEST_MODE,
     TRADE,
@@ -31,6 +34,8 @@ from agentic_daytrade_lab.bot.journal import (
     BotJournal,
 )
 from agentic_daytrade_lab.monitor.schema import (
+    FlowStateChange,
+    FlowStateName,
     TradeEventData,
     TradeReview,
     TradeTargetAction,
@@ -98,6 +103,7 @@ def review(
     """The review of one trade from its journal lines, oldest first."""
     events: list[TradeEventData] = []
     targets: list[TradeTargetChange] = []
+    flow_states: list[FlowStateChange] = []
     fills: list[datetime] = []
     opened: dict[str, Any] | None = None
     closed_at: datetime | None = None
@@ -113,6 +119,10 @@ def review(
             data = trade_event(record)
             if data is not None:
                 events.append(data)
+        elif event == FLOW_STATE:
+            state = _flow_state(record)
+            if state is not None:
+                flow_states.append(state)
         elif event == EXIT_ORDER:
             change = _exit_order(record)
             if change is not None:
@@ -127,6 +137,7 @@ def review(
                     targets.append(change)
     events.sort(key=lambda e: e.time)
     targets.sort(key=lambda t: t.time)
+    flow_states.sort(key=lambda f: f.time)
     if not fills:  # an older journal: the marks' times
         fills = [e.time for e in events if e.kind in ("entry", "exit")]
     side = None
@@ -150,6 +161,7 @@ def review(
         targets=targets,
         days_read=[d.isoformat() for d in days],
         as_of=now,
+        flow_states=flow_states,
     )
 
 
@@ -212,6 +224,39 @@ def _exit_fill(record: dict[str, Any], at: datetime | None) -> TradeTargetChange
         )
     except (TypeError, ValueError):
         log.warning("skipped a fill line it cannot read")
+        return None
+
+
+FLOW_STATES: dict[str, FlowStateName] = {
+    "for": "for", "neutral": "neutral", "turning": "turning", "against": "against",
+}  # fmt: skip
+
+
+def _flow_state(record: dict[str, Any]) -> FlowStateChange | None:
+    """A `flow state` line (#325) as the review's change; None for a line it cannot read."""
+    at = _time(record.get("time"))
+    state = FLOW_STATES.get(str(record.get("state")))
+    direction = record.get("direction")
+    if at is None or state is None or direction not in ("buy", "sell"):
+        log.warning("skipped a flow state line it cannot read")
+        return None
+    try:
+        return FlowStateChange(
+            time=at,
+            at=_time(record.get("at")),
+            direction="buy" if direction == "buy" else "sell",
+            state=state,
+            previous=FLOW_STATES.get(str(record.get("previous"))),
+            score=_float(record.get("score")),
+            evidence=[str(e) for e in record.get("evidence") or []],
+            target=_float(record.get("target")),
+            stop=_float(record.get("stop")),
+            reward_pts=_float(record.get("reward_pts")),
+            risk_pts=_float(record.get("risk_pts")),
+            rr=_float(record.get("rr")),
+        )
+    except (TypeError, ValueError):
+        log.warning("skipped a flow state line it cannot read")
         return None
 
 
