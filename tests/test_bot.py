@@ -368,7 +368,10 @@ def test_a_full_trade_on_testnet(tmp_path: Path) -> None:
         assert reason in capped["reason"]
         assert [p["label"] for p in entries] == [f"adl-{RUN}-{trade.trade}-{n}" for n in (1, 2, 3)]
         [edit] = entry_edits(world)  # slice 1 moved to the next close
-        assert (edit["trigger_price"], edit["price"]) == (43_550.0, 43_552.0)
+        assert (edit["trigger_price"], edit["price"]) == (
+            43_550.0,
+            43_560.0,
+        )  # 10-point slip (v3.41)
         # C7: each fill has its reduce-only stop at the trade's one stop (#149): the history has
         # no 5-minute swing low below the close, so the edge, the bottom - half-width 200
         [opened] = world.events("trade")

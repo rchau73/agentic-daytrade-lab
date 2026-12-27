@@ -208,7 +208,7 @@ def test_slices_only_below_the_previous_fill() -> None:
     assert later.commands == ()
 
     lower = at_close(higher.build, candle(build.decided_at, 2, 45_610.0))
-    assert placed(lower) == [PlaceSlice(1, 2, "buy", AMOUNT, 45_610.0, 45_612.0, 45_462.0)]
+    assert placed(lower) == [PlaceSlice(1, 2, "buy", AMOUNT, 45_610.0, 45_620.0, 45_462.0)]
     assert [e.kind for e in lower.events] == [SLICE]
 
 
@@ -367,9 +367,9 @@ def test_a_higher_30s_close_leaves_the_working_order_alone() -> None:
     assert higher.events[0].reason.endswith("(DCA): the working stop stays where it is")
 
     lower = at_close(higher.build, candle(build.decided_at, 3, 45_600.0))
-    assert lower.commands == (MoveSlice(1, 2, 45_600.0, 45_602.0, 45_462.0),)
+    assert lower.commands == (MoveSlice(1, 2, 45_600.0, 45_610.0, 45_462.0),)
     up = at_close(lower.build, candle(build.decided_at, 4, 45_615.0))
-    assert up.commands == (MoveSlice(1, 2, 45_615.0, 45_617.0, 45_462.0),)
+    assert up.commands == (MoveSlice(1, 2, 45_615.0, 45_625.0, 45_462.0),)
     assert [e.kind for e in up.events] == [MOVED]
 
 
