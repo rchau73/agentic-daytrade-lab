@@ -103,7 +103,8 @@ those 90 s leaves the slice to its stop and exits. `rules="v3.30"` keeps #262's 
 5-minute close.
 
 **The touch inside the forming 5-minute candle (v3.37, #311, `trading/intra_candle.py`,
-`ReentrySettings.intra_candle`, on by default).** At each 5-minute close of an open trade the bot
+`ReentrySettings.intra_candle`, off by default since 2026-12-27, the owner).** At each
+5-minute close of an open trade the bot
 seeds the forming candle once (`intra_candle.seed_at`: the last EMA 9, the last 19 closes' sum,
 the RSI's Wilder averages, the strong-trend and lateral tests on the closed candles). Inside the
 candle, at most once a second, each flow second the tick already read (the build's gate; no read

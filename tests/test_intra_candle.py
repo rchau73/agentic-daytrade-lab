@@ -61,6 +61,13 @@ def walk(n: int, seed: int = 7) -> list[Candle]:
     return out
 
 
+def intra_on(monkeypatch: pytest.MonkeyPatch, settings: ReentrySettings | None = None) -> None:
+    """The touch is off by default since 2026-12-27 (the owner); the bot scenarios turn it on in
+    the bot's default settings, which seed the forming candle at the 5-minute close."""
+    base = settings or reentry.DEFAULT_REENTRY
+    monkeypatch.setattr(reentry, "DEFAULT_REENTRY", base.model_copy(update={"intra_candle": True}))
+
+
 def check_v337(*args: Any, **kw: Any) -> intra_candle.Check:
     """v3.38: these scenarios read v3.37's RSI table (EMA 9 >= 65 / <= 35, `reentry.V3_37`); U1's
     band (50-60 / 40-50) on the forming RSI is `test_u1_*` below."""
@@ -211,9 +218,11 @@ def test_a_pullback_slice_armed_inside_keeps_its_25_bp_stop() -> None:
     assert stop == reentry.fill_stop(watch, 0.5, 25.0) == 49_353.5
 
 
-def test_the_setting_is_on_by_default() -> None:
-    assert ReentrySettings().intra_candle is True
-    # v3.38: U1's version string, with the forming-candle touch still on
+def test_the_setting_is_off_by_default() -> None:
+    """The owner, 2026-12-27: U1 goes live with the touch inside the forming candle off (the
+    v3.38 replay: re-entries 121 -> 348 at -8.3 bp against -4.4, 55 % repainted)."""
+    assert ReentrySettings().intra_candle is False
+    assert reentry.DEFAULT_REENTRY.intra_candle is False
     assert reentry.DEFAULT_REENTRY.version == "2026-12-27-unified-pullback-rule-u1"
 
 
@@ -273,13 +282,16 @@ def test_a_touch_at_minute_2_arms_and_waits_for_the_30s_entry(
     `armed (intra-candle)` with the forming values; the 30 s candle closing at 12:07:30 is the
     entry candle of the 30 s entry (no order before its next candle moves against the trade)."""
     quiet(monkeypatch)
+    intra_on(monkeypatch)
 
     async def scenario() -> None:
         world = World(tmp_path)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot = world.bot
         assert bot is not None and bot.trade is not None
-        bot.reentry_settings = reentry.V3_37  # v3.38: the scenario's RSI 69.7 is v3.37's pass
+        # v3.38: the scenario's RSI 69.7 is v3.37's pass; the touch is off by default since
+        # 2026-12-27, so the scenario turns it on
+        bot.reentry_settings = reentry.V3_37.model_copy(update={"intra_candle": True})
         trade = bot.trade
         assert trade.intra_seed is not None and trade.intra_seed.start == T0
         for _ in range(4):  # to 12:07:00, every low above the forming EMA 9
@@ -314,13 +326,16 @@ def test_a_5m_close_across_the_average_cancels_the_unfilled_order(
     no move against until the last 30 s candle; there the buy-stop rests, unfilled, and the
     12:10 close comes back under EMA 9: the order is cancelled, `cancelled (close across)`."""
     quiet(monkeypatch)
+    intra_on(monkeypatch)
 
     async def scenario() -> None:
         world = World(tmp_path)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot, client = world.bot, world.client
         assert bot is not None and bot.trade is not None and client is not None
-        bot.reentry_settings = reentry.V3_37  # v3.38: the scenario's RSI 69.7 is v3.37's pass
+        # v3.38: the scenario's RSI 69.7 is v3.37's pass; the touch is off by default since
+        # 2026-12-27, so the scenario turns it on
+        bot.reentry_settings = reentry.V3_37.model_copy(update={"intra_candle": True})
         trade = bot.trade
         label = f"adl-{RUN}-{trade.trade}-2"
         for _ in range(4):
@@ -422,6 +437,8 @@ def test_intra_candle_off_is_the_close_rule_exactly(
     quiet(monkeypatch)
 
     async def once(root: Path, settings: ReentrySettings, hooks: bool) -> tuple[Any, ...]:
+        # the bot's default as the run's settings, so the 5-minute close seeds (or not) as they say
+        monkeypatch.setattr(reentry, "DEFAULT_REENTRY", settings)
         world = World(root)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot = world.bot
@@ -447,7 +464,8 @@ def test_intra_candle_off_is_the_close_rule_exactly(
         v337 = reentry.V3_37
         off = await once(tmp_path / "off", v337.model_copy(update={"intra_candle": False}), True)
         today = await once(tmp_path / "today", v337, hooks=False)
-        on = await once(tmp_path / "on", v337, hooks=True)
+        # off by default since 2026-12-27: the scenario turns it on
+        on = await once(tmp_path / "on", v337.model_copy(update={"intra_candle": True}), hooks=True)
         return off, today, on
 
     off, today, on = asyncio.run(asyncio.wait_for(three(), timeout=180))

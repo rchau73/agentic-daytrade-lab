@@ -170,10 +170,12 @@ class ReentrySettings(BaseModel, frozen=True):
     (the pullback slices' minimum), moved away from the price when the 30 s stop is nearer; 0:
     v3.37's 1-tick stop alone. Study #313 may replace it with a minimum scaled to volatility."""
     tick: float = Field(default=0.5, gt=0)
-    intra_candle: bool = True
-    """PRD v3.37 (`decisions/2026-12-27-touch-inside-the-forming-candle.md`, #311): a touch of
-    EMA 9 or SMA 20 inside the forming 5-minute candle also arms the re-entry and the pullback
-    slice (`intra_candle.py`), entered on the same 30 s entry; it lapses at that 5-minute close.
+    intra_candle: bool = False
+    """Off since 2026-12-27 (the owner, after the v3.38 replay: re-entries 121 -> 348 at -8.3 bp
+    against -4.4; 55 % of the touches repainted). PRD v3.37
+    (`decisions/2026-12-27-touch-inside-the-forming-candle.md`, #311): a touch of EMA 9 or SMA 20
+    inside the forming 5-minute candle also arms the re-entry and the pullback slice
+    (`intra_candle.py`), entered on the same 30 s entry; it lapses at that 5-minute close.
     False: only the closed candle arms (v3.36's behaviour, exactly)."""
 
     @model_validator(mode="after")
