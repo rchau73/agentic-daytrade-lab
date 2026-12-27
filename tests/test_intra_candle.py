@@ -38,6 +38,21 @@ from tests.test_live_candle_entry import run as replay
 from tests.test_pullback import one_slice_until_the_5m_close
 from tests.test_research_playbook_replay import walls_row
 
+
+@pytest.fixture(autouse=True)
+def _the_2026_12_18_dca_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These bot scenarios were written with the 2026-12-18 DCA order on, so a build slice never
+    competes with the re-entry under test. PRD v3.40 (2026-12-27) removed it by default; the
+    scenarios keep it, and `tests/test_no_dca_order.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import entries as _entries
+
+    monkeypatch.setattr(
+        _entries,
+        "DEFAULT_SETTINGS",
+        _entries.DEFAULT_SETTINGS.model_copy(update={"dca_order": True}),
+    )
+
+
 FIVE = timedelta(minutes=5)
 SECOND = timedelta(seconds=1)
 THIRTY = timedelta(seconds=30)

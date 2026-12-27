@@ -334,7 +334,8 @@ def test_the_replay_of_2026_12_18() -> None:
         if fills and pending is not None:
             filled_at.append(pending.trigger)
         bar = candle(n, price, low=low, high=price + 30)
-        last = close(build, bar, filled=SIZE.amount if fills else 0.0, sides=sides)
+        # the 2026-12-18 replay: the DCA order of that day (off by default since PRD v3.40)
+        last = close(build, bar, filled=SIZE.amount if fills else 0.0, sides=sides, dca_order=True)
         build = last.build
 
     assert filled_at == [45_136.5]

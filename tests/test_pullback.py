@@ -42,6 +42,21 @@ from agentic_daytrade_lab.trading.pullback import (
 )
 from tests.test_bot import NOON, RUN, SLICE, World, book, history, run, wall_row
 
+
+@pytest.fixture(autouse=True)
+def _the_2026_12_18_dca_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These bot scenarios were written for the 2026-12-18 DCA order (E2-E5 only beyond the
+    previous fill against the trade). PRD v3.40 (2026-12-27) removed it by default; the
+    scenarios keep it, and `tests/test_no_dca_order.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import entries as _entries
+
+    monkeypatch.setattr(
+        _entries,
+        "DEFAULT_SETTINGS",
+        _entries.DEFAULT_SETTINGS.model_copy(update={"dca_order": True}),
+    )
+
+
 DAY = datetime(2026, 12, 20, tzinfo=UTC)
 
 

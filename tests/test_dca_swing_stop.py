@@ -14,6 +14,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -45,9 +46,18 @@ from agentic_daytrade_lab.trading.entries import (
     start_build,
 )
 from agentic_daytrade_lab.trading.playbook import Action, Decision, Rule, decide
-from tests.test_entries import BUYERS, SELLERS, context, flow
+from tests.test_entries import BUYERS, SELLERS, flow
+from tests.test_entries import context as _context
 from tests.test_entries import decision as call_decision
 from tests.test_playbook import _replay_walls, _utc
+
+
+def context(build: Build, state: Any = None, **settings: Any) -> Any:
+    """These scenarios are the 2026-12-18 DCA rule: since PRD v3.40 (2026-12-27) the order is
+    off by default (`EntrySettings.dca_order`), so they turn it on; `test_no_dca_order.py` has
+    the new rule."""
+    return _context(build, state, **{"dca_order": True, **settings})
+
 
 FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)

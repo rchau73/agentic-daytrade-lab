@@ -146,8 +146,12 @@ class EntrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook). The gate's half-life and thresholds are the starting rule:
     E5 M3 calibrates them, and the owner approves any change (PRD §2)."""
 
-    version: str = "2026-12-18-dca-swing-stop"
+    version: str = "2026-12-27-no-dca-order"
     max_slices: int = Field(default=5, ge=1)  # C2: at most 5 slices of B ÷ 5
+    dca_order: bool = False
+    """The DCA order (2026-12-18): E2-E5 only at a better price than the previous fill. Removed
+    by the owner 2026-12-27 (`decisions/2026-12-27-no-dca-order.md`): it selected losers (a trade
+    going our way stayed at 1 slice). True: the 2026-12-18 rule, for the comparison replays."""
     tick: float = Field(default=0.5, gt=0)  # BTC-PERPETUAL's price step
     limit_offset_ticks: int = Field(default=4, ge=0)
     """The stop-limit's limit is this many ticks past its trigger: the slippage a slice accepts
@@ -755,7 +759,7 @@ def on_close(
         run.cancel(0.0, f"{signal} {where}")
         run.event(NO_SLICE, f"{signal} {where}: no stop there")
         return run.step()
-    if not run.build.beyond_previous_fill(price):
+    if context.settings.dca_order and not run.build.beyond_previous_fill(price):
         run.build = replace(run.build, last_close=None)
         side = "below" if build.direction == "buy" else "above"
         previous = run.build.previous_fill

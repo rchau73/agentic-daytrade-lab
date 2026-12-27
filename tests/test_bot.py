@@ -37,6 +37,21 @@ from agentic_daytrade_lab.trading import exits
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig, b_in_btc, day_limits
 from tests.fake_deribit import CLIENT_ID, INSTRUMENT, SECRET, FakeDeribit
 
+
+@pytest.fixture(autouse=True)
+def _the_2026_12_18_dca_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These bot scenarios were written for the 2026-12-18 DCA order (E2-E5 only beyond the
+    previous fill against the trade). PRD v3.40 (2026-12-27) removed it by default; the
+    scenarios keep it, and `tests/test_no_dca_order.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import entries as _entries
+
+    monkeypatch.setattr(
+        _entries,
+        "DEFAULT_SETTINGS",
+        _entries.DEFAULT_SETTINGS.model_copy(update={"dca_order": True}),
+    )
+
+
 THIRTY_S = timedelta(seconds=30)
 FIVE_MIN = timedelta(minutes=5)
 DAY = date(2026, 12, 18)

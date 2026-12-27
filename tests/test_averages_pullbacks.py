@@ -54,6 +54,21 @@ from agentic_daytrade_lab.trading.reentry import (
     vwap_cross,
 )
 
+
+@pytest.fixture(autouse=True)
+def _the_2026_12_18_dca_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These bot scenarios were written with the 2026-12-18 DCA order on, so a build slice never
+    competes with the re-entry under test. PRD v3.40 (2026-12-27) removed it by default; the
+    scenarios keep it, and `tests/test_no_dca_order.py` covers the new rule."""
+    from agentic_daytrade_lab.trading import entries as _entries
+
+    monkeypatch.setattr(
+        _entries,
+        "DEFAULT_SETTINGS",
+        _entries.DEFAULT_SETTINGS.model_copy(update={"dca_order": True}),
+    )
+
+
 ON = reentry.V3_37.model_copy(update={"enabled": True, "rules": "v3.30"})
 """The rule under test: #262's re-entries (v3.30, kept for the comparison replay; v3.31's are
 tested in `test_reentry_v331.py`). Re-entries are off live by default. v3.38: these scenarios
