@@ -111,6 +111,13 @@ way `bot/trader.py` calls it, bar by bar:
   enter on either side of the previous fill (E, `_BothWaysBuild`); `gate_window="close30"`
   reads the entries' flow gate on the closing 30 s bar alone (D); `slice_cap` caps the slices
   entered in a trade, of every kind. B is `pullback=True` (#222);
+- **the five-slice variants of #327** (research, off by default, never the bot's rules):
+  `slip_refusal` models the order client's refusal of a stop entry the price passed beyond its
+  allowed slip (#216), read `slip_latency_s` after the close; `slip_pct` widens that slip to a
+  share of the trigger (B); `between_keeps_build` lets the build survive a 5-minute "close
+  between the wall ranges" (C); `favour_until_x1` stretches the zone's favour side to the first
+  resting exit (D; with `dca="both"`, A). Every 30 s close that places no slice is tallied by
+  what blocked it (`ReplayTrade.blocks_first` before E1, `blocks_next` after it, `blocker`);
 - **the fast exit of #309** (research, off by default, never the bot's rules; `second_flow`): a
   slice that has not moved its way, or meets opposing flow, is cut before its structural stop,
   read on the 1 s bars (`Series.flow1s`) from the end of its fill's second. A (`fast_no_progress_s`
@@ -501,6 +508,35 @@ class ReplayConfig:
     that and beyond the touch bar's close in the trade's favour. "none": it arms at the touch
     (v3.37). The entry, the lapse at the 5-minute close, U1's stop and no time stop are
     unchanged."""
+    slip_refusal: bool = False
+    """#327, research: the order client's rule for a stop entry the price has already passed
+    (#216, `execution/client.py`), at the build's slices. The bot places a slice at a 30 s close
+    and the order reaches Deribit a moment later: the last price then is read `slip_latency_s`
+    into the next bar (the close of that 1 s bar; without 1 s bars, the next 30 s bar's open).
+    A new slice whose trigger that price has passed beyond its limit (the allowed slip) is
+    refused, journaled and the close used up (`entries.refused`); one passed within its limit
+    stays, and fills as the stop-limit does. A move to a passed trigger is skipped: the working
+    stop stays where it was. False: the replay places every slice at its close (the earlier
+    runs). The re-entries, pullback slices and favour adds are not checked."""
+    slip_latency_s: int = 1
+    """#327: with `slip_refusal`, the seconds after the 30 s close at which the order meets the
+    last price (1-29)."""
+    slip_pct: float | None = None
+    """#327 B, research: the allowed slip of an entry's stop-limit as a share of its trigger
+    (0.0002: 0.02 %), its limit that far past the trigger (never under the bot's 4 ticks). Applies
+    to the build's slices, the breakout add and the pullback entries (re-entries, pullback
+    slices, favour adds). None: the bot's `EntrySettings.limit_offset_ticks` (4 ticks, 2 USD)."""
+    between_keeps_build: bool = False
+    """#327 C, research: a 5-minute decision "close between the wall ranges" does not end the
+    build (the bot ends it at any 5-minute decision but a look the same way). It still ends on a
+    stop, an exit step, the opposite signal, another "nothing" decision, 5 slices and close-all."""
+    favour_until_x1: bool = False
+    """#327 D, research: once the trade holds a slice, the zone's side in the trade's favour (the
+    range's edge, one half-width beyond the border) reaches out to the first exit: the nearest
+    resting exit's level (X1, the exits' plan at the last 5-minute close), when it lies beyond
+    the edge. No exit resting: the edge. E1's zone, the stop side and every other rule are the
+    bot's; the build still ends when the first exit fills. With the DCA order (`dca="against"`)
+    a slice in the trade's favour is never placed, so D needs `dca="both"` to add anything."""
 
     @property
     def fast_rule(self) -> FastRule:
@@ -557,6 +593,10 @@ class ReplayConfig:
             raise ValueError("us_open reads the bot's decisions only, not trend_pullback_setup")
         if self.intra_confirm != "none" and not self.intra_candle:
             raise ValueError("intra_confirm confirms the touch of intra_candle: it needs it")
+        if not 1 <= self.slip_latency_s <= 29:
+            raise ValueError(f"slip_latency_s must be 1-29, not {self.slip_latency_s}")
+        if self.slip_pct is not None and not 0 < self.slip_pct < 0.01:
+            raise ValueError(f"slip_pct must be > 0 and < 0.01 (1 %), not {self.slip_pct}")
 
     def v3_34(self) -> "ReplayConfig":
         """This config with v3.34's first exit and breakout add (`V3_34`): the old rule, for
@@ -972,6 +1012,17 @@ class ReplayTrade:
     intra_waits: int = 0
     """`intra_confirm` (#319): touches inside the candle that waited for a confirming 30 s close
     (those confirmed are the armings above; the rest lapsed at the 5-minute candle's end)."""
+    blocks_first: dict[str, int] = field(default_factory=dict)
+    """#327: the build's 30 s closes (and the decision's first gate reading) that placed no slice
+    before E1 filled, by what blocked it (`blocker`: the DCA order, the flow gate, outside the
+    range and its edge, at or beyond the stop, a refusal by a rule, the slip refusal)."""
+    blocks_next: dict[str, int] = field(default_factory=dict)
+    """#327: the same after E1 filled: what blocked the next slice."""
+    slip_moves: int = 0
+    """`slip_refusal` (#327): moves of the working stop skipped, its new trigger passed."""
+    slip_late: int = 0
+    """`slip_refusal`: new slices whose trigger the price had passed within the allowed slip
+    (the client sends them as a limit)."""
 
     @property
     def side(self) -> int:
@@ -1169,18 +1220,68 @@ class _Open:
 
 
 @dataclass(frozen=True)
-class _BothWaysBuild(Build):
-    """`dca="both"` (#304, variant E, research): the bot's `Build` with the DCA order lifted, so
-    a 30 s close on either side of the previous fill may place the next slice. `entries` keeps
-    the class through its `replace` calls; every other rule of the build is the bot's."""
+class _ResearchBuild(Build):
+    """The bot's `Build` with research switches; `entries` keeps the class through its `replace`
+    calls, and every other rule of the build is the bot's.
+
+    `both` (`dca="both"`, #304 E, #327 A): the DCA order lifted, so a 30 s close on either side
+    of the previous fill may place the next slice. `favour_to` (`favour_until_x1`, #327 D): the
+    zone's side in the trade's favour reaches this price when it lies beyond the edge."""
+
+    both: bool = False
+    favour_to: float | None = None
 
     def beyond_previous_fill(self, price: float) -> bool:
-        return True
+        return True if self.both else super().beyond_previous_fill(price)
+
+    @property
+    def zone(self) -> tuple[float, float]:
+        low, high = super().zone
+        to = self.favour_to
+        if to is None:
+            return low, high
+        return (low, max(high, to)) if self.direction == "buy" else (min(low, to), high)
+
+
+_BothWaysBuild = _ResearchBuild
+"""#304's name for the DCA both ways (`both_ways`)."""
+
+
+def research_build(build: Build, *, both: bool = False) -> _ResearchBuild:
+    """The build as a `_ResearchBuild` (the same fields)."""
+    return _ResearchBuild(**{f.name: getattr(build, f.name) for f in fields(Build)}, both=both)
 
 
 def both_ways(build: Build) -> Build:
-    """The build as a `_BothWaysBuild` (the same fields)."""
-    return _BothWaysBuild(**{f.name: getattr(build, f.name) for f in fields(build)})
+    """The build with the DCA order lifted (`dca="both"`)."""
+    return research_build(build, both=True)
+
+
+def blocker(event: entries.Event) -> str | None:
+    """#327: what an entries event says blocked a slice at that close, or None (an event that
+    blocks nothing: a slice placed or moved, a fill, the gate turning, a cancel)."""
+    if event.kind == entries.REFUSED:
+        return f"refused by {event.data.get('rule', '?')}"
+    if event.kind != entries.NO_SLICE:
+        return None
+    text = event.reason
+    if "(DCA)" in text:
+        return BLOCK_DCA
+    if "outside the range and its edge" in text:
+        return BLOCK_ZONE
+    if "at or beyond the trade's stop" in text:
+        return BLOCK_STOP
+    if "flow gate" in text:
+        return BLOCK_GATE
+    return "other"
+
+
+BLOCK_DCA = "the DCA order"
+BLOCK_GATE = "the flow gate no-go"
+BLOCK_ZONE = "outside the range and its edge"
+BLOCK_STOP = "at or beyond the stop"
+BLOCK_SLIP = "price passed the trigger beyond the slip"
+"""#327: the blockers' names (`blocker`, `ReplayTrade.blocks_first`, `blocks_next`)."""
 
 
 @dataclass
@@ -1298,6 +1399,8 @@ class Replay:
         self.sec_ok = sec is not None and len(sec) > 0
         """The 1 s bars are loaded (`intra_candle` reads them without the live-candle entry)."""
         self._sec_cache: tuple[int, tuple[list[float], ...] | None] = (-1, None)
+        self._slip_settings: dict[int, entries.EntrySettings] = {}
+        """`slip_pct` (#327 B): the entries' settings by their limit offset in ticks."""
         rule = self.cfg.fast_rule
         self.fast: FastRule | None = rule if rule.on else None
         """#309's fast exit (None: the bot's exits)."""
@@ -1396,7 +1499,8 @@ class Replay:
                 for s in op.position.slices
                 if s.size > EPS and any(x in s.label for x in ("-pb", "-re", "-add", "-fa"))
             )
-        return entries.Context(state, size, self.entry_settings, self.const, None, held)
+        settings = self._entry_settings(price)
+        return entries.Context(state, size, settings, self.const, None, held)
 
     def flow(self, k: int, direction: Direction) -> list[FlowRow]:
         """The flow rows at the close of bar k: the last 6 bars' aggression, or, with no
@@ -1478,6 +1582,92 @@ class Replay:
         if not op.trade.ended:
             op.trade.ended = why
 
+    # -- #327: the build's steps, the slip
+    def _entry_step(self, op: _Open, step: entries.Step, k: int) -> None:
+        """The build after an entries step at bar k's close: the order client's slip refusal on
+        its new or moved slice (`slip_refusal`), then each event that placed nothing, tallied
+        by what blocked it (before E1 or after it)."""
+        build = step.build
+        tally = op.trade.blocks_next if build.slices else op.trade.blocks_first
+        if self.cfg.slip_refusal:
+            build = self._slip(op, op.build.pending, build, k, tally)
+        op.build = build
+        for event in step.events:
+            why = blocker(event)
+            if why is not None:
+                tally[why] = tally.get(why, 0) + 1
+
+    def _slip(self, op: _Open, before: entries.Slice | None, build: Build, k: int,
+              tally: dict[str, int]) -> Build:  # fmt: skip
+        """`slip_refusal` (#216 as `execution/client.py` applies it): the working slice against
+        the last price when its order reaches the exchange (`_last_after`). A new slice passed
+        beyond its limit is refused (the close used up); a move to a passed trigger is skipped."""
+        new = build.pending
+        if new is None:
+            return build
+        moved = before is not None and before.number == new.number
+        if moved and before is not None and abs(before.trigger - new.trigger) <= EPS:
+            return build
+        last = self._last_after(k)
+        if last is None:
+            return build
+        side = 1 if build.direction == "buy" else -1
+        if side * (last - new.trigger) < 0:  # not passed: the stop-limit rests
+            return build
+        if moved:
+            op.trade.slip_moves += 1
+            return replace(build, pending=before)
+        if side * (last - new.limit) <= 0:  # within the slip: sent as a limit, fills as a stop
+            op.trade.slip_late += 1
+            return build
+        tally[BLOCK_SLIP] = tally.get(BLOCK_SLIP, 0) + 1
+        return entries.refused(build)
+
+    def _last_after(self, k: int) -> float | None:
+        """The last price `slip_latency_s` after bar k's close: that 1 s bar's close in bar k+1,
+        or bar k+1's open where it has no 1 s bars; None after the data."""
+        j = k + 1
+        if j >= len(self.c):
+            return None
+        secs = self._sec_bars(j)
+        if secs is not None:
+            return float(secs[3][self.cfg.slip_latency_s - 1])
+        return float(self.o[j])
+
+    def _entry_settings(self, price: float) -> entries.EntrySettings:
+        """The entries' settings at a trigger of `price`: the bot's, or with `slip_pct` (#327 B)
+        the limit that share past the trigger (never under the bot's offset)."""
+        pct = self.cfg.slip_pct
+        base = self.entry_settings
+        if pct is None:
+            return base
+        ticks = max(base.limit_offset_ticks, math.ceil(pct * price / self.cfg.tick - EPS))
+        cached = self._slip_settings.get(ticks)
+        if cached is None:
+            cached = self._slip_settings[ticks] = base.model_copy(
+                update={"limit_offset_ticks": ticks}
+            )
+        return cached
+
+    def _offset(self, price: float) -> float:
+        """The limit's distance past a trigger at `price` (USD)."""
+        return self._entry_settings(price).limit_offset_ticks * self.cfg.tick
+
+    def _favour_to(self, op: _Open) -> Build:
+        """`favour_until_x1` (#327 D): the build with its zone's favour side out to the nearest
+        resting exit (the exits' plan at the last 5-minute close); none resting: the edge."""
+        build = op.build
+        if not isinstance(build, _ResearchBuild):
+            return build
+        pos = op.position
+        to: float | None = None
+        if pos is not None and pos.size > EPS and self.market is not None and self.per_slice:
+            rest = exits.resting_exits(pos, self.market, self.exit_settings)
+            if rest:
+                levels = [x.level for x in rest]
+                to = min(levels) if build.direction == "buy" else max(levels)
+        return build if to == build.favour_to else replace(build, favour_to=to)
+
     # -- the loop
     def run(self, start: int = 0, end: int | None = None) -> Run:
         self._reset()
@@ -1512,6 +1702,8 @@ class Replay:
                 if self._build_capped(op):
                     self._end_build(op, f"{self.cfg.slice_cap} slices entered (slice cap)", now)
                 if not op.setup and op.build.ended is None and candle.end > op.build.decided_at:
+                    if self.cfg.favour_until_x1:
+                        op.build = self._favour_to(op)
                     step = entries.on_close(
                         op.build,
                         candle,
@@ -1521,7 +1713,7 @@ class Replay:
                         pending_filled=op.pending_filled,
                         pending_price=op.pending_price,
                     )
-                    op.build = step.build
+                    self._entry_step(op, step, k)
                 op.pending_filled, op.pending_price = 0.0, None
                 if op.add is not None:  # the breakout add works one bar: not filled, cancelled
                     op.trade.add = "unfilled"
@@ -1843,7 +2035,7 @@ class Replay:
         if isinstance(verdict, Refused) or amount < step:
             op.trade.add = "refused"
             return
-        offset = self.entry_settings.limit_offset_ticks * self.cfg.tick
+        offset = self._offset(add.trigger)
         side = 1 if op.side == "long" else -1
         op.add = entries.Slice(0, add.trigger, add.trigger + side * offset, add.stop, amount, now)
         op.trade.add = "placed"
@@ -2006,7 +2198,7 @@ class Replay:
         direction = op.trade.direction
         price = self.c[k]
         side = 1 if direction == "buy" else -1
-        limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
+        limit = price + side * self._offset(price)
         again = _is_re(check)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal) and again:
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings, trigger=price)
@@ -2612,11 +2804,17 @@ class Replay:
             return
         look = decision.action in (Action.LOOK_TO_BUY, Action.LOOK_TO_SELL)
         direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
+        survives = (  # #327 C: a close between the ranges leaves the build open
+            self.cfg.between_keeps_build
+            and decision.action is Action.NOTHING
+            and decision.reason == playbook.BETWEEN
+        )
         if (
             op is not None
             and not op.setup
             and op.build.ended is None
             and (not look or direction != op.trade.direction)
+            and not survives
         ):
             self._end_build(op, f"5-minute decision: {decision.reason}", now)
             self._maybe_finish(op, now)
@@ -2677,8 +2875,8 @@ class Replay:
             gap_bp=gap,
             dvol=self.book.dvol if self.book is not None else None,
         )
-        if self.cfg.dca == "both":
-            build = both_ways(build)
+        if self.cfg.dca == "both" or self.cfg.favour_until_x1:
+            build = research_build(build, both=self.cfg.dca == "both")
         op = self.open = _Open(trade, build)
         step = entries.on_flow(
             build,
@@ -2686,7 +2884,7 @@ class Replay:
             context=self.context(now, self.c[k], row),
             now=now,
         )
-        op.build = step.build
+        self._entry_step(op, step, k)
 
     def _us_open_ok(self, now: datetime) -> bool:
         """`us_open` (#313 B): whether a decision at `now` may open a trade."""

@@ -23,6 +23,7 @@ from datetime import datetime
 
 from agentic_daytrade_lab.research.playbook_replay import DAY, ReplayTrade, Run
 from agentic_daytrade_lab.research.replay import ci95
+from agentic_daytrade_lab.trading.playbook import BETWEEN, NO_WALLS, OUTSIDE
 
 KINDS = (
     ("-add", "breakout add"),
@@ -188,6 +189,123 @@ def drawdown_b(run: Run, trades: Sequence[ReplayTrade]) -> tuple[float, float]:
     return total, worst
 
 
+# --- #327: what blocked the next slice -------------------------------------------------------
+
+
+def end_detail(text: str) -> str:
+    """#327: a build's end reason, a 5-minute decision by its kind ("close between the wall
+    ranges", the other side's signal...), the rest as `end_reason`."""
+    head, _, rest = text.partition(": ")
+    if head != "5-minute decision":
+        return end_reason(text)
+    for mark, name in DECISION_KINDS:
+        if mark in rest:
+            return f"{head}: {name}"
+    return f"{head}: the other side's signal" if rest.startswith(SIGNALS) else f"{head}: other"
+
+
+DECISION_KINDS = (
+    (BETWEEN, BETWEEN),
+    (OUTSIDE, OUTSIDE),
+    ("negative gamma: no buys", "negative gamma, no buys"),
+    (NO_WALLS, NO_WALLS),
+    ("both a put and a call", "inside or rejected at both sides"),
+    ("overlaps a range of the other side", "a rejection at overlapping ranges"),
+)
+SIGNALS = ("close inside", "rejected at")
+
+
+def end_details(trades: Sequence[ReplayTrade]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for t in trades:
+        if t.entries:
+            key = end_detail(t.build_ended)
+            out[key] = out.get(key, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+def block_totals(trades: Sequence[ReplayTrade], after_e1: bool) -> dict[str, int]:
+    """The closes that placed no slice, by what blocked them, before E1 or after it."""
+    out: dict[str, int] = {}
+    for t in trades:
+        for k, v in (t.blocks_next if after_e1 else t.blocks_first).items():
+            out[k] = out.get(k, 0) + v
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+def builds_blocked(trades: Sequence[ReplayTrade]) -> dict[str, tuple[int, int]]:
+    """Per blocker, over the builds with E1 filled: (the builds it blocked the next slice in at
+    least once, the builds where it blocked most often). "nothing" counts the builds no close
+    blocked after E1 (they ended first)."""
+    seen: dict[str, int] = {}
+    most: dict[str, int] = {}
+    for t in trades:
+        if not t.entries:
+            continue
+        b = t.blocks_next
+        if not b:
+            most["nothing"] = most.get("nothing", 0) + 1
+            continue
+        for k in b:
+            seen[k] = seen.get(k, 0) + 1
+        top = max(b.items(), key=lambda kv: kv[1])[0]
+        most[top] = most.get(top, 0) + 1
+    keys = sorted(set(seen) | set(most), key=lambda k: -seen.get(k, 0))
+    return {k: (seen.get(k, 0), most.get(k, 0)) for k in keys}
+
+
+def blocker_lines(trades: Sequence[ReplayTrade]) -> tuple[list[str], dict[str, object]]:
+    """#327's lines: what blocked the next slice, how the builds ended in detail, the share of
+    trades reaching 5 slices and the slip refusal's tallies."""
+    filled = [t for t in trades if t.entries]
+    first, nxt = block_totals(filled, False), block_totals(trades, True)
+    per_build = builds_blocked(filled)
+    details = end_details(trades)
+    five = sum(len(t.entries) >= 5 for t in filled)
+    five_build = sum(sum(slice_kind(e.label) == "build" for e in t.entries) >= 5 for t in filled)
+    n = len(filled)
+    share = five / n * 100 if n else math.nan
+    late = sum(t.slip_late for t in trades)
+    moves = sum(t.slip_moves for t in trades)
+    lines = [
+        "",
+        "**What blocked the next slice (#327)**",
+        "",
+        f"Trades reaching 5 slices: {five} of {n} ({share:.0f} %); 5 of the build's own: "
+        f"{five_build}.",
+        "",
+        'Closes that placed no slice (one per 30 s close, as the journal\'s "no slice" lines):',
+        "",
+        "| blocker | before E1 | after E1 | builds blocked at least once | builds where it "
+        "blocked most |",
+        "|---|---|---|---|---|",
+    ]
+    for k in sorted(set(first) | set(nxt) | set(per_build), key=lambda k: -nxt.get(k, 0)):
+        seen, most = per_build.get(k, (0, 0))
+        lines.append(f"| {k} | {first.get(k, 0):,} | {nxt.get(k, 0):,} | {seen:,} | {most:,} |")
+    lines += [
+        "",
+        "How the builds ended, in detail: "
+        + "; ".join(f"{k}: {v}" for k, v in details.items())
+        + ".",
+        "",
+        f"Slip (#216): slices sent late within the slip {late:,}, moves skipped {moves:,} (only "
+        "with the slip refusal modelled).",
+    ]
+    sidecar: dict[str, object] = {
+        "five_slices": five,
+        "five_build_slices": five_build,
+        "five_share": _num(share),
+        "blocks_first": first,
+        "blocks_next": nxt,
+        "builds_blocked": {k: list(v) for k, v in per_build.items()},
+        "build_end_details": details,
+        "slip_late": late,
+        "slip_moves": moves,
+    }
+    return lines, sidecar
+
+
 def report(run: Run, oos_from: datetime) -> tuple[list[str], dict[str, object]]:
     """The study's lines for a run's block, and its sidecar figures."""
     trades = run.trades
@@ -256,7 +374,10 @@ def report(run: Run, oos_from: datetime) -> tuple[list[str], dict[str, object]]:
         f"{net_b:+.2f} B, max drawdown {dd_b:.2f} B (out of sample: net {oos_net_b:+.2f} B, "
         f"max drawdown {oos_dd_b:.2f} B).",
     ]
+    more, more_sidecar = blocker_lines(trades)
+    lines += more
     sidecar: dict[str, object] = {
+        **more_sidecar,
         "slice_counts": {str(k): v for k, v in c.items()},
         "mean_slices_opened": _num(mean_all),
         "mean_slices_filled": _num(mean_filled),

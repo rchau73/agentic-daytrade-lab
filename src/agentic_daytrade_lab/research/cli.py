@@ -47,6 +47,8 @@
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
     adl-research playbook-replay --single --pullback-live [--intra-candle]  # #311
     adl-research playbook-replay --single --pullback-live --intra-confirm close_back  # #319
+    adl-research playbook-replay --single --pullback-live --slip-refusal [--dca both] \
+        [--slip-pct 0.0002] [--between-keeps-build] [--favour-until-x1]  # #327
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
@@ -465,6 +467,39 @@ def _parser() -> argparse.ArgumentParser:
         "bar alone",
     )
     pr.add_argument(
+        "--slip-refusal",
+        action="store_true",
+        help="with --single (#327): a slice whose trigger the price passed beyond its allowed "
+        "slip when the order arrives is refused (#216), read on the 1 s bars",
+    )
+    pr.add_argument(
+        "--slip-latency-s",
+        type=int,
+        default=ReplayConfig.slip_latency_s,
+        metavar="S",
+        help="with --slip-refusal: the order meets the last price S seconds after the close",
+    )
+    pr.add_argument(
+        "--slip-pct",
+        type=float,
+        default=None,
+        metavar="P",
+        help="with --single (#327 B): the entries' allowed slip as a share of the trigger "
+        "(0.0002: 0.02 %%), never under 4 ticks",
+    )
+    pr.add_argument(
+        "--between-keeps-build",
+        action="store_true",
+        help="with --single (#327 C): a 5-minute 'close between the wall ranges' does not end "
+        "the build",
+    )
+    pr.add_argument(
+        "--favour-until-x1",
+        action="store_true",
+        help="with --single (#327 D): the zone's favour side reaches the first resting exit once "
+        "a slice is in (adds in favour need --dca both)",
+    )
+    pr.add_argument(
         "--exit-fee",
         choices=("taker", "maker"),
         default=ReplayConfig.exit_fee,
@@ -812,6 +847,11 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.favour_adds
         or args.dca != ReplayConfig.dca
         or args.gate_window != ReplayConfig.gate_window
+        or args.slip_refusal
+        or args.slip_latency_s != ReplayConfig.slip_latency_s
+        or args.slip_pct is not None
+        or args.between_keeps_build
+        or args.favour_until_x1
         or args.exit_fee != ReplayConfig.exit_fee
         or args.fee_scope != ReplayConfig.fee_scope
         or args.first_exit_averages != ReplayConfig.first_exit_averages
@@ -869,6 +909,11 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         favour_adds=args.favour_adds,
         dca=args.dca,
         gate_window=args.gate_window,
+        slip_refusal=args.slip_refusal,
+        slip_latency_s=args.slip_latency_s,
+        slip_pct=args.slip_pct,
+        between_keeps_build=args.between_keeps_build,
+        favour_until_x1=args.favour_until_x1,
         exit_fee=args.exit_fee,
         fee_scope=args.fee_scope,
         first_exit_averages=args.first_exit_averages,

@@ -806,8 +806,13 @@ SLICE_NAMES = {
     "gate_window": "flow gate over the 30 s close",
     "intra_candle": "touch inside the forming 5-minute candle (#311)",
     "intra_confirm": "the touch confirmed by a 30 s close ({value}, #319)",
+    "slip_refusal": "the slip refusal modelled (#327)",
+    "slip_latency_s": "the last price {value} s after the close",
+    "slip_pct": "slip {value:.2%} (#327 B)",
+    "between_keeps_build": "the build survives a close between the ranges (#327 C)",
+    "favour_until_x1": "adds in favour until X1 (#327 D)",
 }
-"""#304's options, named in a run's title."""
+"""#304's and #327's options, named in a run's title."""
 
 
 def _band(c: ReplayConfig) -> str:
@@ -1359,7 +1364,8 @@ def run_single(
 ) -> int:
     """One replay of `config` from `first` to `last`, C3-C5 out of the way."""
     live = config.entry_model == "live_candle"
-    seconds = live or config.intra_candle  # #311 reads the touch on the 1 s bars
+    # #311 reads the touch on the 1 s bars, #327's slip refusal the last price after the close
+    seconds = live or config.intra_candle or config.slip_refusal
     inputs = load(store, first, last, seconds=seconds, flow1s=config.fast_rule.on)
     if not inputs.chains:
         print("no option chains: run `adl-history import` first")
