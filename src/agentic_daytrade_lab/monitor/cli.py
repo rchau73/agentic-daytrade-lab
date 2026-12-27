@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
     from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
+    from agentic_daytrade_lab.monitor.xmarkets import XmarketsReader
     from agentic_daytrade_lab.research.cross_asset import CrossAssetStore
 
     settings = Settings()
@@ -198,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         markets=CrossAssetStore(Path(args.markets_root)),  # #217
         settings_root=root,  # the test-mode switch (#227)
         profile=VolumeProfileReader(Stores(root, asset, instrument)),  # the VPVR (#247)
+        xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

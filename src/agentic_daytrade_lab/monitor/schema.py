@@ -565,11 +565,26 @@ class WallsHistory(_Model):
     walls: list[WallsData]
 
 
+class XmarketsStatus(_Model):
+    """The cross-asset recorder's freshness (#328), in `GET /api/health`: the newest 1-minute
+    bar's end across the symbols, its age in seconds, and the symbols whose newest bar is older
+    than `stale_after_s` (180 s)."""
+
+    last_bar_end: UtcTime | None
+    age_s: float | None
+    stale: list[str]
+    stale_after_s: float
+
+
 class Health(_Model):
-    """`GET /api/health`: the server answers, and the state of its Deribit stream."""
+    """`GET /api/health`: the server answers, and the state of its Deribit stream.
+
+    `xmarkets` (#328): the cross-asset recorder's freshness; None when the monitor does not read
+    it, or it never wrote."""
 
     asset: str
     stream: StreamState
+    xmarkets: XmarketsStatus | None = None
 
 
 # --- WS /ws/flow (#29): Times & Trades and the DOM --------------------------------------------
@@ -774,6 +789,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     BotOrdersMessage,
     CandleHistory,
     WallsHistory,
+    XmarketsStatus,
     Health,
 )
 
@@ -2327,3 +2343,67 @@ class TradeReview(_Model):
 
 REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, TradeReview)
 """The trade review's models (#321), declared after `MANUAL_EXPORTED`."""
+
+
+# --- GET /api/xmarkets (#328): cross-asset bars from Binance's TradFi perpetuals --------------
+
+XmarketInterval = Literal["1m", "30s"]
+
+
+class XmarketBarData(_Model):
+    """One cross-asset bar (#328): the index price's OHLC and its update count, the last mark
+    and funding rate, the traded price's OHLC, volume (base asset), quote volume and trades.
+    A price is null when nothing was published or traded in the bar: missing, never copied.
+    `in_session`: the underlying market was open (the NYSE cash session for the ETFs, FX hours,
+    CME hours for gold and oil); `us_cash` and `fx_hours` on every bar. `source`: live, rest
+    (the backfill) or live+rest."""
+
+    start: UtcTime
+    index_open: float | None
+    index_high: float | None
+    index_low: float | None
+    index_close: float | None
+    index_updates: int
+    mark_close: float | None
+    funding_rate: float | None
+    last_open: float | None
+    last_high: float | None
+    last_low: float | None
+    last_close: float | None
+    volume: float | None
+    quote_volume: float | None
+    trades: int | None
+    in_session: bool
+    us_cash: bool
+    fx_hours: bool
+    source: str
+
+
+class XmarketDxyBar(_Model):
+    """One synthetic DXY bar (#328): its log level at the legs' index open and close. Use the
+    differences (log returns), never the level; see `caveat`."""
+
+    start: UtcTime
+    open: float
+    close: float
+    in_session: bool
+
+
+class XmarketsData(_Model):
+    """`GET /api/xmarkets` (#328): one symbol's bars starting in [from, to), oldest first, read
+    only. `symbol` DXY: the synthetic dollar index in `dxy` (from the three FX legs' index
+    bars), with its `caveat`; `bars` is then empty. `found` false: no bar in the window."""
+
+    symbol: str
+    market: str
+    interval: XmarketInterval
+    found: bool
+    bars: list[XmarketBarData]
+    dxy: list[XmarketDxyBar]
+    caveat: str | None
+    as_of: UtcTime
+
+
+XMARKETS_EXPORTED: tuple[type[BaseModel], ...] = (XmarketBarData, XmarketDxyBar, XmarketsData)
+"""The cross-asset bars' models (#328), declared after `REVIEW_EXPORTED`. `XmarketsStatus` is in
+`EXPORTED`, with `Health`."""
