@@ -22,6 +22,7 @@ import websockets
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.xmarkets import (
     BY_SYMBOL,
+    GRACE,
     ONE_MINUTE,
     Connected,
     Instrument,
@@ -157,6 +158,8 @@ def test_binances_real_weekend_minute_is_written_by_the_live_path(tmp_path: Path
                 if isinstance(item, Connected):
                     connects += 1
                     if connects > 1:  # the fixture is over and Binance closed the stream
+                        clock.now = MINUTE + ONE_MINUTE + GRACE  # the ticker's next close
+                        await holder[0].tick()
                         return
                 else:
                     clock.now = item.time + timedelta(milliseconds=50)
@@ -181,11 +184,13 @@ def test_binances_real_weekend_minute_is_written_by_the_live_path(tmp_path: Path
     in_minute = [m.index for m in marks if MINUTE <= m.time < MINUTE + ONE_MINUTE]
     assert (minute.index_open, minute.index_close) == (in_minute[0], in_minute[-1])
     assert minute.index_updates == 60 and minute.source == "live"
+    # #335: Binance sent this minute's final closed kline 3.0 s after the minute (15:51:03.001);
+    # with the former 2 s grace it was dropped as late, and its 49 trades with it
     assert (minute.trades, minute.last_close) == (49, 680.13)
     assert not minute.in_session and not minute.us_cash
     end = MINUTE + ONE_MINUTE
     assert recorder.live_ends == {"QQQUSDT": end}
-    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + timedelta(seconds=3)) == 0
+    assert health.check("xmarkets", tmp_path, "QQQUSDT", end + GRACE + timedelta(seconds=1)) == 0
 
 
 def test_the_watchdog_reconnects_when_messages_arrive_but_no_bar_closes(tmp_path: Path) -> None:
@@ -218,7 +223,7 @@ def test_the_watchdog_reconnects_when_messages_arrive_but_no_bar_closes(tmp_path
         for update in minute_of_marks(minute, 680.0):
             clock.now = update.time
             yield update
-        clock.now = minute + timedelta(seconds=62)
+        clock.now = minute + ONE_MINUTE + GRACE
         await holder[0].tick()
 
     recorder = XmarketsRecorder(
