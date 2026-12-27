@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.40 (draft) · 2026-12-27 · owner: PM · status: approved on merge
+Version 3.41 (draft) · 2026-12-27 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -198,6 +198,7 @@ Win rate is reported for context only.
 
 **3. Entries (only after a decision, only inside the range or its edge)** (decided 2026-12-18, replaces the pullback mechanics of 2026-12-17)
 - **The gate:** after the 5-minute decision, the **market flow is a continuous go/no-go gate**: Times & Trades aggression on our side (the decayed aggression, calibrated in E5 M3), not tied to the 30-second candles. A no-go cancels any working entry; the decision stands until the next 5-minute close.
+  - **The gate's margin and the slip** (decided 2026-12-27, `decisions/2026-12-27-gate-margin-and-slip.md`): go needs our side's decayed aggression to be **at least 1.2× the other side's** (was any margin: a near-tie counted as go). Each slice's stop-limit accepts up to **10 points of slip** past its trigger (was 2 points); past it, the slice is not sent.
 - **The entry:** with the decision and the gate go, a **sell-stop at the close of the last 30-second candle** (a buy-stop for a buy). If the price comes back our way through it, the slice fills; if not, it was not a trade.
 - **Moving the stop:** while it has not filled, each new 30-second close **inside the range or its edge** moves the stop to that close, so the average entry improves and the stop distance shortens.
 - **The edge:** one half-width of the range beyond its border on the side the price leaves toward. **No slice is placed or moved beyond the edge:** the bot never chases.
