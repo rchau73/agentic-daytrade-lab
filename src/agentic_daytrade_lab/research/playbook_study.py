@@ -37,7 +37,7 @@ import httpx
 import numpy as np
 
 from agentic_daytrade_lab.data.atomic import write_text
-from agentic_daytrade_lab.research import walls_history
+from agentic_daytrade_lab.research import slice_building, walls_history
 from agentic_daytrade_lab.research.downloads import date_range
 from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.live_candle import SecondBars
@@ -758,10 +758,22 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(f"first exit gains {value:.2%} beyond its fees")
         elif name == "min_gap_bp":
             parts.append(f"no trade when the gap to the next range < {value:g} bp")
+        elif name in SLICE_NAMES:  # #304
+            parts.append(SLICE_NAMES[name].format(value=value))
         elif name not in ENTRY_OPTIONS:  # named with their rule; alone they do nothing
             parts.append(f"{name}={value}")
     return " + ".join(parts) or "baseline"
 
+
+SLICE_NAMES = {
+    "pullback": "pullback slices live",
+    "slice_cap": "slice cap {value}",
+    "breakout_ends_build": "the breakout add keeps the build open",
+    "favour_adds": "favour adds (EMA 9 / SMA 20 pullbacks, 30 s entry)",
+    "dca": "DCA both ways",
+    "gate_window": "flow gate over the 30 s close",
+}
+"""#304's options, named in a run's title."""
 
 ENTRY_OPTIONS = frozenset(
     {
@@ -915,6 +927,8 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
         lines += ["", live_delay_line(delays)]
     entry_lines, entry_sidecar = entry_context(run, filled)
     lines += entry_lines
+    build_lines, build_sidecar = slice_building.report(run, _midnight(OOS_FROM))
+    lines += build_lines
     sidecar = {
         "config": {"name": cfg.name, **{k: _jsonable(v) for k, v in cfg.changed().items()}},
         "first": first.isoformat(),
@@ -937,6 +951,7 @@ def render_single(run: Run, first: date, last: date) -> tuple[str, dict[str, Any
     if cfg.entry_model == "live_candle":
         sidecar["live_delays"] = delay_summary(delays)
     sidecar.update(entry_sidecar)
+    sidecar["slice_building"] = build_sidecar
     return "\n".join(lines), sidecar
 
 
