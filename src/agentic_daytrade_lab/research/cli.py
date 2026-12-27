@@ -45,6 +45,7 @@
     adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
         | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
+    adl-research playbook-replay --single --pullback-live [--intra-candle]  # #311
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
@@ -407,6 +408,12 @@ def _parser() -> argparse.ArgumentParser:
         help="with --single (#304 B): the pullback slices of 2026-12-20 live, not in shadow",
     )
     pr.add_argument(
+        "--intra-candle",
+        action="store_true",
+        help="with --single (#311, PRD v3.37): the re-entries and pullback slices also armed by a "
+        "touch of EMA 9 / SMA 20 inside the forming 5-minute candle, on the 1 s bars",
+    )
+    pr.add_argument(
         "--slice-cap",
         type=_at_least_one,
         default=None,
@@ -702,6 +709,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.arm_candles != ReplayConfig.arm_candles
         or args.live_candle_all
         or args.pullback_live
+        or args.intra_candle
         or args.slice_cap is not None
         or args.breakout_keeps_build
         or args.favour_adds
@@ -753,6 +761,7 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         arm_candles=args.arm_candles,
         live_candle_all=args.live_candle_all,
         pullback=args.pullback_live or args.u1,
+        intra_candle=args.intra_candle,
         slice_cap=args.slice_cap,
         breakout_ends_build=not args.breakout_keeps_build,
         favour_adds=args.favour_adds,
