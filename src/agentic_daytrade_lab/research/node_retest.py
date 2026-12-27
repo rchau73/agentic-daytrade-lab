@@ -1011,7 +1011,8 @@ def share(xs: Sequence[bool]) -> str:
     k = sum(xs)
     ci = wilson(k, n)
     assert ci is not None
-    return f"{k / n * 100:.0f} % [{ci[0] * 100:.0f}, {ci[1] * 100:.0f}] (n = {n}{too_few(n)})"
+    lo, hi = max(0.0, ci[0]) * 100, min(1.0, ci[1]) * 100
+    return f"{k / n * 100:.0f} % [{lo:.0f}, {hi:.0f}] (n = {n}{too_few(n)})"
 
 
 def share_json(xs: Sequence[bool]) -> dict[str, Any]:
