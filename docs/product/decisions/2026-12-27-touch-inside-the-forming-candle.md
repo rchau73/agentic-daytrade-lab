@@ -24,4 +24,4 @@ The owner, in their words:
 
 - It applies to **both** the re-entries (§7) and the pullback slices (§3), because the owner's question covered "the EMA9 and SMA20" in general.
 - VWAP retests are left as they are (at the close).
-- **It goes live only after a replay on the 1 s bars (#310).** The risk is touches that "repaint": the price touches the average and then the candle closes across it.
+- **It goes live only after a replay on the 1 s bars (#311).** The risk is touches that "repaint": the price touches the average and then the candle closes across it.
