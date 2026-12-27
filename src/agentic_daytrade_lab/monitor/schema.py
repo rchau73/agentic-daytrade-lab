@@ -2297,6 +2297,31 @@ class TradeTargetChange(_Model):
     reason: str | None
 
 
+FlowStateName = Literal["for", "neutral", "turning", "against"]
+"""The flow state for one direction (#325, `trading/flow_state.py`), in shadow: no rule reads it."""
+
+
+class FlowStateChange(_Model):
+    """One journaled change of a trade's flow state (#325): a `flow state` line.
+
+    `time` is when the bot wrote it, `at` the end of the newest flow second it read; `previous`
+    null for the trade's first reading. The risk/return left: `target` (the next resting exit),
+    `stop`, `reward_pts`, `risk_pts` and `rr` (reward ÷ risk), each null when not known."""
+
+    time: UtcTime
+    at: UtcTime | None
+    direction: TradeSide
+    state: FlowStateName
+    previous: FlowStateName | None
+    score: float | None
+    evidence: list[str]
+    target: float | None
+    stop: float | None
+    reward_pts: float | None
+    risk_pts: float | None
+    rr: float | None
+
+
 class TradeReview(_Model):
     """One past trade for the Overview's review mode (#321): `GET /api/trade-review`, read only.
 
@@ -2323,7 +2348,51 @@ class TradeReview(_Model):
     targets: list[TradeTargetChange]
     days_read: list[str]
     as_of: UtcTime
+    flow_states: list[FlowStateChange] = []
+    """Its journaled flow state changes (#325), oldest first: the playback's event log."""
 
 
-REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, TradeReview)
+REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, FlowStateChange, TradeReview)
 """The trade review's models (#321), declared after `MANUAL_EXPORTED`."""
+
+
+class FlowStateReading(_Model):
+    """The flow state for one direction now (#325, `trading/flow_state.py`), in shadow.
+
+    `score` in [-1, 1] (> 0: the flow is for that direction), `evidence` the reasons, `at` the
+    end of the newest flow second read. `effective_usd`: the effective aggression over 5, 15 and
+    30 s (net aggression times the price response, > 0 for that direction), USD; `net_usd` and
+    `price_change` the 15 s window's; `dom_bias` null when the book was not known."""
+
+    direction: TradeSide
+    state: FlowStateName
+    score: float
+    evidence: list[str]
+    at: UtcTime
+    effective_usd: list[float]
+    net_usd: float
+    price_change: float
+    absorption: bool
+    dom_bias: float | None
+    against_growing: bool
+    spike: bool
+
+
+class FlowStateNow(_Model):
+    """`GET /api/flow-state` (#325): both directions' flow state from the recorder's last seconds.
+
+    `newest_end` is the end of the newest flow second read (null: none recorded); `stale` is
+    true when it is more than 1 s old (C10), or missing. A direction is null when its window
+    has too few known seconds to be read (a gap stays a gap). The page shows the open trade's
+    side, or both when flat."""
+
+    asset: str
+    as_of: UtcTime
+    newest_end: UtcTime | None
+    stale: bool
+    buy: FlowStateReading | None
+    sell: FlowStateReading | None
+
+
+FLOW_STATE_EXPORTED: tuple[type[BaseModel], ...] = (FlowStateReading, FlowStateNow)
+"""The live flow state's models (#325), declared after `REVIEW_EXPORTED`."""

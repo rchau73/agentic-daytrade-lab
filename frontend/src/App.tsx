@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { DayRangeCard } from "./components/DayRangeCard";
+import { FlowStateChip } from "./components/FlowStateChip";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
@@ -479,6 +480,7 @@ function Overview({
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
             <DayRangeCard store={store} grip={grip} />
             <OpenTradeCard store={store} />
+            <FlowStateChip store={store} />
           </div>
         );
       case "aggression":
@@ -540,6 +542,7 @@ function Overview({
             {chart("30s", true, "h-[420px]")}
             {manualPanels()}
             {aggression()}
+            <FlowStateChip store={store} />
             <PhoneSwitch
               labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
               panels={{

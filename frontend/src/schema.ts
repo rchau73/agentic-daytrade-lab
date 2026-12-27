@@ -47,6 +47,7 @@ export type ManualOrderStatus = "planned" | "sending" | "resting";
 export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
 export type BotSwitch = "trading" | "pause" | "flatten";
 export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
+export type FlowStateName = "for" | "neutral" | "turning" | "against";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -1466,6 +1467,22 @@ export interface TradeTargetChange {
   reason: string | null;
 }
 
+/** One journaled change of a trade's flow state (#325): a `flow state` line. */
+export interface FlowStateChange {
+  time: string;
+  at: string | null;
+  direction: TradeSide;
+  state: FlowStateName;
+  previous: FlowStateName | null;
+  score: number | null;
+  evidence: string[];
+  target: number | null;
+  stop: number | null;
+  reward_pts: number | null;
+  risk_pts: number | null;
+  rr: number | null;
+}
+
 /** One past trade for the Overview's review mode (#321): `GET /api/trade-review`, read only. */
 export interface TradeReview {
   asset: string;
@@ -1483,6 +1500,33 @@ export interface TradeReview {
   targets: TradeTargetChange[];
   days_read: string[];
   as_of: string;
+  flow_states: FlowStateChange[];
+}
+
+/** The flow state for one direction now (#325, `trading/flow_state.py`), in shadow. */
+export interface FlowStateReading {
+  direction: TradeSide;
+  state: FlowStateName;
+  score: number;
+  evidence: string[];
+  at: string;
+  effective_usd: number[];
+  net_usd: number;
+  price_change: number;
+  absorption: boolean;
+  dom_bias: number | null;
+  against_growing: boolean;
+  spike: boolean;
+}
+
+/** `GET /api/flow-state` (#325): both directions' flow state from the recorder's last seconds. */
+export interface FlowStateNow {
+  asset: string;
+  as_of: string;
+  newest_end: string | null;
+  stale: boolean;
+  buy: FlowStateReading | null;
+  sell: FlowStateReading | null;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;

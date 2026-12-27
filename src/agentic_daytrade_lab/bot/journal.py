@@ -39,6 +39,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | `pullback_sma20`, `rsi30`, `net_usd`) and per variant `keep` / `reason`; |
 |                | else (`decision: false`) whether the owner's setup is `armed`. Recorded  |
 |                | only: no rule reads it                                                   |
+| `flow state`   | the open trade's flow state changed (#325, `trading/flow_state.py`):     |
+|                | `state` (for, neutral, turning, against), `previous`, `score`, the        |
+|                | `evidence`, the second read (`at`), its figures and the risk/return left  |
+|                | (`target`, `stop`, `reward_pts`, `risk_pts`, `rr`). `recorded_only`: no   |
+|                | rule reads it                                                            |
 | `error`        | an order the client refused or could not send                            |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
@@ -88,6 +93,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, cast
 
+from agentic_daytrade_lab.trading import flow_state
 from agentic_daytrade_lab.trading import journal as trading_journal
 from agentic_daytrade_lab.trading.entries import Direction
 from agentic_daytrade_lab.trading.playbook import Rule
@@ -109,6 +115,8 @@ PROTECTIVE_STOP = "protective stop"
 MANUAL = "manual"
 """The owner's manual actions from the monitor (#269, `bot/manual.py`)."""
 ERROR = "error"
+FLOW_STATE: Final = flow_state.EVENT
+"""The open trade's flow state changed (#325, `shadow/flow_state.py`): recorded only."""
 STOP_SUFFIX = "-stop"
 TEST_MODE: Final = "test"
 """The `mode` of every line of a test trade (#227); counted trades' lines carry none."""

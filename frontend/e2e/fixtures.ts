@@ -360,6 +360,16 @@ export async function fakeServer(
   await page.route("**/api/cases", (route) =>
     route.fulfill({ json: { asset: "BTC", cases: [], writable: true, problem: null } }),
   );
+  // #325: the flow state (shadow): a short would read against, a long neutral
+  await page.route("**/api/flow-state", (route) =>
+    route.fulfill({
+      json: {
+        asset: "BTC", as_of: iso(NOW), newest_end: iso(NOW), stale: false,
+        buy: { direction: "buy", state: "neutral", score: 0.05, evidence: ["price +10.0 in 15 s, net -750k USD"], at: iso(NOW), effective_usd: [0, 0, 0], net_usd: -750000, price_change: 10, absorption: false, dom_bias: null, against_growing: false, spike: false },
+        sell: { direction: "sell", state: "against", score: -0.76, evidence: ["price +10.0 in 15 s, net -750k USD", "absorption: net sell 750k USD in 15 s with price +10.0"], at: iso(NOW), effective_usd: [0, -562000, 0], net_usd: -750000, price_change: 10, absorption: true, dom_bias: null, against_growing: false, spike: false },
+      },
+    }),
+  );
   // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
   await page.route("**/api/settings/trading-mode", (route) =>
     route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),

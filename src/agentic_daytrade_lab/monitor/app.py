@@ -51,6 +51,7 @@ from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.cases import CasesPage, cases_routes
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.manual import ManualPage, manual_routes
@@ -64,6 +65,7 @@ from agentic_daytrade_lab.monitor.schema import (
     CandleHistory,
     DiskData,
     FlowFeed,
+    FlowStateNow,
     FreshnessData,
     FreshnessMessage,
     Health,
@@ -296,6 +298,7 @@ def create_app(
     markets: CrossAssetStore | None = None,
     settings_root: Path | None = None,
     profile: VolumeProfileReader | None = None,
+    flow_state: FlowStateLive | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -305,7 +308,8 @@ def create_app(
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
     BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
     whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
-    the anchored volume profile from the stores (#247); without it, an empty one."""
+    the anchored volume profile from the stores (#247); without it, an empty one. `flow_state`
+    reads the live flow state from the recorder's last seconds (#325); without it, no reading."""
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -442,6 +446,18 @@ def create_app(
                 last_fill=None, closed_at=None, events=[], targets=[], days_read=[], as_of=now,
             )  # fmt: skip
         return review.read(trade, day, now)
+
+    @app.get("/api/flow-state")
+    def flow_state_now() -> FlowStateNow:
+        """Both directions' flow state now (#325), in shadow: the Overview's chip. A plain
+        `def` (a thread): the recent file's read never stalls the streams."""
+        now = service.clock()
+        if flow_state is None:
+            return FlowStateNow(
+                asset=service.market.asset, as_of=now, newest_end=None, stale=True, buy=None,
+                sell=None,
+            )  # fmt: skip
+        return flow_state.read(now)
 
     @app.get("/api/volume-profile")
     def volume_profile(at: datetime | None = None) -> VolumeProfileData:
