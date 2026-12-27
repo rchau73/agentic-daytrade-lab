@@ -263,7 +263,7 @@ export function reviewDetail(data: ReviewData): string {
     r.mode === "test" ? "Test trade" : null,
     side,
     span,
-    "the 5 min and 30 s charts replay it; the rest of the page is live",
+    "the 5 min and 30 s charts, the DOM and the tapes replay it; the rest of the page is live",
     missing.length ? `no ${missing.join(" or ")} candles kept for this window (the monitor keeps 7 days)` : null,
     "the day σ lines are not drawn (no history)",
     data.profile?.found ? "volume profile as of the first fill" : null,

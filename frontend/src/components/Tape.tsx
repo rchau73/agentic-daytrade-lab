@@ -115,6 +115,7 @@ export function AggressionMeter({
   onAggregate,
   grip,
   notice,
+  idle,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -124,6 +125,7 @@ export function AggressionMeter({
   onAggregate: (on: boolean) => void;
   grip?: ReactNode;
   notice?: ReactNode;
+  idle?: string;
 }) {
   useRevision(store);
   const m = meter(store.prints, minBtc, halfLife, store.serverNow);
@@ -182,7 +184,7 @@ export function AggressionMeter({
           Aggregate prints
         </Toggle>
       </div>
-      {!store.connected && <p className="mt-1 text-muted">Waiting for the flow stream…</p>}
+      {!store.connected && <p className="mt-1 text-muted">{idle ?? "Waiting for the flow stream…"}</p>}
     </Card>
   );
 }
@@ -350,6 +352,7 @@ export function TapeTable({
   shadow = null,
   paused = false,
   notice,
+  idle,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -365,6 +368,8 @@ export function TapeTable({
   /** The DOM's pause (#182): the tape stays as it was until Resume. */
   paused?: boolean;
   notice?: ReactNode;
+  /** What an empty tape says instead of "Waiting for the flow stream…" (#330: the replay). */
+  idle?: string;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -462,7 +467,7 @@ export function TapeTable({
           <p className="py-2 text-muted">
             {store.connected
               ? `No prints of ${formatThreshold(minBtc)} BTC or more yet.`
-              : "Waiting for the flow stream…"}
+              : (idle ?? "Waiting for the flow stream…")}
           </p>
         )}
       </div>

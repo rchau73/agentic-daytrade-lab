@@ -1,6 +1,7 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
 `GET /api/trade-review` (#321: one past trade's marks and targets, `trade_review.py`),
+`GET /api/replay/book-tape` (#330: the recorded DOM and tape of a past span, `replay.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
@@ -60,9 +61,11 @@ from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
 from agentic_daytrade_lab.monitor.mode_settings import trading_mode_routes
 from agentic_daytrade_lab.monitor.performance import Performance
 from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage, range_settings_routes
+from agentic_daytrade_lab.monitor.replay import BookTapeReader, check_span, empty_replay
 from agentic_daytrade_lab.monitor.schema import (
     AnalystReport,
     AnalystReportList,
+    BookTapeReplay,
     CandleHistory,
     DiskData,
     FlowFeed,
@@ -299,6 +302,7 @@ def create_app(
     settings_root: Path | None = None,
     profile: VolumeProfileReader | None = None,
     flow_labels: FlowLabelStore | None = None,
+    replay: BookTapeReader | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -310,7 +314,8 @@ def create_app(
     whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
     the anchored volume profile from the stores (#247); without it, an empty one. `flow_labels`
     stores the owner's flow labels (#326, `/api/flow-labels`); its writes need the manual desk's
-    guard, so it is refused without `service.manual`."""
+    guard, so it is refused without `service.manual`. `replay` reads the recorded DOM and tape
+    for the trade playback (#330); without it, nothing recorded."""
     if flow_labels is not None and service.manual is None:
         raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
     if journal is None and service.trades is not None:
@@ -449,6 +454,25 @@ def create_app(
                 last_fill=None, closed_at=None, events=[], targets=[], days_read=[], as_of=now,
             )  # fmt: skip
         return review.read(trade, day, now)
+
+    @app.get("/api/replay/book-tape")
+    def replay_book_tape(
+        start: Annotated[datetime, Query(alias="from")],
+        end: Annotated[datetime, Query(alias="to")],
+    ) -> BookTapeReplay:
+        """The recorded DOM (one book a second) and trades of [from, to), at most 5 minutes, for
+        the trade playback (#330); read only the files of that span (`replay.py`).
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        since, until = _utc(start), _utc(end)
+        try:
+            check_span(since, until)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        if replay is None:
+            return empty_replay(service.market.asset, since, until)
+        return replay.read(since, until)
 
     @app.get("/api/volume-profile")
     def volume_profile(at: datetime | None = None) -> VolumeProfileData:

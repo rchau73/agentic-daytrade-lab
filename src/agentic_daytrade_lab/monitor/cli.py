@@ -56,7 +56,7 @@ from agentic_daytrade_lab.data.deribit import (
     StreamState,
     live_trades,
 )
-from agentic_daytrade_lab.data.store import AccountStore, CandleStore
+from agentic_daytrade_lab.data.store import AccountStore, CandleStore, FlowStore
 from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
 from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
     from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
+    from agentic_daytrade_lab.monitor.replay import BookTapeReader
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
     from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
@@ -202,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         settings_root=root,  # the test-mode switch (#227)
         profile=VolumeProfileReader(Stores(root, asset, instrument)),  # the VPVR (#247)
         flow_labels=FlowLabelStore(flow_labels_dir(root), asset),  # #326
+        replay=BookTapeReader(FlowStore(root), asset, instrument),  # the playback's DOM (#330)
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

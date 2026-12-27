@@ -102,6 +102,7 @@ def render() -> str:
         *schema.MANUAL_EXPORTED,
         *schema.REVIEW_EXPORTED,
         *schema.FLOW_LABEL_EXPORTED,
+        *schema.REPLAY_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")

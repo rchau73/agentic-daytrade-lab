@@ -1517,6 +1517,30 @@ export interface FlowLabelList {
   writable: boolean;
 }
 
+/** The DOM as it stood at `time` (#330): the best 10 levels per side, best first. */
+export interface ReplayBook {
+  time: string;
+  bids: [number, number][];
+  asks: [number, number][];
+}
+
+/** [start, end): the flow recorder ran and kept the raw messages (#330). */
+export interface RecordedSpan {
+  start: string;
+  end: string;
+}
+
+/** `GET /api/replay/book-tape?from=&to=` (#330): a past span's recorded DOM and trades. */
+export interface BookTapeReplay {
+  asset: string;
+  start: string;
+  end: string;
+  tick_size: number;
+  recorded: RecordedSpan[];
+  books: ReplayBook[];
+  trades: TapeTrade[];
+}
+
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;
 export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

@@ -32,7 +32,8 @@ import { useReview, type ReviewState } from "./lib/useReview";
 import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
 import type { ChartReview } from "./chart/PriceChart";
 import { EventLog, FlowStrip, PlaybackControls } from "./components/ReviewPlayback";
-import { LiveNotice } from "./components/ReplayNotice";
+import { LiveNotice, ReplayNotice } from "./components/ReplayNotice";
+import { useReplayFlow } from "./lib/useReplayFlow";
 import type { ReviewPlayer } from "./lib/reviewPlayer";
 import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabels";
 import { flowFlags, type FlowLabels } from "./lib/flowLabels";
@@ -425,24 +426,32 @@ function Overview({
     />
     );
   };
-  // #330: while a trade is reviewed, the DOM and the tapes say they are live
-  const flowNotice = review.state !== "none" ? <LiveNotice /> : undefined;
+  // #330: while a trade is played back, the DOM, the tapes and the meter replay the recorded book
+  // and trades at the playback time; before that (loading, or failed) they are live and say so
+  const replay = useReplayFlow(player);
+  const replayView = useSyncExternalStore(replay?.subscribe ?? noSubscribe, () => replay?.view ?? null);
+  const panelStore = replayView?.store ?? flowStore;
+  const flowNotice = (panel: "dom" | "tape") =>
+    replay ? <ReplayNotice replay={replay} panel={panel} /> : review.state !== "none" ? <LiveNotice /> : undefined;
+  const livePause = replay ? null : pause; // the live DOM's pause is not the playback's
+  const idle = replayView ? (replayView.status === "loading" ? "Loading the recording…" : "Nothing to replay here.") : undefined;
   const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
   const aggression = (grip?: ReactNode) => (
     <AggressionMeter
-      store={flowStore}
+      store={panelStore}
       minBtc={aggressionMin(filters)}
       halfLife={flowSettings.halfLife}
       onHalfLife={(halfLife) => onFlowSetting({ halfLife })}
       aggregate={flowSettings.aggregate}
       onAggregate={(aggregate) => onFlowSetting({ aggregate })}
       grip={grip}
-      notice={flowNotice}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const bigTape = (grip?: ReactNode) => (
     <TapeTable
-      store={flowStore}
+      store={panelStore}
       minBtc={filters.big}
       name="Big players"
       testId="tape-big"
@@ -450,14 +459,15 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
       grip={grip}
-      shadow={tape}
-      paused={pause !== null}
-      notice={flowNotice}
+      shadow={replay ? null : tape}
+      paused={livePause !== null}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const oneTape = (grip?: ReactNode) => (
     <TapeTable
-      store={flowStore}
+      store={panelStore}
       minBtc={filters.small}
       name="Times & Trades"
       testId="tape-small"
@@ -465,26 +475,28 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("small", btc)}
       grip={grip}
-      shadow={tape}
-      paused={pause !== null}
-      notice={flowNotice}
+      shadow={replay ? null : tape}
+      paused={livePause !== null}
+      notice={flowNotice("tape")}
+      idle={idle}
     />
   );
   const ladder = (depth: number, className?: string, grip?: ReactNode) => (
     <BookColumn
-      store={flowStore}
+      store={panelStore}
       depth={depth}
       autoCenter={flowSettings.autoCenter}
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
       className={className}
       grip={grip}
-      lane={switches.shadow ? { day: shadow, seen } : null}
+      lane={switches.shadow && !replay ? { day: shadow, seen } : null}
       compact={phone}
-      paused={pause !== null}
-      onPause={onPause}
-      selected={chosen}
-      footer={shadowFooter(phone)}
-      notice={flowNotice}
+      paused={livePause !== null}
+      onPause={replay ? undefined : onPause}
+      selected={replay ? null : chosen}
+      footer={replay ? null : shadowFooter(phone)}
+      notice={flowNotice("dom")}
+      idle={idle}
     />
   );
   const FILL = "min-h-0 flex-1";
