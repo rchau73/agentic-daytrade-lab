@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.34 (draft) · 2026-12-26 · owner: PM · status: approved on merge
+Version 3.35 (draft) · 2026-12-27 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -241,11 +241,11 @@ Win rate is reported for context only.
 | 5 | **The surprise:** the market is strong in our favour and passed the last wall target. Target the next wall, trail the stop at the **open of the last impulsive candle** (its volume confirms), never at a small candle. | 25 % |
 
 **One exit per slice** (decided 2026-12-20, `decisions/2026-12-20-one-exit-per-slice.md`; replaces the shares above and "every trade has all 5 steps", 2026-12-17): **x slices entered = x exits**, each closing one whole slice; a re-entered slice adds one exit back (1 = 1).
-- **First exit:** the first ladder level (§5, merge rule included) beyond the entry range's edge (§5, decided 2026-12-23) that pays at least the fees of the whole trade (every slice entered).
+- **First exit** (decided 2026-12-27, `decisions/2026-12-27-first-exit-at-the-averages-and-no-breakout-add.md`; replaces "pays the fees of the whole trade"): there is always an intermediate exit between the ranges. The first exit is the nearest of **EMA 9 or SMA 20** beyond the entry range's edge (§5, decided 2026-12-23) that pays **its own slice's** round-trip fees, counting the resting exit limit as maker, plus 0.05 %. If neither average pays, it is the first ladder level (§5, merge rule included) that does, on the same test. After it, the stops go to break-even as before.
 - **Middle exits:** the following levels in order.
 - **Last exit:** the final target, the next wall range (X5).
 - **The runner** (step 5 above) exists only when all 5 slices were entered.
-- **One slice targets X4.** If its price leaves the wall range in the trade's favour, on a 30-second close outside it the bot adds a second slice with a tiny stop at the previous 30-second candle's low (high for a short), and the trade's last target becomes X5 (an exception to the DCA rule: it buys strength).
+- **One slice targets X4.** ~~If its price leaves the wall range in the trade's favour, on a 30-second close outside it the bot adds a second slice …~~ **No breakout add** (decided 2026-12-27, `decisions/2026-12-27-first-exit-at-the-averages-and-no-breakout-add.md`). A price leaving the wall range in the trade's favour adds no slice and does not end the build; the DCA rule (§3) is unchanged. The replay kept the old add as an option.
 - Example: 2 slices → the first fee-paying level, then X5.
 
 **The last target follows the flow; exit on reversal** (decided 2026-12-23, `decisions/2026-12-23-exits-beyond-the-range.md`; **shadow** until the owner promotes it):
