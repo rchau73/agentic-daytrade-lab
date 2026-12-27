@@ -26,7 +26,9 @@ The Settings page (#166, `/api/settings/ranges`) writes only the wall ranges' wi
 `ADL_SETTINGS_DIR` (else `--root`/settings); in the stack that folder is writable. The owner's
 "I'd take this" cases (#203, `/api/cases`) go to `cases.json` in `ADL_CASES_DIR` (else
 `--root`/cases): in the stack the `cases` volume, the only other writable mount, which the bot never
-mounts. The Research page's "BTC and markets" (#217, `GET /api/research/markets`) reads the
+mounts. The owner's flow labels (#326, `/api/flow-labels`) go to `ADL_FLOW_LABELS_DIR` (else
+`flow-labels/` in the cases folder: the same `cases` volume), one JSONL file per UTC day.
+The Research page's "BTC and markets" (#217, `GET /api/research/markets`) reads the
 summary `adl-research markets` writes in `--markets-root` (`ADL_MARKETS_ROOT`, else
 `research-data`; `<root>/cross_asset/summary.json`), read only.
 """
@@ -111,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
     from agentic_daytrade_lab.monitor.cases import CasesPage
+    from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_dir
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.manual import ManualPage
@@ -199,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         markets=CrossAssetStore(Path(args.markets_root)),  # #217
         settings_root=root,  # the test-mode switch (#227)
         profile=VolumeProfileReader(Stores(root, asset, instrument)),  # the VPVR (#247)
+        flow_labels=FlowLabelStore(flow_labels_dir(root), asset),  # #326
         xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

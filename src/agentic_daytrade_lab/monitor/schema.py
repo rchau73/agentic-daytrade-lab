@@ -2345,6 +2345,66 @@ REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, TradeReview)
 """The trade review's models (#321), declared after `MANUAL_EXPORTED`."""
 
 
+FlowLabelKind = Literal[
+    "flow_for", "turning_against", "absorption_against", "spike_hold", "turning_in_favour", "other"
+]
+"""The owner's reading of the flow at a moment of a trade (#326): flow for the trade; flow
+turning against (should exit); absorption against; a spike only (hold); flow turning in favour
+(should add); other."""
+FLOW_LABEL_NOTE_MAX = 200
+"""The longest note a flow label keeps, in characters."""
+FLOW_LABEL_ID = r"^\d{8}-[0-9a-f]{12}$"
+"""`20261227-0123456789ab`: the UTC day of the label's `t`, so an edit or a delete reads one day's
+file only, and a random suffix."""
+FlowLabelId = Annotated[str, Field(pattern=FLOW_LABEL_ID)]
+TradeNumber = Annotated[str, Field(pattern=r"^\d{1,20}$")]
+"""A bot trade's number (`trade_number`): digits only."""
+
+
+class FlowLabelInput(_Model):
+    """The body of `POST /api/flow-labels` (#326): one moment of a trade's playback, labelled.
+
+    Without `id` a new label; with one, that label's `label` and `note` change (its trade,
+    direction and `t` stay). `t` is the playback time, UTC. Any other key is refused."""
+
+    id: FlowLabelId | None = None
+    trade: TradeNumber
+    direction: TradeSide
+    t: UtcTime
+    label: FlowLabelKind
+    note: Annotated[str, Field(max_length=FLOW_LABEL_NOTE_MAX)] = ""
+
+
+class FlowLabel(_Model):
+    """One flow label as saved (#326): a JSON line of the day file of its `t` (UTC)."""
+
+    id: FlowLabelId
+    trade: TradeNumber
+    direction: TradeSide
+    t: UtcTime
+    label: FlowLabelKind
+    note: str
+    created_at: UtcTime
+    updated_at: UtcTime
+
+
+class FlowLabelList(_Model):
+    """`GET /api/flow-labels?trade=&from=&to=` (#326): the trade's labels, oldest `t` first.
+
+    `days_read` names the UTC day files read (the days of the window asked, at most
+    `FLOW_LABEL_DAYS`); `writable` false when the labels' folder is read only here."""
+
+    asset: str
+    trade: str
+    labels: list[FlowLabel]
+    days_read: list[str]
+    writable: bool
+
+
+FLOW_LABEL_EXPORTED: tuple[type[BaseModel], ...] = (FlowLabelInput, FlowLabel, FlowLabelList)
+"""The flow labels' models (#326), declared after `REVIEW_EXPORTED`."""
+
+
 # --- GET /api/xmarkets (#328): cross-asset bars from Binance's TradFi perpetuals --------------
 
 XmarketInterval = Literal["1m", "30s"]
@@ -2405,5 +2465,5 @@ class XmarketsData(_Model):
 
 
 XMARKETS_EXPORTED: tuple[type[BaseModel], ...] = (XmarketBarData, XmarketDxyBar, XmarketsData)
-"""The cross-asset bars' models (#328), declared after `REVIEW_EXPORTED`. `XmarketsStatus` is in
+"""The cross-asset bars' models (#328), declared after `FLOW_LABEL_EXPORTED`. `XmarketsStatus` is in
 `EXPORTED`, with `Health`."""
