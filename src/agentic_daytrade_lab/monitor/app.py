@@ -7,7 +7,8 @@ research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.p
 `/api/settings/trading-mode` (#227: the test-mode switch, `mode_settings.py`),
 `GET /api/shadow`
 (#178: the defended-level signals and shadow trades, `shadow.py`), `/api/manual/...` and
-`POST /api/bot/auto` (#269: manual trading, relayed to the bot, `manual.py`),
+`POST /api/bot/auto` (#269: manual trading, relayed to the bot, `manual.py`), `/api/flow-labels`
+(#326: the owner's flow labels of a trade's playback, `flow_labels.py`, behind the same guard),
 `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
 routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
 
@@ -51,6 +52,7 @@ from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.cases import CasesPage, cases_routes
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_routes
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.manual import ManualPage, manual_routes
@@ -296,6 +298,7 @@ def create_app(
     markets: CrossAssetStore | None = None,
     settings_root: Path | None = None,
     profile: VolumeProfileReader | None = None,
+    flow_labels: FlowLabelStore | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -305,7 +308,11 @@ def create_app(
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
     BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
     whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
-    the anchored volume profile from the stores (#247); without it, an empty one."""
+    the anchored volume profile from the stores (#247); without it, an empty one. `flow_labels`
+    stores the owner's flow labels (#326, `/api/flow-labels`); its writes need the manual desk's
+    guard, so it is refused without `service.manual`."""
+    if flow_labels is not None and service.manual is None:
+        raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -516,6 +523,8 @@ def create_app(
         cases_routes(app, cases, service.clock)
     if service.manual is not None:
         manual_routes(app, service.manual, service.clock)
+    if flow_labels is not None:
+        flow_labels_routes(app, flow_labels, service.clock)  # #326, behind the manual guard
     if flow is not None:
         _flow_route(app, flow)
     if account is not None:
