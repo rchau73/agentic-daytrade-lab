@@ -170,6 +170,11 @@ class ReentrySettings(BaseModel, frozen=True):
     (the pullback slices' minimum), moved away from the price when the 30 s stop is nearer; 0:
     v3.37's 1-tick stop alone. Study #313 may replace it with a minimum scaled to volatility."""
     tick: float = Field(default=0.5, gt=0)
+    intra_candle: bool = True
+    """PRD v3.37 (`decisions/2026-12-27-touch-inside-the-forming-candle.md`, #311): a touch of
+    EMA 9 or SMA 20 inside the forming 5-minute candle also arms the re-entry and the pullback
+    slice (`intra_candle.py`), entered on the same 30 s entry; it lapses at that 5-minute close.
+    False: only the closed candle arms (v3.36's behaviour, exactly)."""
 
     @model_validator(mode="after")
     def _band(self) -> "ReentrySettings":
@@ -301,6 +306,16 @@ class Signal:
     on_30s: bool = False
     """v3.31: the entry and its stop come from each 30-second close after this one (`entry_stop`);
     False (v3.30): a stop at `close` with `stop`, from this 5-minute close."""
+    kind: Literal["reentry", "pullback"] = "reentry"
+    """v3.37 (#311): an arming inside the forming candle may be a pullback slice's (§3), entered
+    on the same 30 s entry; it keeps the pullback slice's own rules (C2 counts the slices
+    entered, the 25 bp minimum stop, the break-even moves, no time stop)."""
+    intra: bool = False
+    """v3.37: armed inside the forming 5-minute candle (`intra_candle.py`); `time` is then that
+    candle's open (the last 5-minute close), the arming lapses at its close."""
+    armed_at: datetime | None = None
+    """v3.37: when the touch was seen; the first entry candle is the 30 s candle that closes
+    after it (the one the touch is in)."""
 
     @property
     def extreme(self) -> float:
@@ -320,7 +335,14 @@ class Signal:
             "stop": None if self.on_30s else self.stop,
             "cross": self.cross,
             "entry": "30 s" if self.on_30s else "5 min",
-        }
+            **({"intra_candle": True, "kind": self.kind, "armed_at": self.armed_at}
+               if self.intra else {}),
+        }  # fmt: skip
+
+    @property
+    def is_reentry(self) -> bool:
+        """A re-entry's arming (§7), not a pullback slice's armed inside the candle (#311)."""
+        return self.kind == "reentry"
 
 
 @dataclass(frozen=True)
