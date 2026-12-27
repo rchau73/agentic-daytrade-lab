@@ -43,7 +43,7 @@
         --first 2026-10-07 --last 2026-12-19 --report docs/research/live-candle-entry.md
                                  # the owner's 30 s entry on the running candle (1 s bars)
     adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
-        | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
+        | --pullback-live [--reentries-v3-37] | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
@@ -465,6 +465,13 @@ def _parser() -> argparse.ArgumentParser:
         "(v3.36, the bot's); --no-pullback-rsi: the 20/12 rule without it",
     )
     pr.add_argument(
+        "--reentries-v3-37",
+        action="store_true",
+        help="with --single: v3.37's re-entries and pullback-slice RSI (EMA 9 RSI >= 65 / <= 35, "
+        "the 1-tick 30 s stop, the time stop), the rules before U1 (PRD v3.38), for the "
+        "comparison",
+    )
+    pr.add_argument(
         "--v3-34",
         action="store_true",
         help="with --single: v3.34's first exit (the whole trade's taker fees, the ladder) and "
@@ -657,6 +664,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.breakout_add != ReplayConfig.breakout_add
         or args.pullback_rsi != ReplayConfig.pullback_rsi
         or args.v3_34
+        or args.reentries_v3_37
         or args.min_gap_bp is not None
     )
 
@@ -699,6 +707,7 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         breakout_add=args.breakout_add,
         pullback_rsi=args.pullback_rsi,
         min_gap_bp=args.min_gap_bp,
+        reentry_rules="v3.37" if args.reentries_v3_37 else "v3.38",
     )
     if args.v3_34:
         cfg = cfg.v3_34()

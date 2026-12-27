@@ -767,6 +767,8 @@ def config_name(config: ReplayConfig) -> str:
             parts.append("the breakout add" if value else "no breakout add")
         elif name == "first_exit_min_profit":
             parts.append(f"first exit gains {value:.2%} beyond its fees")
+        elif name == "reentry_rules":
+            parts.append(f"{value} re-entries (RSI, stop, time stop)")
         elif name == "min_gap_bp":
             parts.append(f"no trade when the gap to the next range < {value:g} bp")
         elif name in SLICE_NAMES:  # #304

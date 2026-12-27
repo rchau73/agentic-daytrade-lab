@@ -46,6 +46,12 @@ way `bot/trader.py` calls it, bar by bar:
   stop at the 3rd 30 s close after the fill (`reentry.time_stop_at`: the close of the fill's bar
   is the first), at that close less a tick, taker. `"v3.30"`: #262's entry at the 5-minute close
   with the touch-candle stop; `"off"`: no re-entries (the live config);
+- **the unified pullback rule U1** (PRD v3.38, 2026-12-27, the bot's and the default,
+  `reentry_rules="v3.38"`): the re-entries and the pullback slices read EMA 9's RSI in a band,
+  50-60 for a long and 40-50 for a short; the re-entry's stop is the farther of the 30 s stop and
+  25 bp from its trigger (`reentry.floor_stop`, in both entry models); no time stop.
+  `reentry_rules="v3.37"` (`reentry.V3_37`) replays the rules before it (RSI >= 65 / <= 35, the
+  1-tick stop, the time stop above) for the comparison;
 - **today's rules before #210** (`exits="steps_v3_23"`): the same loop with the exits frozen in
   `research/exits_v3_23.py` (steps of 15/20/20/20/25 %, break-even at the average entry, no
   breakout add), for the comparison;
@@ -223,8 +229,9 @@ class ReplayConfig:
     the bot since PRD v3.36 (2026-12-27); off here by default, so the replay's baseline stays
     comparable with the earlier runs: `--pullback-live` turns them on."""
     pullback_rsi: bool = True
-    """PRD v3.36: a pullback slice's EMA 9 touch needs the re-entries' RSI table (≥ 65 for a long,
-    ≤ 35 for a short), the bot's rule. False: the 20/12 rule without it (#304 B's runs)."""
+    """PRD v3.36: a pullback slice's EMA 9 touch needs the re-entries' RSI table (since U1, PRD
+    v3.38: 50-60 for a long, 40-50 for a short; `reentry_rules`), the bot's rule. False: the
+    20/12 rule without it (#304 B's runs)."""
     beyond_range: bool = True
     """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
     levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
@@ -234,6 +241,11 @@ class ReplayConfig:
     reentries: Literal["v3.31", "v3.30", "off"] = "v3.31"
     """The §7 re-entries with `averages_pullbacks` (#267): v3.31's rules, v3.30's (#262, the
     comparison), or none (the live config: the exits filter and the guard only)."""
+    reentry_rules: Literal["v3.38", "v3.37"] = "v3.38"
+    """The re-entries' (and the pullback slices') RSI band, stop floor and time stop: "v3.38",
+    the unified pullback rule U1 (the bot's since PRD v3.38: EMA 9 RSI 50-60 / 40-50, the stop
+    at least 25 bp from the trigger, no time stop); "v3.37" (`reentry.V3_37`): RSI >= 65 / <= 35,
+    the 1-tick 30 s stop and the time stop at the 3rd 30 s close, for the comparison."""
     min_stop_bp: float | None = None
     """A research floor (#231), not the bot's rule: the trade's stop at least this many bp from
     the decision's close (moved away from the price when the swing or the edge is nearer).
@@ -1027,9 +1039,12 @@ class Replay:
         )
         self.cont_settings = continuation.DEFAULT_CONTINUATION
         rules = self.cfg.reentries
-        self.re_settings = reentry.ReentrySettings(
-            enabled=self.cfg.averages_pullbacks and self.per_slice and rules != "off",
-            rules="v3.30" if rules == "v3.30" else "v3.31",
+        base = reentry.V3_37 if self.cfg.reentry_rules == "v3.37" else reentry.DEFAULT_REENTRY
+        self.re_settings = base.model_copy(
+            update={
+                "enabled": self.cfg.averages_pullbacks and self.per_slice and rules != "off",
+                "rules": "v3.30" if rules == "v3.30" else "v3.31",
+            }
         )
         b = series.bars
         self.t = [int(x) for x in b.t]
@@ -1735,7 +1750,7 @@ class Replay:
         limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
         again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
         if isinstance(check, reentry.Signal):
-            stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
+            stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings, trigger=price)
             stop, op.re_widened = self._reentry_floor(direction, price, stop)
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
                 op.pb = op.pb_live = op.pb_check = None
@@ -2487,7 +2502,11 @@ class Replay:
         trigger, price = fill.trigger, fill.price
         widened = False
         if again:
-            stop, widened = self._reentry_floor(trade.direction, trigger, fill.stop)
+            re = self.re_settings  # U1: at least min_stop_bp from the trigger
+            floored = reentry.floor_stop(
+                trade.direction, fill.stop, trigger, re.min_stop_bp, re.tick
+            )
+            stop, widened = self._reentry_floor(trade.direction, trigger, floored)
         else:
             stop = self._setup_floor(side, trigger, fill.stop)
         amount = self._live_amount(op, again, trigger, stop, order.amount, now)

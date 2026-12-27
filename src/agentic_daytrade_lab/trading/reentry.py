@@ -8,9 +8,18 @@ stop.md`, the 30-second entry and stop, the time stop, the strong trend, X5, the
 
     | Re-entry at | Short (in a sell trend) | Long (in a buy trend) |
     |-------------|-------------------------|-----------------------|
-    | EMA 9       | RSI <= 35               | RSI >= 65             |
+    | EMA 9       | 40 <= RSI <= 50 (U1)    | 50 <= RSI <= 60 (U1)  |
     | SMA 20      | 40 <= RSI <= 60         | 40 <= RSI <= 60       |
     | VWAP        | no RSI filter, a retest | no RSI filter, a retest |
+
+    - **v3.38, the unified pullback rule U1** (`decisions/2026-12-27-unified-pullback-rule-u1.md`,
+      the defaults): the re-entries and the pullback slices are one rule. At EMA 9 the RSI must
+      lie in a band on the trend side, 50-60 for a long and its mirror 40-50 for a short
+      (`ema9_buy_rsi`, `ema9_sell_rsi`; it replaces >= 65 / <= 35); the re-entered slice's stop
+      is the farther of v3.34's (one tick beyond the running fill candle) and `min_stop_bp`
+      (25 bp) from the entry trigger (`floor_stop`); no time stop (`time_stop_candles` None).
+      `V3_37` keeps the rules before it (RSI >= 65 / <= 35, the 1-tick stop, the time stop) for
+      the comparison replays. The trend continuation keeps its own one-sided table.
 
     - **v3.31 (`ReentrySettings.rules = "v3.31"`, the default):**
       - the 5-minute close *arms* the re-entry until the next 5-minute close (`assess`);
@@ -57,8 +66,8 @@ stop.md`, the 30-second entry and stop, the time stop, the strong trend, X5, the
       The bot reads the running candle from the flow's one-second rows it already reads for the
       gate (`observe`: each second's top of book, `row_price`), once per second while it
       watches.
-    - Unchanged: the RSI table, the flow gate, C2, C4 (no re-entries after the day's target),
-      one exit per slice.
+    - Unchanged (v3.34): the RSI table, the flow gate, C2, C4 (no re-entries after the day's
+      target), one exit per slice.
 
 **How each condition is read** (`assess`, at a 5-minute close, a short; a long mirrors it):
 
@@ -91,7 +100,8 @@ the next 5-minute close: an unfilled one is then cancelled. v3.30: the same from
 close itself, its stop `Signal.stop`, fixed from the touch candle. Either way the break-even moves
 leave the slice out (`exits.Position.own_stops`).
 
-The same RSI table is the trend continuation's (§2, `continuation.py`, through `rsi_filter`).
+The trend continuation (§2, `continuation.py`) reads its EMA 9 RSI through the same `rsi_filter`
+with its own one-sided values (>= 65 / <= 35): U1 does not change it.
 
 Pure: no clock, no I/O.
 """
@@ -123,7 +133,7 @@ Rules = Literal["v3.31", "v3.30"]
 class ReentrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook, PRD v3.31 §7). E5 (M7) calibrates them; the owner approves."""
 
-    version: str = "2026-12-26-reentries-live-with-the-30s-pullback-entry"
+    version: str = "2026-12-27-unified-pullback-rule-u1"
     enabled: bool = True
     """On live (testnet) since PRD v3.34 (2026-12-26): the owner turned them on to compare the
     live trades with the replay of the 30-second entry. Off from 2026-12-23 to 2026-12-26."""
@@ -131,15 +141,16 @@ class ReentrySettings(BaseModel, frozen=True):
     """v3.31 (#267): armed at the 5-minute close, entered on 30 s with a 30 s stop, the time
     stop, the strong trend, none after or beyond X5, no VWAP in the first UTC hour. v3.30 (#262):
     the entry and its touch-candle stop at the 5-minute close, none of those (the comparison)."""
-    time_stop_candles: int | None = Field(default=3, ge=1)
-    """Tier 3 (the owner's "2 to 3"): the time stop at this 30-second close after the fill;
-    None: no time stop. v3.31 only."""
+    time_stop_candles: int | None = Field(default=None, ge=1)
+    """The time stop at this 30-second close after the fill (v3.31 only); None: no time stop,
+    the default since U1 (PRD v3.38: the tight stop, not the time, killed the re-entries).
+    `V3_37`: 3 (the owner's "2 to 3")."""
     body_candles: int = Field(default=5, ge=1)
     """The strong trend: EMA 9 apart from SMA 20 by the mean body of this many 5-minute candles."""
-    ema9_buy_rsi_min: float = Field(default=65.0, ge=0, le=100)
-    """A long's re-entry at EMA 9 needs RSI >= this (in a buy trend)."""
-    ema9_sell_rsi_max: float = Field(default=35.0, ge=0, le=100)
-    """A short's re-entry at EMA 9 needs RSI <= this (in a sell trend)."""
+    ema9_buy_rsi: tuple[float, float] = (50.0, 60.0)
+    """A long's re-entry or pullback slice at EMA 9 needs the RSI within these bounds, both
+    included (U1, PRD v3.38); a short's band is its mirror (`ema9_sell_rsi`). `V3_37`: (65, 100),
+    v3.37's RSI >= 65."""
     sma20_rsi: tuple[float, float] = (40.0, 60.0)
     """A re-entry at SMA 20 needs the RSI within these bounds, both included."""
     vwap_retest_max_candles: int | None = Field(default=None, ge=1)
@@ -154,16 +165,39 @@ class ReentrySettings(BaseModel, frozen=True):
     """v3.34: the recent closed 30 s candles of that median, the entry candle included."""
     max_slices: int = Field(default=5, ge=1)
     """C2: at most this many slices open, the re-entry's working entry included."""
+    min_stop_bp: float = Field(default=25.0, ge=0)
+    """U1 (PRD v3.38): the re-entered slice's stop at least this many bp from its entry trigger
+    (the pullback slices' minimum), moved away from the price when the 30 s stop is nearer; 0:
+    v3.37's 1-tick stop alone. Study #313 may replace it with a minimum scaled to volatility."""
     tick: float = Field(default=0.5, gt=0)
 
     @model_validator(mode="after")
     def _band(self) -> "ReentrySettings":
-        if self.sma20_rsi[0] > self.sma20_rsi[1]:
-            raise ValueError("the SMA 20 RSI band's low is above its high")
+        for name, (low, high) in (("EMA 9", self.ema9_buy_rsi), ("SMA 20", self.sma20_rsi)):
+            if low > high:
+                raise ValueError(f"the {name} RSI band's low is above its high")
+            if not 0 <= low <= 100 or not 0 <= high <= 100:
+                raise ValueError(f"the {name} RSI band must lie within 0-100")
         return self
+
+    @property
+    def ema9_sell_rsi(self) -> tuple[float, float]:
+        """A short's EMA 9 band: the long's mirrored around 50 (50-60 -> 40-50)."""
+        low, high = self.ema9_buy_rsi
+        return 100.0 - high, 100.0 - low
 
 
 DEFAULT_REENTRY = ReentrySettings()
+
+V3_37 = ReentrySettings(
+    version="2026-12-26-reentries-live-with-the-30s-pullback-entry",
+    time_stop_candles=3,
+    ema9_buy_rsi=(65.0, 100.0),
+    min_stop_bp=0.0,
+)
+"""The re-entries before U1 (PRD v3.34-v3.37), for the comparison replays: RSI >= 65 for a long
+(<= 35 for a short) at EMA 9, the stop one tick beyond the 30 s candle, the time stop at the 3rd
+30 s close after the fill."""
 
 
 def rsi_filter(
@@ -174,18 +208,25 @@ def rsi_filter(
     ema9_buy_min: float,
     ema9_sell_max: float,
     sma20_band: tuple[float, float],
+    ema9_buy_max: float = 100.0,
+    ema9_sell_min: float = 0.0,
 ) -> tuple[bool, str]:
-    """The RSI table (§7, corrected 2026-12-23): whether the RSI allows a pullback entry at
-    `level` for a buy (`buy`) or a sell, and the rule in words. The RSI follows the trend."""
+    """The RSI table (§7): whether the RSI allows a pullback entry at `level` for a buy (`buy`)
+    or a sell, and the rule in words. The RSI follows the trend. At EMA 9 a band: `ema9_buy_min`
+    to `ema9_buy_max` for a buy, `ema9_sell_min` to `ema9_sell_max` for a sell; with the far
+    bound left at 100 (0 for a sell) it is one-sided, as the trend continuation reads it (>= 65 /
+    <= 35, corrected 2026-12-23). U1 (PRD v3.38) passes 50-60 / 40-50 for the re-entries."""
     if level == VWAP:
         return True, "no RSI filter at VWAP"
     shown = "none" if rsi is None else f"{rsi:.1f}"
     if level == EMA9:
-        if buy:
-            ok = rsi is not None and rsi >= ema9_buy_min - EPSILON
-            return ok, f"RSI {shown} (≥ {ema9_buy_min:g} at EMA 9)"
-        ok = rsi is not None and rsi <= ema9_sell_max + EPSILON
-        return ok, f"RSI {shown} (≤ {ema9_sell_max:g} at EMA 9)"
+        low, high = (ema9_buy_min, ema9_buy_max) if buy else (ema9_sell_min, ema9_sell_max)
+        ok = rsi is not None and low - EPSILON <= rsi <= high + EPSILON
+        if buy and high >= 100.0:
+            return ok, f"RSI {shown} (≥ {low:g} at EMA 9)"
+        if not buy and low <= 0.0:
+            return ok, f"RSI {shown} (≤ {high:g} at EMA 9)"
+        return ok, f"RSI {shown} ({low:g}-{high:g} at EMA 9)"
     low, high = sma20_band
     ok = rsi is not None and low - EPSILON <= rsi <= high + EPSILON
     return ok, f"RSI {shown} ({low:g}-{high:g} at SMA 20)"
@@ -194,13 +235,17 @@ def rsi_filter(
 def settings_filter(
     level: str, buy: bool, rsi: float | None, settings: ReentrySettings = DEFAULT_REENTRY
 ) -> tuple[bool, str]:
+    """The re-entries' and pullback slices' RSI table with `settings`' bands (U1 at EMA 9)."""
+    (buy_min, buy_max), (sell_min, sell_max) = settings.ema9_buy_rsi, settings.ema9_sell_rsi
     return rsi_filter(
         level,
         buy,
         rsi,
-        ema9_buy_min=settings.ema9_buy_rsi_min,
-        ema9_sell_max=settings.ema9_sell_rsi_max,
+        ema9_buy_min=buy_min,
+        ema9_sell_max=sell_max,
         sma20_band=settings.sma20_rsi,
+        ema9_buy_max=buy_max,
+        ema9_sell_min=sell_min,
     )
 
 
@@ -211,6 +256,22 @@ def reentry_stop(direction: Direction, candle_high: float, candle_low: float, ti
     if direction == "buy":
         return math.floor((candle_low - tick) / tick + EPSILON) * tick
     return math.ceil((candle_high + tick) / tick - EPSILON) * tick
+
+
+def floor_stop(
+    direction: Direction, stop: float, trigger: float, min_stop_bp: float, tick: float
+) -> float:
+    """U1 (PRD v3.38): the farther of `stop` and `min_stop_bp` from the entry `trigger` (below it
+    for a buy, above for a sell), the floor on the tick grid rounded away from the price. 0 bp:
+    `stop` as it is."""
+    if min_stop_bp <= 0:
+        return stop
+    share = min_stop_bp / 1e4
+    if direction == "buy":
+        far = math.floor(trigger * (1 - share) / tick + EPSILON) * tick
+        return min(stop, far)
+    far = math.ceil(trigger * (1 + share) / tick - EPSILON) * tick
+    return max(stop, far)
 
 
 @dataclass(frozen=True)
@@ -470,12 +531,16 @@ def safe_trigger(direction: Direction, trigger: float, stop: float) -> bool:
     return trigger > stop + EPSILON if direction == "buy" else trigger < stop - EPSILON
 
 
-def entry_stop(signal: Signal, high: float, low: float, settings: ReentrySettings) -> float:
+def entry_stop(
+    signal: Signal, high: float, low: float, settings: ReentrySettings, *, trigger: float
+) -> float:
     """The working stop entry's own stop: v3.31, one tick beyond the 30-second candle whose close
-    sets the entry (`high`, `low`: that candle's); v3.30, the touch candle's (`Signal.stop`)."""
+    sets the entry (`high`, `low`: that candle's), at least `min_stop_bp` from the entry's
+    `trigger` (U1, `floor_stop`); v3.30, the touch candle's (`Signal.stop`)."""
     if not signal.on_30s:
         return signal.stop
-    return reentry_stop(signal.direction, high, low, settings.tick)
+    stop = reentry_stop(signal.direction, high, low, settings.tick)
+    return floor_stop(signal.direction, stop, trigger, settings.min_stop_bp, settings.tick)
 
 
 def time_stop_at(fill_time: datetime, settings: ReentrySettings) -> datetime | None:
@@ -624,9 +689,11 @@ def observe(watch: Watch, rows: Iterable[FlowRow], until: datetime | None = None
     return replace(watch, high=high, low=low, last=last, seen=seen)
 
 
-def fill_stop(watch: Watch, tick: float) -> float:
+def fill_stop(watch: Watch, tick: float, min_stop_bp: float = 0.0) -> float:
     """The slice's stop as of the fill: one tick beyond the running candle's high for a short
-    (its low for a long), the trigger counted in (the candle opened at it)."""
+    (its low for a long), the trigger counted in (the candle opened at it); with `min_stop_bp`
+    (U1, `ReentrySettings.min_stop_bp`), at least that far from the trigger (`floor_stop`)."""
     high = watch.close if watch.high is None else max(watch.high, watch.close)
     low = watch.close if watch.low is None else min(watch.low, watch.close)
-    return reentry_stop(watch.direction, high, low, tick)
+    stop = reentry_stop(watch.direction, high, low, tick)
+    return floor_stop(watch.direction, stop, watch.close, min_stop_bp, tick)

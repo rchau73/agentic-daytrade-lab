@@ -41,8 +41,9 @@ a long; a sell mirrors every line:
 - *Between the wall ranges / inside one* (`in_a_wall_range`): the touch candle's close inside a
   ranked wall range of either side (ranks 1-3), borders included, is "inside"; else "between".
 - *The RSI* (v3.36): the 5-minute RSI 14 at the touch candle's close, read with the re-entries'
-  table (`reentry.settings_filter` at EMA 9, `ReentrySettings.ema9_buy_rsi_min` /
-  `ema9_sell_rsi_max`: one set of values for both); no RSI (not warm) fails it. Its figure is in
+  table (`reentry.settings_filter` at EMA 9, `ReentrySettings.ema9_buy_rsi` /
+  `ema9_sell_rsi`: one set of values for both; since U1, PRD v3.38, 50-60 for a long and 40-50
+  for a short); no RSI (not warm) fails it. Its figure is in
   the slice's reason. `PullbackSettings.rsi_table=False`: the 20/12 rule without it (research).
 - *The flow gate:* `entries.flow_gate` for our side, read at the close (the bot) or at each 30 s
   close (the bot's live entry and the replay).
