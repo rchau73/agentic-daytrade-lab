@@ -229,6 +229,26 @@ def closed_across(direction: Direction, close: float, average: float) -> bool:
     return close < average - EPSILON if direction == "buy" else close > average + EPSILON
 
 
+Confirm = Literal["none", "close_back", "close_beyond_touch"]
+"""#319, research: what a touch inside the forming candle waits for before it arms ("none": it
+arms at once, v3.37's rule)."""
+
+
+def confirmed(seed: Seed, level: str, close: float, touch_close: float, mode: Confirm) -> bool:
+    """#319 (the owner: "test the touch with the 30 s candle closing in favour"):
+    whether a 30 s close after the touch, inside the same forming candle, confirms it.
+    "close_back": the close is on the trade's side of the touched average's forming value at that
+    close (`forming(seed, close)`): above it for a long, below it for a short.
+    "close_beyond_touch": that, and the close beyond the touch 30 s candle's close
+    (`touch_close`) in the trade's favour. "none": always."""
+    if mode == "none":
+        return True
+    average = forming(seed, close).average(level)
+    if not _trend_side(seed.direction, close, average):
+        return False
+    return mode == "close_back" or _trend_side(seed.direction, close, touch_close)
+
+
 def _trend_side(direction: Direction, close: float, average: float) -> bool:
     return close > average + EPSILON if direction == "buy" else close < average - EPSILON
 

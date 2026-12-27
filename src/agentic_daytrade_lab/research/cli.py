@@ -46,6 +46,7 @@
         | --pullback-live [--reentries-v3-37] | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
     adl-research playbook-replay --single --pullback-live [--intra-candle]  # #311
+    adl-research playbook-replay --single --pullback-live --intra-confirm close_back  # #319
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
         [--first-exit-averages --first-exit-min-profit 0.0005] [--min-gap-bp 60] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/maker-exit-fees.md
@@ -420,6 +421,14 @@ def _parser() -> argparse.ArgumentParser:
         "touch of EMA 9 / SMA 20 inside the forming 5-minute candle, on the 1 s bars",
     )
     pr.add_argument(
+        "--intra-confirm",
+        choices=("none", "close_back", "close_beyond_touch"),
+        default=ReplayConfig.intra_confirm,
+        help="with --single (#319): the touch inside the forming candle arms only at a later 30 s "
+        "close on the trade's side of the forming average (close_back), and beyond the touch "
+        "bar's close (close_beyond_touch); implies --intra-candle",
+    )
+    pr.add_argument(
         "--slice-cap",
         type=_at_least_one,
         default=None,
@@ -764,6 +773,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.live_candle_all
         or args.pullback_live
         or args.intra_candle
+        or args.intra_confirm != ReplayConfig.intra_confirm
         or args.slice_cap is not None
         or args.breakout_keeps_build
         or args.favour_adds
@@ -819,7 +829,8 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         arm_candles=args.arm_candles,
         live_candle_all=args.live_candle_all,
         pullback=args.pullback_live or args.u1,
-        intra_candle=args.intra_candle,
+        intra_candle=args.intra_candle or args.intra_confirm != "none",
+        intra_confirm=args.intra_confirm,
         slice_cap=args.slice_cap,
         breakout_ends_build=not args.breakout_keeps_build,
         favour_adds=args.favour_adds,

@@ -540,6 +540,88 @@ def test_the_cli_builds_the_intra_candle_config() -> None:
     assert cfg.intra_candle and cfg.pullback and cli._variant_flags(args)
 
 
+# --- #319: the touch confirmed by a later 30 s close (research) ---------------------------------
+
+
+def test_a_close_back_on_the_trades_side_of_the_forming_average_confirms() -> None:
+    """A short touched the forming EMA 9 (touch level 49,240); a later 30 s close confirms it
+    when below the forming EMA 9 at that close, and with `close_beyond_touch` also below the
+    touch bar's close. A long mirrors it. "none" never waits."""
+    seed = sell_seed()
+    at = intra_candle.touch_level(seed, EMA9)
+    assert intra_candle.confirmed(seed, EMA9, at - 0.5, at + 3.0, "close_back")
+    assert not intra_candle.confirmed(seed, EMA9, at + 0.5, at + 3.0, "close_back")
+    assert not intra_candle.confirmed(seed, EMA9, at, at + 3.0, "close_back")  # on it: not back
+    # beyond the touch bar's close too
+    assert intra_candle.confirmed(seed, EMA9, at - 2.0, at - 1.0, "close_beyond_touch")
+    assert not intra_candle.confirmed(seed, EMA9, at - 2.0, at - 2.0, "close_beyond_touch")
+    assert not intra_candle.confirmed(seed, EMA9, at - 2.0, at - 5.0, "close_beyond_touch")
+    assert not intra_candle.confirmed(seed, EMA9, at + 1.0, at + 5.0, "close_beyond_touch")
+    # SMA 20 reads its own forming value
+    sma = intra_candle.touch_level(seed, SMA20)
+    assert intra_candle.confirmed(seed, SMA20, sma - 0.5, sma, "close_back")
+    assert not intra_candle.confirmed(seed, SMA20, sma + 0.5, sma, "close_back")
+    # a long: above the forming average
+    buy = sell_seed(direction="buy", close=49_300.0, ema9=49_240.0)
+    assert intra_candle.confirmed(buy, EMA9, 49_241.0, 49_239.0, "close_beyond_touch")
+    assert not intra_candle.confirmed(buy, EMA9, 49_239.0, 49_230.0, "close_back")
+    assert intra_candle.confirmed(seed, EMA9, at + 100.0, at, "none")
+
+
+def test_the_replay_arms_a_confirmed_touch_only_at_a_later_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rising bars of `rising_with_dips` close above the forming EMA 9 and above the touch
+    bar's close: with `intra_confirm` each touch waits and a later close arms it; with a
+    confirmation that never comes, nothing arms and every touch lapses."""
+
+    def no_reentry(state: State, ind: IndicatorSet, i: int, direction: str, **_: object):  # type: ignore[no-untyped-def]
+        return state, reentry.Check(None, "no re-entry (test)", ("touch",))
+
+    monkeypatch.setattr(reentry, "assess", no_reentry)
+    real = intra_candle.seed_at
+
+    def seeded(ind: IndicatorSet, direction: str, **kw: Any) -> Seed | None:
+        made = real(ind, direction, **kw)  # type: ignore[arg-type]
+        if made is None:
+            return None
+        return replace(made, ema9=made.close - 5, strong=True, gain=10.0, loss=1.0)
+
+    monkeypatch.setattr(intra_candle, "seed_at", seeded)
+    b = rising_with_dips()
+    row = walls_row(START_REPLAY)
+    for mode in ("close_back", "close_beyond_touch"):
+        cfg = ReplayConfig(intra_candle=True, intra_confirm=mode, **V3_37_REENTRIES)
+        out = replay(b, cfg, row)
+        armed = sum(t.intra_armed.get("reentry", 0) for t in out.filled)
+        waited = sum(t.intra_waits for t in out.filled)
+        assert 1 <= armed <= waited
+        assert sum(t.intra_fills.get("reentry", 0) for t in out.filled) >= 1
+        summary = ps.intra_summary(out.filled)
+        assert summary["waited"] == waited
+        assert "Touches waiting for a confirming 30 s close (#319)" in ps.intra_line(summary)
+    monkeypatch.setattr(intra_candle, "confirmed", lambda *_: False)
+    never = replay(b, ReplayConfig(intra_candle=True, intra_confirm="close_back",
+                                   **V3_37_REENTRIES), row)  # fmt: skip
+    assert sum(t.intra_waits for t in never.filled) >= 1
+    assert not [t for t in never.filled if t.intra_armed or t.re_stops]
+    assert (
+        never.counts.get("intra-candle: touches unconfirmed at the 5-minute close (lapsed)", 0) >= 1
+    )
+
+
+def test_intra_confirm_needs_the_touch_and_the_cli_implies_it() -> None:
+    with pytest.raises(ValueError, match="intra_confirm"):
+        ReplayConfig(intra_confirm="close_back")
+    args = cli._parser().parse_args(
+        ["playbook-replay", "--single", "--pullback-live", "--intra-confirm", "close_back"]
+    )
+    cfg = cli.single_config(args)
+    assert cfg.intra_candle and cfg.intra_confirm == "close_back" and cli._variant_flags(args)
+    assert ps.config_name(cfg).endswith("the touch confirmed by a 30 s close (close_back, #319)")
+    assert ReplayConfig().intra_confirm == "none"
+
+
 # --- PRD v3.38 (U1): the forming RSI against the 50-60 / 40-50 band ------------------------------
 
 
