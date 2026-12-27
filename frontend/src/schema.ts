@@ -46,6 +46,7 @@ export type ManualOrderType = "stop_limit" | "limit" | "market" | "stop_market";
 export type ManualOrderStatus = "planned" | "sending" | "resting";
 export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
 export type BotSwitch = "trading" | "pause" | "flatten";
+export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -1451,6 +1452,37 @@ export interface BotAutoRequest {
 /** `GET /api/manual/session`: the page's token for the manual POSTs (`X-ADL-Token`). */
 export interface ManualSession {
   token: string;
+}
+
+/** One change of a trade's exit target (#321), as the bot journaled it: an `exit order` line */
+export interface TradeTargetChange {
+  time: string;
+  label: string;
+  step: number | null;
+  action: TradeTargetAction;
+  price: number | null;
+  amount: number | null;
+  levels: string[];
+  reason: string | null;
+}
+
+/** One past trade for the Overview's review mode (#321): `GET /api/trade-review`, read only. */
+export interface TradeReview {
+  asset: string;
+  trade_id: string;
+  found: boolean;
+  side: TradeSide | null;
+  mode: TradingMode;
+  rule: string | null;
+  reason: string | null;
+  decided_at: string | null;
+  first_fill: string | null;
+  last_fill: string | null;
+  closed_at: string | null;
+  events: TradeEventData[];
+  targets: TradeTargetChange[];
+  days_read: string[];
+  as_of: string;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;

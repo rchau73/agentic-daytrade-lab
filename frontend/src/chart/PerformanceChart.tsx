@@ -19,6 +19,8 @@ import type { PerformanceData } from "../schema";
 import { chartLabel, series, tradeFees, tradeLine, tradeMarkers, tradesAt, type Tone } from "../lib/performance";
 import { crosshairTime, tickMark } from "../lib/time";
 import { tokens, withAlpha } from "../lib/tokens";
+import { navigate } from "../lib/route";
+import { reviewUrl } from "../lib/tradeReview";
 
 const MARKER_COLOR: Record<Tone, string> = {
   gain: tokens.up,
@@ -103,7 +105,23 @@ export function PerformanceChart({ data, className }: { data: PerformanceData; c
         return;
       }
       const left = Math.max(4, Math.min(param.point.x + 12, element.clientWidth - 344));
-      setTip({ left, y: param.point.y, lines: found.flatMap((t) => [tradeLine(t, dataRef.current.asset), tradeFees(t)]) });
+      setTip({
+        left,
+        y: param.point.y,
+        lines: [
+          ...found.flatMap((t) => [tradeLine(t, dataRef.current.asset), tradeFees(t)]),
+          "Click to see it on the 5 min and 30 s charts",
+        ],
+      });
+    });
+    // #321: a click on a trade's marker opens the Overview frozen on that trade (Back returns here)
+    chart.subscribeClick((param) => {
+      const id = param.hoveredInfo?.objectId ?? param.hoveredObjectId;
+      const time = typeof param.time === "number" ? param.time : null;
+      const found =
+        dataRef.current.trades.find((t) => t.trade_id === id) ??
+        (time === null ? undefined : tradesAt(dataRef.current, time)[0]);
+      if (found) navigate(reviewUrl({ trade: found.trade_id, day: found.day }));
     });
     chartRef.current = { chart, pnl, balance, markers };
     return () => {

@@ -27,7 +27,10 @@ import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flo
 import { useMediaQuery, useNow } from "./lib/hooks";
 import { clearLayouts, loadLayouts, saveLayouts, type Breakpoint, type Layout, type Layouts, type PanelId } from "./lib/layout";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
-import { useLocation } from "./lib/route";
+import { navigate, useLocation } from "./lib/route";
+import { useReview, type ReviewState } from "./lib/useReview";
+import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
+import type { ChartReview } from "./chart/PriceChart";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
@@ -193,6 +196,9 @@ export function App() {
   const { layouts, onLayout, reset } = useLayouts();
   const cases = useCases(); // #203: the ★ on the charts and the list on the Research page
   const tradingMode = useTradingMode(); // #227: the test-mode switch and its banner, every page
+  // #321: the Overview's own query (a reviewed trade), kept while another page shows
+  const [overviewSearch, setOverviewSearch] = useState(search);
+  if (route === "overview" && search !== overviewSearch) setOverviewSearch(search);
   return (
     <div className="mx-auto flex min-h-screen flex-col gap-2 p-2">
       <MenuBar current={route} onResetLayout={route === "overview" && breakpoint ? reset : undefined} />
@@ -204,6 +210,7 @@ export function App() {
           onLayout={(layout, commit) => breakpoint && onLayout(breakpoint, layout, commit)}
           cases={cases}
           tradingMode={tradingMode}
+          search={overviewSearch}
         />
       </div>
       {route === "detail" && <DetailPage search={search} />}
@@ -222,14 +229,31 @@ function Overview({
   onLayout,
   cases,
   tradingMode,
+  search,
 }: {
   breakpoint: Breakpoint | null;
   layout: Layout | null;
   onLayout: (layout: Layout, commit: boolean) => void;
   cases: CasesRead;
   tradingMode: TradingModeState;
+  /** The Overview's query: `?trade=&date=` reviews a past trade (#321). */
+  search: string;
 }) {
   const store = useMarket();
+  const review = useReview(search);
+  const reviewing = review.state === "loading" || review.state === "ready" ? review : null;
+  const chartReview = useMemo<ChartReview | null>(
+    () =>
+      review.state === "ready"
+        ? {
+            from: review.data.window.from,
+            to: review.data.window.to,
+            targets: review.frame.targets,
+            closedAt: review.frame.closedAt,
+          }
+        : null,
+    [review],
+  );
   const desk = useManualDesk(store);
   const flowStore = useFlow();
   const accountStore = useAccount();
@@ -324,8 +348,31 @@ function Overview({
     ) : null;
 
   // On the grid a chart fills its panel; on the phone it keeps the handoff's heights.
-  const chart = (tf: Timeframe, panes: boolean, height: string, grip?: ReactNode) => (
+  const chart = (tf: Timeframe, panes: boolean, height: string, grip?: ReactNode) => {
+    // #321: the 5 min and 30 s charts frozen on the reviewed trade; the others stay live
+    return reviewing !== null && (REVIEW_TIMEFRAMES as readonly Timeframe[]).includes(tf) ? (
+      <PriceChart
+        key={`review-${tf}`}
+        store={reviewing.store}
+        tf={tf}
+        switches={switches}
+        shadow={null}
+        panes={panes}
+        signals={SIGNAL_TIMEFRAMES.includes(tf)}
+        className={height}
+        grip={grip}
+        cases={caseList}
+        casesWritable={cases.list?.writable ?? true}
+        onCaseSaved={cases.reload}
+        profile={review.state === "ready" ? review.data.profile : null}
+        wallSet={tf === "5m" ? wallSet : undefined}
+        onWallSet={tf === "5m" ? onWallSet : undefined}
+        streamLive={false}
+        review={chartReview}
+      />
+    ) : (
     <PriceChart
+      key={`live-${tf}`}
       store={store}
       tf={tf}
       switches={switches}
@@ -344,7 +391,8 @@ function Overview({
       desk={desk}
       streamLive={streamLive}
     />
-  );
+    );
+  };
   const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
   const aggression = (grip?: ReactNode) => (
     <AggressionMeter
@@ -444,6 +492,7 @@ function Overview({
       <ManualToasts desk={desk} />
       <StreamBanner view={view} />
       <LevelsBanner store={store} />
+      <ReviewBanner review={review} />
       <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         <IndicatorSwitches switches={switches} onToggle={onToggle} />
         <ShadowLevels day={shadow} />
@@ -497,5 +546,44 @@ function Overview({
         )}
       </div>
     </main>
+  );
+}
+
+/** #321: "Reviewing trade 5994517 · 27/12 04:05 BRT · Back to live", while a trade is reviewed. */
+function ReviewBanner({ review }: { review: ReviewState }) {
+  if (review.state === "none") return null;
+  const back = (
+    <a
+      href="/"
+      className="rounded-full border border-info/70 px-2 py-0.5 text-text no-underline"
+      data-testid="review-back"
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigate("/");
+      }}
+    >
+      Back to live
+    </a>
+  );
+  const title =
+    review.state === "ready" ? reviewTitle(review.data.review) : `Reviewing trade ${review.ref.trade}`;
+  return (
+    <div
+      role="status"
+      className={`flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border px-3 py-1.5 text-[12px] ${
+        review.state === "error" ? "border-warn/60 bg-warn/10" : "border-info/60 bg-info/10"
+      }`}
+      data-testid="review-banner"
+    >
+      <b data-testid="review-title">{title}</b>
+      <span aria-hidden="true">·</span>
+      {back}
+      <span className="text-muted" data-testid="review-detail">
+        {review.state === "ready" && reviewDetail(review.data)}
+        {review.state === "loading" && "Loading the trade, its candles and its walls…"}
+        {review.state === "error" && `Could not load it (${review.failed}); the charts stay live.`}
+      </span>
+    </div>
   );
 }
