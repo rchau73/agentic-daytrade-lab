@@ -32,6 +32,7 @@ import { useReview, type ReviewState } from "./lib/useReview";
 import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
 import type { ChartReview } from "./chart/PriceChart";
 import { EventLog, FlowStrip, PlaybackControls } from "./components/ReviewPlayback";
+import { LiveNotice } from "./components/ReplayNotice";
 import type { ReviewPlayer } from "./lib/reviewPlayer";
 import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabels";
 import { flowFlags, type FlowLabels } from "./lib/flowLabels";
@@ -424,6 +425,8 @@ function Overview({
     />
     );
   };
+  // #330: while a trade is reviewed, the DOM and the tapes say they are live
+  const flowNotice = review.state !== "none" ? <LiveNotice /> : undefined;
   const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
   const aggression = (grip?: ReactNode) => (
     <AggressionMeter
@@ -434,6 +437,7 @@ function Overview({
       aggregate={flowSettings.aggregate}
       onAggregate={(aggregate) => onFlowSetting({ aggregate })}
       grip={grip}
+      notice={flowNotice}
     />
   );
   const bigTape = (grip?: ReactNode) => (
@@ -448,6 +452,7 @@ function Overview({
       grip={grip}
       shadow={tape}
       paused={pause !== null}
+      notice={flowNotice}
     />
   );
   const oneTape = (grip?: ReactNode) => (
@@ -462,6 +467,7 @@ function Overview({
       grip={grip}
       shadow={tape}
       paused={pause !== null}
+      notice={flowNotice}
     />
   );
   const ladder = (depth: number, className?: string, grip?: ReactNode) => (
@@ -478,6 +484,7 @@ function Overview({
       onPause={onPause}
       selected={chosen}
       footer={shadowFooter(phone)}
+      notice={flowNotice}
     />
   );
   const FILL = "min-h-0 flex-1";

@@ -41,6 +41,7 @@ function Card({
   testId,
   control,
   grip,
+  notice,
 }: {
   title: string;
   children: ReactNode;
@@ -48,6 +49,8 @@ function Card({
   control?: ReactNode;
   /** The panel's move handle on the Overview's grid (#156). */
   grip?: ReactNode;
+  /** #330: what time the panel shows while a trade is reviewed (live, or the replay's state). */
+  notice?: ReactNode;
 }) {
   return (
     <section
@@ -64,6 +67,7 @@ function Card({
           {grip}
         </div>
       </div>
+      {notice}
       {children}
     </section>
   );
@@ -110,6 +114,7 @@ export function AggressionMeter({
   aggregate,
   onAggregate,
   grip,
+  notice,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -118,6 +123,7 @@ export function AggressionMeter({
   aggregate: boolean;
   onAggregate: (on: boolean) => void;
   grip?: ReactNode;
+  notice?: ReactNode;
 }) {
   useRevision(store);
   const m = meter(store.prints, minBtc, halfLife, store.serverNow);
@@ -136,6 +142,7 @@ export function AggressionMeter({
       title={`Aggression ≥ ${formatThreshold(minBtc)} BTC`}
       testId="aggression"
       grip={grip}
+      notice={notice}
       control={
         <div className="flex items-center gap-1" role="group" aria-label="Half-life">
           <span className="mr-0.5 text-[12px] text-muted">Half-life</span>
@@ -342,6 +349,7 @@ export function TapeTable({
   grip,
   shadow = null,
   paused = false,
+  notice,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -356,6 +364,7 @@ export function TapeTable({
   shadow?: TapeShadow | null;
   /** The DOM's pause (#182): the tape stays as it was until Resume. */
   paused?: boolean;
+  notice?: ReactNode;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -388,6 +397,7 @@ export function TapeTable({
       title={title}
       testId={testId}
       grip={grip}
+      notice={notice}
       control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>

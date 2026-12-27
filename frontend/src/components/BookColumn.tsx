@@ -267,6 +267,7 @@ export function BookColumn({
   onPause,
   selected = null,
   footer,
+  notice,
 }: {
   store: FlowStore;
   depth: number;
@@ -282,6 +283,8 @@ export function BookColumn({
   onPause?: () => void;
   selected?: StripEntry | null;
   footer?: ReactNode;
+  /** #330: what time the ladder shows while a trade is reviewed (live, or the replay's state). */
+  notice?: ReactNode;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -396,6 +399,7 @@ export function BookColumn({
           {grip}
         </div>
       </div>
+      {notice}
       <div className="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Group by (USD)">
         <span className="mr-1 text-[12px] text-muted">Group</span>
         {GROUPS.map((g) => (
