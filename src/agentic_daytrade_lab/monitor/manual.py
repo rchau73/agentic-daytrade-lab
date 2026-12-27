@@ -11,6 +11,8 @@
     POST /api/manual/flatten   the manual trade at market, every order of it cancelled
     POST /api/bot/auto         {"on": false}  the bot's automatic trading off (the pause switch)
 
+The same guard protects the writes of the owner's flow labels (#326, `flow_labels.py`).
+
 **The monitor never holds the trading key.** A POST writes a command for the bot
 (`bot/manual_channel.py`) and waits up to `WAIT` for the bot's answer: 200 done, 409 refused or
 expired (the reason in the body), 502 the exchange refused it, 202 no answer yet (watch the
@@ -275,8 +277,9 @@ def same_origin(origin: str | None, host: str | None) -> bool:
     return origin in (f"http://{host}", f"https://{host}")
 
 
-GUARDED = ("/api/manual/", "/api/bot/")
-"""Every non-GET request under these paths passes the guard first (before its body is read)."""
+GUARDED = ("/api/manual/", "/api/bot/", "/api/flow-labels")
+"""Every non-GET request under these paths passes the guard first (before its body is read);
+#326's flow labels (`flow_labels.py`) write through the same guard."""
 
 
 def refusal(request: Request, page: ManualPage, now: datetime) -> str | None:

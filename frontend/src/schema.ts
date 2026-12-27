@@ -47,6 +47,7 @@ export type ManualOrderStatus = "planned" | "sending" | "resting";
 export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
 export type BotSwitch = "trading" | "pause" | "flatten";
 export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
+export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -1483,6 +1484,37 @@ export interface TradeReview {
   targets: TradeTargetChange[];
   days_read: string[];
   as_of: string;
+}
+
+/** The body of `POST /api/flow-labels` (#326): one moment of a trade's playback, labelled. */
+export interface FlowLabelInput {
+  id: string | null;
+  trade: string;
+  direction: TradeSide;
+  t: string;
+  label: FlowLabelKind;
+  note: string;
+}
+
+/** One flow label as saved (#326): a JSON line of the day file of its `t` (UTC). */
+export interface FlowLabel {
+  id: string;
+  trade: string;
+  direction: TradeSide;
+  t: string;
+  label: FlowLabelKind;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** `GET /api/flow-labels?trade=&from=&to=` (#326): the trade's labels, oldest `t` first. */
+export interface FlowLabelList {
+  asset: string;
+  trade: string;
+  labels: FlowLabel[];
+  days_read: string[];
+  writable: boolean;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;
