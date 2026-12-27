@@ -109,10 +109,12 @@ export function orderText(e: TradeEventData): string {
 
 /** The markers' tooltips by marker id: a signal's label and the rule that fired, as the
  * decision's reason says it (#122; none without a reason), and each entry's and exit's order
- * (#153). Only the markers the switches draw. */
+ * (#153), with its reason when `reasons` (#321, the trade review). Only the markers the switches
+ * draw. */
 export function markerTooltips(
   events: readonly TradeEventData[],
   show: { signals: boolean; trades: boolean } = { signals: true, trades: true },
+  reasons = false,
 ): Map<string, string> {
   const out = new Map<string, string>();
   events.forEach((e, index) => {
@@ -120,7 +122,9 @@ export function markerTooltips(
     if (e.kind === "signal") {
       if (show.signals && e.reason) out.set(signalId(index), `${test}${e.label}: ${e.reason}`);
     } else if (e.kind !== "stop" && show.trades) {
-      out.set(tradeId(index), `${test}${orderText(e)}`);
+      // #321: the trade review adds each fill's reason ("exit step 2", "a protective stop fired")
+      const why = reasons && e.reason ? ` · ${e.reason}` : "";
+      out.set(tradeId(index), `${test}${orderText(e)}${why}`);
     }
   });
   return out;

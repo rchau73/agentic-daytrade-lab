@@ -2273,3 +2273,57 @@ MANUAL_EXPORTED: tuple[type[BaseModel], ...] = (
 )
 """Manual trading from the monitor (#269), declared after `VOLUME_PROFILE_EXPORTED`. Its message
 `ManualStateMessage` is in `EXPORTED` with the other `/ws/market` messages."""
+
+
+TradeTargetAction = Literal["place", "move", "cancel", "skip", "fill"]
+"""What happened to an exit step's resting limit (#321): the bot's `exit order` `action`, or a
+`fill` of that order."""
+
+
+class TradeTargetChange(_Model):
+    """One change of a trade's exit target (#321), as the bot journaled it: an `exit order` line
+    (`place`, `move`, `cancel`, `skip`: the guard sent nothing) or a closing `fill` of that order.
+    `label` names the order (one per step); `price` the limit it rests at (a fill's: where it
+    filled), `amount` the USD it rests for (a fill's: what it filled). The page rebuilds each
+    target's step line from these (`lib/tradeReview.ts`)."""
+
+    time: UtcTime
+    label: str
+    step: int | None
+    action: TradeTargetAction
+    price: float | None
+    amount: float | None
+    levels: list[str]
+    reason: str | None
+
+
+class TradeReview(_Model):
+    """One past trade for the Overview's review mode (#321): `GET /api/trade-review`, read only.
+
+    `events` are its chart marks as the live stream sends them (`TradeEventData`: the signal,
+    each entry and exit at its fill, every change of its resting stops), `targets` every change
+    of its exit limits. `decided_at` is the decision's close, `first_fill` and `last_fill` the
+    first and last fill of an order of the trade, `closed_at` its `trade closed` line (null while
+    it is open, or not in the days read). `days_read` names the UTC day files read: the day asked
+    and, until the trade's first line, at most `REVIEW_DAYS_BACK` before it, plus the day after
+    while it is not closed. `found` false: no line of that trade in those files."""
+
+    asset: str
+    trade_id: str
+    found: bool
+    side: TradeSide | None
+    mode: TradingMode
+    rule: str | None
+    reason: str | None
+    decided_at: UtcTime | None
+    first_fill: UtcTime | None
+    last_fill: UtcTime | None
+    closed_at: UtcTime | None
+    events: list[TradeEventData]
+    targets: list[TradeTargetChange]
+    days_read: list[str]
+    as_of: UtcTime
+
+
+REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, TradeReview)
+"""The trade review's models (#321), declared after `MANUAL_EXPORTED`."""

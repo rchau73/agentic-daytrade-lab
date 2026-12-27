@@ -21,6 +21,7 @@ import {
   type Tone,
 } from "../lib/performance";
 import { navigate } from "../lib/route";
+import { reviewUrl } from "../lib/tradeReview";
 import { clock, utcExact, ZONE_LABEL } from "../lib/time";
 import { testPanel } from "../lib/tradingMode";
 import type { PerformanceData, PerformancePeriod, PerformanceTest, PerformanceUnit } from "../schema";
@@ -329,6 +330,19 @@ function TradesTable({ data }: { data: PerformanceData }) {
                   }}
                 >
                   Open {t.day} in Detail
+                </a>
+                {" · "}
+                <a
+                  href={reviewUrl({ trade: t.trade_id, day: t.day })}
+                  className="text-info underline"
+                  data-testid={`review-${t.trade_id}`}
+                  onClick={(event) => {
+                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    navigate(reviewUrl({ trade: t.trade_id, day: t.day }));
+                  }}
+                >
+                  See it on the charts
                 </a>
               </td>
             </tr>

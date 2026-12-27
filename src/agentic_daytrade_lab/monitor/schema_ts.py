@@ -65,6 +65,7 @@ ALIASES: dict[str, Any] = {
     "ManualOrderStatus": schema.ManualOrderStatus,
     "ManualResultStatus": schema.ManualResultStatus,
     "BotSwitch": schema.BotSwitch,
+    "TradeTargetAction": schema.TradeTargetAction,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -98,6 +99,7 @@ def render() -> str:
         *schema.SHADOW_EXPORTED,
         *schema.VOLUME_PROFILE_EXPORTED,
         *schema.MANUAL_EXPORTED,
+        *schema.REVIEW_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")

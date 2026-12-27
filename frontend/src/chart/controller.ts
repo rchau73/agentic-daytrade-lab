@@ -38,7 +38,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import type { Levels, Series, Trades } from "../lib/market";
-import type { CaseData, ShadowDay, VolumeProfileData } from "../schema";
+import type { CaseData, ShadowDay, TradeTargetChange, VolumeProfileData } from "../schema";
 import { caseMarkers, caseTooltips } from "../lib/cases";
 import type { Switches, WallSet } from "../lib/switches";
 import { crosshairTime, tickMark } from "../lib/time";
@@ -50,7 +50,8 @@ import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
 import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfile";
 import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
-import { markerTooltips, stopLines, tradeMarkers } from "./trades";
+import { markerTooltips, stopLines, tradeMarkers, type StopPoint } from "./trades";
+import { reviewStopLines, targetLines } from "./reviewLines";
 import { ManualPrimitive, type ManualHit, type ManualModel } from "./manualPrimitive";
 import { BotPrimitive, EMPTY_BOT, type BotModel } from "./botPrimitive";
 import { ManualGestures, type Keys, type ManualHandlers, type ManualInput } from "./manualGestures";
@@ -82,6 +83,10 @@ export interface ChartSetup {
   /** #270: the manual desk's lines and gestures (Shift/Alt + click, drag, X): the 5 min and
    * 30 s charts only (`setup.ts`). */
   manual?: boolean;
+  /** #321: the trade review's window (UTC seconds). The chart opens on it, never loads or saves
+   * the remembered zoom, draws the stops and targets as they rested over the trade and adds each
+   * fill's reason to its tooltip. Absent: the live chart, as before. */
+  review?: { from: number; to: number };
   /** A name for the browser tests' hook (`window.__adlCharts[name]`), and the key its zoom is
    * remembered under (#218). */
   name: string;
@@ -117,6 +122,8 @@ export interface ChartProbe {
       tooltip: string | null;
     }[];
     stops: { time: number; price: number }[][];
+    /** #321: the review's target lines, each step's priced points; empty on a live chart. */
+    targets: { title: string; points: { time: number; price: number }[] }[];
   };
   /** The defended levels and shadow trades as drawn (#179); empty with the "Shadow" switch off. */
   shadow(): ShadowModel;
@@ -227,6 +234,10 @@ export class ChartController {
   private caseTips = new Map<string, string>();
   private onPick: ((time: number) => void) | null = null;
   private drawnStops: { time: number; price: number }[][] = [];
+  /** #321: the reviewed trade's target changes and close; null on a live chart. */
+  private reviewData: { targets: readonly TradeTargetChange[]; closedAt: number | null } | null = null;
+  private readonly targetSeries: ISeriesApi<"Line">[] = [];
+  private drawnTargets: { title: string; points: { time: number; price: number }[] }[] = [];
   private price: number | null = null;
   private switches: Switches | null = null;
   private revision = -1;
@@ -403,6 +414,7 @@ export class ChartController {
   }
 
   private saveView(): void {
+    if (this.setup.review) return; // #321: a review never changes the remembered zoom
     const view = this.currentView();
     if (view) saveView(storage(), this.setup.name, view);
   }
@@ -433,6 +445,12 @@ export class ChartController {
   private frameDefault(): void {
     const last = this.bars.at(-1)?.time;
     if (last === undefined) return;
+    const review = this.setup.review;
+    if (review) {
+      this.chart.timeScale().setVisibleRange({ from: review.from as UTCTimestamp, to: review.to as UTCTimestamp });
+      this.chart.priceScale("right").setAutoScale(true);
+      return;
+    }
     this.chart.timeScale().setVisibleRange({
       from: (last - this.setup.openSpan) as UTCTimestamp,
       to: last as UTCTimestamp,
@@ -496,6 +514,7 @@ export class ChartController {
             tooltip: (m.id === undefined ? undefined : this.tooltips.get(m.id)) ?? null,
           })),
         stops: this.drawnStops,
+        targets: this.drawnTargets,
       }),
       shadow: () => this.shadow.drawn(),
       shadowSelection: () => this.shadow.selected(),
@@ -611,12 +630,13 @@ export class ChartController {
     }
     this.drawMarkers();
     this.drawStops();
+    this.drawTargets();
     this.drawShadow();
     if (this.profile && this.profile.drawn().bars.length === 0) this.drawProfile();
     if (!this.framed && series.loaded) {
       this.framed = true;
       // #218: the saved zoom, else the opening span
-      const saved = loadView(storage(), this.setup.name);
+      const saved = this.setup.review ? null : loadView(storage(), this.setup.name);
       if (saved) this.applyView(saved);
       else this.frameDefault();
     } else if (kept) {
@@ -667,6 +687,7 @@ export class ChartController {
     }
     this.drawMarkers();
     this.drawStops();
+    this.drawTargets();
     this.drawShadow();
     this.drawProfile();
     this.drawBot();
@@ -744,14 +765,19 @@ export class ChartController {
       ...(cases.length ? caseMarkers(cases, this.setup.step, new Set(this.bars.map((b) => b.time))) : []),
     ].sort((a, b) => (a.time as number) - (b.time as number));
     this.drawnMarkers = markers;
-    this.tooltips = this.tradesData ? markerTooltips(this.tradesData.events, show) : new Map();
+    this.tooltips = this.tradesData ? markerTooltips(this.tradesData.events, show, !!this.setup.review) : new Map();
     this.caseTips = caseTooltips(cases);
     this.markers.setMarkers(markers);
   }
 
   private drawStops(): void {
     const show = this.showsTrades();
-    const lines = show && this.tradesData ? stopLines(this.tradesData.events, this.setup.step, this.lastBar()) : [];
+    const events = show && this.tradesData ? this.tradesData.events : null;
+    const lines = !events
+      ? []
+      : this.reviewData
+        ? reviewStopLines(events, this.setup.step, this.lastBar(), this.reviewData.closedAt)
+        : stopLines(events, this.setup.step, this.lastBar());
     while (this.stopSeries.length < lines.length) {
       this.stopSeries.push(
         this.chart.addSeries(
@@ -777,6 +803,44 @@ export class ChartController {
     );
   }
 
+  /** #321: the reviewed trade's target changes and close (null: a live chart, no target lines). */
+  syncReview(data: { targets: readonly TradeTargetChange[]; closedAt: number | null } | null): void {
+    if (data === this.reviewData) return;
+    this.reviewData = data;
+    this.drawStops();
+    this.drawTargets();
+  }
+
+  /** #321: each exit target as a green dashed step line where its limit rested ("Trades" switch). */
+  private drawTargets(): void {
+    const data = this.showsTrades() ? this.reviewData : null;
+    const lines = data ? targetLines(data.targets, this.setup.step, this.lastBar(), data.closedAt) : [];
+    while (this.targetSeries.length < lines.length) {
+      this.targetSeries.push(
+        this.chart.addSeries(
+          LineSeries,
+          {
+            color: tokens.up,
+            lineWidth: 2,
+            lineStyle: LineStyle.Dashed,
+            lineType: LineType.WithSteps,
+            lastValueVisible: true,
+            priceLineVisible: false,
+            crosshairMarkerVisible: false,
+            priceFormat: PRICE_FORMAT,
+          },
+          PRICE_PANE,
+        ),
+      );
+    }
+    this.targetSeries.forEach((series, i) => {
+      const line = lines[i];
+      series.applyOptions({ title: line ? line.title : "" });
+      series.setData(line ? line.points : []);
+    });
+    this.drawnTargets = lines.map((line) => ({ title: line.title, points: priced(line.points) }));
+  }
+
   destroy(): void {
     // A pending save is written now: the chart going away (a tab, a page) keeps the last zoom.
     this.saver.flush();
@@ -786,4 +850,8 @@ export class ChartController {
     if (window.__adlCharts) window.__adlCharts = Object.fromEntries(Object.entries(window.__adlCharts ?? {}).filter(([k]) => k !== name));
     this.chart.remove();
   }
+}
+
+function priced(points: readonly StopPoint[]): { time: number; price: number }[] {
+  return points.flatMap((p) => ("value" in p ? [{ time: p.time as number, price: p.value }] : []));
 }

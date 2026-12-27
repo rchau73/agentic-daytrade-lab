@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { CandleData, CaseData, ShadowDay, Timeframe, VolumeProfileData } from "../schema";
+import type { CandleData, CaseData, ShadowDay, Timeframe, TradeTargetChange, VolumeProfileData } from "../schema";
 import type { MarketStore } from "../lib/market";
 import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
@@ -52,6 +52,17 @@ interface Props {
    * whether the market stream is live (stale data disables the controls). */
   desk?: ManualDesk;
   streamLive?: boolean;
+  /** #321: the trade review (the 5 min and 30 s charts): the window the chart opens on, the
+   * trade's target changes and its close. `store` then holds the review's frame, not the live
+   * stream; the live bot lines are not drawn. Absent: the live chart, as before. */
+  review?: ChartReview | null;
+}
+
+export interface ChartReview {
+  from: number;
+  to: number;
+  targets: readonly TradeTargetChange[];
+  closedAt: number | null;
 }
 
 const noSubscribe = () => () => {};
@@ -78,6 +89,7 @@ export function PriceChart({
   onWallSet,
   desk: deskProp,
   streamLive = true,
+  review = null,
 }: Props) {
   const desk = drawsManual(tf) ? deskProp : undefined;
   const drawsProfile = profileOn(tf);
@@ -91,7 +103,9 @@ export function PriceChart({
   const lastClose = series.bars.at(-1)?.candle?.close ?? null;
   const deskSnap = useSyncExternalStore(desk?.subscribe ?? noSubscribe, desk?.snapshot ?? noSnapshot);
   // the bot's own trade lines (5 min and 30 s, with the bot's signals): its orders and its card
-  const drawsBot = drawsManual(tf) && signals;
+  const drawsBot = drawsManual(tf) && signals && review === null;
+  const reviewFrom = review?.from ?? null;
+  const reviewTo = review?.to ?? null;
   const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
   const botMoves = useSyncExternalStore(store.subscribe, () => store.botMoves);
   const botTrade = useSyncExternalStore(store.subscribe, () => store.trades.open);
@@ -104,7 +118,11 @@ export function PriceChart({
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const chart = new ChartController(element, chartSetup(tf, panes, signals));
+    const setup = chartSetup(tf, panes, signals);
+    const chart = new ChartController(
+      element,
+      reviewFrom !== null && reviewTo !== null ? { ...setup, review: { from: reviewFrom, to: reviewTo } } : setup,
+    );
     controller.current = chart;
     chart.setOnPick((time) => setPicked((current) => (current === time ? null : time)));
     const sync = () => {
@@ -119,16 +137,23 @@ export function PriceChart({
       chart.destroy();
       controller.current = null;
     };
-  }, [store, tf, panes, signals, drawsProfile]);
+  }, [store, tf, panes, signals, drawsProfile, reviewFrom, reviewTo]);
 
-  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals, drawsProfile]);
-  useEffect(() => controller.current?.setWallSet(wallSet), [wallSet, tf, panes, signals, drawsProfile]);
+  useEffect(() => controller.current?.applySwitches(switches), [switches, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
+  const reviewTargets = review?.targets ?? null;
+  const reviewClosed = review?.closedAt ?? null;
+  useEffect(
+    () =>
+      controller.current?.syncReview(reviewTargets === null ? null : { targets: reviewTargets, closedAt: reviewClosed }),
+    [reviewTargets, reviewClosed, store, tf, panes, signals, drawsProfile, reviewFrom, reviewTo],
+  );
+  useEffect(() => controller.current?.setWallSet(wallSet), [wallSet, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(
     () => controller.current?.syncVolumeProfile(profile),
-    [profile, tf, panes, signals, drawsProfile],
+    [profile, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo],
   );
-  useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals]);
-  useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals]);
+  useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals, store, reviewFrom, reviewTo]);
+  useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals, store, reviewFrom, reviewTo]);
   // #270: the manual desk's handlers and lines (the 5 min and 30 s charts)
   useEffect(() => {
     controller.current?.setManualHandlers(
@@ -141,7 +166,7 @@ export function PriceChart({
           }
         : null,
     );
-  }, [desk, tf, panes, signals, drawsProfile]);
+  }, [desk, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(() => {
     if (!desk || !deskSnap) {
       controller.current?.syncManual(NO_MANUAL);
@@ -156,7 +181,7 @@ export function PriceChart({
       orders: allowed.orders === null,
       manage: allowed.manage === null,
     });
-  }, [desk, deskSnap, manual, lastClose, streamLive, tf, panes, signals, drawsProfile]);
+  }, [desk, deskSnap, manual, lastClose, streamLive, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(() => {
     if (!drawsBot) return;
     const now = performance.now();
@@ -168,13 +193,13 @@ export function PriceChart({
     if (fresh.length === 0) return;
     const timer = setTimeout(() => setFadeTick((n) => n + 1), Math.min(500, MOVE_SHOWN_MS));
     return () => clearTimeout(timer);
-  }, [drawsBot, botOrders, botMoves, botTrade, lastClose, fadeTick, tf, panes, signals, drawsProfile]);
+  }, [drawsBot, botOrders, botMoves, botTrade, lastClose, fadeTick, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(
     () =>
       controller.current?.selectShadow(
         selected ? { price: selected.price, time: Date.parse(selected.time) / 1000, text: selectionText(selected) } : null,
       ),
-    [selected, tf, panes, signals],
+    [selected, tf, panes, signals, store, reviewFrom, reviewTo],
   );
 
   const candles = useMemo(
@@ -208,6 +233,7 @@ export function PriceChart({
     hasFlip && switches.flip && "the gamma flip",
     switches.swings && "swings",
     signals && switches.trades && "the bot's signals, entries, exits and stops",
+    review && switches.trades && "the reviewed trade's stops (red, dashed) and targets (green, dashed) where they rested over time",
     switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
@@ -253,6 +279,11 @@ export function PriceChart({
             "–"
           )}
         </span>
+        {review && (
+          <span className="rounded-full border border-info/60 px-1.5 text-info" data-testid={`review-chip-${tf}`}>
+            Review · frozen
+          </span>
+        )}
         {late && sigmaShown && (
           <span className="text-sigma" data-testid={`late-sigma-${tf}`} title={lateNote(sigmaShown) ?? undefined}>
             σ · {late}

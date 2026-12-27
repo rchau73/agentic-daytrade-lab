@@ -1,5 +1,6 @@
 """The monitor's server (ADR 0008): `GET /api/candles`, `GET /api/walls`, `GET /api/journal`
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
+`GET /api/trade-review` (#321: one past trade's marks and targets, `trade_review.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
@@ -41,6 +42,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from agentic_daytrade_lab.analyst.report import ReportStore
+from agentic_daytrade_lab.bot.journal import BotJournal
 from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
@@ -73,12 +75,14 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowDay,
     ShadowLiveMessage,
     Timeframe,
+    TradeReview,
     VolumeProfileData,
     WallsHistory,
 )
 from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
 from agentic_daytrade_lab.monitor.shadow_live import POLL as SHADOW_POLL
 from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
+from agentic_daytrade_lab.monitor.trade_review import TradeReviewReader, valid_trade_id
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
 from agentic_daytrade_lab.monitor.volume_profile import empty as no_profile
@@ -308,6 +312,11 @@ def create_app(
         shadow = ShadowReader(service.trades.root, service.trades.asset)
     if performance is None:
         performance = Performance(service.market.asset, journal=journal)
+    review = (
+        TradeReviewReader(BotJournal(service.trades.root, service.trades.asset))
+        if service.trades is not None
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -411,17 +420,43 @@ def create_app(
             )
         return shadow.day(day, now)
 
+    @app.get("/api/trade-review")
+    def trade_review(
+        trade: Annotated[str, Query(max_length=20)],
+        day: Annotated[date, Query(alias="date")],
+    ) -> TradeReview:
+        """One trade for the Overview's review mode (#321): its marks and every change of its
+        exit targets, read only from its own day files (`date`: the day it closed, as the
+        Performance page gives it; never a scan of the history). A trade number that is not
+        digits is a 422; one with no line in those days comes back with `found` false.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        if not valid_trade_id(trade):
+            raise HTTPException(status_code=422, detail="trade: a bot trade number (digits)")
+        now = service.clock()
+        if review is None:
+            return TradeReview(
+                asset=service.market.asset, trade_id=trade, found=False, side=None,
+                mode="counted", rule=None, reason=None, decided_at=None, first_fill=None,
+                last_fill=None, closed_at=None, events=[], targets=[], days_read=[], as_of=now,
+            )  # fmt: skip
+        return review.read(trade, day, now)
+
     @app.get("/api/volume-profile")
-    def volume_profile() -> VolumeProfileData:
+    def volume_profile(at: datetime | None = None) -> VolumeProfileData:
         """The anchored volume profile now (#247): the anchor, the bins of the closed 30 s
-        candles since it, the POC, the value area and the node. Drawn only.
+        candles since it, the POC, the value area and the node. Drawn only. With `at` (#321,
+        the trade review), as it stood then: the same bounded read, ending at that time (never
+        after now).
 
         A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
         stream."""
         now = service.clock()
+        when = min(_utc(at), now) if at is not None else now
         if profile is None:
-            return no_profile(service.market.asset, now)
-        return profile.read(now)
+            return no_profile(service.market.asset, when)
+        return profile.read(when)
 
     @app.get("/api/performance")
     def performance_period(
