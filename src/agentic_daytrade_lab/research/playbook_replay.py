@@ -410,10 +410,11 @@ class ReplayConfig:
     close takes the slot (one slice a candle). Labelled "-fa<n>". Needs `entry_model` closed_bar
     and the per-slice exits."""
     dca: Literal["against", "both"] = "against"
-    """#304: E2-E5's order. "against": the bot's DCA rule (E4 §3, only beyond the previous fill
-    against the trade). "both" (variant E, research): a 30 s close in the zone on either side of
-    the previous fill places the next slice, so the build adds in the trade's favour too (the
-    zone, the edge, the stop, the gate and C2 stand)."""
+    """#304: E2-E5's order. "against": the 2026-12-18 DCA rule (only beyond the previous fill
+    against the trade). "both" (#304's variant E): a 30 s close in the zone on either side of the
+    previous fill places the next slice (the zone, the edge, the stop, the gate and C2 stand).
+    **The bot's since 2026-12-27 (PRD v3.40) is "both"**; the replay's default stays "against"
+    until #327 lands, so pass `dca="both"` to replay the live rule."""
     gate_window: Literal["decayed", "close30"] = "decayed"
     """#304, variant D: the entries' flow gate (the build's slices, the pullback slices, the
     re-entries, `favour_adds`). "decayed": the last 6 bars decayed with the 15 s half-life (the
@@ -1229,7 +1230,9 @@ class Replay:
         self.dvol = dvol
         self.cfg = config or ReplayConfig()
         self.const = constitution or ConstitutionConfig()
-        self.entry_settings = entries.DEFAULT_SETTINGS
+        self.entry_settings = entries.DEFAULT_SETTINGS.model_copy(
+            update={"dca_order": self.cfg.dca == "against"}
+        )
         self.per_slice = self.cfg.exits == "per_slice"
         self.X: Any = exits if self.per_slice else exits_v3_23
         """The exits' module: the bot's (#210), or today's before it (the comparison)."""
