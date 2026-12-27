@@ -84,11 +84,12 @@ def test_in_favour_at_every_close_replays_as_the_default() -> None:
     """A straight rise from the dip: the trade's slice and its breakout add each close their
     fill's bar in its favour, so neither is time-stopped and the trade's fills are the
     default's (the trades later in the flat at the top are another matter)."""
-    base = run(breakout(), two_calls(START))
+    add = ReplayConfig(breakout_add=True)  # v3.35 (2026-12-27): the add is off by default
+    base = run(breakout(), two_calls(START), add)
     first = base.filled[0].number
     assert len(base.filled[0].entries) == 2
     for n in (1, 2, 3):
-        out = run(breakout(), two_calls(START), ReplayConfig(time_stop_all=n))
+        out = run(breakout(), two_calls(START), replace(add, time_stop_all=n))
         assert [f for f in fills(out) if f[0] == first] == [f for f in fills(base) if f[0] == first]
         assert out.filled[0].all_time_stops == 0
 

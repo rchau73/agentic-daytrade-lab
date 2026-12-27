@@ -170,5 +170,6 @@ class Settings(BaseSettings):
     rag_min_score: float = Field(default=0.3, ge=-1, le=1)
 
     # Pullback slices (#222, PRD v3.25 E4 §3): off, shadow (journalled with `shadow: true`, never
-    # an order) or live (the slice is placed). Live only on the owner's word after the replay.
-    pullback_slices: Literal["off", "shadow", "live"] = "shadow"
+    # an order) or live (the slice is placed). Live since PRD v3.36 (2026-12-27, the owner's word,
+    # `decisions/2026-12-27-pullback-slices-live.md`), with the re-entries' RSI table at EMA 9.
+    pullback_slices: Literal["off", "shadow", "live"] = "live"

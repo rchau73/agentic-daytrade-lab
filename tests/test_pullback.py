@@ -61,6 +61,7 @@ def case(
     body: float = 60.0,
     crosses: int = 0,
     in_range: bool = False,
+    rsi: float | None = 70.0,  # v3.36 (2026-12-27): the RSI table at EMA 9 passes (>= 65)
 ) -> Reading:
     """A 5-minute candle starting at `start` as the detector reads it at its close."""
     opened = (ema9 + close) / 2 if open_ is None else open_  # above EMA 9: not given in the issue
@@ -75,6 +76,7 @@ def case(
         body=body,
         crosses=crosses,
         in_range=in_range,
+        rsi=rsi,
     )
 
 
@@ -137,7 +139,7 @@ def test_no_trend_no_touch_no_rejection() -> None:
 
 def test_a_sell_mirrors_it() -> None:
     reading = Reading(at("10:05"), 46_000.0, 46_090.5, 45_950.0, 45_980.0, 46_090.0, 46_190.0,
-                      60.0, 0, False)  # fmt: skip
+                      60.0, 0, False, 30.0)  # fmt: skip  # v3.36: RSI 30 <= 35 passes
     _, check = assess(State(), reading, "sell", filled=1, gate=True)
     assert check.fired, check.reason
     assert pullback_stop("sell", reading.high, reading.close) == 46_095.0  # 25 bp above 45,980
@@ -327,7 +329,7 @@ def fire_at_the_next_5m_close(monkeypatch: pytest.MonkeyPatch, low: float, close
     def reading_at(ind: IndicatorSet, i: int, in_range: bool, settings: object) -> Reading:
         end = ind.candles[i].end
         return Reading(end, close - 10, close + 5, low, close, low + 10, low - 100, 30.0, 0,
-                       in_range)  # fmt: skip
+                       in_range, 70.0)  # fmt: skip  # v3.36: an RSI the table passes
 
     monkeypatch.setattr(pullback, "reading_at", reading_at)
 
@@ -460,3 +462,58 @@ def test_a_restart_never_makes_a_pullback_entry_the_build_s_working_stop(tmp_pat
     journaled = journal.open_trade(now + timedelta(minutes=1))
     assert journaled is not None
     assert [(n, s.extra) for n, s in sorted(journaled.slices.items())] == [(1, False), (2, True)]
+
+
+# --- PRD v3.36 (2026-12-27): pullback slices live, validated by the RSI table and the flow -------
+
+
+def test_v336_pullback_slices_are_live_by_default() -> None:
+    from agentic_daytrade_lab.config import Settings
+
+    assert pullback.DEFAULT_PULLBACK.mode == "live" and pullback.DEFAULT_PULLBACK.rsi_table
+    assert pullback.DEFAULT_PULLBACK.version == "2026-12-27-pullback-slices-live"
+    assert Settings.model_fields["pullback_slices"].default == "live"
+
+
+@pytest.mark.parametrize(
+    ("direction", "blocked", "passed"),
+    [("buy", 55.0, 66.0), ("sell", 45.0, 34.0)],
+)
+def test_v336_the_rsi_table_gates_the_ema9_touch(
+    direction: str, blocked: float, passed: float
+) -> None:
+    """The re-entries' table at EMA 9: RSI >= 65 for a long, <= 35 for a short."""
+    if direction == "buy":
+        reading = OWNER["16:15"][0]
+    else:
+        reading = Reading(at("10:05"), 46_000.0, 46_090.5, 45_950.0, 45_980.0, 46_090.0,
+                          46_190.0, 60.0, 0, False)  # fmt: skip
+    d = "buy" if direction == "buy" else "sell"
+    _, no = assess(State(), replace(reading, rsi=blocked), d, filled=1, gate=True)
+    assert not no.fired and no.failed == ("RSI",)
+    assert f"RSI {blocked:.1f}" in no.reason
+    _, yes = assess(State(), replace(reading, rsi=passed), d, filled=1, gate=True)
+    assert yes.fired, yes.reason
+    assert f"RSI {passed:.1f}" in yes.reason  # journaled in the slice's reason
+    assert yes.data()["rsi"] == passed
+    _, missing = assess(State(), replace(reading, rsi=None), d, filled=1, gate=True)
+    assert missing.failed == ("RSI",)  # no RSI (not warm): no slice
+    # the 20/12 rule without the table (the replay's comparison) fires at either RSI
+    off = PullbackSettings(rsi_table=False)
+    _, old = assess(State(), replace(reading, rsi=blocked), d, filled=1, gate=True, settings=off)
+    assert old.fired
+
+
+def test_v336_the_values_are_the_reentries() -> None:
+    from agentic_daytrade_lab.trading import reentry
+
+    reading = replace(OWNER["16:15"][0], rsi=55.0)
+    looser = reentry.ReentrySettings(ema9_buy_rsi_min=50.0)
+    _, check = assess(State(), reading, "buy", filled=1, gate=True, rsi_settings=looser)
+    assert check.fired  # one table: the re-entries' settings move both
+
+
+def test_v336_the_flow_gate_no_go_still_blocks() -> None:
+    reading = replace(OWNER["16:15"][0], rsi=66.0)
+    _, check = assess(State(), reading, "buy", filled=1, gate=False)
+    assert not check.fired and check.failed == ("flow",)

@@ -63,6 +63,15 @@ PUT = (39_900.0, 40_100.0)  # the long's own range (a put range)
 FEE = 0.0005
 BE_LONG = 40_060.5  # 40,000 x 1.0005 / 0.999 = 40,060.06, up to the tick
 BE_SHORT = 43_934.0  # 44,000 x 0.9995 / 1.001 = 43,934.07, down to the tick
+V3_34 = ExitSettings(
+    exit_fee="taker",
+    fee_scope="trade",
+    first_exit_min_profit=0.0,
+    first_exit_levels=(),
+    breakout_add=True,
+)
+"""The first exit and the breakout add before PRD v3.35 (2026-12-27): the whole trade's taker
+fees, the ladder alone, the add on. The defaults are v3.35's since; the replay keeps this."""
 
 
 def label(i: int) -> str:
@@ -163,10 +172,12 @@ def stops(p: Position) -> dict[str, float]:
     return {s.label: s.stop for s in p.slices if s.size > 0}
 
 
-def plan(p: Position, m: Market5m) -> list[tuple[int, tuple[str, ...], float, float, str]]:
+def plan(
+    p: Position, m: Market5m, settings: ExitSettings | None = None
+) -> list[tuple[int, tuple[str, ...], float, float, str]]:
     """(exit, levels, limit, size, the slice it closes) of each resting exit."""
     out = []
-    for o in resting_exits(p, m):
+    for o in resting_exits(p, m) if settings is None else resting_exits(p, m, settings):
         [(name, usd)] = o.allocations
         assert usd == o.size
         out.append((o.step, o.levels, o.price, o.size, name))
@@ -188,10 +199,12 @@ def test_given_2_slices_then_exactly_2_exits_rest_the_first_fee_paying_level_and
     SMA 20, the first level that does, and exit 2 is X5, each one whole slice."""
     p = position(n=2)
     m = market(40_020.0, ema9=40_050.0, sma20=40_150.0, vwap=40_400.0)
-    assert plan(p, m) == [
+    # v3.35 (2026-12-27): #210's whole-trade fee test is V3_34 now; the default takes EMA 9
+    assert plan(p, m, V3_34) == [
         (1, ("X2",), 40_150.0, 1_000.0, label(2)),  # the latest slice first on equal risk
         (2, ("X5",), 44_550.0, 1_000.0, label(1)),  # X5: the next call range's top
     ]
+    assert [o[1] for o in plan(p, m)] == [("X1",), ("X5",)]  # v3.35: 40,040.04 is enough
     # the same EMA 9 pays a 1-slice trade's fees, but one slice targets X4 (none here: X5)
     assert plan(position(n=1), m) == [(1, ("X5",), 44_550.0, 1_000.0, label(1))]
 
@@ -204,9 +217,11 @@ def test_given_1_slice_one_exit_rests_at_x4_then_the_breakout_add() -> None:
     assert plan(p, m) == [(1, ("X4",), 40_800.0, 1_000.0, label(1))]
 
     inside = c30(1, 40_090.0, low=40_060.0)
-    assert breakout_add(p, inside, *PUT) is None  # still inside the range
+    # v3.35 (2026-12-27): no breakout add by default; #210's add is V3_34's
+    assert breakout_add(p, inside, *PUT, V3_34) is None  # still inside the range
     out = c30(2, 40_130.0, low=40_104.3)
-    add = breakout_add(p, out, *PUT)
+    assert breakout_add(p, out, *PUT) is None  # v3.35: off
+    add = breakout_add(p, out, *PUT, V3_34)
     assert add is not None and (add.trigger, add.stop) == (40_130.0, 40_104.0)
     assert "breakout add" in add.reason and "40104" in add.reason
 
@@ -215,7 +230,7 @@ def test_given_1_slice_one_exit_rests_at_x4_then_the_breakout_add() -> None:
         slices=(*p.slices, Slice(label(2), 40_130.5, 1_000.0, 1_000.0, add.stop)),
         added=True,
     )
-    assert breakout_add(added, out, *PUT) is None  # once per trade
+    assert breakout_add(added, out, *PUT, V3_34) is None  # once per trade
     # E1 still has the most risk (its stop at 39,800): it takes the first fee-paying level;
     # the add, stopped close under its fill, rides to X5
     assert plan(added, m) == [
@@ -233,7 +248,7 @@ def test_the_added_slice_stopped_is_back_to_1_slice_and_x4() -> None:
     )
     m = market(40_050.0, ema9=40_100.0, sma20=40_200.0, highs=(40_800.0,))
     assert plan(stopped, m) == [(1, ("X4",), 40_800.0, 1_000.0, label(1))]
-    assert breakout_add(stopped, c30(3, 40_200.0), *PUT) is None  # no second add
+    assert breakout_add(stopped, c30(3, 40_200.0), *PUT, V3_34) is None  # no second add
 
 
 def test_given_the_first_exit_fills_every_remaining_stop_pays_its_fees() -> None:
@@ -319,15 +334,18 @@ def test_the_fees_are_every_slices_round_trip_on_the_inverse_contract() -> None:
     big = position(n=2, size=15_000.0)
     usd = round_trip_fees(big, 40_080.08) * 40_000
     assert usd == pytest.approx(30.0, abs=0.05)
-    assert not pays_fees(big, big.slices[0], 40_080.0)
-    assert pays_fees(big, big.slices[0], 40_080.5)
+    # v3.35 (2026-12-27): the whole trade's round trip is V3_34's test now
+    assert not pays_fees(big, big.slices[0], 40_080.0, V3_34)
+    assert pays_fees(big, big.slices[0], 40_080.5, V3_34)
 
 
 def test_the_fee_threshold_grows_with_the_slices_entered() -> None:
     for n, threshold in ((1, 40_040.02), (2, 40_080.08), (3, 40_120.18), (5, 40_200.50)):
         p = position(n=n)
-        assert not pays_fees(p, p.slices[0], threshold - 0.05)
-        assert pays_fees(p, p.slices[0], threshold + 0.05)
+        # v3.35 (2026-12-27): V3_34's test grows with n; the default's is 40,040.04 for any n
+        assert not pays_fees(p, p.slices[0], threshold - 0.05, V3_34)
+        assert pays_fees(p, p.slices[0], threshold + 0.05, V3_34)
+        assert not pays_fees(p, p.slices[0], 40_039.99) and pays_fees(p, p.slices[0], 40_040.1)
     # a closed slice still counts: its fees were paid
     p = position(n=2)
     closed = replace(p, slices=(p.slices[0], replace(p.slices[1], size=0.0)))
@@ -337,7 +355,9 @@ def test_the_fee_threshold_grows_with_the_slices_entered() -> None:
 def test_a_short_pays_the_fees_below_its_entry() -> None:
     p = position(n=2, side="short")
     m = market(43_990.0, ema9=43_950.0, sma20=43_900.0)  # 43,912.2 is the 2-slice threshold
-    assert plan(p, m) == [
+    # v3.35 (2026-12-27): the 2-slice threshold is V3_34's (the default's: 43,956.04, EMA 9)
+    assert [o[1] for o in plan(p, m)] == [("X1",), ("X5",)]
+    assert plan(p, m, V3_34) == [
         (1, ("X2",), 43_900.0, 1_000.0, label(2)),
         (2, ("X5",), 37_450.0, 1_000.0, label(1)),  # the next put range's bottom
     ]

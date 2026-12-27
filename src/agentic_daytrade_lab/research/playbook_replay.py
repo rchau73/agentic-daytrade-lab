@@ -16,9 +16,15 @@ way `bot/trader.py` calls it, bar by bar:
   each fill with `exits.on_exit_fill`: one exit per slice, the first one paying the fees, the
   last at X5, the merge rule, the break-even that pays its fees after the first exit, #210;
   no exit level inside the entry range, #246, `beyond_range`);
-- **the breakout add** (#210): at a 30 s close, a 1-slice trade's close outside its range in its
-  favour (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that
-  close with its stop at the candle's extreme; it fills in the next bar or is cancelled;
+- **the first exit at the averages** (PRD v3.35, 2026-12-27, the bot's rule and the default):
+  the first exit is the nearest EMA 9 or SMA 20 paying its own slice's fees with a maker exit,
+  plus 0.05 %, else the ladder (`ExitSettings.first_exit_levels`); `V3_34` (or
+  `ReplayConfig.v3_34()`) replays the rule before it, the whole trade's taker fees, for the
+  comparison;
+- **the breakout add** (#210; off since PRD v3.35, `breakout_add=True` and `V3_34` replay it):
+  at a 30 s close, a 1-slice trade's close outside its range in its favour
+  (`exits.breakout_add`) ends the build and places one more slice, a stop entry at that close
+  with its stop at the candle's extreme; it fills in the next bar or is cancelled;
 - **pullback slices** (#222, `pullback=True`, live mode's rules): at each 5-minute close of an
   open trade `pullback.assess` reads the close (the flow gate at that bar); a signal places a
   stop entry at the close with its own stop (`pullback.pullback_stop` from its trigger), sized by
@@ -213,7 +219,12 @@ class ReplayConfig:
     """Half size on quiet days (PRD v3.25 C2, #214): a slice is B / 10 on a weekend, an NYSE
     holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
     pullback: bool = False
-    """Pullback slices (#222) as live mode would place them (needs the per-slice exits)."""
+    """Pullback slices (#222) as live mode would place them (needs the per-slice exits). Live in
+    the bot since PRD v3.36 (2026-12-27); off here by default, so the replay's baseline stays
+    comparable with the earlier runs: `--pullback-live` turns them on."""
+    pullback_rsi: bool = True
+    """PRD v3.36: a pullback slice's EMA 9 touch needs the re-entries' RSI table (≥ 65 for a long,
+    ≤ 35 for a short), the bot's rule. False: the 20/12 rule without it (#304 B's runs)."""
     beyond_range: bool = True
     """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
     levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
@@ -345,19 +356,22 @@ class ReplayConfig:
     re-entries, `favour_adds`). "decayed": the last 6 bars decayed with the 15 s half-life (the
     bot's rule as the replay reads it at a 30 s close). "close30": the closing 30 s bar's buy
     and sell aggression alone, equal weights over its 30 s (a gate smoothed over the close)."""
-    exit_fee: Literal["taker", "maker"] = "taker"
-    """The owner's question of 2026-12-26 (`ExitSettings.exit_fee`): which fee the first exit's
-    "pays the fees" test charges the exit side. "taker": the bot's (§6); "maker": `maker_fee`,
-    as the resting limit fills. Only the test: the P&L charges each fill as it filled."""
-    fee_scope: Literal["trade", "slice"] = "trade"
-    """2026-12-26 (`ExitSettings.fee_scope`): the first exit must gain the whole trade's round
-    trip ("trade", the bot's) or only its own slice's ("slice")."""
-    first_exit_min_profit: float = 0.0
-    """Variant D (the owner, 2026-12-26 20:15, `ExitSettings.first_exit_min_profit`): what the
-    first exit must gain beyond the fees, of the slice's entry price. 0: the bot's."""
-    first_exit_averages: bool = False
-    """Variant D (`ExitSettings.first_exit_levels`): the first exit at the nearest fee-paying
-    EMA 9 or SMA 20 ("keep the intermediate exits"). False: the bot's ladder."""
+    exit_fee: Literal["taker", "maker"] = "maker"
+    """`ExitSettings.exit_fee`: which fee the first exit's "pays the fees" test charges the exit
+    side. "maker" (the bot's since PRD v3.35, 2026-12-27): `maker_fee`, as the resting limit
+    fills; "taker": v3.34's. Only the test: the P&L charges each fill as it filled."""
+    fee_scope: Literal["trade", "slice"] = "slice"
+    """`ExitSettings.fee_scope`: the first exit must gain only its own slice's round trip
+    ("slice", the bot's since v3.35) or the whole trade's ("trade", v3.34)."""
+    first_exit_min_profit: float = 0.0005
+    """`ExitSettings.first_exit_min_profit`: what the first exit must gain beyond the fees, of
+    the slice's entry price (0.05 %, the bot's since v3.35; 0 in v3.34)."""
+    first_exit_averages: bool = True
+    """`ExitSettings.first_exit_levels`: the first exit at the nearest fee-paying EMA 9 or
+    SMA 20 ("keep the intermediate exits", the bot's since v3.35). False: v3.34's ladder."""
+    breakout_add: bool = False
+    """`ExitSettings.breakout_add`: the breakout add of #210 (E4 §6, v3.24-v3.34). False: the
+    bot's since v3.35 (no add; the build goes on). `breakout_ends_build` matters only with it."""
     min_gap_bp: float | None = None
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
@@ -380,13 +394,17 @@ class ReplayConfig:
             raise ValueError("only_trend_pullback needs trend_pullback_setup")
         if self.arm_minutes < 5:
             raise ValueError(f"arm_minutes must be >= 5, not {self.arm_minutes}")
-        first = self.first_exit_min_profit != 0 or self.first_exit_averages
-        if (self.exit_fee != "taker" or self.fee_scope != "trade" or first) and (
-            self.exits != "per_slice"
-        ):
+        if self.exits != "per_slice" and any(
+            getattr(self, name) != getattr(ReplayConfig, name) for name in V3_35_FIELDS
+        ):  # exits_v3_23 has neither switch: one set away from its default would do nothing
             raise ValueError("exit_fee, fee_scope and the first exit's switches need per_slice")
         if self.min_stop_points < 0:
             raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
+
+    def v3_34(self) -> "ReplayConfig":
+        """This config with v3.34's first exit and breakout add (`V3_34`): the old rule, for
+        the comparisons with v3.35's."""
+        return replace(self, **{name: getattr(V3_34, name) for name in V3_35_FIELDS})
 
     def changed(self) -> dict[str, Any]:
         """The options set away from their defaults (the name aside): the report's config."""
@@ -396,6 +414,28 @@ class ReplayConfig:
             for f in fields(self)
             if f.name != "name" and getattr(self, f.name) != getattr(base, f.name)
         }
+
+
+V3_35_FIELDS = (
+    "exit_fee",
+    "fee_scope",
+    "first_exit_min_profit",
+    "first_exit_averages",
+    "breakout_add",
+)
+"""The options PRD v3.35 (2026-12-27) changed: the first exit at the averages and no breakout
+add. `ReplayConfig`'s defaults are v3.35's, the bot's."""
+
+V3_34 = ReplayConfig(
+    exit_fee="taker",
+    fee_scope="trade",
+    first_exit_min_profit=0.0,
+    first_exit_averages=False,
+    breakout_add=True,
+)
+"""The old rule, for the comparisons: the first exit at the first ladder level paying the whole
+trade's taker fees, and the breakout add (v3.24-v3.34). The rest is the defaults;
+`ReplayConfig.v3_34` applies it to any config."""
 
 
 TREND_PULLBACK = "trend pullback"
@@ -980,6 +1020,7 @@ class Replay:
                 fee_scope=self.cfg.fee_scope,
                 first_exit_min_profit=self.cfg.first_exit_min_profit,
                 first_exit_levels=(exits.X1, exits.X2) if self.cfg.first_exit_averages else (),
+                breakout_add=self.cfg.breakout_add,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS
@@ -1503,7 +1544,8 @@ class Replay:
         if pos is None:
             return
         candle = self.s.c30[k]
-        add = exits.breakout_add(pos, candle, op.build.range_low, op.build.range_high)
+        low, high = op.build.range_low, op.build.range_high
+        add = exits.breakout_add(pos, candle, low, high, self.exit_settings)
         if add is None:
             return
         if self.cfg.breakout_ends_build:
@@ -1601,15 +1643,17 @@ class Replay:
             return
         i = len(ind.candles) - 1
         inside = pullback.in_a_wall_range(ind.candles[i].close, row)
-        reading = pullback.reading_at(ind, i, inside)
+        settings = pullback.PullbackSettings(rsi_table=self.cfg.pullback_rsi)
+        reading = pullback.reading_at(ind, i, inside, settings)
         if reading is None:
             return
         direction = op.trade.direction
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
         open_n = len(pos.entered)  # a trade is up to 5 slices entered (C2)
         op.pb_state, check = pullback.assess(
-            op.pb_state, reading, direction, filled=open_n, gate=gate.go
-        )
+            op.pb_state, reading, direction, filled=open_n, gate=gate.go, settings=settings,
+            rsi_settings=self.re_settings,  # v3.36: the re-entries' RSI table, as the bot
+        )  # fmt: skip
         if check.ended:
             op.trade.pb_ended = True
         if not check.fired:
