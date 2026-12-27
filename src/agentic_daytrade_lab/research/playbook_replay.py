@@ -106,6 +106,20 @@ way `bot/trader.py` calls it, bar by bar:
   enter on either side of the previous fill (E, `_BothWaysBuild`); `gate_window="close30"`
   reads the entries' flow gate on the closing 30 s bar alone (D); `slice_cap` caps the slices
   entered in a trade, of every kind. B is `pullback=True` (#222);
+- **the fast exit of #309** (research, off by default, never the bot's rules; `second_flow`): a
+  slice that has not moved its way, or meets opposing flow, is cut before its structural stop,
+  read on the 1 s bars (`Series.flow1s`) from the end of its fill's second. A (`fast_no_progress_s`
+  N, `fast_no_progress_bp` x): N s after the fill, an MFE under x bp closes it at that second's
+  close less a tick, taker; B (`fast_flow_usd`): in the first `fast_flow_window_s` the decayed net
+  aggression against (the meter's scale) at or above it closes it so; C (`fast_tight_bp` y,
+  `fast_release_bp` z): a provisional stop y bp from the fill until the MFE reaches z bp (a stop
+  order: at it, or the open past it, less a tick); D is A and B together. A fast exit ends the
+  build, as a stop does; what follows is the bot's rules. The rule's bar is found at the fill
+  (`second_flow.due`, causal) and acted on when the replay reaches it, if the slice is still open:
+  that bar is read second by second (stops first, then the fast exits, then the resting exits), a
+  trigger inside the fill's own bar is booked at the start of the next. A slice with a second
+  missing in its window is read on the 30 s bars (counted): A and B at a 30 s close, C as a stop
+  in the bar (before the resting exits);
 - **the unified pullback rule and its stops of #313** (research, off by default, never the bot's
   rules): `ema9_rsi_band` reads the EMA 9 RSI test of the re-entries and the pullback slices as a
   band (U1: 50-60, a sell 40-50); `reentry_time_stop=False` drops the re-entries' time stop;
@@ -172,6 +186,16 @@ from agentic_daytrade_lab.research.live_candle import (
     live_candle_entry,
 )
 from agentic_daytrade_lab.research.market_hours import in_open_window
+from agentic_daytrade_lab.research.second_flow import (
+    TIGHT_STOP,
+    Due,
+    FastRule,
+    SecondFlow,
+    bar_path,
+    fill_second,
+    second_path,
+)
+from agentic_daytrade_lab.research.second_flow import due as fast_due
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
 from agentic_daytrade_lab.trading import (
@@ -410,6 +434,23 @@ class ReplayConfig:
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
     the decision, is under this many bp (`ReplayTrade.gap_bp`). None: the bot's entries."""
+    fast_no_progress_s: int | None = None
+    """#309 A, research: this many seconds after a slice's fill, an MFE under
+    `fast_no_progress_bp` closes it at market (that second's close less a tick, taker). None:
+    off."""
+    fast_no_progress_bp: float = 5.0
+    fast_flow_usd: float | None = None
+    """#309 B, research: in the first `fast_flow_window_s` after a slice's fill, the decayed net
+    aggression against it (USD, the meter's scale, 15 s half-life) at or above this closes it at
+    market. None: off."""
+    fast_flow_window_s: int = 120
+    fast_tight_bp: float | None = None
+    """#309 C, research: a provisional stop this many bp from a slice's fill (a stop order) until
+    its MFE reaches `fast_release_bp`, for at most `fast_horizon_s`; then the bot's stop alone.
+    None: off."""
+    fast_release_bp: float = 10.0
+    fast_horizon_s: int = 1800
+
     ema9_rsi_band: tuple[float, float] | None = None
     """#313, the unified pullback rule (U1 of 2026-12-27), research: the EMA 9 RSI test of the
     re-entries and the pullback slices (`reentry.settings_filter`, both read it) as a band
@@ -448,7 +489,28 @@ class ReplayConfig:
     The bot's default since v3.37; off here so the baseline is the at-the-close rule (the
     comparison), `--intra-candle` turns it on. Needs the 1 s bars loaded (`Series.sec`)."""
 
+    @property
+    def fast_rule(self) -> FastRule:
+        """#309's rule from the `fast_*` options (`FastRule.on` False: the bot's exits)."""
+        return FastRule(
+            no_progress_s=self.fast_no_progress_s,
+            no_progress_bp=self.fast_no_progress_bp,
+            flow_usd=self.fast_flow_usd,
+            flow_window_s=self.fast_flow_window_s,
+            tight_bp=self.fast_tight_bp,
+            release_bp=self.fast_release_bp,
+            horizon_s=self.fast_horizon_s,
+        )
+
     def __post_init__(self) -> None:
+        if self.fast_no_progress_s is not None and self.fast_no_progress_s < 1:
+            raise ValueError(f"fast_no_progress_s must be >= 1, not {self.fast_no_progress_s}")
+        if self.fast_flow_usd is not None and self.fast_flow_usd <= 0:
+            raise ValueError(f"fast_flow_usd must be > 0, not {self.fast_flow_usd}")
+        if self.fast_tight_bp is not None and self.fast_tight_bp <= 0:
+            raise ValueError(f"fast_tight_bp must be > 0, not {self.fast_tight_bp}")
+        if self.fast_flow_window_s < 1 or self.fast_horizon_s < 1:
+            raise ValueError("fast_flow_window_s and fast_horizon_s must be >= 1")
         if self.slice_cap is not None and self.slice_cap < 1:
             raise ValueError(f"slice_cap must be >= 1, not {self.slice_cap}")
         if self.favour_adds and (self.entry_model != "closed_bar" or self.exits != "per_slice"):
@@ -571,9 +633,17 @@ class Series:
     c5_start: list[int]  # epoch seconds
     sec: SecondBars | None = None
     """The perpetual's 1 s bars (`entry_model="live_candle"`); None: not loaded."""
+    flow1s: SecondFlow | None = None
+    """The 1 s bars with their aggression, read a day at a time (#309's fast exit); None: not
+    loaded (every slice on the 30 s path)."""
 
     @staticmethod
-    def of(bars: Bars, aggressor: np.ndarray, sec: SecondBars | None = None) -> "Series":
+    def of(
+        bars: Bars,
+        aggressor: np.ndarray,
+        sec: SecondBars | None = None,
+        flow1s: SecondFlow | None = None,
+    ) -> "Series":
         c30 = candles(bars, THIRTY, aggressor)
         five, last = aggregate(bars, FIVE)
         agg5 = np.ones(len(five), dtype=bool)
@@ -591,6 +661,7 @@ class Series:
             closing={k: j for j, k in enumerate(last_l)},
             c5_start=[int(x) for x in five.t],
             sec=sec,
+            flow1s=flow1s,
         )
 
 
@@ -871,6 +942,10 @@ class ReplayTrade:
     fa_unfilled: int = 0
     fa_stops: dict[str, float] = field(default_factory=dict)
     """Each filled favour add's label -> its own stop."""
+    fast_exits: dict[str, int] = field(default_factory=dict)
+    """#309: slices closed by the fast exit, by rule ("no progress", "opposing flow", "tight
+    stop"), and their P&L in BTC (the exit's fee included)."""
+    fast_exits_btc: float = 0.0
     intra_armed: dict[str, int] = field(default_factory=dict)
     """`intra_candle` (#311): armings inside the forming candle by kind ("reentry", "pullback"),
     and the slices they filled."""
@@ -1053,6 +1128,10 @@ class _Open:
     """`entry_model="live_candle"`: a v3.31 re-entry armed on the running candle."""
     setup_live: "_LiveOrder | None" = None
     """`entry_model="live_candle"`: the setup's entry armed on the running candle."""
+    fast_due: dict[str, Due] = field(default_factory=dict)
+    """#309: each open slice's label -> when and where its fast exit fires."""
+    fast_fired: bool = False
+    """A fast exit closed a slice in the bar being replayed (the build ends after it)."""
     intra_seed: intra_candle.Seed | None = None
     """`intra_candle` (#311): the forming 5-minute candle's seed, from the last 5-minute close."""
     intra_arm: reentry.Signal | None = None
@@ -1196,6 +1275,9 @@ class Replay:
         self.sec_ok = sec is not None and len(sec) > 0
         """The 1 s bars are loaded (`intra_candle` reads them without the live-candle entry)."""
         self._sec_cache: tuple[int, tuple[list[float], ...] | None] = (-1, None)
+        rule = self.cfg.fast_rule
+        self.fast: FastRule | None = rule if rule.on else None
+        """#309's fast exit (None: the bot's exits)."""
 
     # -- state helpers
     def _reset(self) -> None:
@@ -1397,6 +1479,9 @@ class Replay:
                     self._end_build(op, "stopped out: a protective stop fired", now)
                 if stepped:
                     self._end_build(op, "exit step taken: the build ends", now)
+                if op.fast_fired:
+                    op.fast_fired = False
+                    self._end_build(op, "fast exit (#309): the build ends", now)
                 if op.re_timers:
                     self._time_stops(op, k, now)
                 if op.all_timers:
@@ -1497,21 +1582,28 @@ class Replay:
         adverse = lo if side == 1 else h
         fav = h if side == 1 else lo
         stopped = stepped = False
-        pos = op.position
         secs = self._secs(k)
+        fast_secs, fast30 = self._fast_bar(op, k) if op.fast_due else (None, False)
+        pos = op.position
         if pos is not None and pos.size > EPS:
             if self.cfg.optimistic:
                 stepped = self._resting(op, pos, fav, now, None)
                 stopped = self._stops(op, k, now)
+            elif fast_secs is not None:  # #309: a fast exit falls in this bar, read by the second
+                stopped, stepped = self._position_1s(op, k, fast_secs)
             elif secs is not None and any(
                 s.size > EPS and side * (adverse - s.stop) <= 0 for s in pos.slices
             ):  # a stop is reached in this bar: the order of the seconds is known
                 stopped, stepped = self._position_1s(op, k, secs)
             else:
+                if fast30:  # #309 C on the 30 s path: a stop, before the resting exits
+                    self._fast_fire_in(op, k, now, tight=True)
                 stopped = self._stops(op, k, now)
                 pos = op.position
                 if not stopped and pos is not None and pos.size > EPS:
                     stepped = self._resting(op, pos, fav, now, self.c[k - 1] if k else None)
+                if fast30:  # A and B on the 30 s path: at the close
+                    self._fast_fire_in(op, k, now, tight=False)
         if op.add is not None:
             stopped = self._add_fill(op, k, now) or stopped
         if op.pb is not None:
@@ -2158,10 +2250,100 @@ class Replay:
 
     def _arm_time_stop(self, op: _Open, label: str, now: datetime) -> None:
         """`time_stop_all`: a slice filled in the bar closing at `now` (its first close) is read
-        at its N-th close, `now` + (N - 1) x 30 s."""
+        at its N-th close, `now` + (N - 1) x 30 s. And #309's fast exit (`_arm_fast`)."""
         n = self.cfg.time_stop_all
         if n is not None:
             op.all_timers[label] = now + (n - 1) * THIRTY
+        if self.fast is not None:
+            self._arm_fast(op, label, now)
+
+    # -- the fast exit (#309, research)
+    def _arm_fast(self, op: _Open, label: str, now: datetime) -> None:
+        """A slice that filled in the bar closing at `now` (and was not stopped in it): its path
+        from the end of its fill's second, on the 1 s bars (the 30 s bars after the fill's bar
+        when a second is missing), and the bar its fast exit fires in, if any."""
+        rule = self.fast
+        assert rule is not None
+        start = int(now.timestamp()) - 30
+        k = bisect.bisect_left(self.t, start)
+        price = op.fills_by_label[label]
+        side = 1 if op.side == "long" else -1
+        tick = self.cfg.tick
+        flow, path = self.s.flow1s, None
+        if flow is not None and k < len(self.t) and self.t[k] == start and self.agg[k]:
+            secs = flow.candle(start)
+            if secs is not None:
+                origin = start + fill_second(secs[1], secs[2], side, price, tick) + 1
+                path = second_path(flow, origin, rule.length_s, rule.flow_s)
+        if path is None:
+            self._count("fast exit: slices on the 30 s path (a second missing)")
+            origin = start + 30
+            b = self.s.bars
+            path = bar_path(b.t, b.o, b.h, b.low, b.c, b.buy, b.sell, self.s.aggressor, k + 1,
+                            rule.length_s)  # fmt: skip
+        else:
+            self._count("fast exit: slices on the 1 s path")
+        d = fast_due(path, origin, side, price, rule, tick)
+        if d is not None:
+            op.fast_due[label] = replace(d, kind=d.kind if path.seconds else f"{d.kind} (30 s)")
+
+    def _fast_bar(self, op: _Open, k: int) -> tuple[tuple[list[float], ...] | None, bool]:
+        """Before bar k: a fast exit due inside an earlier bar (the fill's own) is booked at its
+        time and price; then (bar k's 1 s bars, when a 1 s due falls in it; a 30 s due falls in
+        it)."""
+        start = self.t[k]
+        for label, d in sorted(op.fast_due.items(), key=lambda x: x[1].end):
+            if d.end <= start:
+                self._fast_fire(op, label, d, datetime.fromtimestamp(d.end, tz=UTC))
+        live = self._fast_open(op)
+        inside = [d for d in live.values() if start < d.end <= start + 30]
+        if not inside:
+            return None, False
+        if any(d.kind.endswith("(30 s)") for d in inside):
+            return None, True
+        flow = self.s.flow1s
+        secs = flow.candle(start) if flow is not None else None
+        return secs, secs is None
+
+    def _fast_open(self, op: _Open) -> dict[str, Due]:
+        """The dues of slices still open (the others are dropped)."""
+        pos = op.position
+        open_ = {s.label for s in pos.slices if s.size > EPS} if pos is not None else set()
+        op.fast_due = {lb: d for lb, d in op.fast_due.items() if lb in open_}
+        return op.fast_due
+
+    def _fast_fire_at(self, op: _Open, end: int, when: datetime) -> bool:
+        """The fast exits due in the second ending at `end`. True when one fired."""
+        fired = False
+        for label, d in list(self._fast_open(op).items()):
+            if d.end == end:
+                fired = self._fast_fire(op, label, d, when) or fired
+        return fired
+
+    def _fast_fire_in(self, op: _Open, k: int, now: datetime, tight: bool) -> None:
+        """The 30 s path: the dues ending at bar k's close, the tight stops (`tight`) or the
+        others."""
+        for label, d in list(self._fast_open(op).items()):
+            if d.end == self.t[k] + 30 and d.kind.startswith(TIGHT_STOP) == tight:
+                self._fast_fire(op, label, d, now)
+
+    def _fast_fire(self, op: _Open, label: str, d: Due, when: datetime) -> bool:
+        """Close the slice at the due's price, taker (a market order or a stop)."""
+        op.fast_due.pop(label, None)
+        pos = op.position
+        s = None if pos is None else next((x for x in pos.slices if x.label == label), None)
+        if pos is None or s is None or s.size <= EPS:
+            return False
+        self._fill(op, when, "fast exit", d.price, s.size, s.fill_price, False, d.kind, label)
+        op.position = replace(
+            pos, slices=tuple(replace(x, size=0.0) if x.label == label else x for x in pos.slices)
+        )
+        trade = op.trade
+        trade.fast_exits[d.kind] = trade.fast_exits.get(d.kind, 0) + 1
+        trade.fast_exits_btc += trade.fills[-1].pnl_btc
+        op.fast_fired = True
+        self._count(f"fast exit: {d.kind}")
+        return True
 
     def _time_stops_all(self, op: _Open, k: int, now: datetime) -> None:
         """`time_stop_all` at bar k's close: a slice whose close is in its favour is free of the
@@ -2689,6 +2871,8 @@ class Replay:
             when = self._at(k, j)
             hit = self._stops(op, k, when, (o[j], h[j], lo[j]))
             stopped = stopped or hit
+            if op.fast_due:  # #309: after the stops, before the resting exits (the worse order)
+                hit = self._fast_fire_at(op, self.t[k] + j + 1, when) or hit
             pos = op.position
             if pos is None or pos.size <= EPS:
                 break
@@ -3004,6 +3188,7 @@ def build_series(
     days: Sequence[date],
     prefer_perp: bool = True,
     sec: SecondBars | None = None,
+    flow1s: SecondFlow | None = None,
 ) -> tuple[Series, dict[date, str]]:
     """One 30 s series over `days`: the Deribit perpetual on the days it covers whole (2,880
     bars), Binance spot elsewhere, with the perpetual's 1 s bars when given (`sec`, read on the
@@ -3039,7 +3224,7 @@ def build_series(
         buy=np.concatenate([x.buy for x in parts]),
         sell=np.concatenate([x.sell for x in parts]),
     )
-    return Series.of(bars, np.concatenate(flags), sec), used
+    return Series.of(bars, np.concatenate(flags), sec, flow1s), used
 
 
 def walls_for(rows: Sequence[WallRow], spot: Bars, sources: dict[date, str]) -> list[WallRow]:
