@@ -28,7 +28,8 @@ from tests.research_bars import START
 from tests.test_research_owner_variants import breakout, dip, fills
 from tests.test_research_playbook_replay import DVOL, DVOL_T, series_of, walls_row
 
-A = ReplayConfig(breakout_ends_build=False, favour_adds=True, slice_cap=3)
+ADD = ReplayConfig(breakout_add=True)  # v3.35 (2026-12-27): the add is off by default; #304 had it
+A = replace(ADD, breakout_ends_build=False, favour_adds=True, slice_cap=3)
 OOS = datetime(2026, 11, 26, tzinfo=UTC)
 
 
@@ -58,7 +59,8 @@ def test_the_defaults_replay_as_today(bars_: Bars) -> None:
 
 
 def test_the_breakout_add_ends_the_build_by_default() -> None:
-    [t] = run(breakout()).filled
+    # v3.35 (2026-12-27): with the add switched on, it still ends the build by default
+    [t] = run(breakout(), ADD).filled
     assert t.add == "filled" and t.build_ended == "breakout add: the build ends"
 
 
@@ -73,7 +75,8 @@ def test_favour_adds_need_the_closed_bar_entry() -> None:
 
 
 def test_the_breakout_add_can_keep_the_build_open() -> None:
-    [t] = run(breakout(), ReplayConfig(breakout_ends_build=False)).filled
+    # v3.35 (2026-12-27): the add switched on, as #304 ran it
+    [t] = run(breakout(), replace(ADD, breakout_ends_build=False)).filled
     assert t.add == "filled"
     assert t.build_ended != "breakout add: the build ends"
 
@@ -97,7 +100,7 @@ def test_favour_adds_build_up_to_the_cap(monkeypatch: pytest.MonkeyPatch) -> Non
         return ("EMA 9", candle.close)
 
     monkeypatch.setattr(pr, "favour_touch", touch)
-    off = run(breakout(240), ReplayConfig(breakout_ends_build=False, slice_cap=3))
+    off = run(breakout(240), replace(ADD, breakout_ends_build=False, slice_cap=3))  # v3.35: ADD
     on = run(breakout(240), A)
     assert not any(t.fa_signals for t in off.filled)
     [t, *_] = on.filled
@@ -114,7 +117,7 @@ def test_favour_adds_build_up_to_the_cap(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_a_cap_of_one_refuses_the_breakout_add() -> None:
-    out = run(breakout(), ReplayConfig(slice_cap=1))
+    out = run(breakout(), replace(ADD, slice_cap=1))  # v3.35 (2026-12-27): the add switched on
     [t] = out.filled
     assert len(t.entries) == 1 and t.add == "refused"
     assert out.counts["slice cap: breakout adds not placed"] == 1
@@ -137,8 +140,9 @@ def test_the_dca_both_ways_adds_in_the_trades_favour() -> None:
     """The dip, then a straight rise: the bot's DCA waits for a close under E1 (none comes; the
     breakout add is the second slice); both ways, the rise's closes in the zone add slices above
     E1 up to the cap, and the add finds the cap reached."""
-    [t0] = run(breakout()).filled
-    [t1] = run(breakout(), ReplayConfig(dca="both", slice_cap=3)).filled
+    # v3.35 (2026-12-27): the add switched on, as #304 ran it
+    [t0] = run(breakout(), ADD).filled
+    [t1] = run(breakout(), replace(ADD, dca="both", slice_cap=3)).filled
     assert [sb.slice_kind(e.label) for e in t0.entries] == ["build", "breakout add"]
     assert [sb.slice_kind(e.label) for e in t1.entries] == ["build"] * 3
     prices = [e.price for e in t1.entries]
@@ -173,7 +177,7 @@ def test_slice_kind() -> None:
 
 
 def test_the_report_counts_the_slices_and_their_pnl() -> None:
-    out = run(breakout())
+    out = run(breakout(), ADD)  # v3.35 (2026-12-27): the add switched on, as #304 ran it
     [t] = out.filled
     lines, side = sb.report(out, OOS)
     text = "\n".join(lines)
@@ -202,7 +206,7 @@ def test_the_drawdown_in_b() -> None:
 
 
 def test_render_single_carries_the_study() -> None:
-    out = run(breakout())
+    out = run(breakout(), ADD)  # v3.35 (2026-12-27): the add switched on, as #304 ran it
     text, side = ps.render_single(out, START.date(), START.date())
     assert "P&L by slice number, all days:" in text and "| E2 |" in text
     assert side["slice_building"]["slice_counts"] == {"2": 1}  # type: ignore[index]
@@ -210,13 +214,14 @@ def test_render_single_carries_the_study() -> None:
 
 def test_the_cli_builds_the_variants() -> None:
     p = cli._parser()
+    # v3.35 (2026-12-27): A needs --breakout-add, off by default since
     args = p.parse_args(["playbook-replay", "--single", "--breakout-keeps-build",
-                         "--favour-adds", "--slice-cap", "3"])  # fmt: skip
+                         "--favour-adds", "--slice-cap", "3", "--breakout-add"])  # fmt: skip
     cfg = cli.single_config(args)
     assert cfg == replace(A, name=cfg.name)
     assert cfg.name == (
         "slice cap 3 + the breakout add keeps the build open + favour adds (EMA 9 / SMA 20 "
-        "pullbacks, 30 s entry)"
+        "pullbacks, 30 s entry) + the breakout add"
     )
     b = cli.single_config(p.parse_args(["playbook-replay", "--single", "--pullback-live"]))
     assert b.pullback and b.name == "pullback slices live"

@@ -197,6 +197,7 @@ class World:
     candles: list[Candle] = field(default_factory=list)
     bot: Bot | None = None
     client: DeribitOrderClient | None = None
+    exit_settings: exits.ExitSettings | None = None  # None: the bot's defaults
 
     @classmethod
     def at_noon(cls, root: Path, end: datetime = NOON) -> "World":
@@ -238,6 +239,7 @@ class World:
             Stores(self.root, "BTC", INSTRUMENT),
             BotJournal(self.root, "BTC"),
             Control(self.root, "BTC"),
+            exit_settings=self.exit_settings,
         )
         self.fake.now_ms = ms(now)
         await self.bot.start(now)
@@ -935,6 +937,8 @@ def test_one_slice_the_breakout_add_stopped_and_back_to_x4(tmp_path: Path) -> No
 
     async def scenario() -> None:
         world = World(tmp_path)
+        # v3.35 (2026-12-27): the add is off by default; switched on here, as #210 had it
+        world.exit_settings = replace(exits.DEFAULT_EXIT_SETTINGS, breakout_add=True)
         world.candles = with_swing_high(history(NOON), NOON - timedelta(hours=1))
         world.write(NOON)
         for day in {NOON.date(), (NOON - timedelta(days=1)).date()}:
@@ -988,6 +992,44 @@ def test_one_slice_the_breakout_add_stopped_and_back_to_x4(tmp_path: Path) -> No
         assert world.fake.position == SLICE
         await world.close(43_800.0)  # outside the range again: no second add
         assert len(world.entry_calls()) == 2
+        await world.client.close()
+
+    run(scenario)
+
+
+def test_v335_no_breakout_add_the_build_goes_on(tmp_path: Path) -> None:
+    """PRD v3.35 (2026-12-27): the same 1-slice trade and the same 30 s close above the put
+    range add no slice and do not end the build; the one exit still rests at X4 and the stop
+    covers the one slice."""
+
+    async def scenario() -> None:
+        world = World(tmp_path)
+        world.candles = with_swing_high(history(NOON), NOON - timedelta(hours=1))
+        world.write(NOON)
+        for day in {NOON.date(), (NOON - timedelta(days=1)).date()}:
+            BooksStore(tmp_path).write(book(day))
+        bot = await world.start(NOON - timedelta(seconds=10))
+        assert not bot.exit_settings.breakout_add
+        await world.tick(NOON + timedelta(milliseconds=200))
+        assert bot.market is not None
+        [swing, *_] = bot.market.swing_highs
+        await world.close(43_550.0, low=43_540.0)
+        await world.fill_entry(1, 43_551.0)
+        await world.close(43_650.0)
+        trade = bot.trade
+        assert trade is not None and world.client is not None
+        calls = len(world.entry_calls())
+        x1 = f"adl-{RUN}-{trade.trade}-x1"
+
+        await world.close(43_760.0)  # above the range top 43,700: no add
+        assert trade.build.ended is None  # the build goes on
+        assert len(world.entry_calls()) == calls
+        assert not [x for x in world.events("slice") if x.get("breakout_add")]
+        assert not trade.meta.added and trade.add_label is None
+        assert [(o["label"], o["price"], o["amount"]) for o in x_orders(world)] == [
+            (x1, swing, SLICE)
+        ]
+        assert [s["amount"] for s in world.fake.stops()] == [SLICE]
         await world.client.close()
 
     run(scenario)

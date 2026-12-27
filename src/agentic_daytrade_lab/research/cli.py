@@ -446,8 +446,23 @@ def _parser() -> argparse.ArgumentParser:
     )
     pr.add_argument(
         "--first-exit-averages",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.first_exit_averages,
+        help="with --single: the first exit at the nearest fee-paying EMA 9 or SMA 20 (the bot's "
+        "since v3.35); --no-first-exit-averages: the ladder alone",
+    )
+    pr.add_argument(
+        "--breakout-add",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.breakout_add,
+        help="with --single: the breakout add of #210 (off since v3.35, the bot's)",
+    )
+    pr.add_argument(
+        "--v3-34",
         action="store_true",
-        help="with --single: the first exit at the nearest fee-paying EMA 9 or SMA 20 (variant D)",
+        help="with --single: v3.34's first exit (the whole trade's taker fees, the ladder) and "
+        "breakout add, the old rule for the comparison; it wins over --exit-fee, --fee-scope, "
+        "--first-exit-*, --breakout-add",
     )
     pr.add_argument(
         "--first-exit-min-profit",
@@ -630,8 +645,10 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.gate_window != ReplayConfig.gate_window
         or args.exit_fee != ReplayConfig.exit_fee
         or args.fee_scope != ReplayConfig.fee_scope
-        or args.first_exit_averages
+        or args.first_exit_averages != ReplayConfig.first_exit_averages
         or args.first_exit_min_profit != ReplayConfig.first_exit_min_profit
+        or args.breakout_add != ReplayConfig.breakout_add
+        or args.v3_34
         or args.min_gap_bp is not None
     )
 
@@ -671,8 +688,11 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         fee_scope=args.fee_scope,
         first_exit_averages=args.first_exit_averages,
         first_exit_min_profit=args.first_exit_min_profit,
+        breakout_add=args.breakout_add,
         min_gap_bp=args.min_gap_bp,
     )
+    if args.v3_34:
+        cfg = cfg.v3_34()
     return replace(cfg, name=playbook_study.config_name(cfg))
 
 

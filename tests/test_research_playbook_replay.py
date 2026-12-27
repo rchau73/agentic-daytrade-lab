@@ -1,6 +1,7 @@
 """#198: the bot's own playbook replayed on hand-made bars and walls: a decision only once the
 walls row exists, the bot's entry and stop, P&L on the inverse contract, the flow gate."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -183,7 +184,8 @@ def breakout() -> Bars:
 
 
 def test_the_breakout_add_in_the_replay() -> None:
-    out = run(breakout(), START, config=BEFORE_262)
+    # v3.35 (2026-12-27): the add is off by default; switched on, as #210 ran it
+    out = run(breakout(), START, config=replace(BEFORE_262, breakout_add=True))
     [t] = out.filled
     assert t.add == "filled" and len(t.entries) == 2
     first, added = t.entries
@@ -210,7 +212,7 @@ def test_the_exits_comparison_report() -> None:
     from agentic_daytrade_lab.research.exits_per_slice import render
 
     today = run(scenario(), START, config=ReplayConfig(exits="steps_v3_23"))
-    per_slice = run(breakout(), START, config=BEFORE_262)
+    per_slice = run(breakout(), START, config=replace(BEFORE_262, breakout_add=True))  # v3.35
     text, sidecar = render({"steps_v3_23": (today, today), "per_slice": (per_slice, per_slice)}, {})
     assert "One exit per slice vs today's exits" in text
     assert "**The breakout add**" in text and "fired on 1 trades" in text

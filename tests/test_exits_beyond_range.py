@@ -25,6 +25,7 @@ from agentic_daytrade_lab.trading.exits import (
     skipped_levels,
     targets,
 )
+from tests.test_exits import V3_34
 
 T0 = datetime(2026, 12, 22, 20, 25, tzinfo=UTC)
 PUT_RANGE = (46_360.0, 46_640.0)  # the long's entry range (the issue's example)
@@ -95,8 +96,10 @@ def test_the_first_exit_is_ema9_only_if_it_pays_the_fees() -> None:
     but short of the fees, is no exit; VWAP at 46,900, the next level past the edge, is."""
     p = position(n=5, price=46_630.0)
     m = market(46_650.0, ema9=46_700.0, sma20=46_600.0, vwap=46_900.0)
-    first = plan(p, m)[0]
+    # v3.35 (2026-12-27): the trade's fees are V3_34's test; the default needs 46,676.7: EMA 9
+    first = plan(p, m, V3_34)[0]
     assert first == (1, ("X3",), 46_900.0)
+    assert plan(p, m)[0] == (1, ("X1",), 46_700.0)
 
 
 def test_no_level_beyond_the_edge_pays_the_fees_then_x5() -> None:

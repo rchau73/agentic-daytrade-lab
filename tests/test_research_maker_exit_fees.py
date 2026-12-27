@@ -1,7 +1,8 @@
 """The owner's question of 2026-12-26 ("run the replay with the maker exit"): two research
 switches on the first exit's "pays the fees" test (`ExitSettings.exit_fee`, `fee_scope`). The
-defaults are §6 as written, so the bot is unchanged; the switches move the threshold as the
-arithmetic says, and the replay's fee accounting charges a resting exit as maker."""
+switches move the threshold as the arithmetic says, and the replay's fee accounting charges a
+resting exit as maker. Since PRD v3.35 (2026-12-27) variant D is the default; each variant here
+is built on v3.34's rule (`V3_34`), so the scenarios are unchanged."""
 
 from dataclasses import replace
 from datetime import timedelta
@@ -23,13 +24,14 @@ from agentic_daytrade_lab.trading.exits import (
     round_trip_fees,
 )
 from tests.research_bars import START
-from tests.test_exits import market, plan, position
+from tests.test_exits import V3_34, market, plan, position
 from tests.test_research_owner_variants import breakout, fills, run, two_calls
 from tests.test_research_playbook_replay import DVOL, DVOL_T, series_of, walls_row
 
-MAKER = ExitSettings(exit_fee="maker")
-SLICE = ExitSettings(fee_scope="slice")
-BOTH = ExitSettings(exit_fee="maker", fee_scope="slice")
+# v3.35 (2026-12-27): the variants on v3.34's rule, as the study ran them
+MAKER = replace(V3_34, exit_fee="maker")
+SLICE = replace(V3_34, fee_scope="slice")
+BOTH = replace(V3_34, exit_fee="maker", fee_scope="slice")
 WALLS = HourlyWalls([walls_row(START)], timedelta(hours=6))
 
 
@@ -42,12 +44,13 @@ def two_slices(entry: float = 40_000.0, side: exits.Side = "long") -> Position:
 
 
 def test_the_defaults_are_section_6_as_written() -> None:
-    assert DEFAULT_EXIT_SETTINGS.exit_fee == "taker"
-    assert DEFAULT_EXIT_SETTINGS.fee_scope == "trade"
+    # v3.35 (2026-12-27): the defaults are D; v3.34's §6 is V3_34, its fees the round trip
+    assert DEFAULT_EXIT_SETTINGS.exit_fee == "maker"
+    assert DEFAULT_EXIT_SETTINGS.fee_scope == "slice"
     for n in (1, 2, 3, 5):
         p = position(n=n)
         for price in (40_010.0, 40_080.0, 40_200.5, 41_000.0):
-            assert exit_fees(p, p.slices[0], price) == round_trip_fees(p, price)
+            assert exit_fees(p, p.slices[0], price, V3_34) == round_trip_fees(p, price)
     # the replay's settings are the bot's but for the replay's own fee quote
     replay = Replay(series_of(breakout()), WALLS, DVOL_T, DVOL)
     assert replay.exit_settings == replace(DEFAULT_EXIT_SETTINGS, taker_fee=0.0005)
@@ -56,7 +59,7 @@ def test_the_defaults_are_section_6_as_written() -> None:
 @pytest.mark.parametrize(
     ("settings", "threshold"),
     [
-        (DEFAULT_EXIT_SETTINGS, 40_080.08),  # both slices' round trip, taker: ~ 2 x 0.1 %
+        (V3_34, 40_080.08),  # both slices' round trip, taker: ~ 2 x 0.1 % (v3.35: V3_34)
         (MAKER, 40_040.04),  # both entries' taker fee, the exit free: ~ 2 x 0.05 %
         (SLICE, 40_040.02),  # the slice's own round trip, taker: ~ 0.1 %
         (BOTH, 40_020.01),  # the slice's own entry fee: ~ 0.05 %
@@ -75,23 +78,24 @@ def test_a_short_mirrors_the_switches() -> None:
     # a maker exit: the slice must gain the two entries' taker fees, 44,000 x (1 - 0.001)
     assert not pays_fees(p, p.slices[0], 43_956.05, MAKER)
     assert pays_fees(p, p.slices[0], 43_955.95, MAKER)
-    assert not pays_fees(p, p.slices[0], 43_955.95)
+    assert not pays_fees(p, p.slices[0], 43_955.95, V3_34)  # v3.35: v3.34's rule explicitly
 
 
 def test_trade_5994416_the_sma_20_target_pays_with_either_switch() -> None:
     """26/12: 2 slices at 49,127.5; the SMA 20 at 49,216.8 was dropped (it needed >= 49,226)."""
     p = two_slices(49_127.5)
     s = p.slices[0]
-    assert not pays_fees(p, s, 49_216.8)
-    assert not pays_fees(p, s, 49_225.5) and pays_fees(p, s, 49_226.0)
-    for settings in (MAKER, SLICE, BOTH):
+    # v3.35 (2026-12-27): the rule of the day is V3_34; the default (D) takes the SMA 20
+    assert not pays_fees(p, s, 49_216.8, V3_34)
+    assert not pays_fees(p, s, 49_225.5, V3_34) and pays_fees(p, s, 49_226.0, V3_34)
+    for settings in (MAKER, SLICE, BOTH, DEFAULT_EXIT_SETTINGS):
         assert pays_fees(p, s, 49_216.8, settings)
 
 
 def test_the_maker_exit_moves_the_first_exit_nearer_in_the_plan() -> None:
     p = position(n=2)
     m = market(40_000.0, ema9=40_060.0, sma20=40_150.0)  # EMA 9 pays only a maker exit
-    assert [x[1] for x in plan(p, m)] == [("X2",), ("X5",)]
+    assert [x[1] for x in plan(p, m, V3_34)] == [("X2",), ("X5",)]  # v3.35: V3_34 explicitly
     with_maker = [(o.step, o.levels) for o in exits.resting_exits(p, m, MAKER)]
     assert with_maker == [(1, ("X1",)), (2, ("X5",))]
 
@@ -105,16 +109,17 @@ def test_a_slice_scope_counts_a_closed_slice_no_more() -> None:
 
 
 def test_the_replay_passes_the_switches_and_the_default_replays_as_before() -> None:
+    # v3.35 (2026-12-27): the defaults are D; the explicit config is the default's values
     for b, row in ((breakout(), two_calls(START)), (breakout(), walls_row(START))):
-        explicit = ReplayConfig(exit_fee="taker", fee_scope="trade")
+        explicit = ReplayConfig(exit_fee="maker", fee_scope="slice")
         assert fills(run(b, row, explicit)) == fills(run(b, row))
-    cfg = ReplayConfig(exit_fee="maker", fee_scope="slice")
+    cfg = rp.V3_34
     replay = Replay(series_of(breakout()), WALLS, DVOL_T, DVOL, cfg)
-    assert replay.exit_settings.exit_fee == "maker"
-    assert replay.exit_settings.fee_scope == "slice"
+    assert replay.exit_settings.exit_fee == "taker"
+    assert replay.exit_settings.fee_scope == "trade"
     assert replay.exit_settings.maker_fee == 0.0
     with pytest.raises(ValueError, match="per_slice"):
-        ReplayConfig(exit_fee="maker", exits="steps_v3_23")
+        ReplayConfig(exit_fee="taker", exits="steps_v3_23")
 
 
 def test_the_replay_charges_resting_exits_as_maker_and_market_exits_as_taker() -> None:
@@ -135,12 +140,13 @@ def test_the_replay_charges_resting_exits_as_maker_and_market_exits_as_taker() -
 
 def test_the_cli_and_the_report_line() -> None:
     p = cli._parser()
-    args = p.parse_args(["playbook-replay", "--single", "--exit-fee", "maker", "--fee-scope",
-                         "slice"])  # fmt: skip
+    # v3.35 (2026-12-27): maker and slice are the defaults; the flags name v3.34's values
+    args = p.parse_args(["playbook-replay", "--single", "--exit-fee", "taker", "--fee-scope",
+                         "trade"])  # fmt: skip
     assert cli._variant_flags(args)
     cfg = cli.single_config(args)
-    assert (cfg.exit_fee, cfg.fee_scope) == ("maker", "slice")
-    assert cfg.name == "first exit pays fees with a maker exit + first exit pays its slice's fees"
+    assert (cfg.exit_fee, cfg.fee_scope) == ("taker", "trade")
+    assert cfg.name == "first exit pays fees with a taker exit + first exit pays its trade's fees"
     base = cli.single_config(p.parse_args(["playbook-replay", "--single"]))
     assert base.name == "baseline" and not cli._variant_flags(p.parse_args(["playbook-replay"]))
     out = run(breakout(), two_calls(START))
@@ -166,11 +172,13 @@ def test_the_first_exit_distance_is_on_the_trades_side() -> None:
 
 # --- variant D and the gap between the wall ranges (the owner, 2026-12-26 20:15) -------------
 
-D = ExitSettings(
+D = replace(  # v3.35 (2026-12-27): D on v3.34's rule, as the study built it; the default now
+    V3_34,
     exit_fee="maker",
     fee_scope="slice",
     first_exit_min_profit=0.0005,
     first_exit_levels=("X1", "X2"),
+    breakout_add=False,
 )
 
 
@@ -181,7 +189,8 @@ def test_d_needs_the_slices_entry_fee_and_a_minimal_profit() -> None:
     assert pays_fees(p, p.slices[0], 40_040.1, D)
     big = position(n=5)
     assert pays_fees(big, big.slices[0], 40_040.1, D)
-    assert not pays_fees(big, big.slices[0], 40_040.1)  # today's: ~ 5 x 0.1 %
+    assert not pays_fees(big, big.slices[0], 40_040.1, V3_34)  # v3.34's: ~ 5 x 0.1 %
+    assert replace(DEFAULT_EXIT_SETTINGS, version=D.version) == D  # v3.35: D is the default
 
 
 def test_d_takes_the_first_exit_at_an_average_not_a_nearer_vwap() -> None:
@@ -194,12 +203,13 @@ def test_d_takes_the_first_exit_at_an_average_not_a_nearer_vwap() -> None:
 
 
 def test_the_new_switches_default_to_the_bots_rule() -> None:
-    assert DEFAULT_EXIT_SETTINGS.first_exit_min_profit == 0.0
-    assert DEFAULT_EXIT_SETTINGS.first_exit_levels == ()
+    # v3.35 (2026-12-27): the bot's rule is D now
+    assert DEFAULT_EXIT_SETTINGS.first_exit_min_profit == 0.0005
+    assert DEFAULT_EXIT_SETTINGS.first_exit_levels == ("X1", "X2")
     cfg = ReplayConfig()
-    assert cfg.min_gap_bp is None and not cfg.first_exit_averages
+    assert cfg.min_gap_bp is None and cfg.first_exit_averages
     for b, row in ((breakout(), two_calls(START)), (breakout(), walls_row(START))):
-        explicit = ReplayConfig(first_exit_min_profit=0.0, first_exit_averages=False)
+        explicit = ReplayConfig(first_exit_min_profit=0.0005, first_exit_averages=True)
         assert fills(run(b, row, explicit)) == fills(run(b, row, ReplayConfig(min_gap_bp=None)))
         assert fills(run(b, row, explicit)) == fills(run(b, row))
 
@@ -255,4 +265,7 @@ def test_the_cli_builds_d_and_the_gap_filter() -> None:
     cfg = cli.single_config(args)
     assert cfg.first_exit_averages and cfg.first_exit_min_profit == 0.0005
     assert cfg.min_gap_bp == 60
-    assert "first exit at EMA 9 or SMA 20" in cfg.name and "< 60 bp" in cfg.name
+    # v3.35 (2026-12-27): D is the baseline, so only the gap filter is named
+    assert cfg.name == "no trade when the gap to the next range < 60 bp"
+    off = cli.single_config(p.parse_args(["playbook-replay", "--no-first-exit-averages"]))
+    assert "first exit on the ladder" in off.name

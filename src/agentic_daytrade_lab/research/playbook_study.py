@@ -42,6 +42,8 @@ from agentic_daytrade_lab.research.downloads import date_range
 from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.live_candle import SecondBars
 from agentic_daytrade_lab.research.playbook_replay import (
+    V3_34,
+    V3_35_FIELDS,
     Fill,
     HourlyWalls,
     Replay,
@@ -710,9 +712,14 @@ SINGLE_KEY = "playbook-replay-single"
 
 
 def config_name(config: ReplayConfig) -> str:
-    """A run's name from the options it changes: "baseline" when none."""
+    """A run's name from the options it changes: "baseline" when none (v3.35's rules, the
+    bot's); v3.34's first exit and breakout add together are named as one option."""
     parts = []
-    for name, value in config.changed().items():
+    changed = config.changed()
+    if all(getattr(config, n) == getattr(V3_34, n) for n in V3_35_FIELDS):
+        parts.append("v3.34 first exit and breakout add")
+        changed = {k: v for k, v in changed.items() if k not in V3_35_FIELDS}
+    for name, value in changed.items():
         if name == "negative_gamma_buys":
             parts.append(
                 f"negative-gamma buys on flow ≥ {config.negative_gamma_min_net_usd:,.0f} USD"
@@ -753,7 +760,9 @@ def config_name(config: ReplayConfig) -> str:
         elif name == "fee_scope":
             parts.append(f"first exit pays its {value}'s fees")
         elif name == "first_exit_averages":
-            parts.append("first exit at EMA 9 or SMA 20")
+            parts.append("first exit at EMA 9 or SMA 20" if value else "first exit on the ladder")
+        elif name == "breakout_add":
+            parts.append("the breakout add" if value else "no breakout add")
         elif name == "first_exit_min_profit":
             parts.append(f"first exit gains {value:.2%} beyond its fees")
         elif name == "min_gap_bp":
