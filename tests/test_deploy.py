@@ -179,6 +179,7 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "recorder",
         "walls",
         "flow",
+        "xmarkets",
         "retention",
         "monitor",
         "books",
@@ -192,6 +193,7 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "recorder": ["adl-candles", "record"],
         "walls": ["adl-walls", "record"],
         "flow": ["adl-flow", "record"],
+        "xmarkets": ["adl-xmarkets", "record"],
         "monitor": ["adl-monitor", "--host"],
         "books": ["adl-books"],
         "bot": ["adl-bot", "--root"],
@@ -282,12 +284,14 @@ def test_the_markets_job_writes_only_the_research_store_s_cross_asset_folder() -
 
 def test_each_recorder_has_a_health_check_on_its_own_data() -> None:
     services = compose()["services"]
-    tests = {name: services[name]["healthcheck"]["test"] for name in ("recorder", "walls", "flow")}
+    names = ("recorder", "walls", "flow", "xmarkets")
+    tests = {name: services[name]["healthcheck"]["test"] for name in names}
     module = ["CMD", "python", "-m", "agentic_daytrade_lab.data.health"]
     assert tests == {
         "recorder": [*module, "candles", "${ADL_ASSET:-BTC}-PERPETUAL"],
         "walls": [*module, "walls", "${ADL_ASSET:-BTC}"],
         "flow": [*module, "flow", "${ADL_ASSET:-BTC}-PERPETUAL"],
+        "xmarkets": [*module, "xmarkets", "QQQUSDT"],  # #328: the cross-asset bars
     }
 
 
@@ -726,7 +730,7 @@ def test_logs_of_one_service(tmp_path: Path) -> None:
 def test_status_shows_every_service(tmp_path: Path) -> None:
     code, out, _ = run_deploy(tmp_path, "status", ADL_ASSET="BTC")
     assert code == 0
-    for service in ("recorder", "walls", "flow", "retention"):
+    for service in ("recorder", "walls", "flow", "xmarkets", "retention"):
         assert service in out
 
 

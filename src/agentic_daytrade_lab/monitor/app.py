@@ -5,9 +5,10 @@
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
 `/api/settings/trading-mode` (#227: the test-mode switch, `mode_settings.py`),
-`GET /api/shadow`
+`GET /api/xmarkets` (#328: the cross-asset bars, read only, `xmarkets.py`), `GET /api/shadow`
 (#178: the defended-level signals and shadow trades, `shadow.py`), `/api/manual/...` and
-`POST /api/bot/auto` (#269: manual trading, relayed to the bot, `manual.py`),
+`POST /api/bot/auto` (#269: manual trading, relayed to the bot, `manual.py`), `/api/flow-labels`
+(#326: the owner's flow labels of a trade's playback, `flow_labels.py`, behind the same guard),
 `WS /ws/market`, `WS /ws/flow`, `WS /ws/account`, and the page at `/` (its client-side
 routes `/detail`, `/performance`, `/research` and `/settings` get the same `index.html`).
 
@@ -51,6 +52,7 @@ from agentic_daytrade_lab.data.flow import parse_message
 from agentic_daytrade_lab.monitor.account import AccountService
 from agentic_daytrade_lab.monitor.cases import CasesPage, cases_routes
 from agentic_daytrade_lab.monitor.flow import Flow
+from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_routes
 from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
 from agentic_daytrade_lab.monitor.levels import Levels
@@ -80,6 +82,8 @@ from agentic_daytrade_lab.monitor.schema import (
     TradeReview,
     VolumeProfileData,
     WallsHistory,
+    XmarketInterval,
+    XmarketsData,
 )
 from agentic_daytrade_lab.monitor.shadow import ShadowReader, settings_fields
 from agentic_daytrade_lab.monitor.shadow_live import POLL as SHADOW_POLL
@@ -88,6 +92,10 @@ from agentic_daytrade_lab.monitor.trade_review import TradeReviewReader, valid_t
 from agentic_daytrade_lab.monitor.trades import TradeJournal
 from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
 from agentic_daytrade_lab.monitor.volume_profile import empty as no_profile
+from agentic_daytrade_lab.monitor.xmarkets import DEFAULT_WINDOW as XMARKETS_WINDOW
+from agentic_daytrade_lab.monitor.xmarkets import MAX_WINDOW as XMARKETS_MAX
+from agentic_daytrade_lab.monitor.xmarkets import XmarketsReader
+from agentic_daytrade_lab.monitor.xmarkets import known as known_symbol
 from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, read_markets
 
 log = logging.getLogger(__name__)
@@ -298,6 +306,8 @@ def create_app(
     markets: CrossAssetStore | None = None,
     settings_root: Path | None = None,
     profile: VolumeProfileReader | None = None,
+    flow_labels: FlowLabelStore | None = None,
+    xmarkets: XmarketsReader | None = None,
     flow_state: FlowStateLive | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
@@ -308,8 +318,13 @@ def create_app(
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
     BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
     whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
-    the anchored volume profile from the stores (#247); without it, an empty one. `flow_state`
-    reads the live flow state from the recorder's last seconds (#325); without it, no reading."""
+    the anchored volume profile from the stores (#247); without it, an empty one. `flow_labels`
+    stores the owner's flow labels (#326, `/api/flow-labels`); its writes need the manual desk's
+    guard, so it is refused without `service.manual`. `xmarkets` reads the cross-asset bars
+    (#328); without it, none and no health line. `flow_state` reads the live flow state from
+    the recorder's last seconds (#325); without it, no reading."""
+    if flow_labels is not None and service.manual is None:
+        raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -348,8 +363,44 @@ def create_app(
     app.add_middleware(GZipMiddleware, minimum_size=1000)  # a day of walls is ~1 MB of JSON
 
     @app.get("/api/health")
-    async def health() -> Health:
-        return Health(asset=service.market.asset, stream=service.market.stream.state)
+    def health() -> Health:
+        """A plain `def` (a thread): the cross-asset line reads one small file (#328)."""
+        status = None
+        if xmarkets is not None:
+            try:
+                status = xmarkets.status(service.clock())
+            except (OSError, ValueError):
+                log.exception("could not read the cross-asset recorder's latest.json")
+        return Health(
+            asset=service.market.asset, stream=service.market.stream.state, xmarkets=status
+        )
+
+    @app.get("/api/xmarkets")
+    def xmarkets_bars(
+        symbol: Annotated[str, Query(max_length=20)],
+        interval: XmarketInterval = "1m",
+        start: Annotated[datetime | None, Query(alias="from")] = None,
+        end: Annotated[datetime | None, Query(alias="to")] = None,
+    ) -> XmarketsData:
+        """One cross-asset symbol's bars starting in [from, to) (#328), read only; without
+        `from`, the last day. `symbol` DXY: the synthetic dollar index. An unknown symbol, or a
+        window longer than 7 days, is a 422.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        if not known_symbol(symbol):
+            raise HTTPException(status_code=422, detail=f"symbol: not a recorded symbol {symbol}")
+        now = service.clock()
+        until = _utc(end) if end else now + timedelta(minutes=1)
+        since = _utc(start) if start else until - XMARKETS_WINDOW
+        if since >= until or until - since > XMARKETS_MAX:
+            raise HTTPException(status_code=422, detail="from/to: at most 7 days, from before to")
+        if xmarkets is None:
+            return XmarketsData(
+                symbol=symbol, market="", interval=interval, found=False, bars=[], dxy=[],
+                caveat=None, as_of=now,
+            )  # fmt: skip
+        return xmarkets.read(symbol, interval, since, until, now)
 
     @app.get("/api/candles")
     async def candles(
@@ -532,6 +583,8 @@ def create_app(
         cases_routes(app, cases, service.clock)
     if service.manual is not None:
         manual_routes(app, service.manual, service.clock)
+    if flow_labels is not None:
+        flow_labels_routes(app, flow_labels, service.clock)  # #326, behind the manual guard
     if flow is not None:
         _flow_route(app, flow)
     if account is not None:

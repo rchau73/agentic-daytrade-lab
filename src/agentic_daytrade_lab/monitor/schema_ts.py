@@ -66,6 +66,8 @@ ALIASES: dict[str, Any] = {
     "ManualResultStatus": schema.ManualResultStatus,
     "BotSwitch": schema.BotSwitch,
     "TradeTargetAction": schema.TradeTargetAction,
+    "FlowLabelKind": schema.FlowLabelKind,
+    "XmarketInterval": schema.XmarketInterval,
     "FlowStateName": schema.FlowStateName,
 }
 # Discriminated unions of messages, one per stream.
@@ -101,6 +103,8 @@ def render() -> str:
         *schema.VOLUME_PROFILE_EXPORTED,
         *schema.MANUAL_EXPORTED,
         *schema.REVIEW_EXPORTED,
+        *schema.FLOW_LABEL_EXPORTED,
+        *schema.XMARKETS_EXPORTED,
         *schema.FLOW_STATE_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))

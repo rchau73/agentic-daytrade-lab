@@ -51,6 +51,8 @@ import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
 import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfile";
 import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
 import { markerTooltips, stopLines, tradeMarkers, type StopPoint } from "./trades";
+import { FlowLabelsPrimitive } from "./flowLabelsPrimitive";
+import type { FlowFlag } from "../lib/flowLabels";
 import { reviewStopLines, targetLines } from "./reviewLines";
 import { ManualPrimitive, type ManualHit, type ManualModel } from "./manualPrimitive";
 import { BotPrimitive, EMPTY_BOT, type BotModel } from "./botPrimitive";
@@ -149,6 +151,9 @@ export interface ChartProbe {
   /** The bot's own trade as drawn (its position, stops, targets and resting entries), read only;
    * null on a chart without it (15 min, 1 h). */
   bot(): BotModel | null;
+  /** #326: the owner's flow labels as flagged on the time axis (a review chart only), each with
+   * the x it is drawn at (null: off the chart). */
+  flowFlags(): (FlowFlag & { x: number | null })[];
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -221,6 +226,8 @@ export class ChartController {
   private readonly manualLines: ManualPrimitive | null = null;
   /** The bot's own trade lines (5 min and 30 s), read only, under the manual ones. */
   private readonly botLines: BotPrimitive | null = null;
+  /** #326: the owner's flow labels, on a review chart only. */
+  private readonly flowLabels: FlowLabelsPrimitive | null = null;
   private botModel: BotModel = EMPTY_BOT;
   private readonly gestures: ManualGestures | null = null;
   private profileData: VolumeProfileData | null = null;
@@ -310,6 +317,11 @@ export class ChartController {
     // 5. the defended levels and shadow trades (#179), placed on x as the levels are
     this.shadow = new ShadowPrimitive((time) => this.levels.xOf(time));
     this.candles.attachPrimitive(this.shadow);
+    // #326: the owner's flow labels, flags on the time axis of a review chart
+    if (setup.review) {
+      this.flowLabels = new FlowLabelsPrimitive((time) => this.levels.xOf(time));
+      this.candles.attachPrimitive(this.flowLabels);
+    }
     // the bot's own trade lines (read only), under the manual desk's
     if (setup.manual && setup.signals) {
       this.botLines = new BotPrimitive();
@@ -534,6 +546,7 @@ export class ChartController {
       volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
       volumeProfileAnchor: () => this.profile?.drawnAnchor() ?? null,
       bot: () => this.botLines?.drawn() ?? null,
+      flowFlags: () => (this.flowLabels?.drawn() ?? []).map((flag) => ({ ...flag, x: this.levels.xOf(flag.time) })),
       manual: () => {
         if (!this.manualLines || !this.gestures) return null;
         const state = this.gestures.state();
@@ -810,6 +823,11 @@ export class ChartController {
     this.drawnStops = lines.map((line) =>
       line.flatMap((p) => ("value" in p ? [{ time: p.time as number, price: p.value }] : [])),
     );
+  }
+
+  /** #326: the owner's flow labels as flags (a review chart; nothing on a live one). */
+  syncFlowFlags(flags: readonly FlowFlag[]): void {
+    this.flowLabels?.setFlags(flags);
   }
 
   /** #321: the reviewed trade's target changes and close (null: a live chart, no target lines). */

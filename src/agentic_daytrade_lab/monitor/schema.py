@@ -565,11 +565,26 @@ class WallsHistory(_Model):
     walls: list[WallsData]
 
 
+class XmarketsStatus(_Model):
+    """The cross-asset recorder's freshness (#328), in `GET /api/health`: the newest 1-minute
+    bar's end across the symbols, its age in seconds, and the symbols whose newest bar is older
+    than `stale_after_s` (180 s)."""
+
+    last_bar_end: UtcTime | None
+    age_s: float | None
+    stale: list[str]
+    stale_after_s: float
+
+
 class Health(_Model):
-    """`GET /api/health`: the server answers, and the state of its Deribit stream."""
+    """`GET /api/health`: the server answers, and the state of its Deribit stream.
+
+    `xmarkets` (#328): the cross-asset recorder's freshness; None when the monitor does not read
+    it, or it never wrote."""
 
     asset: str
     stream: StreamState
+    xmarkets: XmarketsStatus | None = None
 
 
 # --- WS /ws/flow (#29): Times & Trades and the DOM --------------------------------------------
@@ -774,6 +789,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     BotOrdersMessage,
     CandleHistory,
     WallsHistory,
+    XmarketsStatus,
     Health,
 )
 
@@ -2356,6 +2372,130 @@ REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, FlowStateChan
 """The trade review's models (#321), declared after `MANUAL_EXPORTED`."""
 
 
+FlowLabelKind = Literal[
+    "flow_for", "turning_against", "absorption_against", "spike_hold", "turning_in_favour", "other"
+]
+"""The owner's reading of the flow at a moment of a trade (#326): flow for the trade; flow
+turning against (should exit); absorption against; a spike only (hold); flow turning in favour
+(should add); other."""
+FLOW_LABEL_NOTE_MAX = 200
+"""The longest note a flow label keeps, in characters."""
+FLOW_LABEL_ID = r"^\d{8}-[0-9a-f]{12}$"
+"""`20261227-0123456789ab`: the UTC day of the label's `t`, so an edit or a delete reads one day's
+file only, and a random suffix."""
+FlowLabelId = Annotated[str, Field(pattern=FLOW_LABEL_ID)]
+TradeNumber = Annotated[str, Field(pattern=r"^\d{1,20}$")]
+"""A bot trade's number (`trade_number`): digits only."""
+
+
+class FlowLabelInput(_Model):
+    """The body of `POST /api/flow-labels` (#326): one moment of a trade's playback, labelled.
+
+    Without `id` a new label; with one, that label's `label` and `note` change (its trade,
+    direction and `t` stay). `t` is the playback time, UTC. Any other key is refused."""
+
+    id: FlowLabelId | None = None
+    trade: TradeNumber
+    direction: TradeSide
+    t: UtcTime
+    label: FlowLabelKind
+    note: Annotated[str, Field(max_length=FLOW_LABEL_NOTE_MAX)] = ""
+
+
+class FlowLabel(_Model):
+    """One flow label as saved (#326): a JSON line of the day file of its `t` (UTC)."""
+
+    id: FlowLabelId
+    trade: TradeNumber
+    direction: TradeSide
+    t: UtcTime
+    label: FlowLabelKind
+    note: str
+    created_at: UtcTime
+    updated_at: UtcTime
+
+
+class FlowLabelList(_Model):
+    """`GET /api/flow-labels?trade=&from=&to=` (#326): the trade's labels, oldest `t` first.
+
+    `days_read` names the UTC day files read (the days of the window asked, at most
+    `FLOW_LABEL_DAYS`); `writable` false when the labels' folder is read only here."""
+
+    asset: str
+    trade: str
+    labels: list[FlowLabel]
+    days_read: list[str]
+    writable: bool
+
+
+FLOW_LABEL_EXPORTED: tuple[type[BaseModel], ...] = (FlowLabelInput, FlowLabel, FlowLabelList)
+"""The flow labels' models (#326), declared after `REVIEW_EXPORTED`."""
+
+
+# --- GET /api/xmarkets (#328): cross-asset bars from Binance's TradFi perpetuals --------------
+
+XmarketInterval = Literal["1m", "30s"]
+
+
+class XmarketBarData(_Model):
+    """One cross-asset bar (#328): the index price's OHLC and its update count, the last mark
+    and funding rate, the traded price's OHLC, volume (base asset), quote volume and trades.
+    A price is null when nothing was published or traded in the bar: missing, never copied.
+    `in_session`: the underlying market was open (the NYSE cash session for the ETFs, FX hours,
+    CME hours for gold and oil); `us_cash` and `fx_hours` on every bar. `source`: live, rest
+    (the backfill) or live+rest."""
+
+    start: UtcTime
+    index_open: float | None
+    index_high: float | None
+    index_low: float | None
+    index_close: float | None
+    index_updates: int
+    mark_close: float | None
+    funding_rate: float | None
+    last_open: float | None
+    last_high: float | None
+    last_low: float | None
+    last_close: float | None
+    volume: float | None
+    quote_volume: float | None
+    trades: int | None
+    in_session: bool
+    us_cash: bool
+    fx_hours: bool
+    source: str
+
+
+class XmarketDxyBar(_Model):
+    """One synthetic DXY bar (#328): its log level at the legs' index open and close. Use the
+    differences (log returns), never the level; see `caveat`."""
+
+    start: UtcTime
+    open: float
+    close: float
+    in_session: bool
+
+
+class XmarketsData(_Model):
+    """`GET /api/xmarkets` (#328): one symbol's bars starting in [from, to), oldest first, read
+    only. `symbol` DXY: the synthetic dollar index in `dxy` (from the three FX legs' index
+    bars), with its `caveat`; `bars` is then empty. `found` false: no bar in the window."""
+
+    symbol: str
+    market: str
+    interval: XmarketInterval
+    found: bool
+    bars: list[XmarketBarData]
+    dxy: list[XmarketDxyBar]
+    caveat: str | None
+    as_of: UtcTime
+
+
+XMARKETS_EXPORTED: tuple[type[BaseModel], ...] = (XmarketBarData, XmarketDxyBar, XmarketsData)
+"""The cross-asset bars' models (#328), declared after `FLOW_LABEL_EXPORTED`. `XmarketsStatus` is in
+`EXPORTED`, with `Health`."""
+
+
 class FlowStateReading(_Model):
     """The flow state for one direction now (#325, `trading/flow_state.py`), in shadow.
 
@@ -2395,4 +2535,4 @@ class FlowStateNow(_Model):
 
 
 FLOW_STATE_EXPORTED: tuple[type[BaseModel], ...] = (FlowStateReading, FlowStateNow)
-"""The live flow state's models (#325), declared after `REVIEW_EXPORTED`."""
+"""The live flow state's models (#325), declared after `XMARKETS_EXPORTED`."""
