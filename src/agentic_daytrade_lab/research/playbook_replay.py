@@ -82,6 +82,16 @@ way `bot/trader.py` calls it, bar by bar:
   position's stops and resting exits are read second by second in a 30 s bar that reaches a
   stop: the worse order only inside one second. Where a candle has no 1 s bars (spot days, gaps),
   the entry is today's;
+- **the touch inside the forming 5-minute candle** (PRD v3.37, #311, `intra_candle=True`; off
+  by default here, so the baseline stays the at-the-close rule; the bot's default is on): at each
+  30 s bar inside a forming 5-minute candle (not its last), with no arming standing and none yet
+  in that candle, its 1 s bars second by second (the 30 s bar where a second is missing) against
+  the forming EMA 9 and SMA 20 (`intra_candle.check`, seeded at the 5-minute close): a touch with
+  the RSI table on the forming RSI, the strong-trend and lateral tests on the closed candles and
+  the gate go (read at that bar's close) arms a re-entry or a pullback slice, entered as the
+  re-entries are (from that bar's close, the 30 s entry); the arming lapses at the 5-minute
+  close, which cancels an unfilled order. A close across the average against the trade is a
+  *repaint* (`ReplayTrade.intra_repaint`, `intra_repaint_filled` when the slice had filled);
 - **the slice-building variants of #304** (research, off by default, never the bot's rules):
   `breakout_ends_build=False` keeps the build open after the breakout add (variant A);
   `favour_adds` adds a slice on a trend-side pullback to EMA 9 or SMA 20, entered on 30 s as a
@@ -149,7 +159,15 @@ from agentic_daytrade_lab.research.live_candle import (
 )
 from agentic_daytrade_lab.research.store import Bars, aggregate
 from agentic_daytrade_lab.research.walls_history import Chain, WallsAt, reprice, shifted
-from agentic_daytrade_lab.trading import continuation, entries, exits, playbook, pullback, reentry
+from agentic_daytrade_lab.trading import (
+    continuation,
+    entries,
+    exits,
+    intra_candle,
+    playbook,
+    pullback,
+    reentry,
+)
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -376,6 +394,11 @@ class ReplayConfig:
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
     the decision, is under this many bp (`ReplayTrade.gap_bp`). None: the bot's entries."""
+    intra_candle: bool = False
+    """PRD v3.37 (#311): the re-entries and the pullback slices also armed by a touch of EMA 9 /
+    SMA 20 inside the forming 5-minute candle, read on the 1 s bars (the 30 s bar without them).
+    The bot's default since v3.37; off here so the baseline is the at-the-close rule (the
+    comparison), `--intra-candle` turns it on. Needs the 1 s bars loaded (`Series.sec`)."""
 
     def __post_init__(self) -> None:
         if self.slice_cap is not None and self.slice_cap < 1:
@@ -759,6 +782,14 @@ class ReplayTrade:
     fa_unfilled: int = 0
     fa_stops: dict[str, float] = field(default_factory=dict)
     """Each filled favour add's label -> its own stop."""
+    intra_armed: dict[str, int] = field(default_factory=dict)
+    """`intra_candle` (#311): armings inside the forming candle by kind ("reentry", "pullback"),
+    and the slices they filled."""
+    intra_fills: dict[str, int] = field(default_factory=dict)
+    intra_repaint: int = 0
+    """Armings inside the candle whose 5-minute close came back across the average against the
+    trade (the touch repainted), and of them those whose slice had filled."""
+    intra_repaint_filled: int = 0
 
     @property
     def side(self) -> int:
@@ -933,6 +964,11 @@ class _Open:
     """`entry_model="live_candle"`: a v3.31 re-entry armed on the running candle."""
     setup_live: "_LiveOrder | None" = None
     """`entry_model="live_candle"`: the setup's entry armed on the running candle."""
+    intra_seed: intra_candle.Seed | None = None
+    """`intra_candle` (#311): the forming 5-minute candle's seed, from the last 5-minute close."""
+    intra_arm: reentry.Signal | None = None
+    """...the arming inside that candle (kept after its fill, for the repaint count)."""
+    intra_arm_filled: bool = False
 
     @property
     def side(self) -> exits.Side:
@@ -1046,6 +1082,9 @@ class Replay:
         sec = series.sec
         self.live = self.cfg.entry_model == "live_candle" and sec is not None and len(sec) > 0
         """The owner's live-candle entry, with the 1 s bars to read it on."""
+        self.sec_ok = sec is not None and len(sec) > 0
+        """The 1 s bars are loaded (`intra_candle` reads them without the live-candle entry)."""
+        self.pb_settings = pullback.PullbackSettings(rsi_table=self.cfg.pullback_rsi)
         self._sec_cache: tuple[int, tuple[list[float], ...] | None] = (-1, None)
 
     # -- state helpers
@@ -1280,6 +1319,8 @@ class Replay:
                     and candle.end > op.build.decided_at
                 ):
                     self._breakout_add(op, k, now, row)
+                if self.cfg.intra_candle and not five_close and self.open is op:
+                    self._intra(op, k, now)  # #311: a touch inside the forming candle arms
                 if op.pb_check is not None and self.open is op:
                     self._pb_entry(op, k, now, row)
             five = self.s.closing.get(k)
@@ -1628,14 +1669,21 @@ class Replay:
         if op.pb is not None or armed_30s:
             if op.fa:
                 op.trade.fa_unfilled += 1
-            elif isinstance(op.pb_check, reentry.Signal):
+            elif _is_re(op.pb_check):
                 op.trade.re_unfilled += 1
             else:
                 op.trade.pb_unfilled += 1
+        self._intra_close(op, ind)
         op.pb, op.pb_check, op.pb_live, op.fa = None, None, None, False
         pos = op.position
         if pos is None or not ind.candles:
             return
+        if self.cfg.intra_candle:
+            close = ind.candles[-1].close
+            op.intra_seed = intra_candle.seed_at(
+                ind, op.trade.direction, in_range=pullback.in_a_wall_range(close, row),
+                settings=self.re_settings, pullback_settings=self.pb_settings,
+            )  # fmt: skip
         armed = self._re_5m(op, ind, k, now, row)
         if not armed and self.cfg.favour_adds:
             armed = self._fa_5m(op, ind, k, now)
@@ -1733,13 +1781,16 @@ class Replay:
         price = self.c[k]
         side = 1 if direction == "buy" else -1
         limit = price + side * self.entry_settings.limit_offset_ticks * self.cfg.tick
-        again = isinstance(check, reentry.Signal)  # a re-entry: v3.31 30 s stop, v3.30 fixed
-        if isinstance(check, reentry.Signal):
+        again = _is_re(check)  # a re-entry: v3.31 30 s stop, v3.30 fixed
+        if isinstance(check, reentry.Signal) and again:
             stop = reentry.entry_stop(check, self.h[k], self.lo[k], self.re_settings)
             stop, op.re_widened = self._reentry_floor(direction, price, stop)
             if check.on_30s and exits.X5 in pos.used:  # X5 taken since it armed: no re-entry
                 op.pb = op.pb_live = op.pb_check = None
                 return
+        elif isinstance(check, reentry.Signal):  # #311: a pullback slice armed inside the candle
+            extreme = self.lo[k] if direction == "buy" else self.h[k]  # the 30 s entry bar's
+            stop = pullback.pullback_stop(direction, extreme, price, self.pb_settings)
         else:
             stop = pullback.pullback_stop(direction, check.extreme, price)
         working = self._working(op)
@@ -1778,7 +1829,8 @@ class Replay:
         if op.pb is not None and amount < op.pb.amount - EPS:
             op.pb = op.pb_live = None
             return
-        if isinstance(check, reentry.Signal) and check.on_30s and self._secs(k + 1) is not None:
+        on_30s = isinstance(check, reentry.Signal) and check.on_30s
+        if again and on_30s and self._secs(k + 1) is not None:
             # the owner's entry: armed on the next candle, read on its 1 s bars (`_live_fill`)
             live = op.pb_live
             if live is not None and amount < live.amount - EPS:
@@ -1790,6 +1842,105 @@ class Replay:
             op.pb = None
             return
         op.pb = entries.Slice(0, price, limit, stop, amount if op.pb is None else op.pb.amount, now)
+
+    def _intra_rooms(self, op: _Open, pos: exits.Position) -> tuple[str | None, str | None]:
+        """Why a re-entry / a pullback slice may not arm inside the candle now (the at-close
+        rules' own checks), or None for each."""
+        re_room: str | None = None
+        if not self.re_settings.enabled or self.re_settings.rules != "v3.31":
+            re_room = "re-entries off"
+        elif not pos.open_slices:
+            re_room = "no slice open"
+        elif len(pos.open_slices) + self._working(op) >= self.re_settings.max_slices:
+            re_room = f"{self.re_settings.max_slices} slices"
+        elif exits.X5 in pos.used:
+            re_room = "after X5"
+        pb_room: str | None = None
+        if not self.cfg.pullback:
+            pb_room = "pullback slices off"
+        elif op.pb_state.ended is not None:
+            pb_room = "setup ended"
+        elif len(pos.entered) >= self.pb_settings.max_slices:
+            pb_room = f"{self.pb_settings.max_slices} slices"
+        if self._capped(op, working=self._working(op)):
+            re_room = pb_room = "slice cap"
+        return re_room, pb_room
+
+    def _intra(self, op: _Open, k: int, now: datetime) -> None:
+        """`intra_candle` (#311) in bar k, inside the forming 5-minute candle: its 1 s bars in
+        order (the 30 s bar when one is missing) against the forming averages; the first touch
+        that passes, with the gate go at the bar's close, arms (`op.pb_check`); `_pb_entry` then
+        places the 30 s entry at this bar's close, as a re-entry's."""
+        seed, pos = op.intra_seed, op.position
+        if seed is None or pos is None or pos.size <= EPS:
+            return
+        if op.pb_check is not None or op.pb is not None or op.pb_live is not None:
+            return
+        start = datetime.fromtimestamp(self.t[k], tz=UTC)
+        if start < seed.start or start + THIRTY >= seed.end:
+            return
+        if op.intra_arm is not None and op.intra_arm.time == seed.start:
+            return  # once a candle
+        re_room, pb_room = self._intra_rooms(op, pos)
+        if re_room is not None and pb_room is not None:
+            return
+        buy = op.trade.direction == "buy"
+        secs = self._sec_bars(k)
+        bars = (
+            list(zip(secs[0], secs[1], secs[2], strict=True))
+            if secs is not None
+            else [(self.o[k], self.h[k], self.lo[k])]
+        )
+        found: tuple[int, intra_candle.Touch] | None = None
+        for second, (o, h, lo) in enumerate(bars):
+            touch = intra_candle.check(
+                seed, o, lo if buy else h, reentry_room=re_room, pullback_room=pb_room,
+                x5=pos.x5, settings=self.re_settings, pullback_settings=self.pb_settings,
+            ).touch  # fmt: skip
+            if touch is not None:
+                found = (second, touch)
+                break
+        if found is None:
+            return
+        j, touch = found
+        direction = op.trade.direction
+        gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
+        if not gate.go:
+            self._count("intra-candle: a touch with the gate no-go")
+            return
+        armed_at = self._at(k, j) if secs is not None else now
+        signal = intra_candle.to_signal(touch, seed, armed_at, self.cfg.tick)
+        op.pb_check, op.fa = signal, False
+        op.intra_arm, op.intra_arm_filled = signal, False
+        armed = op.trade.intra_armed
+        armed[touch.kind] = armed.get(touch.kind, 0) + 1
+        if touch.kind == "reentry":
+            op.trade.re_signals += 1
+        else:
+            op.trade.pb_signals += 1
+
+    def _intra_filled(self, op: _Open) -> None:
+        """The slice the arming inside the candle placed filled (#311)."""
+        arm = op.pb_check
+        if isinstance(arm, reentry.Signal) and arm.intra:
+            op.intra_arm_filled = True
+            fills = op.trade.intra_fills
+            fills[arm.kind] = fills.get(arm.kind, 0) + 1
+
+    def _intra_close(self, op: _Open, ind: IndicatorSet) -> None:
+        """At the 5-minute close ending an arming inside the candle (#311): a close back across
+        its average against the trade is a repaint (the unfilled order is cancelled by the
+        caller, as every arming lapses there)."""
+        arm, op.intra_arm = op.intra_arm, None
+        if arm is None or not ind.candles or ind.candles[-1].end != arm.time + FIVE:
+            return
+        i = len(ind.candles) - 1
+        average = ind.ema9[i] if arm.level == reentry.EMA9 else ind.sma20[i]
+        if average is None:
+            return
+        if intra_candle.closed_across(arm.direction, ind.candles[i].close, average):
+            op.trade.intra_repaint += 1
+            op.trade.intra_repaint_filled += op.intra_arm_filled
 
     def _working(self, op: _Open) -> int:
         """The build's working entry (0 or 1)."""
@@ -1912,8 +2063,9 @@ class Replay:
             if side * (adverse - pb.limit) > 0:
                 return False  # gapped past its limit: no fill
             price = pb.limit
-        again = isinstance(op.pb_check, reentry.Signal)
+        again = _is_re(op.pb_check)
         fa, op.fa = op.fa, False
+        self._intra_filled(op)
         if fa:  # #304: entered as a re-entry, its own stop, no time stop
             op.trade.fa_fills += 1
             label = f"{op.trade.number}-fa{op.trade.fa_fills}"
@@ -2348,6 +2500,19 @@ class Replay:
         self._sec_cache = (k, out)
         return out
 
+    def _sec_bars(self, k: int) -> tuple[list[float], ...] | None:
+        """Bar k's 30 one-second bars whenever they are loaded (`intra_candle`), live candle or
+        not; None as `_secs` says (no such bar, a spot bar, a second missing)."""
+        if not self.sec_ok or k >= len(self.t) or not self.agg[k]:
+            return None
+        if self._sec_cache[0] == k:
+            return self._sec_cache[1]
+        sec = self.s.sec
+        assert sec is not None
+        out = sec.candle(self.t[k])
+        self._sec_cache = (k, out)
+        return out
+
     def _at(self, k: int, second: int) -> datetime:
         """The end of the second `second` (0-29) of bar k."""
         return datetime.fromtimestamp(self.t[k] + second + 1, tz=UTC)
@@ -2499,6 +2664,7 @@ class Replay:
         when = self._at(k, fill.offset)
         self._count("live candle: filled")
         if again:
+            self._intra_filled(op)
             op.pb_live, op.pb_check = None, None
             trade.re_fills += 1
             trade.re_widened += widened
@@ -2720,3 +2886,9 @@ def walls_for(rows: Sequence[WallRow], spot: Bars, sources: dict[date, str]) -> 
 
 def first_bar_at(series: Series, when: datetime) -> int:
     return int(np.searchsorted(series.bars.t, int(when.timestamp())))
+
+
+def _is_re(arm: pullback.Check | reentry.Signal | None) -> bool:
+    """A re-entry's (or a favour add's) signal, not a pullback slice's: one armed inside the
+    candle keeps the pullback slice's rules (#311)."""
+    return isinstance(arm, reentry.Signal) and arm.is_reentry
