@@ -90,3 +90,14 @@ test("desktop: the 5 min and 30 s charts side by side, the switches remembered",
     await expect(page.getByRole("button", { name: always, exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Wall ranges" })).toBeVisible(); // #28's
 });
+
+test("#325: the flow state chip shows both sides when flat, the evidence on hover", async ({ page }) => {
+  await fakeServer(page);
+  await page.goto("/");
+  const chip = page.getByTestId("flow-state");
+  await expect(chip).toContainText("flat: both sides");
+  await expect(page.getByTestId("flow-state-buy")).toHaveText("Long · Neutral");
+  const short = page.getByTestId("flow-state-sell");
+  await expect(short).toHaveText("Short · Against");
+  await expect(short).toHaveAttribute("title", /absorption: net sell 750k USD in 15 s with price \+10\.0/);
+});

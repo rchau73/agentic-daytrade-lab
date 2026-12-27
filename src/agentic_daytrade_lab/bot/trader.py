@@ -133,6 +133,12 @@ owner's setup is `armed`. It reads only what the close has already read (the 5-m
 indicators, the volume profile's 30 s candles, the decision's flow rows). Recorded only: no rule
 reads it.
 
+**The flow state in shadow (#325, `trading/flow_state.py`, `shadow/flow_state.py`).** At the end
+of each tick, the flow rows the tick already read (`_flow_rows`: the gate, a re-entry's watch, a
+close's reads; never a read of its own, #289) update the open trade's flow state (for, neutral,
+turning, against), and a change writes one `flow state` line with its evidence and the
+risk/return left. Recorded only: no order, gate or exit reads it.
+
 **Manual trading (#269, PRD E9, C13, `bot/manual.py`).** The owner's orders from the monitor come
 through the command channel (`bot/manual_channel.py`) and the bot executes them each tick, right
 after the close-all, on the same order client: one writer. While a manual trade is open or a
@@ -203,6 +209,7 @@ from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
+from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.trading import (
     continuation,
@@ -412,6 +419,7 @@ class Bot:
         trading_mode: RuntimeMode | None = None,
         pullback_settings: PullbackSettings | None = None,
         flow_exits: FlowExitShadow | None = None,
+        flow_state: FlowStateShadow | None = None,
         reentry_settings: reentry.ReentrySettings | None = None,
         manual_channel: Channel | None = None,
         entry_filter_shadow: bool = True,
@@ -464,6 +472,11 @@ class Bot:
         self.shadow = shadow
         self.flow_exits = flow_exits
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
+        self.flow_state = flow_state
+        """The open trade's flow state in shadow (#325): `flow state` lines only, from the rows
+        the tick already read (`read_rows`), never a read of its own."""
+        self.read_rows: list[FlowRow] | None = None
+        """Every flow read this tick made (`_flow_rows`): the newest, for the flow state."""
         self.pullback_settings = pullback_settings or pullback.DEFAULT_PULLBACK
         """Pullback slices (#222): off, shadow (journalled, never an order) or live."""
         self.reentry_settings = reentry_settings or reentry.DEFAULT_REENTRY
@@ -647,6 +660,7 @@ class Bot:
 
     async def tick(self, now: datetime) -> None:
         self.tick_rows = None
+        self.read_rows = None
         self._watch_connection(now)
         await self._control(now)
         if self.account_at is None or now - self.account_at >= ACCOUNT_EVERY:
@@ -672,6 +686,28 @@ class Bot:
             self.shadow.tick(now)
         if self.flow_exits is not None:
             self.flow_exits.tick(now, self.trade, self.position)
+        if self.flow_state is not None:
+            self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
+
+    def _flow_rows(self, now: datetime) -> list[FlowRow]:
+        """The recent flow rows (`Stores.flow_rows`), kept as this tick's `read_rows` so the
+        flow state's shadow (#325) reads them without a store read of its own."""
+        rows = self.stores.flow_rows(now)
+        self.read_rows = rows
+        return rows
+
+    def _flow_levels(self) -> tuple[tuple[float, ...], float | None]:
+        """The open trade's resting exits' prices and its stop, for the flow state's
+        risk/return (#325): asked only when a `flow state` line is written."""
+        trade = self.trade
+        if trade is None:
+            return (), None
+        stop = trade.build.stop if trade.build.stop is not None else trade.build.fixed_stop
+        position = self.position()
+        if position is None or self.market is None or position.size <= EPSILON:
+            return (), stop
+        resting = exits.resting_exits(position, self.market, self.exit_rules)
+        return tuple(e.price for e in resting), stop
 
     def _watch_connection(self, now: datetime) -> None:
         """A long disconnect is loud (#242): the order client not ready for more than two
@@ -911,7 +947,7 @@ class Bot:
         step = entries.on_close(
             trade.build,
             candle,
-            flow=self.stores.flow_rows(now),
+            flow=self._flow_rows(now),
             context=self._context(now),
             now=now,
             pending_filled=self.entry_orders.pending_filled(trade.build),
@@ -928,7 +964,7 @@ class Bot:
         if not force and (flow_end is None or flow_end == self.flow_seen):
             return
         self.flow_seen = flow_end
-        rows = self.tick_rows = self.stores.flow_rows(now)
+        rows = self.tick_rows = self._flow_rows(now)
         step = entries.on_flow(
             trade.build,
             flow=rows,
@@ -990,7 +1026,7 @@ class Bot:
         walls = self.stores.walls_at(now)
         levels = playbook.higher_timeframe_levels(by_timeframe(history, fractal), now)
         decision = playbook.decide(candle, walls, levels, now)
-        flow = self.stores.flow_rows(now)  # read once: the continuation and the entry filter
+        flow = self._flow_rows(now)  # read once: the continuation and the entry filter
         step = continuation.on_close_5m(
             self.continuation,
             ind,
@@ -1535,9 +1571,7 @@ class Bot:
         position = self.position()
         if reading is None or position is None:
             return
-        gate = entries.flow_gate(
-            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
-        )
+        gate = entries.flow_gate(self._flow_rows(now), trade.direction, now, self.entry_settings)
         trade.pb_state, check = pullback.assess(
             trade.pb_state,
             reading,
@@ -1568,9 +1602,7 @@ class Bot:
         position = self.position()
         if position is None or position.size <= EPSILON or self.mode is not None:
             return False
-        gate = entries.flow_gate(
-            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
-        )
+        gate = entries.flow_gate(self._flow_rows(now), trade.direction, now, self.entry_settings)
         working = 1 if trade.build.pending is not None else 0
         trade.re_state, check = reentry.assess(
             trade.re_state,
@@ -1735,7 +1767,7 @@ class Bot:
         touch = check.touch
         notes = list(check.notes)
         if touch is not None:
-            rows = self.tick_rows if self.tick_rows is not None else self.stores.flow_rows(now)
+            rows = self.tick_rows if self.tick_rows is not None else self._flow_rows(now)
             gate = entries.flow_gate(rows, trade.direction, now, self.entry_settings)
             if not gate.go:
                 notes.append(f"{touch.reason} (flow gate {gate.reason})")
@@ -1838,7 +1870,7 @@ class Bot:
         entry = self.client.state.entries.get(label) if label else None
         if entry is not None and entry.filled > EPSILON:
             if watch is not None and not watch.done:
-                rows = self.stores.flow_rows(now)
+                rows = self._flow_rows(now)
                 await self._reentry_filled(trade, watch, entry, rows, now, final=True)
             if entry.state in OPEN_STATES:  # a part fill is the slice: the rest is cancelled
                 with contextlib.suppress(*ERRORS):
@@ -1887,7 +1919,7 @@ class Bot:
         if self.re_second == second:
             return
         self.re_second = second
-        rows = self.tick_rows = self.stores.flow_rows(now)  # the one read a second, as the gate
+        rows = self.tick_rows = self._flow_rows(now)  # the one read a second, as the gate
         entry = self.client.state.entries.get(watch.label) if watch.label else None
         if entry is not None and entry.filled > EPSILON:
             await self._reentry_filled(trade, watch, entry, rows, now, final=False)
@@ -2072,9 +2104,7 @@ class Bot:
             return limit, stop, 0.0, "after X5: no re-entry"
         if again and not reentry.safe_trigger(trade.direction, price, stop):
             return limit, stop, 0.0, f"the price {price:g} is past its stop {stop:g}"
-        gate = entries.flow_gate(
-            self.stores.flow_rows(now), trade.direction, now, self.entry_settings
-        )
+        gate = entries.flow_gate(self._flow_rows(now), trade.direction, now, self.entry_settings)
         if not gate.go:
             return limit, stop, 0.0, f"flow gate {gate.reason}"
         if not pullback.within_bounds(trade.direction, price, trade.x5):
@@ -2635,9 +2665,7 @@ class Bot:
         out = dict(self.levels_5m)
         out.update(self.profile_5m)  # #247: the anchored volume profile at that close
         try:
-            gate = entries.flow_gate(
-                self.stores.flow_rows(now), direction, now, self.entry_settings
-            )
+            gate = entries.flow_gate(self._flow_rows(now), direction, now, self.entry_settings)
             out.update(evidence.gate_fields(gate))
         except Exception as error:  # recorded only: never in the way of a mark or an order
             log.warning("evidence: no flow gate (%s)", error)

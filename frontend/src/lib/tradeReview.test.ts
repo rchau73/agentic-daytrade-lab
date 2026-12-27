@@ -30,6 +30,7 @@ const REVIEW: TradeReview = {
   ],
   days_read: ["2026-12-27"],
   as_of: "2026-12-27T12:00:00.000Z",
+  flow_states: [],
 };
 
 function candle(start: string): CandleData {

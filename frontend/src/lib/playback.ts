@@ -6,8 +6,9 @@
 // bot's events to jump between, the cursor that says when the frame changes (so the charts are
 // touched only when a candle closes or an event happens, not every animation frame), the event
 // log's lines and the 30 s flow.
-import type { CandleData, TradeEventData, TradeTargetChange } from "../schema";
+import type { CandleData, FlowStateChange, TradeEventData, TradeTargetChange } from "../schema";
 import { formatPrice } from "../chart/chartData";
+import { changeReason, changeText } from "./flowState";
 import { toTime } from "./messages";
 import { closesAt, swingKnownAt, type ReviewData, type ReviewTimeframe } from "./tradeReview";
 
@@ -248,13 +249,19 @@ function targetText(c: TradeTargetChange): string {
   }
 }
 
-/** The trade's journal events as log lines, oldest first. A target's `fill` is left out: its exit
- * mark says it ("X1 filled at …"). */
-export function logLines(review: { events: readonly TradeEventData[]; targets: readonly TradeTargetChange[] }): LogLine[] {
+/** The trade's journal events as log lines, oldest first, with its flow state's changes (#325). A
+ * target's `fill` is left out: its exit mark says it ("X1 filled at …"). */
+export function logLines(review: {
+  events: readonly TradeEventData[];
+  targets: readonly TradeTargetChange[];
+  flow_states?: readonly FlowStateChange[];
+}): LogLine[] {
   const lines: LogLine[] = [
     ...review.events.map((e, i) => ({ key: `e${i}`, time: toTime(e.time), text: eventText(e), reason: e.reason })),
     ...review.targets
       .flatMap((c, i) => (c.action === "fill" ? [] : [{ key: `t${i}`, time: toTime(c.time), text: targetText(c), reason: c.reason }])),
+    // #325: the flow state's journaled changes (shadow), with their evidence
+    ...(review.flow_states ?? []).map((f, i) => ({ key: `f${i}`, time: toTime(f.time), text: changeText(f), reason: changeReason(f) })),
   ];
   return lines.sort((a, b) => a.time - b.time);
 }

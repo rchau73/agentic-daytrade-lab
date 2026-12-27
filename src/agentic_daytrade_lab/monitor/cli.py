@@ -56,7 +56,7 @@ from agentic_daytrade_lab.data.deribit import (
     StreamState,
     live_trades,
 )
-from agentic_daytrade_lab.data.store import AccountStore, CandleStore
+from agentic_daytrade_lab.data.store import AccountStore, CandleStore, FlowStore
 from agentic_daytrade_lab.monitor.account import AccountService, account_reader, wall_source
 from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
@@ -114,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
     from agentic_daytrade_lab.monitor.cases import CasesPage
     from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_dir
+    from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.manual import ManualPage
@@ -204,6 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         profile=VolumeProfileReader(Stores(root, asset, instrument)),  # the VPVR (#247)
         flow_labels=FlowLabelStore(flow_labels_dir(root), asset),  # #326
         xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
+        flow_state=FlowStateLive(FlowStore(root), instrument, asset),  # #325, in shadow
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

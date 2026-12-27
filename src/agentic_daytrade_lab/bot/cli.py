@@ -45,6 +45,7 @@ from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
+from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.shadow.settings import RuntimeDefended
 from agentic_daytrade_lab.trading.pullback import PullbackSettings
@@ -144,6 +145,8 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         pullback_settings=pullback,
         # The flow-trailed last target and the reversal exit (#248): shadow, journal only.
         flow_exits=FlowExitShadow(stores, journal),
+        # The open trade's flow state (#325): shadow, a `flow state` line per change.
+        flow_state=FlowStateShadow(journal),
         manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands
     )
     try:
