@@ -43,7 +43,7 @@
         --first 2026-10-07 --last 2026-12-19 --report docs/research/live-candle-entry.md
                                  # the owner's 30 s entry on the running candle (1 s bars)
     adl-research playbook-replay --single [--breakout-keeps-build --favour-adds --slice-cap 3 \
-        | --pullback-live | --gate-window close30 | --dca both --slice-cap 3] \
+        | --pullback-live [--reentries-v3-37] | --gate-window close30 | --dca both --slice-cap 3] \
         --first 2026-10-07 --last 2026-12-19 --report docs/research/slice-building.md  # #304
     adl-research playbook-replay --single --pullback-live [--intra-candle]  # #311
     adl-research playbook-replay --single [--exit-fee maker] [--fee-scope slice] \
@@ -111,7 +111,7 @@ from agentic_daytrade_lab.research.downloads import (
     rebuild_seconds,
     rebuild_trades,
 )
-from agentic_daytrade_lab.research.playbook_replay import U1, ReplayConfig
+from agentic_daytrade_lab.research.playbook_replay import U1, V3_37_REENTRIES, ReplayConfig
 from agentic_daytrade_lab.research.store import (
     BINANCE_SPOT,
     DEFAULT_ROOT,
@@ -485,6 +485,13 @@ def _parser() -> argparse.ArgumentParser:
         "(v3.36, the bot's); --no-pullback-rsi: the 20/12 rule without it",
     )
     pr.add_argument(
+        "--reentries-v3-37",
+        action="store_true",
+        help="with --single: v3.37's re-entries and pullback-slice RSI (EMA 9 RSI >= 65 / <= 35, "
+        "the 1-tick 30 s stop, the time stop), the rules before U1 (PRD v3.38), for the "
+        "comparison",
+    )
+    pr.add_argument(
         "--v3-34",
         action="store_true",
         help="with --single: v3.34's first exit (the whole trade's taker fees, the ladder) and "
@@ -544,7 +551,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="with --single (#313): the unified pullback rule U1 of 2026-12-27 as the base: "
         "EMA 9 RSI 50-60, no re-entry time stop, re-entry stop >= 25 bp, pullback slices live "
-        "(the options below change it)",
+        "(the options below change it); since PRD v3.38 the defaults, so --pullback-live",
     )
     pr.add_argument(
         "--ema9-rsi-band",
@@ -769,6 +776,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.breakout_add != ReplayConfig.breakout_add
         or args.pullback_rsi != ReplayConfig.pullback_rsi
         or args.v3_34
+        or args.reentries_v3_37
         or args.min_gap_bp is not None
         or args.fast_no_progress_s is not None
         or args.fast_flow_usd is not None
@@ -835,10 +843,14 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         us_open=args.us_open,
         us_open_minutes=args.us_open_minutes,
     )
-    if args.u1:
+    if args.reentries_v3_37:
+        cfg = replace(cfg, **V3_37_REENTRIES)
+    if args.u1:  # since PRD v3.38 U1's values are the defaults: it adds the pullback slices
         cfg = replace(cfg, **U1)
-        if cfg.stop_atr != "off":  # the ATR floor replaces U1's 25 bp (#313 A)
-            cfg = replace(cfg, reentry_min_stop_bp=None, pullback_min_stop_bp=0.0)
+    if cfg.stop_atr != "off":  # the ATR floor replaces the re-entries' 25 bp (#313 A)
+        cfg = replace(cfg, reentry_min_stop_bp=None)
+        if args.u1:
+            cfg = replace(cfg, pullback_min_stop_bp=0.0)
     vol: dict[str, Any] = {
         "ema9_rsi_band": None if args.ema9_rsi_band is None else tuple(args.ema9_rsi_band),
         "reentry_time_stop": args.reentry_time_stop,

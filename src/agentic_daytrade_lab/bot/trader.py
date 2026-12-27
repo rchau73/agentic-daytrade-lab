@@ -90,18 +90,21 @@ for a move against the trade of max(1/4 of the entry candle's range, 1/4 of the 
 the last 20 closed 30 s candles); only then, with the gate go and the price still on that side,
 a stop order at the entry candle's close, no tick added. Its own stop follows the running
 candle's high (a short; the low for a long) one tick beyond it until the fill, and is set as of
-the fill (`reentry.fill_stop`). No move by the next 30 s close: no order; an order unfilled then:
+the fill (`reentry.fill_stop`); since U1 (PRD v3.38) it is at least `min_stop_bp` (25 bp) from the
+trigger, whichever is farther. No move by the next 30 s close: no order; an order unfilled then:
 cancelled; either way that close is the next entry candle, until the next 5-minute close lapses
 the arming (`reentry lapsed`). The journal's `reentry` lines: `armed`, `adverse move`, `no
 pullback`, `not placed`, `filled` (seconds from the order), `stop`, `lapsed`; the order itself is
-the entries' `slice` line. Once filled, `_reentry_time_stop` reads the 3rd 30 s close after the fill
+the entries' `slice` line. No time stop since U1 (`time_stop_candles` None); with one set (`V3_37`),
+`_reentry_time_stop` reads the 3rd 30 s close after the fill
 (`reentry.time_stop_at`): a close not beyond the entry in the trade's favour closes that slice at
 market (reduce-only), journaled `reentry time stop`. The timers live in memory: a restart in
 those 90 s leaves the slice to its stop and exits. `rules="v3.30"` keeps #262's entry at the
 5-minute close.
 
 **The touch inside the forming 5-minute candle (v3.37, #311, `trading/intra_candle.py`,
-`ReentrySettings.intra_candle`, on by default).** At each 5-minute close of an open trade the bot
+`ReentrySettings.intra_candle`, off by default since 2026-12-27, the owner).** At each
+5-minute close of an open trade the bot
 seeds the forming candle once (`intra_candle.seed_at`: the last EMA 9, the last 19 closes' sum,
 the RSI's Wilder averages, the strong-trend and lateral tests on the closed candles). Inside the
 candle, at most once a second, each flow second the tick already read (the build's gate; no read
@@ -1754,12 +1757,16 @@ class Bot:
 
     def _watch_stop(self, trade: OpenTrade, watch: reentry.Watch) -> float:
         """The armed slice's own stop from the running candle: a re-entry's
-        (`reentry.fill_stop`), a pullback slice armed inside the candle its own 25 bp minimum
-        too (`intra_candle.watch_stop`)."""
-        arm, tick = trade.pb_arm, self.reentry_settings.tick
+        (`reentry.fill_stop`, at least `min_stop_bp` from the trigger since U1, PRD v3.38), a
+        pullback slice armed inside the candle its own 25 bp minimum too
+        (`intra_candle.watch_stop`)."""
+        settings = self.reentry_settings
+        arm, tick, floor_bp = trade.pb_arm, settings.tick, settings.min_stop_bp
         if not isinstance(arm, reentry.Signal):
-            return reentry.fill_stop(watch, tick)
-        return intra_candle.watch_stop(arm, watch, tick, self.pullback_settings)
+            return reentry.fill_stop(watch, tick, floor_bp)
+        return intra_candle.watch_stop(
+            arm, watch, tick, self.pullback_settings, reentry_min_stop_bp=floor_bp
+        )
 
     def _pullback_shadow_signal(
         self, trade: OpenTrade, check: pullback.Check, now: datetime
@@ -1971,10 +1978,18 @@ class Bot:
         side = "low" if trade.direction == "buy" else "high"
         extreme = watch.low if trade.direction == "buy" else watch.high
         seen = "unknown" if extreme is None else f"{extreme:g}"
+        arm = trade.pb_arm
+        pb_arm = isinstance(arm, reentry.Signal) and not arm.is_reentry
+        floor_bp = (
+            self.pullback_settings.min_stop_bp if pb_arm else self.reentry_settings.min_stop_bp
+        )
+        floor = (
+            f", at least {floor_bp:g} bp from the trigger {watch.close:g}" if floor_bp > 0 else ""
+        )
         self.journal.write(now, reentry.EVENT, trade=trade.trade, status="stop",
-                           reason=f"re-entry stop {stop:g}: one tick beyond the running 30 s "
-                           f"candle's {side} {seen} as of the fill", label=entry.label,
-                           stop=stop, **watch.data())  # fmt: skip
+                           reason=f"re-entry stop {stop:g}: the farther of one tick beyond the "
+                           f"running 30 s candle's {side} {seen} as of the fill{floor}",
+                           label=entry.label, stop=stop, **watch.data())  # fmt: skip
         trade.re_watch = replace(watch, done=True)
 
     async def _reentry_time_stop(self, trade: OpenTrade, candle: Candle, now: datetime) -> None:
@@ -2035,7 +2050,9 @@ class Bot:
             stop = (
                 check.stop
                 if bar is None
-                else reentry.entry_stop(check, bar.high, bar.low, self.reentry_settings)
+                else reentry.entry_stop(
+                    check, bar.high, bar.low, self.reentry_settings, trigger=price
+                )
             )
         else:
             stop = pullback.pullback_stop(

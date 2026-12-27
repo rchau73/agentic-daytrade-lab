@@ -16,6 +16,7 @@ from agentic_daytrade_lab.research import cli
 from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research.playbook_replay import (
     NEGATIVE_GAMMA_FLOW,
+    V3_37_REENTRIES,
     HourlyWalls,
     Replay,
     ReplayConfig,
@@ -197,11 +198,12 @@ def stall() -> Bars:
 
 def test_the_reentry_stop_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     """v3.31's stop is one tick beyond the 30 s bar (a few points); with the floor each
-    re-entry's stop is at least 50 points below its trigger (the fill is a tick above it)."""
+    re-entry's stop is at least 50 points below its trigger (the fill is a tick above it).
+    v3.38: on v3.37's 1-tick stop (`V3_37_REENTRIES`); U1's own 25 bp floor is wider."""
     fire_reentries(monkeypatch)
     b = stall()
     row = walls_row(START)
-    base = run(b, row, ReplayConfig(reentries="v3.31"))
+    base = run(b, row, ReplayConfig(reentries="v3.31", **V3_37_REENTRIES))
     near = [(t, label) for t in base.filled for label in t.re_stops]
     assert near
     gaps = []
@@ -211,7 +213,9 @@ def test_the_reentry_stop_floor(monkeypatch: pytest.MonkeyPatch) -> None:
     assert min(gaps) < 50, "the bot's 30 s stop is nearer than the floor"
     assert sum(t.re_widened for t in base.filled) == 0
 
-    wide = run(b, row, ReplayConfig(reentries="v3.31", reentry_min_stop_points=50.0))
+    wide = run(
+        b, row, ReplayConfig(reentries="v3.31", reentry_min_stop_points=50.0, **V3_37_REENTRIES)
+    )
     labels = [(t, label) for t in wide.filled for label in t.re_stops]
     assert labels
     for t, label in labels:

@@ -36,6 +36,7 @@ from agentic_daytrade_lab.research.harness import session
 from agentic_daytrade_lab.research.market_hours import in_open_window
 from agentic_daytrade_lab.research.playbook_replay import (
     U1,
+    V3_37_REENTRIES,
     ReplayConfig,
     ReplayTrade,
     atr_stops,
@@ -273,7 +274,8 @@ def study(inputs: ps.Inputs, run: Runner) -> Results:
     if changed_bp(top.ins)[0] > changed_bp(u1.ins)[0]:
         second = Halves(top.config, top.ins, run(top.config, ps.OOS_FROM, ps.LAST))
         explored = [second if h is top else h for h in explored]
-    bot = halves(run, replace(ReplayConfig(pullback=True), name="the bot's rules (v3.36)"))
+    before = ReplayConfig(pullback=True, **V3_37_REENTRIES)  # PRD v3.38 made U1 the default
+    bot = halves(run, replace(before, name="the bot's rules (v3.36)"))
     only = halves(run, replace(base(), us_open="only", name="U1, only the US open's 15 min"))
     skip = halves(run, replace(base(), us_open="skip", name="U1, never the US open's 15 min"))
     windows = us_open.study(inputs, ps.FIRST, ps.LAST)

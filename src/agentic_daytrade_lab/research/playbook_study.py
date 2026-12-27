@@ -816,8 +816,14 @@ def _band(c: ReplayConfig) -> str:
 
 VOL_STOP_NAMES: dict[str, Callable[[ReplayConfig], str]] = {
     "ema9_rsi_band": _band,
-    "reentry_time_stop": lambda c: "no re-entry time stop",
-    "reentry_min_stop_bp": lambda c: f"re-entry stop ≥ {c.reentry_min_stop_bp:g} bp",
+    "reentry_time_stop": lambda c: (
+        "the re-entry time stop" if c.reentry_time_stop else "no re-entry time stop"
+    ),
+    "reentry_min_stop_bp": lambda c: (
+        "re-entry stop one tick beyond the 30 s candle"
+        if c.reentry_min_stop_bp is None
+        else f"re-entry stop ≥ {c.reentry_min_stop_bp:g} bp"
+    ),
     "pullback_min_stop_bp": lambda c: f"pullback stop ≥ {c.pullback_min_stop_bp:g} bp",
     "stop_atr": lambda c: f"stop ≥ {c.stop_atr_k:g} x ATR 14 {c.stop_atr} and the touch candle",
     "us_open": lambda c: (

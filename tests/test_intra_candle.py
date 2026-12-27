@@ -27,7 +27,7 @@ from agentic_daytrade_lab.data.indicators import IndicatorSet, indicator_set, rs
 from agentic_daytrade_lab.data.store import FlowStore
 from agentic_daytrade_lab.research import cli
 from agentic_daytrade_lab.research import playbook_study as ps
-from agentic_daytrade_lab.research.playbook_replay import ReplayConfig
+from agentic_daytrade_lab.research.playbook_replay import V3_37_REENTRIES, ReplayConfig
 from agentic_daytrade_lab.trading import intra_candle, pullback, reentry
 from agentic_daytrade_lab.trading.intra_candle import Seed
 from agentic_daytrade_lab.trading.reentry import EMA9, SMA20, ReentrySettings, State
@@ -59,6 +59,20 @@ def walk(n: int, seed: int = 7) -> list[Candle]:
                         close))  # fmt: skip
         price = close
     return out
+
+
+def intra_on(monkeypatch: pytest.MonkeyPatch, settings: ReentrySettings | None = None) -> None:
+    """The touch is off by default since 2026-12-27 (the owner); the bot scenarios turn it on in
+    the bot's default settings, which seed the forming candle at the 5-minute close."""
+    base = settings or reentry.DEFAULT_REENTRY
+    monkeypatch.setattr(reentry, "DEFAULT_REENTRY", base.model_copy(update={"intra_candle": True}))
+
+
+def check_v337(*args: Any, **kw: Any) -> intra_candle.Check:
+    """v3.38: these scenarios read v3.37's RSI table (EMA 9 >= 65 / <= 35, `reentry.V3_37`); U1's
+    band (50-60 / 40-50) on the forming RSI is `test_u1_*` below."""
+    kw.setdefault("settings", reentry.V3_37)
+    return intra_candle.check(*args, **kw)
 
 
 def sell_seed(**values: Any) -> Seed:
@@ -110,7 +124,7 @@ def test_a_short_touch_of_the_forming_ema9_arms_with_the_rsi_of_the_forming_cand
     """The issue's scenario: a short after X1, EMA 9 forming at 49,240 and RSI <= 35; the last
     price trades 49,241 inside the candle: the re-entry is armed."""
     seed = sell_seed()
-    check = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None, pullback_room="off")
+    check = check_v337(seed, 49_241.0, 49_241.0, reentry_room=None, pullback_room="off")
     touch = check.touch
     assert touch is not None and (touch.kind, touch.level) == ("reentry", EMA9)
     assert touch.price == 49_241.0
@@ -122,16 +136,16 @@ def test_a_short_touch_of_the_forming_ema9_arms_with_the_rsi_of_the_forming_cand
     assert signal.intra and signal.on_30s and signal.is_reentry and signal.time == T0
     assert signal.data()["intra_candle"] is True
     # one tick short of it: no touch at all
-    assert intra_candle.check(seed, 49_239.5, 49_239.5, reentry_room=None,
+    assert check_v337(seed, 49_239.5, 49_239.5, reentry_room=None,
                               pullback_room=None).touch is None  # fmt: skip
 
 
 def test_a_bar_whose_high_reached_the_level_is_read_at_the_level() -> None:
     seed = sell_seed()
-    touch = intra_candle.check(seed, 49_200.0, 49_300.0, reentry_room=None,
+    touch = check_v337(seed, 49_200.0, 49_300.0, reentry_room=None,
                                pullback_room=None).touch  # fmt: skip
     assert touch is not None and touch.price == 49_240.0  # the moment it met EMA 9
-    gapped = intra_candle.check(sell_seed(gain=1.0), 49_250.0, 49_300.0, reentry_room=None,
+    gapped = check_v337(sell_seed(gain=1.0), 49_250.0, 49_300.0, reentry_room=None,
                                 pullback_room=None).touch  # fmt: skip
     assert gapped is not None and gapped.price == 49_250.0  # opened beyond it: at the open
     assert intra_candle.touch_price("buy", 100.0, 105.0, 99.0) == 100.0
@@ -143,7 +157,7 @@ def test_the_rsi_table_reads_the_forming_rsi_not_the_closed_one() -> None:
     # closed RSI 33.3 (<= 35) but the move up to EMA 9 lifts the forming RSI above 35: refused
     seed = sell_seed(gain=3.0, loss=6.0)
     assert 100 - 100 / (1 + 3.0 / 6.0) <= 35.0
-    check = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None, pullback_room=None)
+    check = check_v337(seed, 49_241.0, 49_241.0, reentry_room=None, pullback_room=None)
     assert check.touch is None
     assert any("re-entry at EMA 9 (RSI)" in n for n in check.notes)
     assert any(n.startswith("pullback slice (RSI)") for n in check.notes)
@@ -151,7 +165,7 @@ def test_the_rsi_table_reads_the_forming_rsi_not_the_closed_one() -> None:
     # touched on the way at the same price, fails its <= 35)
     seed = sell_seed(gain=3.0, loss=10.0)
     sma = intra_candle.touch_level(seed, SMA20)
-    touch = intra_candle.check(seed, sma, sma, reentry_room=None, pullback_room=None).touch
+    touch = check_v337(seed, sma, sma, reentry_room=None, pullback_room=None).touch
     assert touch is not None and touch.level == SMA20
     assert 40.0 <= touch.values.rsi14 <= 60.0
 
@@ -159,22 +173,22 @@ def test_the_rsi_table_reads_the_forming_rsi_not_the_closed_one() -> None:
 def test_the_closed_candle_tests_and_the_rooms_gate_it() -> None:
     # no strong trend at the last close: no re-entry, but the pullback slice's own trend holds
     seed = sell_seed(strong=False)
-    touch = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None,
+    touch = check_v337(seed, 49_241.0, 49_241.0, reentry_room=None,
                                pullback_room=None).touch  # fmt: skip
     assert touch is not None and touch.kind == "pullback"
     lateral = sell_seed(strong=False, lateral=True)
-    check = intra_candle.check(lateral, 49_241.0, 49_241.0, reentry_room=None, pullback_room=None)
+    check = check_v337(lateral, 49_241.0, 49_241.0, reentry_room=None, pullback_room=None)
     assert check.touch is None and any("lateral" in n for n in check.notes)
     # the caller's rooms
-    full = intra_candle.check(sell_seed(), 49_241.0, 49_241.0, reentry_room="5 slices",
+    full = check_v337(sell_seed(), 49_241.0, 49_241.0, reentry_room="5 slices",
                               pullback_room="5 slices")  # fmt: skip
     assert full.touch is None
     # the last close already across the average: not a pullback to it
     across = sell_seed(close=49_250.0)
-    assert intra_candle.check(across, 49_260.0, 49_260.0, reentry_room=None,
+    assert check_v337(across, 49_260.0, 49_260.0, reentry_room=None,
                               pullback_room=None).touch is None  # fmt: skip
     # beyond the trade's X5
-    beyond = intra_candle.check(sell_seed(), 49_241.0, 49_241.0, reentry_room=None,
+    beyond = check_v337(sell_seed(), 49_241.0, 49_241.0, reentry_room=None,
                                 pullback_room=None, x5=(49_250.0, 49_400.0))  # fmt: skip
     assert beyond.touch is None
 
@@ -188,20 +202,28 @@ def test_a_close_across_the_average_against_the_trade() -> None:
 
 def test_a_pullback_slice_armed_inside_keeps_its_25_bp_stop() -> None:
     seed = sell_seed(strong=False)
-    touch = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None,
+    touch = check_v337(seed, 49_241.0, 49_241.0, reentry_room=None,
                                pullback_room=None).touch  # fmt: skip
     assert touch is not None
     signal = intra_candle.to_signal(touch, seed, T0, 0.5)
     watch = reentry.Watch("sell", T0, 49_230.0, 2.0, 4.0, 4.0, high=49_236.0, low=49_229.0)
-    stop = intra_candle.watch_stop(signal, watch, 0.5)
+    stop = intra_candle.watch_stop(signal, watch, 0.5, reentry_min_stop_bp=25.0)
     assert stop == math.ceil(49_230.0 * 1.0025 / 0.5) * 0.5  # 25 bp beats one tick over 49,236
     re = replace(signal, kind="reentry")
-    assert intra_candle.watch_stop(re, watch, 0.5) == reentry.fill_stop(watch, 0.5) == 49_236.5
+    # v3.38: v3.37's re-entry stop (no floor) is one tick over the running high...
+    stop = intra_candle.watch_stop(re, watch, 0.5, reentry_min_stop_bp=0.0)
+    assert stop == reentry.fill_stop(watch, 0.5) == 49_236.5
+    # ...and U1's (25 bp from the trigger, the farther) is the pullback slice's
+    stop = intra_candle.watch_stop(re, watch, 0.5, reentry_min_stop_bp=25.0)
+    assert stop == reentry.fill_stop(watch, 0.5, 25.0) == 49_353.5
 
 
-def test_the_setting_is_on_by_default() -> None:
-    assert ReentrySettings().intra_candle is True
-    assert reentry.DEFAULT_REENTRY.version == "2026-12-27-touch-inside-the-forming-candle"
+def test_the_setting_is_off_by_default() -> None:
+    """The owner, 2026-12-27: U1 goes live with the touch inside the forming candle off (the
+    v3.38 replay: re-entries 121 -> 348 at -8.3 bp against -4.4, 55 % repainted)."""
+    assert ReentrySettings().intra_candle is False
+    assert reentry.DEFAULT_REENTRY.intra_candle is False
+    assert reentry.DEFAULT_REENTRY.version == "2026-12-27-unified-pullback-rule-u1"
 
 
 # --- the bot ------------------------------------------------------------------------------------
@@ -260,12 +282,16 @@ def test_a_touch_at_minute_2_arms_and_waits_for_the_30s_entry(
     `armed (intra-candle)` with the forming values; the 30 s candle closing at 12:07:30 is the
     entry candle of the 30 s entry (no order before its next candle moves against the trade)."""
     quiet(monkeypatch)
+    intra_on(monkeypatch)
 
     async def scenario() -> None:
         world = World(tmp_path)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot = world.bot
         assert bot is not None and bot.trade is not None
+        # v3.38: the scenario's RSI 69.7 is v3.37's pass; the touch is off by default since
+        # 2026-12-27, so the scenario turns it on
+        bot.reentry_settings = reentry.V3_37.model_copy(update={"intra_candle": True})
         trade = bot.trade
         assert trade.intra_seed is not None and trade.intra_seed.start == T0
         for _ in range(4):  # to 12:07:00, every low above the forming EMA 9
@@ -300,12 +326,16 @@ def test_a_5m_close_across_the_average_cancels_the_unfilled_order(
     no move against until the last 30 s candle; there the buy-stop rests, unfilled, and the
     12:10 close comes back under EMA 9: the order is cancelled, `cancelled (close across)`."""
     quiet(monkeypatch)
+    intra_on(monkeypatch)
 
     async def scenario() -> None:
         world = World(tmp_path)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot, client = world.bot, world.client
         assert bot is not None and bot.trade is not None and client is not None
+        # v3.38: the scenario's RSI 69.7 is v3.37's pass; the touch is off by default since
+        # 2026-12-27, so the scenario turns it on
+        bot.reentry_settings = reentry.V3_37.model_copy(update={"intra_candle": True})
         trade = bot.trade
         label = f"adl-{RUN}-{trade.trade}-2"
         for _ in range(4):
@@ -407,6 +437,8 @@ def test_intra_candle_off_is_the_close_rule_exactly(
     quiet(monkeypatch)
 
     async def once(root: Path, settings: ReentrySettings, hooks: bool) -> tuple[Any, ...]:
+        # the bot's default as the run's settings, so the 5-minute close seeds (or not) as they say
+        monkeypatch.setattr(reentry, "DEFAULT_REENTRY", settings)
         world = World(root)
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot = world.bot
@@ -428,9 +460,12 @@ def test_intra_candle_off_is_the_close_rule_exactly(
         return tuple(world.lines()), tuple(world.entry_calls())
 
     async def three() -> tuple[tuple[Any, ...], ...]:
-        off = await once(tmp_path / "off", ReentrySettings(intra_candle=False), hooks=True)
-        today = await once(tmp_path / "today", ReentrySettings(intra_candle=True), hooks=False)
-        on = await once(tmp_path / "on", ReentrySettings(intra_candle=True), hooks=True)
+        # v3.38: on v3.37's table (`V3_37`), which the scenario's forming RSI passes
+        v337 = reentry.V3_37
+        off = await once(tmp_path / "off", v337.model_copy(update={"intra_candle": False}), True)
+        today = await once(tmp_path / "today", v337, hooks=False)
+        # off by default since 2026-12-27: the scenario turns it on
+        on = await once(tmp_path / "on", v337.model_copy(update={"intra_candle": True}), hooks=True)
         return off, today, on
 
     off, today, on = asyncio.run(asyncio.wait_for(three(), timeout=180))
@@ -480,9 +515,10 @@ def test_the_replay_arms_inside_the_candle_on_the_1s_bars(
     monkeypatch.setattr(intra_candle, "seed_at", seeded)
     b = rising_with_dips()
     row = walls_row(START_REPLAY)
-    off = replay(b, ReplayConfig(), row)
+    # v3.38: the seed's forming RSI (> 90) is a v3.37 pass (`V3_37_REENTRIES`), not a U1 one
+    off = replay(b, ReplayConfig(**V3_37_REENTRIES), row)
     assert not [t for t in off.filled if t.re_stops or t.intra_armed]
-    out = replay(b, ReplayConfig(intra_candle=True), row)
+    out = replay(b, ReplayConfig(intra_candle=True, **V3_37_REENTRIES), row)
     armed = sum(t.intra_armed.get("reentry", 0) for t in out.filled)
     fills = sum(t.intra_fills.get("reentry", 0) for t in out.filled)
     assert armed >= 1 and fills >= 1
@@ -502,3 +538,34 @@ def test_the_cli_builds_the_intra_candle_config() -> None:
     )
     cfg = cli.single_config(args)
     assert cfg.intra_candle and cfg.pullback and cli._variant_flags(args)
+
+
+# --- PRD v3.38 (U1): the forming RSI against the 50-60 / 40-50 band ------------------------------
+
+
+def test_u1_a_short_arms_on_a_forming_rsi_of_40_to_50() -> None:
+    """U1's band on the forming candle: the issue's short (forming RSI <= 35) no longer arms at
+    EMA 9; with the averages giving a forming RSI in 40-50 at the touch it does, and the note
+    names the band."""
+    seed = sell_seed()
+    check = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None, pullback_room=None)
+    assert check.touch is None and any("40-50 at EMA 9" in n for n in check.notes)
+    mid = sell_seed(gain=5.0, loss=10.0)
+    values = intra_candle.forming(mid, 49_241.0)
+    assert 40.0 <= values.rsi14 <= 50.0
+    touch = intra_candle.check(mid, 49_241.0, 49_241.0, reentry_room=None,
+                               pullback_room="off").touch  # fmt: skip
+    assert touch is not None and (touch.kind, touch.level) == ("reentry", EMA9)
+    assert "40-50 at EMA 9" in touch.reason
+
+
+def test_u1_the_intra_candle_re_entry_stop_has_the_25_bp_floor() -> None:
+    seed = sell_seed(gain=5.0, loss=10.0)
+    touch = intra_candle.check(seed, 49_241.0, 49_241.0, reentry_room=None,
+                               pullback_room="off").touch  # fmt: skip
+    assert touch is not None
+    signal = intra_candle.to_signal(touch, seed, T0, 0.5)
+    watch = reentry.Watch("sell", T0, 49_230.0, 2.0, 4.0, 4.0, high=49_236.0, low=49_229.0)
+    floor = ReentrySettings().min_stop_bp
+    stop = intra_candle.watch_stop(signal, watch, 0.5, reentry_min_stop_bp=floor)
+    assert stop == math.ceil(49_230.0 * 1.0025 / 0.5) * 0.5

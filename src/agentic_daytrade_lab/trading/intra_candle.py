@@ -8,10 +8,10 @@ the order too. Don't need to wait until the 5 min candle stick is closed."
 - A re-entry (§7) or a pullback slice (§3) at EMA 9 or SMA 20 is armed when the price touches the
   average **as of that moment**: the forming candle's EMA 9 and SMA 20 with the last price as its
   close (`forming`).
-- The RSI is the forming candle's too, against the same table (EMA 9: >= 65 long, <= 35 short;
-  SMA 20: 40-60, `reentry.settings_filter`). The strong-trend test (the re-entries') and the
-  trend and lateral tests (the pullback slices') read the last closed candles (`Seed`). The flow
-  gate is the caller's, read when the touch is seen.
+- The RSI is the forming candle's too, against the same table (`reentry.settings_filter`; since
+  U1, PRD v3.38, EMA 9: 50-60 long, 40-50 short; SMA 20: 40-60). The strong-trend test (the
+  re-entries') and the trend and lateral tests (the pullback slices') read the last closed
+  candles (`Seed`). The flow gate is the caller's, read when the touch is seen.
 - The order is the 30 s entry (`reentry.Watch`); the arming lapses at that 5-minute close, and a
   close across the average against the trade cancels an unfilled order (`closed_across`).
 - VWAP retests stay at the close (`reentry.assess`).
@@ -353,13 +353,16 @@ def watch_stop(
     watch: reentry.Watch,
     tick: float,
     pullback_settings: pullback.PullbackSettings = pullback.DEFAULT_PULLBACK,
+    *,
+    reentry_min_stop_bp: float,
 ) -> float:
     """The armed slice's own stop from the running 30 s candle (`reentry.Watch`, its trigger
-    counted in): a re-entry's one tick beyond its extreme (`reentry.fill_stop`); a pullback
+    counted in): a re-entry's one tick beyond its extreme, at least `reentry_min_stop_bp` from
+    its trigger (`reentry.fill_stop`; U1, PRD v3.38: `ReentrySettings.min_stop_bp`); a pullback
     slice armed inside the candle the same, at least `min_stop_bp` from its trigger (its own
     rule, `pullback.pullback_stop`)."""
     if signal.is_reentry:
-        return reentry.fill_stop(watch, tick)
+        return reentry.fill_stop(watch, tick, reentry_min_stop_bp)
     if signal.direction == "buy":
         extreme = watch.close if watch.low is None else min(watch.low, watch.close)
     else:

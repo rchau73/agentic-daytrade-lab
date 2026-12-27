@@ -17,6 +17,7 @@ from agentic_daytrade_lab.research.market_hours import (
 )
 from agentic_daytrade_lab.research.playbook_replay import (
     U1,
+    V3_37_REENTRIES,
     HourlyWalls,
     Replay,
     ReplayConfig,
@@ -69,14 +70,16 @@ def test_the_open_window() -> None:
 
 
 def test_the_defaults_keep_todays_rules() -> None:
+    """v3.38: today's rules are U1's (the bot's band, no time stop, the 25 bp re-entry floor)."""
     cfg = ReplayConfig()
-    assert cfg.ema9_rsi_band is None and cfg.reentry_time_stop
-    assert cfg.reentry_min_stop_bp is None and cfg.pullback_min_stop_bp == 25.0
+    assert cfg.ema9_rsi_band is None and not cfg.reentry_time_stop
+    assert cfg.reentry_min_stop_bp == 25.0 and cfg.pullback_min_stop_bp == 25.0
     assert cfg.stop_atr == "off" and cfg.us_open == "all"
     rep = replay_of(stall(), cfg)
-    assert rep.re_settings.time_stop_candles == reentry.DEFAULT_REENTRY.time_stop_candles
+    assert rep.re_settings.time_stop_candles == reentry.DEFAULT_REENTRY.time_stop_candles is None
+    assert rep.re_settings.min_stop_bp == reentry.DEFAULT_REENTRY.min_stop_bp == 25.0
+    assert rep.re_settings.ema9_buy_rsi == reentry.DEFAULT_REENTRY.ema9_buy_rsi == (50.0, 60.0)
     assert rep.pb_settings.min_stop_bp == 25.0
-    assert rep._rsi_settings(70.0, "buy") is rep.re_settings
     assert rep.atr_stop == []
 
 
@@ -114,12 +117,12 @@ def test_the_u1_preset_and_the_atr_variants() -> None:
 
 
 def test_the_ema9_band_for_both_sides() -> None:
-    rep = replay_of(stall(), ReplayConfig(ema9_rsi_band=(50.0, 60.0)))
+    # v3.38: the band is in the replay's re-entry settings (`ReentrySettings.ema9_buy_rsi`); from
+    # v3.37's table (>= 65) so the option is what changes it
+    rep = replay_of(stall(), ReplayConfig(**{**V3_37_REENTRIES, "ema9_rsi_band": (50.0, 60.0)}))
 
     def ok(level: str, buy: bool, rsi: float) -> bool:
-        direction = "buy" if buy else "sell"
-        settings = rep._rsi_settings(rsi, direction)
-        return reentry.settings_filter(level, buy, rsi, settings)[0]
+        return reentry.settings_filter(level, buy, rsi, rep.re_settings)[0]
 
     assert ok(EMA9, True, 50.0) and ok(EMA9, True, 55.0) and ok(EMA9, True, 60.0)
     assert not ok(EMA9, True, 49.9) and not ok(EMA9, True, 65.0) and not ok(EMA9, True, 100.0)
@@ -128,7 +131,7 @@ def test_the_ema9_band_for_both_sides() -> None:
     # the SMA 20 band stays the bot's 40-60 whatever the EMA 9 band says
     assert ok(SMA20, True, 65.0) is False and ok(SMA20, True, 45.0)
     assert ok(SMA20, False, 55.0)
-    assert not reentry.settings_filter(EMA9, True, None, rep._rsi_settings(None, "buy"))[0]
+    assert not reentry.settings_filter(EMA9, True, None, rep.re_settings)[0]
 
 
 def test_no_reentry_time_stop() -> None:
@@ -236,10 +239,10 @@ def test_the_cli_builds_u1_and_its_variants() -> None:
     p = cli._parser()
     u1 = cli.single_config(p.parse_args(["playbook-replay", "--single", "--u1"]))
     assert u1 == replace(ReplayConfig(**U1), name=u1.name)
-    assert u1.name == (
-        "pullback slices live + EMA 9 RSI 50-60 (a sell 40-50) + no re-entry time stop + "
-        "re-entry stop ≥ 25 bp"
-    )
+    # v3.38: U1's time stop and 25 bp are the defaults now, so not named
+    assert u1.name == "pullback slices live + EMA 9 RSI 50-60 (a sell 40-50)"
+    live = cli.single_config(p.parse_args(["playbook-replay", "--single", "--pullback-live"]))
+    assert replace(live, ema9_rsi_band=(50.0, 60.0), name=u1.name) == u1  # the same rule
     atr = cli.single_config(
         p.parse_args(
             ["playbook-replay", "--single", "--u1", "--stop-atr", "5m", "--stop-atr-k", "0.75"]

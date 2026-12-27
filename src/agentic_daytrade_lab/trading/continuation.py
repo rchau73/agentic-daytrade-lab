@@ -20,8 +20,9 @@ for the call range; the put range mirrors every line:
 
 PRD v3.30 (2026-12-23, `decisions/2026-12-23-averages-are-pullbacks-in-trend.md`, #262) corrected
 that RSI filter, which the 2026-12-18 decision had copied, inverted, from the old X1 exit rule: it
-follows the trend (a buy at EMA 9 needs RSI >= 65, a sell RSI <= 35). The table is the re-entries'
-(`reentry.rsi_filter`), so the two cannot drift apart.
+follows the trend (a buy at EMA 9 needs RSI >= 65, a sell RSI <= 35). It is read with the
+re-entries' function (`reentry.rsi_filter`) and this module's own one-sided values: PRD v3.38 (U1)
+moved the re-entries and pullback slices to a 50-60 / 40-50 band, not the continuation.
 
 **How each condition is computed** (a buy at the call range; a sell at the put range mirrors):
 

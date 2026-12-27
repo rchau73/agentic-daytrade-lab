@@ -40,6 +40,7 @@ from agentic_daytrade_lab.research.live_candle import (
 )
 from agentic_daytrade_lab.research.playbook_replay import (
     TREND_PULLBACK,
+    V3_37_REENTRIES,
     HourlyWalls,
     Replay,
     ReplayConfig,
@@ -372,7 +373,8 @@ def test_the_bots_first_slices_keep_their_entry_unless_live_candle_all() -> None
 def test_the_re_entries_enter_on_the_running_candle(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every 5-minute close of the open trade arms a v3.31 re-entry (the detector is tested in
     `test_reentry_v331.py`): with live_candle each fill is inside the candle after a 30 s close,
-    at that candle's close + a tick (slippage), its stop a tick under the candle's running low."""
+    at that candle's close + a tick (slippage), its stop a tick under the candle's running low.
+    v3.38: that 1-tick stop is v3.37's (`V3_37_REENTRIES`); U1 floors it at 25 bp."""
 
     def fake(state, ind, i, direction, **kw):  # type: ignore[no-untyped-def]
         settings = kw["settings"]
@@ -397,7 +399,7 @@ def test_the_re_entries_enter_on_the_running_candle(monkeypatch: pytest.MonkeyPa
     rows += [(price, price + 2, price - 2, price, 1.0)] * 40
     b = bars(rows, buy=[0.9] * len(rows))  # the perpetual's bars: the 1 s bars apply
     sec = seconds_for(b)
-    out = run(b, ReplayConfig(entry_model="live_candle"), walls_row(START))
+    out = run(b, ReplayConfig(entry_model="live_candle", **V3_37_REENTRIES), walls_row(START))
     labels = [(t, label) for t in out.filled for label in t.re_stops]
     assert labels, "the trade re-enters"
     t0 = int(START.timestamp())

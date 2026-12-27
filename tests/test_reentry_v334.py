@@ -56,7 +56,9 @@ def test_re_entries_are_on_by_default() -> None:
     assert ReentrySettings().enabled is True
     assert reentry.DEFAULT_REENTRY.enabled is True
     assert (SETTINGS.adverse_frac, SETTINGS.adverse_vol_frac) == (0.25, 0.25)
-    assert SETTINGS.adverse_median_candles == 20 and SETTINGS.time_stop_candles == 3
+    # v3.38 (U1): no time stop by default (v3.34-v3.37's 3 closes: `reentry.V3_37`)
+    assert SETTINGS.adverse_median_candles == 20 and SETTINGS.time_stop_candles is None
+    assert reentry.V3_37.time_stop_candles == 3
 
 
 def test_the_threshold_is_a_quarter_of_the_range_or_of_the_median() -> None:
@@ -161,7 +163,8 @@ def test_the_bot_waits_for_the_move_places_at_the_close_and_stops_at_the_fill_ex
     second that made the candle's new low: its stop is moved one tick under that low, as of the
     fill; a later, lower second is not counted. The journal says armed, adverse move, filled (the
     seconds from the order) and stop; the time stop still closes the slice at the third 30 s
-    close after the fill."""
+    close after the fill. v3.38: the 1-tick stop and the time stop are v3.37's (`V3_37`, set
+    here); U1's floor and no time stop are `test_reentry_v338.py`'s."""
     arm_once(monkeypatch)
 
     async def scenario() -> None:
@@ -169,6 +172,7 @@ def test_the_bot_waits_for_the_move_places_at_the_close_and_stops_at_the_fill_ex
         await one_slice_until_the_5m_close(world, pullback.PullbackSettings(mode="off"))
         bot, client = world.bot, world.client
         assert bot is not None and bot.trade is not None and client is not None
+        bot.reentry_settings = reentry.V3_37
         trade = bot.trade
         label = f"adl-{RUN}-{trade.trade}-2"
         assert isinstance(trade.pb_arm, reentry.Signal) and statuses(world) == ["signal"]

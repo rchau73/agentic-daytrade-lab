@@ -54,9 +54,11 @@ from agentic_daytrade_lab.trading.reentry import (
     vwap_cross,
 )
 
-ON = ReentrySettings(enabled=True, rules="v3.30")
+ON = reentry.V3_37.model_copy(update={"enabled": True, "rules": "v3.30"})
 """The rule under test: #262's re-entries (v3.30, kept for the comparison replay; v3.31's are
-tested in `test_reentry_v331.py`). Re-entries are off live by default."""
+tested in `test_reentry_v331.py`). Re-entries are off live by default. v3.38: these scenarios
+read the RSI table of 2026-12-23 (>= 65 / <= 35), now `reentry.V3_37`; U1's band (50-60 / 40-50)
+is tested in `test_reentry_v338.py`."""
 
 
 def assess(

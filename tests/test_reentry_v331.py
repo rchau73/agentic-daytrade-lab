@@ -20,7 +20,12 @@ import pytest
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.indicators import IndicatorSet
 from agentic_daytrade_lab.research import averages_pullbacks as ap
-from agentic_daytrade_lab.research.playbook_replay import Fill, ReplayConfig, ReplayTrade
+from agentic_daytrade_lab.research.playbook_replay import (
+    V3_37_REENTRIES,
+    Fill,
+    ReplayConfig,
+    ReplayTrade,
+)
 from agentic_daytrade_lab.trading import exits, reentry
 from agentic_daytrade_lab.trading.entries import Direction
 from agentic_daytrade_lab.trading.exits import Position, Slice
@@ -32,8 +37,10 @@ from agentic_daytrade_lab.trading.reentry import (
     State,
 )
 
-ON = ReentrySettings(enabled=True)  # v3.31, the default rules; on live since v3.34
-V330 = ReentrySettings(enabled=True, rules="v3.30")
+ON = reentry.V3_37.model_copy(update={"enabled": True})  # v3.31's rules, on live since v3.34
+"""v3.38: these scenarios are v3.31-v3.37's (RSI >= 65 / <= 35, the 1-tick stop, the time stop),
+now `reentry.V3_37`; U1's defaults are tested in `test_reentry_v338.py`."""
+V330 = ON.model_copy(update={"rules": "v3.30"})
 FIVE = timedelta(minutes=5)
 THIRTY = timedelta(seconds=30)
 BRT = timedelta(hours=3)
@@ -90,11 +97,12 @@ def test_the_entry_is_on_30_seconds_not_at_the_5_minute_close() -> None:
     assert signal.level == SMA20 and signal.on_30s
     assert signal.data()["stop"] is None and signal.data()["entry"] == "30 s"
     assert "armed until the next 5-minute close" in signal.reason
-    assert reentry.entry_stop(signal, 46_720.0, 46_690.0, ON) == 46_720.5
+    assert reentry.entry_stop(signal, 46_720.0, 46_690.0, ON, trigger=46_700.0) == 46_720.5
     assert reentry.safe_trigger("sell", 46_700.0, 46_720.5)
     # v3.30 kept for the comparison: the stop beyond the 5-minute touch candle
     old = replace(signal, on_30s=False)
-    assert reentry.entry_stop(old, 46_720.0, 46_690.0, V330) == old.stop == 46_850.5
+    stop = reentry.entry_stop(old, 46_720.0, 46_690.0, V330, trigger=46_700.0)
+    assert stop == old.stop == 46_850.5
 
 
 def test_the_time_stop() -> None:
@@ -219,7 +227,9 @@ def test_no_vwap_cross_in_the_first_utc_hour_2026_11_25_21_05_brt() -> None:
 
 def test_the_defaults_are_live_since_v3_34() -> None:
     assert ReentrySettings().enabled is True  # PRD v3.34: re-entries live on testnet
-    assert ReentrySettings().rules == "v3.31" and ReentrySettings().time_stop_candles == 3
+    # v3.38 (U1): no time stop by default; v3.31-v3.37's 3 closes are `V3_37`'s
+    assert ReentrySettings().rules == "v3.31" and ReentrySettings().time_stop_candles is None
+    assert reentry.V3_37.time_stop_candles == 3
     assert ReplayConfig().reentries == "v3.31"
     assert ap.V330.reentries == "v3.30" and ap.NO_REENTRIES.reentries == "off"
     assert ap.WITH.reentries == "v3.30"  # #262's report stays reproducible
@@ -287,7 +297,9 @@ def test_the_replay_enters_on_30_s_and_takes_the_time_stop(monkeypatch: pytest.M
     b = bars(rows)
     s = series_of(b)
     t0 = int(START.timestamp())
-    out = run(b, START, config=ReplayConfig(reentries="v3.31"))
+    # v3.38: the time stop and the 1-tick stop are v3.37's (`V3_37_REENTRIES`); U1 has neither
+    v337 = ReplayConfig(reentries="v3.31", **V3_37_REENTRIES)
+    out = run(b, START, config=v337)
     labels = [(t, label) for t in out.filled for label in t.re_stops]
     assert labels, "the trade re-enters"
     for t, label in labels:
