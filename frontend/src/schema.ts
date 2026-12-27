@@ -48,6 +48,7 @@ export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pen
 export type BotSwitch = "trading" | "pause" | "flatten";
 export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
 export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other";
+export type XmarketInterval = "1m" | "30s";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -277,10 +278,19 @@ export interface WallsHistory {
   walls: WallsData[];
 }
 
+/** The cross-asset recorder's freshness (#328), in `GET /api/health`: the newest 1-minute */
+export interface XmarketsStatus {
+  last_bar_end: string | null;
+  age_s: number | null;
+  stale: string[];
+  stale_after_s: number;
+}
+
 /** `GET /api/health`: the server answers, and the state of its Deribit stream. */
 export interface Health {
   asset: string;
   stream: StreamState;
+  xmarkets: XmarketsStatus | null;
 }
 
 /** One trade on Times & Trades. `amount` is in USD, as Deribit counts the perpetual. */
@@ -1515,6 +1525,49 @@ export interface FlowLabelList {
   labels: FlowLabel[];
   days_read: string[];
   writable: boolean;
+}
+
+/** One cross-asset bar (#328): the index price's OHLC and its update count, the last mark */
+export interface XmarketBarData {
+  start: string;
+  index_open: number | null;
+  index_high: number | null;
+  index_low: number | null;
+  index_close: number | null;
+  index_updates: number;
+  mark_close: number | null;
+  funding_rate: number | null;
+  last_open: number | null;
+  last_high: number | null;
+  last_low: number | null;
+  last_close: number | null;
+  volume: number | null;
+  quote_volume: number | null;
+  trades: number | null;
+  in_session: boolean;
+  us_cash: boolean;
+  fx_hours: boolean;
+  source: string;
+}
+
+/** One synthetic DXY bar (#328): its log level at the legs' index open and close. Use the */
+export interface XmarketDxyBar {
+  start: string;
+  open: number;
+  close: number;
+  in_session: boolean;
+}
+
+/** `GET /api/xmarkets` (#328): one symbol's bars starting in [from, to), oldest first, read */
+export interface XmarketsData {
+  symbol: string;
+  market: string;
+  interval: XmarketInterval;
+  found: boolean;
+  bars: XmarketBarData[];
+  dxy: XmarketDxyBar[];
+  caveat: string | null;
+  as_of: string;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;
