@@ -163,9 +163,17 @@ def test_end_detail() -> None:
 # --- the slip refusal -----------------------------------------------------------------------------
 
 
-def test_the_slip_refusal_refuses_a_slice_passed_beyond_its_limit() -> None:
+def test_the_slip_refusal_refuses_a_slice_passed_beyond_its_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Each bar opens 5 USD above the close: beyond the 2 USD slip, every slice is refused (the
-    replay without the refusal leaves the stop working, and the gaps never fill it either)."""
+    replay without the refusal leaves the stop working, and the gaps never fill it either).
+    The scenario is the 2 USD slip of #327's day: PRD v3.41 (2026-12-27) made the bot's 10."""
+    monkeypatch.setattr(
+        entries,
+        "DEFAULT_SETTINGS",
+        entries.DEFAULT_SETTINGS.model_copy(update={"limit_offset_ticks": 4}),
+    )
     [t0] = run(gapped()).trades
     [t1] = run(gapped(), ReplayConfig(slip_refusal=True)).trades
     assert not t0.entries and BLOCK_SLIP not in t0.blocks_first
@@ -192,13 +200,13 @@ def test_the_slip_refusal_leaves_an_unpassed_slice() -> None:
 
 def test_the_slip_pct_sets_the_limit() -> None:
     replay = Replay(series_of(dip()), HourlyWalls([walls_row(START)], timedelta(hours=6)),
-                    DVOL_T, DVOL, ReplayConfig(slip_pct=0.0002))  # fmt: skip
-    assert replay._offset(50_000.0) == 10.0  # 0.02 % of 50,000
-    assert replay._offset(1_000.0) == 2.0  # never under the bot's 4 ticks
+                    DVOL_T, DVOL, ReplayConfig(slip_pct=0.0004))  # fmt: skip
+    assert replay._offset(50_000.0) == 20.0  # 0.04 % of 50,000
+    assert replay._offset(1_000.0) == 10.0  # never under the bot's 20 ticks (PRD v3.41)
     assert replay._entry_settings(50_000.0) is replay._entry_settings(50_000.0)  # cached
     default = Replay(series_of(dip()), HourlyWalls([walls_row(START)], timedelta(hours=6)),
                      DVOL_T, DVOL)  # fmt: skip
-    assert default._offset(50_000.0) == 2.0
+    assert default._offset(50_000.0) == 10.0  # the bot's 20 ticks since PRD v3.41
 
 
 def test_a_move_to_a_passed_trigger_is_skipped() -> None:
