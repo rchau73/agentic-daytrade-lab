@@ -131,7 +131,7 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     # Defended levels in shadow mode (#178): the stores and the journal only, no order client.
     shadow = ShadowRunner(stores, journal, RuntimeDefended(root))
     # The owner's test-mode switch (#227): the settings volume, reread every minute.
-    # Pullback slices (#222): ADL_PULLBACK_SLICES=off|shadow|live, shadow by default.
+    # Pullback slices (#222): ADL_PULLBACK_SLICES=off|shadow|live, live by default (v3.36).
     pullback = PullbackSettings(mode=settings.pullback_slices)
     log.info("pullback slices: %s", pullback.mode)
     bot = Bot(

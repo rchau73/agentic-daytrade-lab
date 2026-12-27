@@ -64,7 +64,8 @@ account's change less the test trades' net P&L from the journal (`mode_ledger.py
 the balance), and the open test trade's floating P&L at the last 30 s close.
 
 **Pullback slices (#222, `trading/pullback.py`).** `pullback_settings.mode` (`ADL_PULLBACK_SLICES`):
-off; shadow (the default): at each 5-minute close of an open trade the detector reads the close,
+off; live (the default since PRD v3.36, 2026-12-27, the touch also needing the re-entries' RSI
+table at EMA 9); shadow: at each 5-minute close of an open trade the detector reads the close,
 and a signal is a hypothetical slice journalled with `shadow: true` against the trade, followed
 at each 30 s close to its own stop, its planned exit (1 = 1) or the trade's end, never an order;
 live: the signal stands until the next 5-minute close, its entry (a stop at the close, moved to
@@ -1495,6 +1496,7 @@ class Bot:
             filled=len(position.entered),  # a trade is up to 5 slices entered (C2)
             gate=gate.go,
             settings=settings,
+            rsi_settings=self.reentry_settings,  # v3.36: the re-entries' RSI table
         )
         if not check.fired and not check.ended:
             return

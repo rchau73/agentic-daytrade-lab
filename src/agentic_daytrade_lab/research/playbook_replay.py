@@ -219,7 +219,12 @@ class ReplayConfig:
     """Half size on quiet days (PRD v3.25 C2, #214): a slice is B / 10 on a weekend, an NYSE
     holiday and 24 Dec - 1 Jan; False: B / 5 every day (the rules before v3.25)."""
     pullback: bool = False
-    """Pullback slices (#222) as live mode would place them (needs the per-slice exits)."""
+    """Pullback slices (#222) as live mode would place them (needs the per-slice exits). Live in
+    the bot since PRD v3.36 (2026-12-27); off here by default, so the replay's baseline stays
+    comparable with the earlier runs: `--pullback-live` turns them on."""
+    pullback_rsi: bool = True
+    """PRD v3.36: a pullback slice's EMA 9 touch needs the re-entries' RSI table (≥ 65 for a long,
+    ≤ 35 for a short), the bot's rule. False: the 20/12 rule without it (#304 B's runs)."""
     beyond_range: bool = True
     """No exit inside the entry range (PRD v3.28 E4 §5, #246), the bot's rule; False: the exit
     levels as before it (`ExitSettings.beyond_entry_range`, for the comparison)."""
@@ -1638,15 +1643,17 @@ class Replay:
             return
         i = len(ind.candles) - 1
         inside = pullback.in_a_wall_range(ind.candles[i].close, row)
-        reading = pullback.reading_at(ind, i, inside)
+        settings = pullback.PullbackSettings(rsi_table=self.cfg.pullback_rsi)
+        reading = pullback.reading_at(ind, i, inside, settings)
         if reading is None:
             return
         direction = op.trade.direction
         gate = entries.flow_gate(self.flow(k, direction), direction, now, self.entry_settings)
         open_n = len(pos.entered)  # a trade is up to 5 slices entered (C2)
         op.pb_state, check = pullback.assess(
-            op.pb_state, reading, direction, filled=open_n, gate=gate.go
-        )
+            op.pb_state, reading, direction, filled=open_n, gate=gate.go, settings=settings,
+            rsi_settings=self.re_settings,  # v3.36: the re-entries' RSI table, as the bot
+        )  # fmt: skip
         if check.ended:
             op.trade.pb_ended = True
         if not check.fired:

@@ -17,6 +17,8 @@ a long; a sell mirrors every line:
       the last 12 five-minute candles there is no pullback slice; inside a wall range the
       standard rule applies and this test is not used;
     - Flow: the gate is go (as for every entry).
+    - RSI (PRD v3.36, 2026-12-27, `decisions/2026-12-27-pullback-slices-live.md`): the re-entries'
+      table at EMA 9, RSI >= 65 for a long, <= 35 for a short.
     Then the next slice is placed with the usual entry and may fill above the previous fill. Adds
     only. Its own stop one tick beyond the touch candle's low, at least 25 bp from its fill;
     earlier slices keep theirs; C2's cap counts every slice to its own stop. Exits: 1 = 1.
@@ -38,6 +40,10 @@ a long; a sell mirrors every line:
   comparisons). A zero difference keeps the previous sign. Not warm: no pullback slice.
 - *Between the wall ranges / inside one* (`in_a_wall_range`): the touch candle's close inside a
   ranked wall range of either side (ranks 1-3), borders included, is "inside"; else "between".
+- *The RSI* (v3.36): the 5-minute RSI 14 at the touch candle's close, read with the re-entries'
+  table (`reentry.settings_filter` at EMA 9, `ReentrySettings.ema9_buy_rsi_min` /
+  `ema9_sell_rsi_max`: one set of values for both); no RSI (not warm) fails it. Its figure is in
+  the slice's reason. `PullbackSettings.rsi_table=False`: the 20/12 rule without it (research).
 - *The flow gate:* `entries.flow_gate` for our side, read at the close (the bot) or at each 30 s
   close (the bot's live entry and the replay).
 - *Where it may add:* the edge rule does not apply; the entry is not placed beyond X5's far edge
@@ -70,7 +76,7 @@ from pydantic import BaseModel, Field
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.indicators import IndicatorSet
 from agentic_daytrade_lab.data.walls import WallRow
-from agentic_daytrade_lab.trading import exits
+from agentic_daytrade_lab.trading import exits, reentry
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -99,9 +105,13 @@ FIVE_MINUTES = timedelta(minutes=5)
 class PullbackSettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook). E5 calibrates the numbers; the owner approves (PRD §2)."""
 
-    version: str = "2026-12-20-pullback-slices"
-    mode: Mode = "shadow"
-    """off: nothing; shadow: journalled, never an order; live: the slice is placed (#222)."""
+    version: str = "2026-12-27-pullback-slices-live"
+    mode: Mode = "live"
+    """off: nothing; shadow: journalled, never an order; live: the slice is placed (#222). Live
+    since PRD v3.36 (2026-12-27); shadow from 2026-12-20 to then."""
+    rsi_table: bool = True
+    """PRD v3.36: the EMA 9 touch needs the re-entries' RSI (`reentry.ReentrySettings`). False:
+    the 20/12 rule without it (the replay's comparison)."""
     body_candles: int = Field(default=5, ge=1)
     min_gap_bodies: float = Field(default=1.0, ge=0)
     min_stop_bp: float = Field(default=25.0, ge=0)
@@ -134,6 +144,7 @@ class Reading:
     body: float  # the mean body of the last `body_candles` candles
     crosses: int  # EMA 9 / SMA 20 crossings in the lateral window
     in_range: bool  # the close is inside a wall range: the lateral test is not used
+    rsi: float | None = None  # the 5-minute RSI 14 at its close (v3.36); None: not warm
 
 
 def crossings(ind: IndicatorSet, i: int, window: int) -> int | None:
@@ -180,7 +191,8 @@ def reading_at(
     crosses = crossings(ind, i, settings.lateral_window)
     if ema9 is None or sma20 is None or body is None or crosses is None:
         return None
-    return Reading(c.end, c.open, c.high, c.low, c.close, ema9, sma20, body, crosses, in_range)
+    rsi = ind.rsi14[i]
+    return Reading(c.end, c.open, c.high, c.low, c.close, ema9, sma20, body, crosses, in_range, rsi)
 
 
 @dataclass(frozen=True)
@@ -223,6 +235,7 @@ class Check:
             "body": round(r.body, 2),
             "crosses": r.crosses,
             "in_range": r.in_range,
+            "rsi": None if r.rsi is None else round(r.rsi, 2),
             "failed": list(self.failed),
         }
 
@@ -235,10 +248,12 @@ def assess(
     filled: int,
     gate: bool,
     settings: PullbackSettings = DEFAULT_PULLBACK,
+    rsi_settings: reentry.ReentrySettings = reentry.DEFAULT_REENTRY,
 ) -> tuple[State, Check]:
     """The pullback test at one 5-minute close of an open trade with `filled` slices entered (a
     trade is up to 5 slices, C2: a slice an exit closed still counts; the caller passes it only
-    while some slice is open)."""
+    while some slice is open). v3.36: the RSI at EMA 9 from `rsi_settings`, the re-entries'
+    table (the bot passes its own re-entry settings, so both read the same values)."""
     buy = direction == "buy"
     sign = 1 if buy else -1
     gap = r.ema9 - r.sma20
@@ -247,7 +262,8 @@ def assess(
         state = replace(state, trend_seen=True)
     across = sign * (r.close - r.sma20) < -EPSILON  # a long's close below SMA 20
     avg = "EMA 9 - SMA 20" if buy else "SMA 20 - EMA 9"
-    figures = (
+    rsi_ok, rsi_rule = reentry.settings_filter(reentry.EMA9, buy, r.rsi, rsi_settings)
+    figures = (f"{rsi_rule}, " if settings.rsi_table else "") + (
         f"{avg} {sign * gap:,.1f} vs body {r.body:,.1f}, low {r.low:g}, high {r.high:g}, "
         f"open {r.open:g}, close {r.close:g}, EMA 9 {r.ema9:,.1f}, SMA 20 {r.sma20:,.1f}, "
         f"{r.crosses} crossings, {'inside a wall range' if r.in_range else 'between the walls'}"
@@ -281,6 +297,8 @@ def assess(
         failed.append("close across SMA 20")
     if not r.in_range and r.crosses >= settings.lateral_crosses:
         failed.append("lateral")
+    if settings.rsi_table and not rsi_ok:
+        failed.append("RSI")
     if not gate:
         failed.append("flow")
     fired = not failed

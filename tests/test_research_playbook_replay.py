@@ -231,7 +231,8 @@ def fire_pullbacks(monkeypatch: pytest.MonkeyPatch) -> None:
     def reading_at(ind, i, in_range, settings=None):  # type: ignore[no-untyped-def]
         c = ind.candles[i]
         return pullback.Reading(c.end, c.close - 2, c.close + 2, c.close - 20, c.close,
-                                c.close - 10, c.close - 100, 5.0, 0, in_range)  # fmt: skip
+                                c.close - 10, c.close - 100, 5.0, 0, in_range,
+                                70.0)  # fmt: skip  # v3.36: an RSI the table passes (>= 65)
 
     monkeypatch.setattr(pullback, "reading_at", reading_at)
 

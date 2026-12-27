@@ -761,6 +761,8 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(f"first exit pays its {value}'s fees")
         elif name == "first_exit_averages":
             parts.append("first exit at EMA 9 or SMA 20" if value else "first exit on the ladder")
+        elif name == "pullback_rsi":
+            parts.append(f"pullback slices {'with' if value else 'without'} the RSI table")
         elif name == "breakout_add":
             parts.append("the breakout add" if value else "no breakout add")
         elif name == "first_exit_min_profit":

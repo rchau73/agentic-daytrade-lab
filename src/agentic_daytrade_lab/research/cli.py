@@ -458,6 +458,13 @@ def _parser() -> argparse.ArgumentParser:
         help="with --single: the breakout add of #210 (off since v3.35, the bot's)",
     )
     pr.add_argument(
+        "--pullback-rsi",
+        action=argparse.BooleanOptionalAction,
+        default=ReplayConfig.pullback_rsi,
+        help="with --single --pullback-live: the EMA 9 touch needs the re-entries' RSI table "
+        "(v3.36, the bot's); --no-pullback-rsi: the 20/12 rule without it",
+    )
+    pr.add_argument(
         "--v3-34",
         action="store_true",
         help="with --single: v3.34's first exit (the whole trade's taker fees, the ladder) and "
@@ -648,6 +655,7 @@ def _variant_flags(args: argparse.Namespace) -> bool:
         or args.first_exit_averages != ReplayConfig.first_exit_averages
         or args.first_exit_min_profit != ReplayConfig.first_exit_min_profit
         or args.breakout_add != ReplayConfig.breakout_add
+        or args.pullback_rsi != ReplayConfig.pullback_rsi
         or args.v3_34
         or args.min_gap_bp is not None
     )
@@ -689,6 +697,7 @@ def single_config(args: argparse.Namespace) -> ReplayConfig:
         first_exit_averages=args.first_exit_averages,
         first_exit_min_profit=args.first_exit_min_profit,
         breakout_add=args.breakout_add,
+        pullback_rsi=args.pullback_rsi,
         min_gap_bp=args.min_gap_bp,
     )
     if args.v3_34:
