@@ -493,7 +493,7 @@ export interface JournalEvidence {
   swing_high_time: string | null;
   swing_low: number | null;
   swing_low_time: string | null;
-  range_side: "put" | "call" | null;
+  range_side: RangeSide | null;
   range_low: number | null;
   range_high: number | null;
   zone_low: number | null;
@@ -1612,6 +1612,30 @@ export interface FlowStateNow {
   stale: boolean;
   buy: FlowStateReading | null;
   sell: FlowStateReading | null;
+}
+
+/** The DOM as it stood at `time` (#330): the best 10 levels per side, best first. */
+export interface ReplayBook {
+  time: string;
+  bids: [number, number][];
+  asks: [number, number][];
+}
+
+/** [start, end): the flow recorder ran and kept the raw messages (#330). */
+export interface RecordedSpan {
+  start: string;
+  end: string;
+}
+
+/** `GET /api/replay/book-tape?from=&to=` (#330): a past span's recorded DOM and trades. */
+export interface BookTapeReplay {
+  asset: string;
+  start: string;
+  end: string;
+  tick_size: number;
+  recorded: RecordedSpan[];
+  books: ReplayBook[];
+  trades: TapeTrade[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;

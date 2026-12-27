@@ -267,6 +267,8 @@ export function BookColumn({
   onPause,
   selected = null,
   footer,
+  notice,
+  idle,
 }: {
   store: FlowStore;
   depth: number;
@@ -282,6 +284,10 @@ export function BookColumn({
   onPause?: () => void;
   selected?: StripEntry | null;
   footer?: ReactNode;
+  /** #330: what time the ladder shows while a trade is reviewed (live, or the replay's state). */
+  notice?: ReactNode;
+  /** What an empty ladder says instead of "Waiting for the flow stream…" (#330: the replay). */
+  idle?: string;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -335,7 +341,7 @@ export function BookColumn({
     mid:
       (last !== null ? `Last ${formatPrice(last.price, 1)}` : "No trade yet") +
       (bid !== null && ask !== null ? ` · spread ${formatPrice(ask - bid, 1)}` : ""),
-    waiting: !store.hasBook || prices.length === 0 ? (store.connected ? "Waiting for the book…" : "Waiting for the flow stream…") : null,
+    waiting: !store.hasBook || prices.length === 0 ? (store.connected ? "Waiting for the book…" : (idle ?? "Waiting for the flow stream…")) : null,
     group,
   };
 
@@ -396,6 +402,7 @@ export function BookColumn({
           {grip}
         </div>
       </div>
+      {notice}
       <div className="mt-1.5 flex flex-wrap items-center gap-1" role="group" aria-label="Group by (USD)">
         <span className="mr-1 text-[12px] text-muted">Group</span>
         {GROUPS.map((g) => (

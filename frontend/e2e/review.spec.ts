@@ -119,3 +119,69 @@ test("Scenario: open a past trade, then back to live", async ({ page }) => {
   await page.goBack();
   await expect(page).toHaveURL(/\/performance/);
 });
+
+/** #330: one chunk of the recorded book and trades, as `GET /api/replay/book-tape` serves it: the
+ * recorder runs from 10:00:30 BRT; a book every second (its best bid 98,000 + the seconds since
+ * 10:00 − 0.5) and a 2 BTC trade at each half second, priced 98,000 + its whole seconds. */
+function bookTape(from: number, to: number) {
+  const recordedFrom = T + 30;
+  const seconds = Array.from({ length: to - from }, (_, i) => from + i).filter((t) => t >= recordedFrom);
+  const price = (t: number) => 98_000 + Math.floor(t - T);
+  return {
+    asset: "BTC",
+    start: iso(from),
+    end: iso(to),
+    tick_size: 0.5,
+    recorded: seconds.length ? [{ start: iso(Math.max(from, recordedFrom)), end: iso(to) }] : [],
+    books: seconds.map((t) => ({ time: iso(t), bids: [[price(t) - 0.5, 3]], asks: [[price(t) + 0.5, 4]] })),
+    trades: seconds.map((t, i) => ({
+      id: `r${t}`, seq: i + 1, time: iso(t + 0.5), price: price(t), amount: 2 * price(t), amount_btc: 2,
+      side: i % 2 ? "buy" : "sell", large: false, block: false,
+    })),
+  };
+}
+
+test("Scenario: the DOM and the tape follow the playback (#330)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/trade-review?*", (route) => route.fulfill({ json: REVIEW }));
+  const asked: number[] = [];
+  await page.route("**/api/replay/book-tape?*", (route) => {
+    const url = new URL(route.request().url());
+    const from = Date.parse(url.searchParams.get("from") ?? "") / 1000;
+    const to = Date.parse(url.searchParams.get("to") ?? "") / 1000;
+    asked.push(to - from);
+    return route.fulfill({ json: bookTape(from, to) });
+  });
+  await page.goto("/?trade=5992083&date=2026-12-18&test");
+  const dom = page.getByTestId("dom");
+  const mid = page.getByTestId("book-mid");
+
+  // Given I play back the trade and pause at 10:15:00 BRT
+  await expect(page.getByTestId("playback-time")).toHaveText("10:50:01 BRT");
+  await page.getByTestId("playback-prev-event").click(); // 10:20:00
+  await page.getByTestId("playback-prev-event").click(); // 10:15:00
+  await expect(page.getByTestId("playback-time")).toHaveText("10:15:00 BRT");
+
+  // Then the DOM shows the recorded book at 10:15:00 and the tape the trades up to it
+  await expect(dom.getByTestId("flow-replay-notice")).toHaveText("Replay: recorded at the playback time");
+  await expect(mid).toHaveText("Last 98,899.0 · spread 1.0");
+  await expect(page.getByTestId("tape-small").locator("tbody tr").first()).toContainText("98,899.0");
+  await expect(page.getByTestId("tape-small").getByTestId("flow-replay-notice")).toBeVisible();
+  // And neither moves while paused
+  await page.waitForTimeout(600);
+  await expect(mid).toHaveText("Last 98,899.0 · spread 1.0");
+  expect(Math.max(...asked)).toBeLessThanOrEqual(300);
+
+  // Given a time before the book was recorded (the signal at 10:00:00), the panels say so
+  for (let i = 0; i < 6; i++) await page.getByTestId("playback-prev-event").click();
+  await expect(page.getByTestId("playback-time")).toHaveText("10:00:00 BRT");
+  await expect(dom.getByTestId("flow-replay-notice")).toHaveText("No recorded book for this time");
+  await expect(page.getByTestId("tape-small").getByTestId("flow-replay-notice")).toHaveText("No recorded book for this time");
+  await page.screenshot({ path: "test-results/review-replay.png" });
+
+  // When I go back to live, the panels are the live stream again, with no replay label
+  await page.getByTestId("review-back").click();
+  await expect(page.getByTestId("flow-replay-notice")).toHaveCount(0);
+  await expect(page.getByTestId("flow-live-notice")).toHaveCount(0);
+});

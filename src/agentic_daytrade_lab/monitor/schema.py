@@ -2536,3 +2536,50 @@ class FlowStateNow(_Model):
 
 FLOW_STATE_EXPORTED: tuple[type[BaseModel], ...] = (FlowStateReading, FlowStateNow)
 """The live flow state's models (#325), declared after `XMARKETS_EXPORTED`."""
+
+
+REPLAY_MAX_SPAN_S = 300
+"""The longest span one `GET /api/replay/book-tape` serves (#330): 5 minutes."""
+
+
+class ReplayBook(_Model):
+    """The DOM as it stood at `time` (#330): the best 10 levels per side, best first.
+
+    Sizes in the coin, as the flow recorder kept them at the end of each second (`FlowRow`)."""
+
+    time: UtcTime
+    bids: list[Level]
+    asks: list[Level]
+
+
+class RecordedSpan(_Model):
+    """[start, end): the flow recorder ran and kept the raw messages (#330)."""
+
+    start: UtcTime
+    end: UtcTime
+
+
+class BookTapeReplay(_Model):
+    """`GET /api/replay/book-tape?from=&to=` (#330): a past span's recorded DOM and trades.
+
+    At most `REPLAY_MAX_SPAN_S` a call, for the trade playback.
+
+    - `books`: one per second whose book was known, stamped with the second's end, in
+      [start, end); a second with no book (not recorded, or a sequence gap) is missing, never a
+      copy of the one before.
+    - `trades`: the trades of [start, end) from the raw messages, oldest first, as the live tape
+      sends them.
+    - `recorded`: where raw messages were kept, by whole seconds (a gap of more than 2 s splits
+      a span): outside them there is no recorded book or tape for the time."""
+
+    asset: str
+    start: UtcTime
+    end: UtcTime
+    tick_size: float
+    recorded: list[RecordedSpan]
+    books: list[ReplayBook]
+    trades: list[TapeTrade]
+
+
+REPLAY_EXPORTED: tuple[type[BaseModel], ...] = (ReplayBook, RecordedSpan, BookTapeReplay)
+"""The DOM and tape replay's models (#330), declared after `FLOW_STATE_EXPORTED`."""

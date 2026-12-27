@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
     from agentic_daytrade_lab.monitor.performance import Performance
     from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
+    from agentic_daytrade_lab.monitor.replay import BookTapeReader
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
     from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
@@ -206,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
         flow_labels=FlowLabelStore(flow_labels_dir(root), asset),  # #326
         xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
         flow_state=FlowStateLive(FlowStore(root), instrument, asset),  # #325, in shadow
+        replay=BookTapeReader(FlowStore(root), asset, instrument),  # the playback's DOM (#330)
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

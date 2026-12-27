@@ -41,6 +41,7 @@ function Card({
   testId,
   control,
   grip,
+  notice,
 }: {
   title: string;
   children: ReactNode;
@@ -48,6 +49,8 @@ function Card({
   control?: ReactNode;
   /** The panel's move handle on the Overview's grid (#156). */
   grip?: ReactNode;
+  /** #330: what time the panel shows while a trade is reviewed (live, or the replay's state). */
+  notice?: ReactNode;
 }) {
   return (
     <section
@@ -64,6 +67,7 @@ function Card({
           {grip}
         </div>
       </div>
+      {notice}
       {children}
     </section>
   );
@@ -110,6 +114,8 @@ export function AggressionMeter({
   aggregate,
   onAggregate,
   grip,
+  notice,
+  idle,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -118,6 +124,8 @@ export function AggressionMeter({
   aggregate: boolean;
   onAggregate: (on: boolean) => void;
   grip?: ReactNode;
+  notice?: ReactNode;
+  idle?: string;
 }) {
   useRevision(store);
   const m = meter(store.prints, minBtc, halfLife, store.serverNow);
@@ -136,6 +144,7 @@ export function AggressionMeter({
       title={`Aggression ≥ ${formatThreshold(minBtc)} BTC`}
       testId="aggression"
       grip={grip}
+      notice={notice}
       control={
         <div className="flex items-center gap-1" role="group" aria-label="Half-life">
           <span className="mr-0.5 text-[12px] text-muted">Half-life</span>
@@ -175,7 +184,7 @@ export function AggressionMeter({
           Aggregate prints
         </Toggle>
       </div>
-      {!store.connected && <p className="mt-1 text-muted">Waiting for the flow stream…</p>}
+      {!store.connected && <p className="mt-1 text-muted">{idle ?? "Waiting for the flow stream…"}</p>}
     </Card>
   );
 }
@@ -342,6 +351,8 @@ export function TapeTable({
   grip,
   shadow = null,
   paused = false,
+  notice,
+  idle,
 }: {
   store: FlowStore;
   minBtc: number;
@@ -356,6 +367,9 @@ export function TapeTable({
   shadow?: TapeShadow | null;
   /** The DOM's pause (#182): the tape stays as it was until Resume. */
   paused?: boolean;
+  notice?: ReactNode;
+  /** What an empty tape says instead of "Waiting for the flow stream…" (#330: the replay). */
+  idle?: string;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -388,6 +402,7 @@ export function TapeTable({
       title={title}
       testId={testId}
       grip={grip}
+      notice={notice}
       control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
@@ -452,7 +467,7 @@ export function TapeTable({
           <p className="py-2 text-muted">
             {store.connected
               ? `No prints of ${formatThreshold(minBtc)} BTC or more yet.`
-              : "Waiting for the flow stream…"}
+              : (idle ?? "Waiting for the flow stream…")}
           </p>
         )}
       </div>
