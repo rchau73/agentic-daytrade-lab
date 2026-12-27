@@ -236,7 +236,8 @@ def test_a_10034_on_a_move_is_not_retried() -> None:
 
 def test_a_skipped_slice_is_journaled_once_and_not_sent_again(tmp_path: Path) -> None:
     async def scenario() -> None:
-        fake = FakeDeribit(last_price=45_390.0)
+        # past the sell stop 45,400 by more than the 10-point slip (PRD v3.41)
+        fake = FakeDeribit(last_price=45_385.0)
         client = make_client(fake)
         await client.start()
         path = tmp_path / "journal.jsonl"
@@ -276,8 +277,8 @@ def test_a_skipped_move_is_journaled(tmp_path: Path) -> None:
 
 
 def test_the_bot_journals_a_slice_sent_as_a_limit(tmp_path: Path) -> None:
-    """12:00: a buy stop at the close 43,607.5 (limit 43,609.5), the price already at 43,608.5:
-    a limit at 43,609.5 goes out, and the journal says why, once."""
+    """12:00: a buy stop at the close 43,607.5 (limit 43,617.5, the 10-point slip), the price
+    already at 43,608.5: a limit at 43,617.5 goes out, and the journal says why, once."""
 
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
@@ -285,9 +286,9 @@ def test_the_bot_journals_a_slice_sent_as_a_limit(tmp_path: Path) -> None:
         await world.start(NOON - timedelta(seconds=10))
         await world.tick(NOON + timedelta(milliseconds=200))
         [sent] = world.entry_calls()
-        assert (sent["type"], sent["price"]) == ("limit", 43_609.5)
+        assert (sent["type"], sent["price"]) == ("limit", 43_617.5)
         [late] = world.events("late entry")
-        assert late["slice"] == 1 and late["limit"] == 43_609.5
+        assert late["slice"] == 1 and late["limit"] == 43_617.5
         assert "passed the trigger 43607.5 (last 43608.5)" in late["reason"]
         await world.tick(NOON + timedelta(seconds=1, milliseconds=200))
         assert len(world.events("late entry")) == 1

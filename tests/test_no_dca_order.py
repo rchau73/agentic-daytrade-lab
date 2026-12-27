@@ -32,7 +32,7 @@ def at_close(build: Build, bar: Any, **settings: Any) -> Step:
 
 def test_the_dca_order_is_off_by_default() -> None:
     assert DEFAULT_SETTINGS.dca_order is False
-    assert DEFAULT_SETTINGS.version == "2026-12-27-no-dca-order"
+    assert DEFAULT_SETTINGS.version == "2026-12-27-gate-1.2-slip-10"
 
 
 def test_e2_is_placed_above_the_previous_fill_in_the_trades_favour() -> None:
@@ -40,7 +40,7 @@ def test_e2_is_placed_above_the_previous_fill_in_the_trades_favour() -> None:
     the flow, then E2's buy-stop is placed at 45,646.5 with the trade's stop (no DCA refusal)."""
     build = dca.e1_filled_at(45_626.5)
     higher = at_close(build, dca.candle(build.decided_at, 1, 45_646.5))
-    assert dca.placed(higher) == [PlaceSlice(1, 2, "buy", dca.AMOUNT, 45_646.5, 45_648.5, 45_462.0)]
+    assert dca.placed(higher) == [PlaceSlice(1, 2, "buy", dca.AMOUNT, 45_646.5, 45_656.5, 45_462.0)]
     assert [e.kind for e in higher.events] == [SLICE]
 
 
@@ -57,4 +57,4 @@ def test_a_lower_close_still_places_e2() -> None:
     """Below the previous fill works as before: the new rule only adds the other side."""
     build = dca.e1_filled_at(45_626.5)
     lower = at_close(build, dca.candle(build.decided_at, 1, 45_610.0))
-    assert dca.placed(lower) == [PlaceSlice(1, 2, "buy", dca.AMOUNT, 45_610.0, 45_612.0, 45_462.0)]
+    assert dca.placed(lower) == [PlaceSlice(1, 2, "buy", dca.AMOUNT, 45_610.0, 45_620.0, 45_462.0)]

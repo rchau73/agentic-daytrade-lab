@@ -146,20 +146,20 @@ class EntrySettings(BaseModel, frozen=True):
     """Tier 2 values (the playbook). The gate's half-life and thresholds are the starting rule:
     E5 M3 calibrates them, and the owner approves any change (PRD §2)."""
 
-    version: str = "2026-12-27-no-dca-order"
+    version: str = "2026-12-27-gate-1.2-slip-10"
     max_slices: int = Field(default=5, ge=1)  # C2: at most 5 slices of B ÷ 5
     dca_order: bool = False
     """The DCA order (2026-12-18): E2-E5 only at a better price than the previous fill. Removed
     by the owner 2026-12-27 (`decisions/2026-12-27-no-dca-order.md`): it selected losers (a trade
     going our way stayed at 1 slice). True: the 2026-12-18 rule, for the comparison replays."""
     tick: float = Field(default=0.5, gt=0)  # BTC-PERPETUAL's price step
-    limit_offset_ticks: int = Field(default=4, ge=0)
-    """The stop-limit's limit is this many ticks past its trigger: the slippage a slice accepts
-    (the value of the testnet proof, #100)."""
+    limit_offset_ticks: int = Field(default=20, ge=0)
+    """The stop-limit's limit is this many ticks past its trigger: the slippage a slice accepts.
+    20 ticks = 10 points since PRD v3.41 (2026-12-27, the owner; was 4, the testnet proof #100)."""
     gate_half_life: timedelta = timedelta(seconds=15)  # the meter's default (#113); E5 M3
     gate_min_net: float = Field(default=0.0, ge=0)  # E5 M3 calibrates
     """Go needs our side's decayed aggression to beat the other's by more than this (USD)."""
-    gate_min_ratio: float = Field(default=1.0, gt=0)  # E5 M3 calibrates
+    gate_min_ratio: float = Field(default=1.2, gt=0)  # PRD v3.41 (2026-12-27); E5 M3 calibrates
     """Go needs our side's decayed aggression to be at least this x the other side's."""
     gate_max_age: timedelta = timedelta(seconds=5)
     """No flow second ended within this of `now`: the flow is stale, the gate is no-go."""

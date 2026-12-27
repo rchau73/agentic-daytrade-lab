@@ -352,12 +352,12 @@ def test_the_stop_moves_to_the_better_close() -> None:
     build = working(sell_build(), 45_300.0)
     step = close(build, candle(1, 45_340.0))
 
-    assert moved(step) == [MoveSlice(1, 1, 45_340.0, 45_338.0, SELL_STOP)]
+    assert moved(step) == [MoveSlice(1, 1, 45_340.0, 45_330.0, SELL_STOP)]
     assert not placed(step) and kinds(step) == [MOVED]
     assert step.build.pending is not None and step.build.pending.trigger == 45_340.0
     assert step.events[0].data["trigger"] == 45_340.0
     line = json.loads(entries.journal_line(step.events[0]))
-    assert line["event"] == "moved" and line["slice"] == 1 and line["limit"] == 45_338.0
+    assert line["event"] == "moved" and line["slice"] == 1 and line["limit"] == 45_330.0
 
 
 def test_the_gate_turns() -> None:
@@ -417,13 +417,13 @@ def test_buys_mirror_sells() -> None:
     assert (first.direction, first.trigger, first.limit, first.stop) == (
         "buy",
         43_500.0,
-        43_502.0,
+        43_510.0,  # the 10-point slip (PRD v3.41)
         BUY_STOP,
     )
     assert second(build, DECIDED, sides=SELLERS).commands == ()  # sellers: no-go for a buy
 
     edge = close(step.build, candle(1, 43_930.0), sides=BUYERS)  # within the edge: moves
-    assert moved(edge) == [MoveSlice(1, 1, 43_930.0, 43_932.0, BUY_STOP)]
+    assert moved(edge) == [MoveSlice(1, 1, 43_930.0, 43_940.0, BUY_STOP)]
     beyond = close(edge.build, candle(2, 43_940.0), sides=BUYERS)  # beyond 43,935
     assert beyond.commands == (CancelSlice(1, 1),)
     below = close(beyond.build, candle(3, 43_280.0), sides=BUYERS)  # below the range: outside
@@ -604,8 +604,8 @@ def test_the_working_stop_moves_on_the_exchange(tmp_path: Path) -> None:
         bar = candle(1, 45_380.0)
         build = await orders.run(close(build, bar, filled=orders.pending_filled(build)), bar.end)
         [edit] = fake.called("private/edit")
-        assert (edit["trigger_price"], edit["price"], edit["amount"]) == (45_380.0, 45_378.0, 100)
-        assert (entry.request.trigger_price, entry.request.price) == (45_380.0, 45_378.0)
+        assert (edit["trigger_price"], edit["price"], edit["amount"]) == (45_380.0, 45_370.0, 100)
+        assert (entry.request.trigger_price, entry.request.price) == (45_380.0, 45_370.0)
         assert fake.open[entry.order_ids[0]]["trigger_price"] == 45_380.0
 
         new = fake.trigger(entry.order_ids[0])
