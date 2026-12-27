@@ -124,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.shadow_live import ShadowLive
     from agentic_daytrade_lab.monitor.trades import TradeJournal
     from agentic_daytrade_lab.monitor.volume_profile import VolumeProfileReader
+    from agentic_daytrade_lab.monitor.xmarkets import XmarketsReader
     from agentic_daytrade_lab.research.cross_asset import CrossAssetStore
 
     settings = Settings()
@@ -203,6 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         settings_root=root,  # the test-mode switch (#227)
         profile=VolumeProfileReader(Stores(root, asset, instrument)),  # the VPVR (#247)
         flow_labels=FlowLabelStore(flow_labels_dir(root), asset),  # #326
+        xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
         replay=BookTapeReader(FlowStore(root), asset, instrument),  # the playback's DOM (#330)
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

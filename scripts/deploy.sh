@@ -36,7 +36,7 @@
 # (no build, no pull, the same guard) and removes nothing.
 set -euo pipefail
 
-SERVICES="recorder walls flow retention monitor books bot"
+SERVICES="recorder walls flow xmarkets retention monitor books bot"
 # The ones `up` waits for: flow reads the day's trades history first and can take many minutes.
 MUST_BE_HEALTHY="recorder walls monitor"
 IMAGE="${ADL_IMAGE:-ghcr.io/rchau73/agentic-daytrade-lab}"
@@ -138,6 +138,8 @@ print_status() {
     compose exec -T recorder $health candles "$asset-PERPETUAL" 2>/dev/null || true
     compose exec -T walls $health walls "$asset" 2>/dev/null || true
     compose exec -T flow $health flow "$asset-PERPETUAL" 2>/dev/null || true
+    # The cross-asset bars (#328): every symbol's newest 1-minute bar.
+    compose exec -T xmarkets $health xmarkets all 2>/dev/null || true
     echo "monitor: http://127.0.0.1:${ADL_MONITOR_PORT:-8000} (this machine only; no login yet)"
 }
 

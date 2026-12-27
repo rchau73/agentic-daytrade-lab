@@ -318,7 +318,11 @@ def test_the_stream_drops() -> None:
         assert back["data"]["since"] == iso_ms(T0 + timedelta(seconds=20))
         after = receive_until(ws, lambda m: m["type"] == "candle" and m["data"]["close"] > 100_002)
         assert after[-1]["data"]["tf"] in {"30s", "5m", "15m", "1h"}
-        assert client.get("/api/health").json() == {"asset": "BTC", "stream": "live"}
+        assert client.get("/api/health").json() == {
+            "asset": "BTC",
+            "stream": "live",
+            "xmarkets": None,  # #328: no cross-asset reader in this app
+        }
 
 
 def test_get_candles_returns_the_history_and_its_indicators() -> None:
