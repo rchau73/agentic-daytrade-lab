@@ -47,8 +47,11 @@ test("Scenario: the left column", async ({ page }) => {
   await page.route("**/api/volume-profile", (route) => route.fulfill({ json: anchored }));
   await page.route("**/api/volume-profile/day", (route) => route.fulfill({ json: day }));
   await page.goto("/");
-  await expect(page.getByTestId("head-vp")).toHaveText("VP · Δ day");
-  await expect(page.getByTestId("head-vp")).toHaveAttribute("title", /anchored volume profile .* since 00:00 UTC \(21:00 BRT\)/);
+  // #396: the column starts on Swing: the anchored profile's gray bars, lines and delta
+  await expect(page.getByTestId("head-vp")).toHaveAttribute("data-span", "swing");
+  await expect(page.getByTestId("vp-span-swing")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("vp-head-text")).toHaveText(/^(VP · Δ Swing|Swing|S|)$/);
+  await expect(page.getByTestId("head-vp")).toHaveAttribute("title", /volume profile since the swing where the move started/);
   // Then the 98,600 row shows the widest gray bar, marked POC
   const poc = row(page, 98_600).getByTestId("ladder-vp");
   await expect(poc).toHaveAttribute("data-vp", "100");
@@ -58,6 +61,14 @@ test("Scenario: the left column", async ({ page }) => {
   }
   await expect(row(page, 98_625).getByTestId("ladder-vp")).toHaveAttribute("data-marks", "VAH");
   await expect(row(page, 98_575).getByTestId("ladder-vp")).toHaveAttribute("data-marks", "VAL");
+  // the delta follows the span: the swing's own buy − sell (the POC bin's +20 is the biggest on screen)
+  await expect(poc).toHaveAttribute("data-delta", "+100");
+  await expect(row(page, 98_550).getByTestId("delta-bar")).toHaveCount(0);
+  // #396: on Day the same column draws the day's profile and delta
+  await page.getByTestId("vp-span-day").click();
+  await expect(page.getByTestId("head-vp")).toHaveAttribute("data-span", "day");
+  await expect(page.getByTestId("vp-head-text")).toHaveText(/^(VP · Δ Day|Day|D|)$/);
+  await expect(page.getByTestId("head-vp")).toHaveAttribute("title", /since 00:00 UTC \(21:00 BRT\)/);
   // And the 98,550–98,570 rows a green delta bar over the gray
   for (const price of [98_550, 98_555, 98_560, 98_565, 98_570]) {
     const bar = row(page, price).getByTestId("delta-bar");
@@ -120,16 +131,33 @@ test("Scenario: the window", async ({ page }) => {
   await expect(cell).toHaveText("");
 });
 
-test("Scenario: no depth bars", async ({ page }) => {
-  await open(page);
+test("Scenario: the depth bars are back behind the Bid and Ask numbers (owner, 2026-12-28)", async ({ page }) => {
+  const flow = await open(page);
   await page.goto("/");
-  const bid = row(page, 98_615).getByTestId("ladder-bid");
-  const ask = row(page, 98_625).getByTestId("ladder-ask");
-  // Then the Bid and Ask cells show their numbers with no bar
-  await expect(bid).toHaveText(/^\d+\.\d$/);
-  await expect(ask).toHaveText(/^\d+\.\d$/);
-  await expect(page.getByTestId("ladder-bid").locator("span")).toHaveCount(0);
-  await expect(page.getByTestId("ladder-ask").locator("span")).toHaveCount(0);
+  await expect(row(page, MID)).toHaveAttribute("data-last", "true");
+  // a snapshot whose largest size on screen is the 98,600 bid's 40 BTC
+  flow.at(-1)!.send(bookAt({ snapshot: true, bids: [[98_600, 40], [98_610, 10]], asks: [[98_630, 20]] }, T + 1000));
+  const bid = row(page, 98_600).getByTestId("ladder-bid");
+  await expect(bid).toHaveText("40.0");
+  await expect(bid.getByTestId("depth-bar")).toHaveAttribute("data-pct", "100");
+  await expect(bid.getByTestId("depth-bar")).toHaveCSS("background-color", /\/ 0\.25\)$|, 0\.25\)$/);
+  await expect(row(page, 98_610).getByTestId("ladder-bid").getByTestId("depth-bar")).toHaveAttribute("data-pct", "25");
+  const ask = row(page, 98_630).getByTestId("ladder-ask");
+  await expect(ask).toHaveText("20.0");
+  await expect(ask.getByTestId("depth-bar")).toHaveAttribute("data-pct", "50");
+  await expect(ask.getByTestId("depth-bar")).toHaveCSS("background-color", /\/ 0\.25\)$|, 0\.25\)$/);
+  // the bid's bar from the right edge, the ask's from the left; the number on top, whole
+  const cellBox = (await bid.boundingBox())!;
+  const barBox = (await row(page, 98_610).getByTestId("ladder-bid").getByTestId("depth-bar").boundingBox())!;
+  expect(barBox.x + barBox.width).toBeCloseTo(cellBox.x + cellBox.width, 0);
+  expect(barBox.width).toBeCloseTo(cellBox.width / 4, 0);
+  const askCell = (await ask.boundingBox())!;
+  expect((await ask.getByTestId("depth-bar").boundingBox())!.x).toBeCloseTo(askCell.x, 0);
+  for (const cell of [bid, ask]) {
+    expect(await cell.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  // an empty side has no bar
+  await expect(row(page, 98_700).getByTestId("depth-bar")).toHaveCount(0);
 });
 
 /** A Cockpit with a wide DOM (12 of 24 columns at 1920 px), every column well past its minimum. */
@@ -150,7 +178,7 @@ test("Scenario: resize a column by its edge; the next one absorbs it; reload kee
   await open(page, 1920, 1000);
   await wideDom(page);
   await page.goto("/");
-  const handle = page.getByRole("button", { name: "Resize VP · Δ day" });
+  const handle = page.getByRole("button", { name: "Resize VP · Δ" });
   await expect(handle).toBeVisible();
   const ladder = await page.getByTestId("ladder").evaluate((el) => el.getBoundingClientRect().width);
   const vp0 = await width(page, "vp");
@@ -170,12 +198,12 @@ test("Scenario: resize a column by its edge; the next one absorbs it; reload kee
   await page.reload();
   await expect.poll(() => width(page, "vp")).toBeCloseTo(vp0 + 40, 0);
   // the keyboard: focus the edge, → by 4 px
-  await page.getByRole("button", { name: "Resize VP · Δ day" }).focus();
+  await page.getByRole("button", { name: "Resize VP · Δ" }).focus();
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => width(page, "vp")).toBeCloseTo(vp0 + 44, 0);
   // Bid never goes under its minimum: a long drag stops there
   const bidHandle = page.getByRole("button", { name: "Resize Bid" });
-  const b = (await page.getByRole("button", { name: "Resize VP · Δ day" }).boundingBox())!;
+  const b = (await page.getByRole("button", { name: "Resize VP · Δ" }).boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + 400, b.y + b.height / 2, { steps: 8 });
@@ -186,7 +214,7 @@ test("Scenario: resize a column by its edge; the next one absorbs it; reload kee
   await expect.poll(() => width(page, "bid")).toBeCloseTo(bidMin, 0);
   await expect(bidHandle).toBeVisible();
   // a double-click on the edge puts the column back; "Reset widths" puts back all
-  await page.getByRole("button", { name: "Resize VP · Δ day" }).dblclick();
+  await page.getByRole("button", { name: "Resize VP · Δ" }).dblclick();
   await expect.poll(() => width(page, "vp")).toBeCloseTo(vp0, 0);
   await page.getByTestId("reset-widths").click();
   await expect(page.getByTestId("reset-widths")).toHaveCount(0);

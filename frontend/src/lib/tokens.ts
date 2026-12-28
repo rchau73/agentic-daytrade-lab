@@ -37,6 +37,15 @@ export const tokens = {
   test: "#E879F9",
   // #247: the anchored volume profile (histogram, value area, POC line, node band)
   profile: "#818CF8",
+  // #396: the day's volume profile beside the anchored one (the charts' "Day" and "Both")
+  profileDay: "#9AA4B2",
+  // #396: the profile's lines (owner: POC red, VAH purple, VAL orange). Each line is at least
+  // 3:1 against the surface, chart and page backgrounds and against white (WCAG 1.4.11), and the
+  // three stay apart for colour-blind readers (OKLab ΔE ≥ 8, deutan); a text tag names each, so
+  // colour is never the only signal. Their tags' words wear the text colour.
+  poc: "#E5364F",
+  vah: "#A66EFA",
+  val: "#D97A0B",
 } as const;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */

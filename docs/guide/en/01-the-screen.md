@@ -8,6 +8,7 @@ covers:
   - frontend/src/lib/openTrade.ts
   - frontend/src/components/MacroPanel.tsx
   - frontend/src/lib/layers.ts
+  - frontend/src/chart/volumeProfilePrimitive.ts
 checked: 2026-12-28
 ---
 
@@ -57,6 +58,16 @@ The limits: 30 s candles 45 s, walls 2 min, flow 1 s. With a stale feed the bot 
 ### Layers ▾ {#layers}
 
 What the charts draw: walls, averages, shadow marks, your cases and more. Three presets: "Trading", "Walls only" and "Review". Your choice is saved on this device.
+
+### Volume profile {#volume-profile}
+
+The 5 min and 30 s charts draw the volume profile at their right edge ("Volume profile" in Layers ▾). "VP: Swing | Day | Both" in each chart's header picks which; each chart keeps its own choice on this device.
+- Swing: the anchored profile (VPVR), from the swing where the move started, in blue, with its node band.
+- Day: from 00:00 UTC (21:00 BRT), in gray.
+- Both: the two side by side, Swing at the edge and Day just left of it.
+- Each profile has its lines across the chart: POC red, VAH purple, VAL orange, each with a tag ("POC 48,500.0"). The day's lines are dashed and tagged "Day POC".
+- In a trade playback, both profiles are as they stood at the playback time.
+- Drawn only: no rule reads them.
 
 ## Exit names {#exits}
 

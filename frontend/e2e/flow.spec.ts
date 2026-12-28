@@ -130,8 +130,8 @@ test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped
   expect(tape.x + tape.width).toBeGreaterThan(1600 - 20);
 
   // #348: the columns are Bid | Price | Ask | the memory mark, and 5 USD is the default group;
-  // #390: the VP · Δ day column first, the +/− 5m pair (Right 1, Right 2) after the mark
-  await expect(page.getByTestId("ladder").locator("thead th")).toHaveText(["VP · Δ day", "Bid", "Price", "Ask", "Level memory", "+/− 5m", /Shadow/]);
+  // #390: the VP · Δ column first (#396: Swing by default), the +/− 5m pair (Right 1, Right 2) after the mark
+  await expect(page.getByTestId("ladder").locator("thead th")).toHaveText([/^(VP · Δ Swing|Swing|S|)$/, "Bid", "Price", "Ask", "Level memory", "+/− 5m", /Shadow/]);
   const fiveUsd = page.getByRole("button", { name: "5", exact: true });
   await expect(fiveUsd).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "10", exact: true }).click();
