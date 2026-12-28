@@ -447,6 +447,17 @@ class ReplayConfig:
     """PRD v3.42 (2026-12-27): the exits after X1-X4 climb the next wall ranges (near edge, wall,
     far edge, then the range after it), the bot's since 2026-12-27. False (the replay's default
     until a study replays it, as `dca`): every one of them at X5, v3.24-v3.41."""
+    first_exit_target: Literal["ladder", "edge", "band"] = "ladder"
+    """`ExitSettings.first_exit_target` (research, the owner's question of 2026-12-28, never the
+    bot's rule): the first exit at the entry range's far edge ("edge") or the nearest VWAP sigma
+    band ("band") when it pays the slice's fees and is nearer than the ladder's; "ladder": the
+    bot's. `research/first_exit_target.py` runs the variants."""
+    first_exit_scope: Literal["far", "all"] = "far"
+    """`ExitSettings.first_exit_scope`: "far" only when the ladder's first exit is past X1-X3
+    (X4, the wall ladder, X5 or none); "all": every first exit."""
+    first_exit_front_atr: float = 0.0
+    """`ExitSettings.first_exit_front_atr`: the alternative aimed this many 5-minute ATRs earlier
+    (toward the entry)."""
     min_gap_bp: float | None = None
     """A research filter (the owner, 2026-12-26: "the walls 500 USD apart, too short"): no new
     trade when the gap from the entry range's far edge to the next wall range's near edge, at
@@ -584,6 +595,11 @@ class ReplayConfig:
             getattr(self, name) != getattr(ReplayConfig, name) for name in V3_35_FIELDS
         ):  # exits_v3_23 has neither switch: one set away from its default would do nothing
             raise ValueError("exit_fee, fee_scope and the first exit's switches need per_slice")
+        first_exit = (self.first_exit_target, self.first_exit_scope, self.first_exit_front_atr)
+        if self.exits != "per_slice" and first_exit != ("ladder", "far", 0.0):
+            raise ValueError("first_exit_target and its options need exits='per_slice'")
+        if self.first_exit_front_atr < 0:
+            raise ValueError(f"first_exit_front_atr must be >= 0, not {self.first_exit_front_atr}")
         if self.min_stop_points < 0:
             raise ValueError(f"min_stop_points must be >= 0, not {self.min_stop_points}")
         band = self.ema9_rsi_band
@@ -1354,6 +1370,9 @@ class Replay:
                 first_exit_levels=(exits.X1, exits.X2) if self.cfg.first_exit_averages else (),
                 breakout_add=self.cfg.breakout_add,
                 wall_ladder=self.cfg.wall_ladder,
+                first_exit_target=self.cfg.first_exit_target,
+                first_exit_scope=self.cfg.first_exit_scope,
+                first_exit_front_atr=self.cfg.first_exit_front_atr,
             )
             if self.per_slice
             else exits_v3_23.DEFAULT_EXIT_SETTINGS

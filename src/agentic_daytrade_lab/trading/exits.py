@@ -117,6 +117,13 @@ The rules as implemented (a long; a short mirrors every comparison):
   buy-stop at that close (the entries' mechanics), its stop the low of that 30-second candle
   (the candle before the add fills), once per trade. Stopped, the trade is back to one slice:
   X4 again.
+- **The first exit's target, research** (`first_exit_target`, off: "ladder"; the owner's
+  question of 2026-12-28, never the bot's rule until decided): the first exit moved nearer, to
+  the entry range's far edge ("edge") or the nearest VWAP sigma band ("band"), when it pays the
+  slice's fees, is beyond the entry and the close, and is nearer than the ladder's first exit
+  (`first_exit_alternative`); only when the ladder would go past X1-X3
+  (`first_exit_scope="far"`) or always ("all"); optionally aimed `first_exit_front_atr` ATRs
+  earlier. After the first exit the plan is the ladder's.
 - **A stop never moves against the trade:** a move that would lower a long's stop is not made,
   and neither is one at or above the reference price (the close, or the exit's fill price).
 
@@ -236,6 +243,22 @@ class ExitSettings:
     wall_ladder: bool = True
     """§6 since v3.42 (2026-12-27): the exits after X1-X4 take `WALL_LADDER`'s levels in order,
     one slice each. False: every one of them rests at X5 (v3.24-v3.41), for the replay."""
+    first_exit_target: Literal["ladder", "edge", "band"] = "ladder"
+    """Research only, never the bot's rule until the owner decides (the owner, 2026-12-28: "for
+    the first slice the goal is to reduce the risk and bring the stops to the financial
+    break-even"). "ladder": the bot's first exit (§6, above). "edge": the first exit at the
+    entry range's far edge on the target side (a short's range bottom); "band": at the nearest
+    VWAP sigma band (±1, ±2, ±3 sigma, `Market5m.vwap_sd`) on the target side. Either only when it
+    pays the slice's fees (`pays_fees`), lies beyond the average entry and the 5-minute close,
+    and is nearer than the ladder's first exit (`first_exit_alternative`); re-planned at each
+    plan, like the other levels. After the first exit everything is the ladder's."""
+    first_exit_scope: Literal["far", "all"] = "far"
+    """With `first_exit_target`: "far" moves the first exit only when the ladder would send it
+    past X1-X3 (to X4, the wall ladder, X5, or nowhere); "all": every first exit."""
+    first_exit_front_atr: float = 0.0
+    """With `first_exit_target`: the alternative is aimed this many 5-minute ATRs earlier,
+    toward the entry (front-run; 0.25 in the 2026-12-28 study). When the earlier price does not
+    pay the fees, or the ATR is not known yet, the level itself."""
     version: str = "2026-12-27-wall-exit-ladder"
     """The decision these defaults implement (`docs/product/decisions/`)."""
     impulse: ImpulseRule = field(default_factory=ImpulseRule)
@@ -352,6 +375,9 @@ class Market5m:
     swing_lows: tuple[float, ...] = ()
     candles: tuple[Candle, ...] = ()  # closed 5-minute candles, oldest first, the last at `time`
     atrs: tuple[float | None, ...] = ()  # the ATR at each candle, aligned with `candles`
+    vwap_sd: float | None = None
+    """The session VWAP's sigma at the close (`indicators.vwap_sd`): the bands are vwap ± k *
+    it. Read only by `first_exit_target="band"` (research)."""
 
 
 @dataclass(frozen=True)
@@ -457,6 +483,7 @@ def market_5m(ind: IndicatorSet, now: datetime) -> Market5m:
         swing_lows=tuple(s.price for s in reversed(seen) if s.kind == SwingKind.LOW),
         candles=tuple(closed),
         atrs=tuple(atrs),
+        vwap_sd=max(ind.vwap_p1[i] - ind.vwap[i], 0.0),  # vwap_band(center, sd, 1) - center
     )
 
 
@@ -639,7 +666,83 @@ def resting_exits(
     return tuple(out)
 
 
+EDGE = "EDGE"
+"""`first_exit_target="edge"` (research): the entry range's far edge on the target side."""
+BAND_SIGMAS = (1, 2, 3)
+"""`first_exit_target="band"` (research): the VWAP sigma bands read, ±1, ±2 and ±3 sigma."""
+FIRST_EXIT_NEAR = frozenset(MERGEABLE)
+"""A first exit at one of these is not "far" (`first_exit_scope="far"` leaves it alone)."""
+
+
+def band_name(k: int) -> str:
+    """A VWAP sigma band's level name: "VWAP1sd-up", "VWAP3sd-down" (no "+": merged levels
+    are joined by it in the journal and the replay's fills)."""
+    return f"VWAP{abs(k)}sd-{'up' if k > 0 else 'down'}"
+
+
+def first_exit_alternative(
+    position: Position, market: Market5m, s: Slice, settings: ExitSettings
+) -> Target | None:
+    """Research (the owner, 2026-12-28; `ExitSettings.first_exit_target`): the first exit's
+    alternative target for slice `s`, the nearest candidate (the entry range's far edge, or the
+    VWAP ±1/2/3 sigma bands) that lies beyond the average entry and the 5-minute close on the
+    target side and pays the slice's fees (`pays_fees`). With `first_exit_front_atr`, each
+    candidate is aimed that many 5-minute ATRs toward the entry, or at the level itself when the
+    earlier price does not pay (or the ATR is not known). None: no candidate qualifies."""
+    side = position.side
+    if settings.first_exit_target == "edge":
+        if position.entry_range is None:
+            return None
+        candidates = [(EDGE, _far(side, position.entry_range))]
+    elif settings.first_exit_target == "band":
+        if market.vwap is None or market.vwap_sd is None or market.vwap_sd <= EPSILON:
+            return None
+        sd, vwap = market.vwap_sd, market.vwap
+        candidates = [(band_name(j), vwap + j * sd) for k in BAND_SIGMAS for j in (k, -k)]
+    else:
+        return None
+    front = settings.first_exit_front_atr * market.atr if market.atr is not None else 0.0
+    sign = 1.0 if side == "long" else -1.0
+    entry = position.average_entry
+    found: list[Target] = []
+    for name, level in candidates:
+        tries = (level - sign * front, level) if front > EPSILON else (level,)
+        for price in tries:
+            if (
+                _beyond(side, price, entry)
+                and _beyond(side, price, market.close)
+                and pays_fees(position, s, price, settings)
+            ):
+                found.append(Target((name,), price))
+                break
+    if not found:
+        return None
+    return min(found, key=lambda t: t.price if side == "long" else -t.price)
+
+
 def _assign(
+    position: Position, market: Market5m, rest: Sequence[Slice], settings: ExitSettings
+) -> list[tuple[Slice, Target | None, str]]:
+    """`_ladder_assign`, then (research, off by default) the first exit moved nearer to
+    `first_exit_alternative` when `first_exit_target` asks and the scope holds."""
+    out = _ladder_assign(position, market, rest, settings)
+    first = position.steps_taken == 0 and not position.closing
+    if not first or settings.first_exit_target == "ladder" or not out:
+        return out
+    s, today, _ = out[0]
+    far = today is None or not set(today.levels) & FIRST_EXIT_NEAR
+    if settings.first_exit_scope == "far" and not far:
+        return out
+    alt = first_exit_alternative(position, market, s, settings)
+    if alt is None:
+        return out
+    if today is not None and not _beyond(position.side, today.price, alt.price):
+        return out  # the ladder's first exit is already nearer
+    why = f"the first exit at the {settings.first_exit_target} (research), paying the fees"
+    return [(s, alt, why), *out[1:]]
+
+
+def _ladder_assign(
     position: Position, market: Market5m, rest: Sequence[Slice], settings: ExitSettings
 ) -> list[tuple[Slice, Target | None, str]]:
     """Each slice to close, in order, and its target: the ladder nearest first, from the first
