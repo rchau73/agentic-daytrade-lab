@@ -320,3 +320,78 @@ def test_the_monitor_serves_the_day_profile(tmp_path: Path) -> None:
     assert body.found and body.anchor_kind == "day open" and body.bins
     empty = TestClient(create_app(service)).get("/api/volume-profile/day").json()
     assert empty["found"] is False and empty["bins"] == []
+
+
+# --- #396: the day's POC, VAH and VAL; `at` for the trade playback ------------------------------
+
+
+def test_the_day_profile_s_poc_and_value_area_follow_the_anchored_rule(tmp_path: Path) -> None:
+    """#396: the day route's POC, VAH and VAL. The seller's 50 at 48,600 (one 9.5 bin,
+    48,592.5-48,602) is the POC; the 70 % (63 of 90) reaches down through the empty bins to the
+    buyer's two bins (29.47 and 10.53 of 40): VAL 48,497.5, VAH 48,602."""
+    stores, now = _day_stores(tmp_path)
+    body = VolumeProfileReader(stores).read_day(now + timedelta(seconds=5))
+    assert body.poc == pytest.approx(48_597.25)
+    assert body.va_low == pytest.approx(48_497.5) and body.va_high == pytest.approx(48_602.0)
+    # the same functions as the anchored profile's, on the same bins
+    bins = tuple(vpvr.Bin(b.low, b.high, b.buy, b.sell) for b in body.bins)
+    p = vpvr.Profile(DAY, now, 9.5, bins)
+    va = vpvr.value_area(p)
+    assert va is not None and body.poc == pytest.approx(vpvr.poc(p) or 0.0)
+    assert (body.va_low, body.va_high) == (pytest.approx(va[0]), pytest.approx(va[1]))
+
+
+def test_the_day_profile_at_a_time_reads_only_that_day_up_to_it(tmp_path: Path) -> None:
+    """#396, the boundaries: at 00:05:30 the buyer's ten 30 s candles and the seller's first one,
+    never yesterday's 23:59:30 one (50 bought); at 00:05 only the buyer's, so the POC is the
+    buyer's; before the day's first 5-minute close there is no bin width yet: nothing."""
+    stores, now = _day_stores(tmp_path)
+    midnight = now - 2 * FIVE_MIN
+    reader = VolumeProfileReader(stores)
+    first = reader.read_day(midnight + FIVE_MIN + THIRTY_S, cache=False)
+    assert first.found and first.anchor_time == midnight
+    assert sum(b.buy for b in first.bins) == pytest.approx(10 * 3.0 + 1.0)
+    assert sum(b.sell for b in first.bins) == pytest.approx(10 * 1.0 + 4.0)
+    buyer = reader.read_day(midnight + FIVE_MIN, cache=False)
+    assert buyer.poc is not None and 48_497.5 <= buyer.poc <= 48_516.5
+    assert buyer.va_high is not None and buyer.va_high < 48_592.5
+    before = reader.read_day(midnight - timedelta(seconds=1), cache=False)
+    assert before.found is False and before.bins == []
+
+
+def test_a_past_read_neither_uses_nor_replaces_the_live_cache(tmp_path: Path) -> None:
+    """#396: the playback's reads (`cache=False`) are computed each time and leave the live
+    step's entry in place."""
+    stores, now = _day_stores(tmp_path)
+    reader = VolumeProfileReader(stores)
+    live = reader.read_day(now + timedelta(seconds=2))
+    assert reader.day_computed == 1
+    reader.read_day(now - FIVE_MIN, cache=False)
+    reader.read_day(now - FIVE_MIN, cache=False)
+    assert reader.day_computed == 3
+    again = reader.read_day(now + timedelta(seconds=20))
+    assert reader.day_computed == 3 and again.bins == live.bins
+    # the live step's own time, read as a past one, is computed again, not served
+    reader.read_day(now + timedelta(seconds=20), cache=False)
+    assert reader.day_computed == 4
+
+
+def test_the_monitor_serves_the_day_profile_at_a_time(tmp_path: Path) -> None:
+    """#396: `GET /api/volume-profile/day?at=` as it stood then; a time after now is now."""
+    stores, now = _day_stores(tmp_path)
+    reader = VolumeProfileReader(stores)
+    service = MarketService(Market("BTC", candles(20, end=now), started=now), quiet,
+                            clock=Clock(now + timedelta(seconds=10)))  # fmt: skip
+    client = TestClient(create_app(service, profile=reader))
+    at = (now - FIVE_MIN).isoformat()
+    past = schema.VolumeProfileData.model_validate(
+        client.get("/api/volume-profile/day", params={"at": at}).json()
+    )
+    assert past.as_of == now - FIVE_MIN and past.poc is not None and past.poc < 48_592.5
+    later = (now + timedelta(days=1)).isoformat()
+    capped = client.get("/api/volume-profile/day", params={"at": later}).json()
+    assert capped["as_of"].startswith((now + timedelta(seconds=10)).strftime("%Y-%m-%dT%H:%M:%S"))
+    assert capped["poc"] == pytest.approx(48_597.25)
+    assert reader._day is None  # the `at` reads cached nothing
+    empty = TestClient(create_app(service)).get("/api/volume-profile/day", params={"at": at}).json()
+    assert empty["found"] is False

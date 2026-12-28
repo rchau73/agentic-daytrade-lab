@@ -16,6 +16,9 @@ reads no node; the walls are not read). A request reads the day's 30 s candles (
 the 5-minute candles since an hour before 00:00 (the bin's width, from the last close). The result
 is kept for its 30 s step once that step's candles are all in (its inputs cannot change after),
 so many pages, or one page reading twice, compute it once per 30 s; one entry, never per bot tick.
+#396: its POC and 70 % value area come from `summarize`, the same rule as the anchored profile's;
+the 5 min and 30 s charts draw it too (Swing, Day or Both), and the trade playback reads it as of
+the playback time (`at`, not cached: a past step never replaces the live one).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -42,12 +45,14 @@ class VolumeProfileReader:
         """How many times the day's profile was computed (not served from the cache): the
         tests read it."""
 
-    def read_day(self, now: datetime) -> VolumeProfileData:
-        """The volume profile since 00:00 UTC of `now`'s day (#390): bins, POC and value area,
-        no node. Served from the cache while `now` is in the 30 s step it was computed for."""
+    def read_day(self, now: datetime, cache: bool = True) -> VolumeProfileData:
+        """The volume profile since 00:00 UTC of `now`'s day (#390): bins, POC and value area
+        (#396: `summarize`'s, the anchored profile's own rule), no node. Served from the cache
+        while `now` is in the 30 s step it was computed for. `cache` false (#396: the trade
+        playback's `at`, a past time) neither reads nor replaces the live entry."""
         step = _floor(now, THIRTY_S)
         cached = self._day
-        if cached is not None and cached[0] == step:
+        if cache and cached is not None and cached[0] == step:
             return cached[1].model_copy(update={"as_of": now})
         midnight = _floor(now, timedelta(days=1))
         candles_5m = self.stores.closed(FIVE_MIN, midnight - timedelta(hours=1), now)
@@ -66,7 +71,7 @@ class VolumeProfileReader:
         complete = (
             bool(thirty) and thirty[-1].end == step and candles_5m[-1].end == _floor(now, FIVE_MIN)
         )
-        if complete:
+        if complete and cache:
             self._day = (step, out)
         return out
 

@@ -1,7 +1,7 @@
 // #390: the DOM's left column: the profiles' bins on the ladder's rows, the POC / VAH / VAL rows.
 import { describe, expect, it } from "vitest";
 import type { VolumeBinData, VolumeProfileData } from "../schema";
-import { barPct, binsToRows, largest, profileCellLabel, profileMarks, shortUsd } from "./domProfile";
+import { barPct, binsToRows, largest, largestOn, LINE_EDGE, profileCellLabel, profileMarks, shortUsd, spanHead } from "./domProfile";
 
 const bin = (low: number, high: number, buy: number, sell: number): VolumeBinData => ({ low, high, buy, sell, delta: buy - sell });
 
@@ -76,5 +76,49 @@ describe("the profile on the DOM's rows", () => {
     expect(profileCellLabel(1_200_000, 340_000, ["POC"])).toBe("VP 1.2M USD · Δ day +340K USD (buyers) · POC");
     expect(profileCellLabel(undefined, -5_000, [])).toBe("Δ day −5K USD (sellers)");
     expect(profileCellLabel(undefined, undefined, [])).toBe("");
+  });
+
+  it("words the delta by its span (#396)", () => {
+    expect(profileCellLabel(undefined, 2_000, [], "swing")).toBe("Δ swing +2K USD (buyers)");
+    expect(profileCellLabel(undefined, -2_000, ["VAL"], "day")).toBe("Δ day −2K USD (sellers) · VAL");
+  });
+});
+
+describe("#396: the delta's scale, the lines and the header", () => {
+  it("Scenario: delta bars readable", () => {
+    // Given on screen the biggest |delta| is 40 BTC sell at 48,500 and 10 BTC buy at 48,600
+    // (and a bigger one off the screen, at 48,900, which does not count)
+    const delta = new Map([[48_500, -40], [48_600, 10], [48_900, -400]]);
+    const scale = largestOn(delta, [48_600, 48_550, 48_500]);
+    expect(scale).toBe(40);
+    // Then the 48,500 row's red bar fills the VP column and the 48,600 green bar is a quarter of it
+    expect(barPct(delta.get(48_500)!, scale)).toBe(100);
+    expect(barPct(delta.get(48_600)!, scale)).toBe(25);
+  });
+
+  it("scales to nothing when no row on screen has a delta", () => {
+    expect(largestOn(new Map([[1, 5]]), [2, 3])).toBe(0);
+    expect(largestOn(new Map(), [])).toBe(0);
+  });
+
+  it("puts VAH at its row's top, the POC through the middle, VAL at the bottom", () => {
+    expect(LINE_EDGE).toEqual({ VAH: "top", POC: "middle", VAL: "bottom" });
+    // the value area 48,480–48,530 on 5 USD rows: VAH's line on top of the 48,525 row is 48,530,
+    // VAL's under the 48,480 row is 48,480: the lines sit on the area's own edges
+    const marks = profileMarks(profile({ poc: 48_502.5, va_low: 48_480, va_high: 48_530 }), 5, 0.5);
+    const top = (row: number) => row + 5;
+    const edge = (row: number, mark: "VAH" | "VAL") => (LINE_EDGE[mark] === "top" ? top(row) : row);
+    expect(edge(48_525, "VAH")).toBe(48_530);
+    expect(edge(48_480, "VAL")).toBe(48_480);
+    expect(marks.get(48_500)).toEqual(["POC"]);
+  });
+
+  it("shows the longest header words that fit the column, or none", () => {
+    const measure = (text: string) => text.length * 6; // 6 px a character
+    expect(spanHead("swing", 100, measure, 7)).toBe("VP · Δ Swing"); // 72 + 7
+    expect(spanHead("swing", 50, measure, 7)).toBe("Swing"); // 30 + 7
+    expect(spanHead("day", 20, measure, 7)).toBe("D"); // "Day" needs 25
+    expect(spanHead("day", 4, measure, 7)).toBe(""); // nothing that would clip
+    expect(spanHead("day", null, null, 7)).toBe("VP · Δ Day"); // before the ladder is measured
   });
 });

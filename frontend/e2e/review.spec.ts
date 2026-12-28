@@ -241,3 +241,61 @@ test("Scenario: drag the timeline back, then play: the chart moves on (not froze
   const after = (await lastX("30s"))!;
   expect(after.x! - before.x!).toBeGreaterThan(2 * (before.spacing ?? 1));
 });
+
+test("Scenario: both volume profiles follow the playback time (#396)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/trade-review?*", (route) => route.fulfill({ json: REVIEW }));
+  await page.route("**/api/replay/book-tape?*", (route) => {
+    const url = new URL(route.request().url());
+    return route.fulfill({ json: bookTape(Date.parse(url.searchParams.get("from") ?? "") / 1000, Date.parse(url.searchParams.get("to") ?? "") / 1000) });
+  });
+  // each profile's POC says the time it was read at: the playback's 30 s step
+  const asked: string[] = [];
+  const profileAt = (kind: "swing" | "day", at: string) => {
+    const t = Date.parse(at) / 1000;
+    const poc = 98_800 + ((t / 30) % 100) + (kind === "day" ? 0.5 : 0);
+    return {
+      asset: "BTC", as_of: at, found: true, anchor_time: iso(kind === "day" ? Date.UTC(2026, 11, 18) / 1000 : T - 3600),
+      anchor_price: 98_700, anchor_kind: kind === "day" ? "day open" : "swing low", ranges_crossed: kind === "day" ? 0 : 1,
+      close: 98_900, bin: 10, poc, va_low: poc - 20, va_high: poc + 20, node_low: null, node_high: null, position: null,
+      bins: [0, 1, 2, 3, 4].map((i) => ({ low: poc - 25 + i * 10, high: poc - 15 + i * 10, buy: 5 + i, sell: 3, delta: 2 + i })),
+    };
+  };
+  await page.route("**/api/volume-profile?*", (route) => {
+    const at = new URL(route.request().url()).searchParams.get("at") ?? "";
+    asked.push(`swing ${at}`);
+    return route.fulfill({ json: profileAt("swing", at) });
+  });
+  await page.route("**/api/volume-profile/day?*", (route) => {
+    const at = new URL(route.request().url()).searchParams.get("at") ?? "";
+    asked.push(`day ${at}`);
+    return route.fulfill({ json: profileAt("day", at) });
+  });
+  await page.addInitScript(() =>
+    window.localStorage.setItem("adl.monitor.profileSpan.v1", JSON.stringify({ "chart:5m": "both", "dom:panel": "day" })),
+  );
+  await page.goto("/?trade=5992083&date=2026-12-18&test");
+  // the playback opens at the trade's close, 10:50:01 BRT: both profiles as of 13:50:00 UTC
+  await expect(page.getByTestId("playback-time")).toHaveText("10:50:01 BRT");
+  const end = iso(T + 3000);
+  await expect.poll(() => asked).toEqual(expect.arrayContaining([`swing ${end}`, `day ${end}`]));
+  const poc = (t: number, day: boolean) => 98_800 + ((t / 30) % 100) + (day ? 0.5 : 0);
+  const pocs = () =>
+    page.evaluate(() => {
+      const chart = window.__adlCharts?.["5m"];
+      return chart ? [chart.volumeProfile().poc, chart.dayVolumeProfile().poc] : null;
+    });
+  await expect.poll(pocs).toEqual([poc(T + 3000, false), poc(T + 3000, true)]);
+  // When the playback goes back to 10:15:00 BRT, both are read again as of then
+  await page.getByTestId("playback-prev-event").click();
+  await page.getByTestId("playback-prev-event").click();
+  await expect(page.getByTestId("playback-time")).toHaveText("10:15:00 BRT");
+  await expect.poll(pocs).toEqual([poc(T + 900, false), poc(T + 900, true)]);
+  expect(asked).toEqual(expect.arrayContaining([`swing ${iso(T + 900)}`, `day ${iso(T + 900)}`]));
+  // the replayed DOM draws the day's (its saved span), with its POC line, as of then
+  await expect(page.getByTestId("head-vp")).toHaveAttribute("data-span", "day");
+  await expect(page.locator('[data-testid="ladder-vp"][data-marks~="POC"]').first()).toBeVisible();
+  // never a read for each frame: one per 30 s step reached
+  expect(new Set(asked).size).toBe(asked.length);
+});
