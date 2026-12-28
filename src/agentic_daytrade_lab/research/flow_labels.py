@@ -18,7 +18,7 @@ The snapshot's columns, for the owner's breakout hypothesis ("the big players' T
 tape agreeing, with the DOM running like crazy, sign a breakout and its direction"):
 
     snapshot_price                     the last traded price
-    snapshot_flow_age_s                the flow feed's age (C10: <= 1 s; `stale` above)
+    snapshot_flow_age_s                the flow feed's age (C10: <= 1.5 s; `stale` above)
     snapshot_aggression_{buy,sell}_btc the Flow card's decayed meter, both tapes together
     snapshot_gate_min_ratio, _gate_side the entries' gate (read only) and the side that met it
     snapshot_big_{min,buy,sell,net}_btc   the big players' tape, last 5 min, orders >= min

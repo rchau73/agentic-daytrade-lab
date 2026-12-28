@@ -2639,7 +2639,7 @@ class FlowLabelSnapshot(_Model):
     price: FiniteFloat | None = None
     """The last traded price."""
     flow_age_s: FiniteFloat | None = None
-    """The flow feed's age (C10 wants at most 1 s)."""
+    """The flow feed's age (C10 wants at most 1.5 s)."""
     aggression_buy_btc: FiniteFloat | None = None
     aggression_sell_btc: FiniteFloat | None = None
     """The Flow card's aggression meter, each side, BTC: decayed (the page's half-life), every
@@ -2879,7 +2879,7 @@ class FlowStateNow(_Model):
     """`GET /api/flow-state` (#325): both directions' flow state from the recorder's last seconds.
 
     `newest_end` is the end of the newest flow second read (null: none recorded); `stale` is
-    true when it is more than 1 s old (C10), or missing. A direction is null when its window
+    true when it is more than 1.5 s old (C10), or missing. A direction is null when its window
     has too few known seconds to be read (a gap stays a gap). The page shows the open trade's
     side, or both when flat."""
 

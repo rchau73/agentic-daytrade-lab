@@ -156,7 +156,8 @@ def test_a_row_without_a_book_reads_no_dom_and_no_price() -> None:
     state = stale.state("buy")
     assert state is not None
     assert not state.stale(T0 + 20 * S, DEFAULT_FLOW_STATE)
-    assert state.stale(T0 + 20 * S + timedelta(seconds=1.5), DEFAULT_FLOW_STATE)  # C10
+    assert not state.stale(T0 + 20 * S + timedelta(seconds=1.5), DEFAULT_FLOW_STATE)  # C10: 1.5 s
+    assert state.stale(T0 + 20 * S + timedelta(seconds=1.6), DEFAULT_FLOW_STATE)
 
 
 def test_rows_already_read_are_not_read_twice() -> None:

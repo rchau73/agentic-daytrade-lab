@@ -145,9 +145,9 @@ def test_stale_features() -> None:
     """Given the last feature row is 1.2 s old at now,
     then its age reads 1.2 s and C10 refuses an entry that relies on it."""
     (row,) = flow_features([trade(0.5, 1, Side.BUY)], [], now=at(1))
-    now = row.end + timedelta(seconds=1.2)
+    now = row.end + timedelta(seconds=1.7)  # C10's flow limit is 1.5 s (2026-12-28)
     age = flow_age(row.end, now)
-    assert age == timedelta(seconds=1.2)
+    assert age == timedelta(seconds=1.7)
 
     def entry(flow: timedelta | None) -> Allowed | Refused:
         ages = {"candles_30s": timedelta(0), "walls": timedelta(0)}

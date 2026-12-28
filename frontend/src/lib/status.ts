@@ -7,7 +7,7 @@ import type { Freshness, Link } from "./market";
 import { clock, dayTime, utcExact, ZONE_LABEL } from "./time";
 
 /** C10's limits (src/agentic_daytrade_lab/trading/constitution.py, max_data_age), seconds. */
-export const LIMITS = { candles_30s: 45, walls: 120, flow: 1 } as const;
+export const LIMITS = { candles_30s: 45, walls: 120, flow: 1.5 } as const;
 export type Feed = keyof typeof LIMITS;
 
 export type ChipState = "ok" | "warn" | "stale";

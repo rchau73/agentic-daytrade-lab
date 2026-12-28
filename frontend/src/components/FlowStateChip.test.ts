@@ -73,7 +73,7 @@ describe("the flow state's text", () => {
     expect(chipText("sell", NOW.sell)).toBe("Short · Against");
     const title = evidenceTitle("sell", NOW.sell, true);
     expect(title.split("\n")[0]).toBe("Short: Against (score -0.76)");
-    expect(title).toContain("stale: the newest flow second is older than 1 s");
+    expect(title).toContain("stale: the newest flow second is older than 1.5 s");
     expect(title).toContain("shadow: no order reads it");
   });
 
