@@ -211,6 +211,38 @@ class Adoption:
     since_ms: int
 
 
+@dataclass(frozen=True)
+class Reconciliation:
+    """What a start, a resume or a reconnect read on the exchange and did about it (#393): the
+    journal's `reconciled` part. `orders` are the open orders' labels (an order with none by
+    its id); `fills` the account's trades replayed; `sent` the stops placed or changed to match
+    ("place <label>", "edit <label>", "cancel <label>")."""
+
+    position: float
+    orders: tuple[str, ...] = ()
+    fills: tuple[str, ...] = ()
+    sent: tuple[str, ...] = ()
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "position": self.position,
+            "orders": list(self.orders),
+            "fills": list(self.fills),
+            "sent": list(self.sent),
+        }
+
+
+def order_names(orders: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The open orders as the journal names them: their label, else their id."""
+    return tuple(str(o.get("label") or o.get("order_id")) for o in orders)
+
+
+def action_names(actions: Iterable["Action"]) -> tuple[str, ...]:
+    """What a reconciliation sent, one word and the stop's label each."""
+    verbs = {"PlaceStop": "place", "EditStop": "edit", "CancelStop": "cancel"}
+    return tuple(f"{verbs[type(a).__name__]} {a.label}" for a in actions)
+
+
 @dataclass
 class Stop:
     label: str
@@ -523,7 +555,9 @@ class ExecutionState:
         halts it, as `on_order` does.
         """
         for order in open_orders:
-            self.on_order(order)  # what it asks for is decided below, with the exchange's prices
+            # linked only: what it asks for is decided below, with the exchange's prices. A
+            # protection here would mark a stop cancelled or moved that is never sent (#393)
+            self._on_order(order, protect=False)
         actions: list[Action] = []
         for entry in self.entries.values():
             stop = entry.stop
@@ -738,6 +772,11 @@ class ExecutionState:
 
     def on_order(self, order: Mapping[str, Any]) -> list[Action]:
         """One order object: an answer to buy/sell/edit, or a `user.orders.*.raw` update."""
+        return self._on_order(order, protect=True)
+
+    def _on_order(self, order: Mapping[str, Any], protect: bool) -> list[Action]:
+        """`on_order`; with `protect` False the order is only linked (a restart's adoption):
+        its slice's stop is decided afterwards, from what the exchange holds."""
         if order.get("instrument_name", self.instrument) != self.instrument:
             return []
         order_id = str(order["order_id"])
@@ -762,7 +801,7 @@ class ExecutionState:
             if state:
                 entry.order_states[order_id] = state
             entry.filled_by_orders[order_id] = filled
-            return self._protect(entry)
+            return self._protect(entry) if protect else []
         entry = self.entries[label.removesuffix(STOP_SUFFIX)]
         stop = entry.stop
         assert stop is not None
@@ -781,7 +820,7 @@ class ExecutionState:
         if state == "rejected":
             self.halt(f"protective stop {stop.label} rejected by the exchange", stop=stop.label)
             return []
-        return self._protect(entry)
+        return self._protect(entry) if protect else []
 
     def on_trade(self, trade: Mapping[str, Any]) -> list[Action]:
         """One of the account's own trades (`user.trades.*.raw`, or an order's answer)."""

@@ -89,7 +89,9 @@ class TakenOver:
     by: str
     position: exits.Position | None = field(default=None, compare=False)
     """The trade as the bot's exits held it at the takeover, before any change of the owner's:
-    where the bot-path shadow starts (`shadow/takeover_path_live.py`). None after a restart."""
+    where the bot-path shadow starts (`shadow/takeover_path_live.py`). After a restart it is
+    rebuilt from the exchange and the `takeover` line's stops when nothing filled since
+    (`Bot._takeover_position`, #393); else None."""
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "TakenOver":

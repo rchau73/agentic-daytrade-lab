@@ -3,11 +3,14 @@
 No network. It answers the methods the client may call, keeps a position and open orders, and
 lets a test play the exchange: trigger a stop-limit (under a NEW order id, as Deribit does),
 fill it in parts, push any message, or drop the connection. Every request is recorded.
+A crash test (#393) kills the bot the moment it sends a chosen request (`kill_on`): the exchange
+applies it, its answer goes nowhere, and nothing the dead process sends after reaches it.
 The credentials the tests use are made up.
 """
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import count
 from typing import Any
@@ -39,9 +42,16 @@ class FakeConnection:
     async def send(self, message: str) -> None:
         if self.closed:
             raise ConnectionError("closed")
+        if self.exchange.killed:
+            return  # the process is dead: nothing it would send reaches the exchange
         body = json.loads(message)
         self.exchange.requests.append(Request(body["method"], body["params"], message))
         reply = self.exchange.answer(body["method"], body["params"])
+        kill_on = self.exchange.kill_on
+        if kill_on is not None and kill_on(body["method"], body["params"]):
+            self.exchange.kill_on = None
+            self.exchange.killed = True  # applied on the exchange; the answer goes nowhere
+            return
         if reply is None:
             return
         if isinstance(reply, Error):
@@ -106,6 +116,11 @@ class FakeDeribit:
     has not processed yet): with `reduce_only_check`, it takes room from the position."""
     refuse_stops: int = 0
     """The next stop-market placements refused (`INVALID_REDUCE`)."""
+    kill_on: Callable[[str, dict[str, Any]], bool] | None = None
+    """#393: the bot dies the moment it sends a request this matches (method, params): the
+    exchange applies it and the answer is lost, as a SIGKILL or a power cut right after a send."""
+    killed: bool = False
+    """Set by `kill_on`: until the test clears it, nothing more the bot sends arrives."""
     _ids: Any = field(default_factory=lambda: count(1000))
 
     async def connect(self, url: str) -> FakeConnection:

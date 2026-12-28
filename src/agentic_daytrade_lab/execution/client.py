@@ -68,6 +68,9 @@ from agentic_daytrade_lab.execution.state import (
     Fill,
     PlaceExit,
     PlaceStop,
+    Reconciliation,
+    action_names,
+    order_names,
     position_size,
     startup_refusal,
 )
@@ -274,6 +277,8 @@ class DeribitOrderClient:
         self.reconnects = 0
         self.unseen: tuple[str, ...] = ()
         """#398: the adopted entries `resume` closed: not on the exchange, never filled."""
+        self.reconciliation: Reconciliation | None = None
+        """What the last start or resume read on the exchange and did (#393): the journal's."""
 
     def __repr__(self) -> str:
         return (
@@ -302,6 +307,7 @@ class DeribitOrderClient:
         size = await self.exchange_position()
         orders = await self.open_orders()
         refusal = startup_refusal(self.instrument, size, orders)
+        self.reconciliation = Reconciliation(size, order_names(orders))
         if refusal is not None:
             self.state.halt(refusal)
             log.error("%s", refusal)
@@ -324,6 +330,10 @@ class DeribitOrderClient:
         start as `start` does. The stops still needed are placed; nothing else is sent.
         """
         await self._open()
+        size: float | None = None
+        orders: list[dict[str, Any]] = []
+        replayed: list[str] = []
+        actions: list[Action] = []
         try:
             self.state.adopt(adoption)
             adopted = adopted_prefixes(adoption)
@@ -336,15 +346,24 @@ class DeribitOrderClient:
                     # trade's, and not foreign either. The position check still sees the account.
                     log.info("resume: trade %s belongs to an earlier trade", trade["trade_id"])
                     continue
+                replayed.append(str(trade["trade_id"]))
                 self.state.on_trade(trade)  # replayed: the stops are decided with the orders
-            actions = self.state.adopt_orders(await self.open_orders())
+            orders = await self.open_orders()
+            actions = self.state.adopt_orders(orders)
             # #398: an entry neither resting nor filled is closed, not "sending" forever
             self.unseen = tuple(self.state.close_unseen(NOT_AT_RESTART))
             refusal = self.state.halted
             if refusal is None:
-                refusal = self.state.check_position(await self.exchange_position())
+                size = await self.exchange_position()
+                refusal = self.state.check_position(size)
         except ValueError as error:
             refusal = str(error)
+        self.reconciliation = Reconciliation(
+            self.state.position if size is None else size,
+            order_names(orders),
+            tuple(replayed),
+            action_names(actions),
+        )
         if refusal is not None:
             reason = f"refusing to trade: {refusal}; it is not what the bot's journal holds"
             self.state.halted, self.state.halt_cause = reason, "other"
