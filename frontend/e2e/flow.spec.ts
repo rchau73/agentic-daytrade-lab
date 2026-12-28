@@ -130,8 +130,8 @@ test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped
   expect(tape.x + tape.width).toBeGreaterThan(1600 - 20);
 
   // #348: the columns are Bid | Price | Ask | the memory mark, and 5 USD is the default group;
-  // #390: the VP · Δ day column first, the +/− 5m pair (Right 1, Right 2) after the mark
-  await expect(page.getByTestId("ladder").locator("thead th")).toHaveText(["VP · Δ day", "Bid", "Price", "Ask", "Level memory", "+/− 5m", /Shadow/]);
+  // #390: the VP · Δ column first (#396: Swing by default), the +/− 5m pair (Right 1, Right 2) after the mark
+  await expect(page.getByTestId("ladder").locator("thead th")).toHaveText([/^(VP · Δ Swing|Swing|S|)$/, "Bid", "Price", "Ask", "Level memory", "+/− 5m", /Shadow/]);
   const fiveUsd = page.getByRole("button", { name: "5", exact: true });
   await expect(fiveUsd).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "10", exact: true }).click();
@@ -341,18 +341,38 @@ test("Scenario: no key", async ({ page }) => {
 // --- #113: aggregated prints, tapes sized in rows, the meter, the ladder ----------------------
 
 test("the tapes show at least 15 and 30 rows, at a height that does not shrink or grow", async ({ page }) => {
-  const flow = await open(page, 1600);
+  // #397: where no panel sizes them (the phone), the #113 boxes of 15 and 30 rows; in the
+  // Cockpit's grid each box is as tall as its panel (e2e/tapeFit.spec.ts), still in whole rows
+  const flow = await open(page, 390);
   const big = page.getByTestId("tape-big");
   await expect(big.locator("tbody tr")).toHaveCount(2); // 7.5 and 2.0 at the new 1 BTC default
   const rowHeight = await big.locator("tbody tr").first().evaluate((el) => el.getBoundingClientRect().height);
   const height = (id: string) => page.getByTestId(id).evaluate((el) => el.clientHeight);
   const bigBox = await height("tape-big-box");
-  const smallBox = await height("tape-small-box");
   // a header row and 15 (30) rows
   expect(bigBox).toBeGreaterThanOrEqual(16 * rowHeight);
   expect(bigBox).toBeLessThan(17 * rowHeight);
+  // Many more prints: the box keeps its height and scrolls
+  flow.at(-1)!.send(envelope("trade", { trades: Array.from({ length: 40 }, (_, i) => print(`m${i}`, 2 + i)) }));
+  await expect(big.locator("tbody tr")).toHaveCount(42);
+  expect(await height("tape-big-box")).toBe(bigBox);
+  await page.getByRole("tab", { name: "0.1–1 BTC" }).click();
+  const smallBox = await height("tape-small-box");
   expect(smallBox).toBeGreaterThanOrEqual(31 * rowHeight);
   expect(smallBox).toBeLessThan(32 * rowHeight);
+});
+
+test("in the Cockpit the tapes' boxes keep their height as prints come, in whole rows", async ({ page }) => {
+  const flow = await open(page, 1600);
+  const big = page.getByTestId("tape-big");
+  await expect(big.locator("tbody tr")).toHaveCount(2);
+  const height = (id: string) => page.getByTestId(id).evaluate((el) => el.clientHeight);
+  const bigBox = await height("tape-big-box");
+  const smallBox = await height("tape-small-box");
+  // the rows the box shows whole under its header row (by its fractional height: clientHeight rounds)
+  const exact = (id: string) => page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().height);
+  await expect(page.getByTestId("tape-big-box")).toHaveAttribute("data-rows", String(Math.floor((await exact("tape-big-box")) / 20) - 1));
+  await expect(page.getByTestId("tape-small-box")).toHaveAttribute("data-rows", String(Math.floor((await exact("tape-small-box")) / 20) - 1));
   // Many more prints: the boxes keep their height and scroll
   flow.at(-1)!.send(envelope("trade", { trades: Array.from({ length: 40 }, (_, i) => print(`m${i}`, 2 + i)) }));
   await expect(big.locator("tbody tr")).toHaveCount(42);

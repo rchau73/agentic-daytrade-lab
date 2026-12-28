@@ -2,8 +2,8 @@
 // words (the header's legend and the tooltip).
 import { describe, expect, it } from "vitest";
 import type { VolumeProfileData } from "../schema";
-import { anchorText, positionText, profileLegend, profileTooltip } from "../lib/volumeProfile";
-import { anchorMark, buildProfile, EMPTY_PROFILE } from "./volumeProfile";
+import { anchorText, dayLegend, positionText, profileLegend, profileTooltip } from "../lib/volumeProfile";
+import { anchorMark, buildProfile, EMPTY_DAY_PROFILE, EMPTY_PROFILE, profileLines, profileSlots } from "./volumeProfile";
 
 const PROFILE: VolumeProfileData = {
   asset: "BTC",
@@ -91,5 +91,41 @@ describe("the anchor's line on a chart's time axis (#257)", () => {
     expect(anchorMark(801, 800)).toBe("right");
     expect(anchorMark(null, 800)).toBeNull();
     expect(anchorMark(Number.NaN, 800)).toBeNull();
+  });
+});
+
+describe("#396: the day's profile beside the anchored one, and their lines", () => {
+  it("gives each profile its POC, VAH and VAL lines, high first", () => {
+    const model = buildProfile(PROFILE, true);
+    expect(model.kind).toBe("swing");
+    expect(model.lines).toEqual([
+      { mark: "VAH", price: 47_538 },
+      { mark: "POC", price: 47_504.75 },
+      { mark: "VAL", price: 47_481 },
+    ]);
+    expect(profileLines({ poc: 1, va_low: null, va_high: null })).toEqual([{ mark: "POC", price: 1 }]);
+  });
+
+  it("draws the day's profile with no node band and no anchor line", () => {
+    const day = buildProfile({ ...PROFILE, anchor_kind: "day open", anchor_time: "2026-12-22T00:00:00.000Z" }, true, "day");
+    expect(day.kind).toBe("day");
+    expect(day.node).toBeNull();
+    expect(day.anchor).toBeNull();
+    expect(day.lines.map((l) => l.mark)).toEqual(["VAH", "POC", "VAL"]);
+    expect(buildProfile(PROFILE, false, "day")).toBe(EMPTY_DAY_PROFILE);
+  });
+
+  it("puts one profile in the full slot, and both side by side with Both", () => {
+    expect(profileSlots("swing").swing).toEqual({ offset: 0, share: 0.22 });
+    expect(profileSlots("day").day).toEqual({ offset: 0, share: 0.22 });
+    const both = profileSlots("both");
+    // the swing's at the right edge, the day's just left of it: they never overlap
+    expect(both.swing.offset).toBe(0);
+    expect(both.day.offset).toBeGreaterThanOrEqual(both.swing.offset + both.swing.share);
+  });
+
+  it("words the day's legend", () => {
+    expect(dayLegend({ ...PROFILE, node_low: null, node_high: null })).toBe("Day VP · POC 47,504.8 · VA 47,481.0–47,538.0");
+    expect(dayLegend(null)).toBeNull();
   });
 });
