@@ -55,6 +55,7 @@ The agents run unattended within these limits, all settings (`.env.example`):
 | WIP limit | `ADL_WIP_LIMIT` (2) | At most this many `agent:free` cards In progress. The board column is the lock: a card In progress is never picked twice. |
 | Run budget | `ADL_RUN_TOKEN_BUDGET` (50,000) | Tokens of one run (one LangGraph thread), from each reply's usage metadata. At the budget the run stops **before** its next model call, the card goes to **Blocked** with the spend, and no further call is made. |
 | Day budget | `ADL_DAY_TOKEN_BUDGET` (1,000,000) | All runs in one UTC day. Spent: runs stop the same way and the scheduler starts nothing until 00:00 UTC. |
+| Load guard | `ADL_SCHEDULE_MAX_LOAD` (8) | No card starts while the 5-minute load is over this, or while `scripts/deploy.sh guard` says busy (a trade open, the price at a wall) or cannot answer: it fails closed. A run that starts is niced (`os.nice(19)`), with every child. The owner, 2026-12-28. |
 | Provider quota | `ADL_PROVIDER_DAY_TOKENS` (`{"groq": 200000}`) | A provider at its own daily quota is skipped in its tier and the next one answers; Ollama, local, has none (ADR 0004). |
 | Premium runs | `ADL_PREMIUM_ENABLED` (false), `ADL_PREMIUM_RUNS_PER_DAY` (2) | Claude Code runs a UTC day, after the free models fail (#31). Off by default. At the cap the card goes to **Blocked** with the reason and no Claude call is made. |
 | Traces | `ADL_LANGFUSE_PUBLIC_KEY`, `ADL_LANGFUSE_SECRET_KEY`, `ADL_LANGFUSE_BASE_URL` | Optional Langfuse traces of every node and model call (extra `langfuse`). Unset: nothing is sent. |
@@ -62,7 +63,7 @@ The agents run unattended within these limits, all settings (`.env.example`):
 The spend lives in the checkpoint database (`.adl/checkpoints.sqlite`, tables `adl_token_usage` and `adl_budget_stops`).
 Aider's and Claude Code's own calls (the coding step) are not metered: only the orchestrator's. The premium step is capped by runs, not tokens.
 
-**Scheduler.** GitHub events (`adl-poll`) are the main trigger; `adl-schedule once` is the safety net: it starts the top Ready card when a slot is free and today's budget is not spent.
+**Scheduler.** GitHub events (`adl-poll`) are the main trigger; `adl-schedule once` is the safety net: it starts the top Ready card when a slot is free, today's budget is not spent and the machine is quiet (the load guard above).
 Run it every 30 minutes from the clone with cron (the owner installs it; nothing in the repository does):
 
 ```cron
