@@ -92,8 +92,9 @@ def test_the_flow_check_reads_what_the_flow_store_writes(tmp_path: Path) -> None
     store = FlowStore(tmp_path)
     store.write_latest("BTC-PERPETUAL", NOW, NOW)
     assert health.flow_last_end(tmp_path, "BTC-PERPETUAL") == NOW
-    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1)) == 0
-    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1.2)) == 1
+    # C10's flow limit, 1.5 s since 2026-12-28 (was 1 s).
+    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1.5)) == 0
+    assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1.7)) == 1
 
 
 def test_the_health_module_stays_light() -> None:

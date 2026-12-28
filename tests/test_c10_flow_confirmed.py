@@ -1,11 +1,12 @@
 """PRD v3.47 (decisions/2026-12-28-c10-flow-age.md): C10's flow age is the time since the
 recorder last confirmed it was up to date with the exchange.
 
-"1. The limit stays at 1 s. 2. The age becomes the time since the recorder last confirmed it is
-up to date with the exchange. The confirmation is written several times a second, while the
-stream is connected and its messages are current. 3. A stalled stream still goes stale within
-1 s. That covers a lost connection, the recorder behind, or a gap in the book's sequence. A
-quiet market with no trades is a fresh reading, as today. 4. The per-second rows are unchanged."
+"1. The limit goes from 1 s to 1.5 s. 2. The age becomes the time since the recorder last
+confirmed it is up to date with the exchange. The confirmation is written several times a
+second, while the stream is connected and its messages are current. 3. A stalled stream still
+goes stale within the limit (1.5 s). That covers a lost connection, the recorder behind, or a
+gap in the book's sequence. A quiet market with no trades is a fresh reading, as today. 4. The
+per-second rows are unchanged."
 
 The recorder runs on a fake stream and a fake clock; its waits only yield, so the test moves
 the clock and lets the ticker and the confirmation run. No network, no real waits.

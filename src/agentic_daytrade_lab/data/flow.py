@@ -200,10 +200,10 @@ def confirmation(
 
     It is the exchange's timestamp of the newest message read, so the age counts from what the
     exchange last said: a stream that stalls (a lost connection, or the recorder behind on its
-    messages) goes stale exactly 1 s after its last message. Not confirmed while the book is not
-    known (a sequence gap, until the next snapshot) or before the first row. Capped at the next
-    row's due end, so a ticker that stops closing seconds goes stale too, and at `now`, so a
-    clock a few ms behind the exchange never gives a time in the future.
+    messages) goes stale exactly C10's limit (1.5 s) after its last message. Not confirmed
+    while the book is not known (a sequence gap, until the next snapshot) or before the first
+    row. Capped at the next row's due end, so a ticker that stops closing seconds goes stale
+    too, and at `now`, so a clock a few ms behind the exchange never gives a time in the future.
     """
     if newest_event is None or last_end is None or not book_ok:
         return None

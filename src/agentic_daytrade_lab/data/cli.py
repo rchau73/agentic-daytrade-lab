@@ -635,7 +635,8 @@ async def record_flow(
     - Every 250 ms (`CONFIRM_EVERY`) `latest.json` also gets `confirmed`: up to when the recorder
       is up to date with the exchange (`flow.confirmation`, the newest message's exchange time).
       C10's age counts from it (PRD v3.47), so the one-second step of the rows no longer reads
-      as a delay; a lost connection, a book gap or the recorder behind still goes stale in 1 s.
+      as a delay; a lost connection, a book gap or the recorder behind still goes stale within
+      C10's limit (1.5 s).
     - Rows and raw messages are written to Parquet once a minute; a crash loses at most that.
       The last 2 minutes of rows are also rewritten every second (`recent.parquet`, #109).
     - A book sequence gap (a missed change) drops the connection and subscribes again, since
