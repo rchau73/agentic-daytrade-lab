@@ -97,6 +97,7 @@ export interface FreshnessData {
   since: string;
   flow_feed: FlowFeed | null;
   disk: DiskData | null;
+  candle_gap: CandleGapData | null;
 }
 
 /** The free space of the data volume (#240), read by the monitor on its own mount. */
@@ -104,6 +105,13 @@ export interface DiskData {
   free_gb: number;
   total_gb: number;
   state: DiskState;
+}
+
+/** The newest hole in the recorder's 30 s candles of the last 24 h (#294). */
+export interface CandleGapData {
+  start: string;
+  end: string;
+  seconds: number;
 }
 
 /** One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high]. */

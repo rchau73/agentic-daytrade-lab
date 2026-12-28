@@ -61,6 +61,9 @@ class Candle:
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
+Window = tuple[datetime, datetime]
+"""[start, end): a time the feed was lost and its trades are not known (#294)."""
+
 
 def bucket_start(time: datetime, interval: timedelta) -> datetime:
     """The start of the UTC-aligned bucket that holds `time` (12:00:29 → 12:00:00 for 30 s)."""
@@ -69,14 +72,21 @@ def bucket_start(time: datetime, interval: timedelta) -> datetime:
     return EPOCH + buckets * interval
 
 
-def build_candles(trades: Iterable[Trade], interval: timedelta, now: datetime) -> list[Candle]:
+def build_candles(
+    trades: Iterable[Trade],
+    interval: timedelta,
+    now: datetime,
+    missing: Sequence[Window] = (),
+) -> list[Candle]:
     """Closed candles from trades, oldest first.
 
     - A trade belongs to the bucket that contains its time; the bucket's end is exclusive.
     - Only candles that ended at or before `now` are returned: a candle still forming is never
       shown to a decision.
     - A bucket without trades between two traded ones becomes a no-trade candle at the previous
-      close, so a 30-second series has no holes.
+      close, so a 30-second series has no holes while the trades are known to be complete.
+    - Except inside `missing` (#294): a time the feed was lost. A bucket there without trades is
+      not known to have had none, so it is left out (missing, never a flat filler).
     - Block trades and combo legs are priced off the book: they never set a price or aggressor
       volume and are counted in `off_book_volume` only (in the first checks, a 41M USD block 60 USD
       under the market set a false low, and a futures-spread leg a false close).
@@ -91,9 +101,16 @@ def build_candles(trades: Iterable[Trade], interval: timedelta, now: datetime) -
         else:
             book.append(trade)
     candles = _from_book(book, interval, now)
+    if missing:
+        candles = [c for c in candles if c.trades or not overlaps(c, missing)]
     return [
         replace(c, off_book_volume=blocks[c.start]) if c.start in blocks else c for c in candles
     ]
+
+
+def overlaps(candle: Candle, windows: Sequence[Window]) -> bool:
+    """Whether the candle's [start, end) shares any time with one of `windows`."""
+    return any(candle.start < end and start < candle.end for start, end in windows)
 
 
 def _from_book(trades: list[Trade], interval: timedelta, now: datetime) -> list[Candle]:

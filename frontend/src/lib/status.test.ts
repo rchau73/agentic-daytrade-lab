@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FreshnessMessage } from "../schema";
 import { freshness } from "./fixtures";
 import type { Freshness, Link } from "./market";
-import { diskView, formatAge, streamView } from "./status";
+import { diskView, formatAge, gapView, streamView } from "./status";
 
 const OPEN: Link = { state: "open", attempt: 0, retryAt: null, lostAt: null, refused: null };
 
@@ -84,4 +84,19 @@ it("formats ages", () => {
   expect(formatAge(0.42)).toBe("0.4 s");
   expect(formatAge(38.2)).toBe("38 s");
   expect(formatAge(600)).toBe("10 min");
+});
+
+describe("the candle gap (#294)", () => {
+  it("no hole in the last 24 h: no line", () => {
+    expect(streamView(OPEN, fresh(), 0).gap).toBeNull();
+    expect(gapView(undefined)).toBeNull();
+  });
+
+  it("names the newest hole, its length and its times in BRT", () => {
+    const gap = { start: "2026-12-25T07:35:00.000Z", end: "2026-12-25T08:00:00.000Z", seconds: 1500 };
+    const view = streamView(OPEN, fresh({ candle_gap: gap }), 0).gap;
+    expect(view?.text).toBe("! Candle gap 25 min · 25/12 04:35–05:00 BRT");
+    expect(view?.title).toContain("never flat fillers");
+    expect(view?.title).toContain("2026-12-25 07:35:00.000 UTC");
+  });
 });

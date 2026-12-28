@@ -27,6 +27,7 @@ while connected. A lost connection, or a hung process, leaves the stamp to age.
 import argparse
 import json
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 from agentic_daytrade_lab.data import atomic
@@ -61,6 +62,38 @@ def candles_last_end(root: Path, instrument: str, now: datetime) -> datetime | N
                 newest: datetime = max(starts)
                 return newest.astimezone(UTC) + THIRTY_S
     return None
+
+
+GAP_WINDOW = timedelta(hours=24)
+"""How far back the monitor looks for a hole in the 30 s candles (#294)."""
+
+
+def candle_file_paths(root: Path, instrument: str, now: datetime) -> list[Path]:
+    """Yesterday's and today's 30 s candle files, oldest first (missing ones too)."""
+    base = root / "candles" / "interval=30s" / f"instrument={instrument}"
+    return [base / f"date={day}" / "part.parquet" for day in reversed(_today_and_yesterday(now))]
+
+
+def candle_holes(paths: list[Path]) -> list[tuple[datetime, datetime]]:
+    """Every hole in the 30 s candles of `paths` (#294): [the end of a candle, the start of the
+    next one) wherever the next one does not start where the last one ended. A hole is a time
+    the recorder's feed was lost and the backfill did not fill: since #294 it is never covered
+    with flat no-trade candles."""
+    starts: list[datetime] = []
+    for path in paths:
+        if path.exists():
+            column = atomic.read_parquet(path, columns=["start"]).column("start").to_pylist()
+            starts.extend(s.astimezone(UTC) for s in column)
+    starts.sort()
+    return [(a + THIRTY_S, b) for a, b in pairwise(starts) if b - a > THIRTY_S]
+
+
+def newest_candle_hole(
+    holes: list[tuple[datetime, datetime]], now: datetime, window: timedelta = GAP_WINDOW
+) -> tuple[datetime, datetime] | None:
+    """The newest hole that ended within `window` of `now`, or None."""
+    recent = [h for h in holes if h[1] > now - window]
+    return recent[-1] if recent else None
 
 
 def walls_last_time(root: Path, asset: str, now: datetime) -> datetime | None:

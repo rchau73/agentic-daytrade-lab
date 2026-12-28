@@ -69,6 +69,21 @@ def test_a_candle_still_forming_is_never_returned() -> None:
     assert [c.start for c in build_candles(trades, S30, now=at(60))] == [at(0), at(30)]
 
 
+def test_a_missing_window_gets_no_filler_candles() -> None:
+    """#294: while the feed was lost the empty buckets are not known to have had no trade, so
+    they are left out; the traded candles on both sides stay, and a quiet bucket outside the
+    window is still a no-trade candle."""
+    trades = [trade(5, 100), trade(95, 104), trade(185, 105)]
+    candles = build_candles(trades, S30, now=at(210), missing=[(at(5), at(95))])
+    assert [(c.start, c.trades) for c in candles] == [
+        (at(0), 1),
+        (at(90), 1),
+        (at(120), 0),
+        (at(150), 0),
+        (at(180), 1),
+    ]
+
+
 def test_empty_buckets_become_no_trade_candles_at_the_previous_close() -> None:
     candles = build_candles([trade(5, 100), trade(95, 104)], S30, now=at(120))
     assert [c.start for c in candles] == [at(0), at(30), at(60), at(90)]

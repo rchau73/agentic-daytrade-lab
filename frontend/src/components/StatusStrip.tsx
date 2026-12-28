@@ -263,7 +263,7 @@ const MEANING: Record<Exclude<RegimeTone, "unknown">, string> = {
 };
 
 /** The Data popover: one feed per row against its C10 limit, the server's clock, the flow's
- * channels and the disk when it is low. */
+ * channels, the disk when it is low and the newest candle gap of the last 24 h (#294). */
 function DataAge({ view }: { view: StreamView }) {
   return (
     <section aria-label="Data age" className="flex flex-col gap-1">
@@ -306,6 +306,11 @@ function DataAge({ view }: { view: StreamView }) {
       {view.disk && (
         <div className={`text-[12px] ${view.disk.state === "critical" ? "text-down-text" : "text-warn"}`} data-testid="disk" title={view.disk.title}>
           {view.disk.text}
+        </div>
+      )}
+      {view.gap && (
+        <div className="text-[12px] text-warn" data-testid="candle-gap" title={view.gap.title}>
+          {view.gap.text}
         </div>
       )}
       <p className="text-[11px] text-muted">The bot takes no entry on data older than its limit (C10).</p>

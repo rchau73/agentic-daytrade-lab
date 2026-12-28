@@ -48,6 +48,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agentic_daytrade_lab.analyst.report import ReportStore
 from agentic_daytrade_lab.bot.journal import BotJournal
+from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Trade
 from agentic_daytrade_lab.data.deribit import StreamState as OnStreamState
 from agentic_daytrade_lab.data.deribit import SubscriptionRefused
@@ -75,6 +76,7 @@ from agentic_daytrade_lab.monitor.schema import (
     AnalystReportList,
     BookMessage,
     BookTapeReplay,
+    CandleGapData,
     CandleHistory,
     DiskData,
     EntryGateData,
@@ -127,6 +129,8 @@ FeedKind = Callable[[], FlowFeed | None]
 """Which channels feed the flow now ("raw" or "100ms"); None: no flow stream."""
 DiskReader = Callable[[], DiskData | None]
 """The data volume's free space now (#240); None: it cannot be read."""
+GapReader = Callable[[datetime], CandleGapData | None]
+"""The newest hole in the 30 s candles at a time (#294); None: no hole, or it cannot be read."""
 RAW_PUBLISH_EVERY = 0.05
 """On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
 MEMORY_FLUSH_EVERY = 5.0
@@ -157,6 +161,34 @@ def no_flow() -> FlowFeed | None:
 
 def no_disk() -> DiskData | None:
     return None
+
+
+def no_gap(now: datetime) -> CandleGapData | None:
+    return None
+
+
+def gap_reader(root: Path, instrument: str) -> GapReader:
+    """The newest hole in the recorder's 30 s candles of the last 24 h (#294). The day files are
+    read again only when one changed (the recorder rewrites today's every 30 s): a few thousand
+    timestamps, not every second. A file that cannot be read is logged and gives no answer."""
+    cache: dict[str, Any] = {"key": None, "holes": []}
+
+    def read(now: datetime) -> CandleGapData | None:
+        paths = health.candle_file_paths(root, instrument, now)
+        try:
+            key = tuple((p, p.stat().st_mtime_ns, p.stat().st_size) for p in paths if p.exists())
+            if key != cache["key"]:
+                cache["holes"], cache["key"] = health.candle_holes(paths), key
+        except (OSError, ValueError):
+            log.exception("candle gap: cannot read %s", paths)
+            return None
+        hole = health.newest_candle_hole(cache["holes"], now)
+        if hole is None:
+            return None
+        start, end = hole
+        return CandleGapData(start=start, end=end, seconds=(end - start).total_seconds())
+
+    return read
 
 
 def disk_reader(root: Path) -> DiskReader:
@@ -200,8 +232,10 @@ class MarketService:
         trades: TradeJournal | None = None,
         disk: DiskReader = no_disk,
         manual: ManualPage | None = None,
+        gap: GapReader = no_gap,
     ) -> None:
         self.market = market
+        self._gap = gap
         self.manual = manual
         """The manual desk (#269): its routes, and its state pushed on `/ws/market`."""
         self._disk = disk
@@ -238,6 +272,7 @@ class MarketService:
                 since=stream.since,
                 flow_feed=self._flow_feed(),
                 disk=self._disk(),
+                candle_gap=self._gap(now),
             ),
         )
 

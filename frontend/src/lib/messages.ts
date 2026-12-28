@@ -124,8 +124,14 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
     (d.stream === "live" || d.stream === "reconnecting" || d.stream === "closed") &&
     typeof d.since === "string" &&
     (d.flow_feed === undefined || d.flow_feed === null || d.flow_feed === "raw" || d.flow_feed === "100ms") &&
-    (d.disk === undefined || d.disk === null || isDisk(d.disk))
+    (d.disk === undefined || d.disk === null || isDisk(d.disk)) &&
+    (d.candle_gap === undefined || d.candle_gap === null || isCandleGap(d.candle_gap))
   );
+}
+
+/** `freshness.candle_gap` (#294); an older server sends none. */
+function isCandleGap(d: unknown): boolean {
+  return isObject(d) && typeof d.start === "string" && typeof d.end === "string" && num(d.seconds);
 }
 
 /** `freshness.disk` (#240); an older server sends none. */

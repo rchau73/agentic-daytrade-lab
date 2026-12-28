@@ -332,6 +332,21 @@ test("Scenario: a stale feed is never hidden", async ({ page }) => {
   await expect(page.getByTestId("age-candles_30s")).toHaveAttribute("data-state", "ok");
 });
 
+test("Scenario: a candle gap shows in the Data popover (#294)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const sockets = await fakeServer(page);
+  await page.goto("/");
+  await expect(page.getByTestId("stream-state")).toContainText("Live");
+  // Given the recorder's 30 s candles have a 25-minute hole the backfill could not fill
+  const candle_gap = { start: "2026-12-18T13:35:00.000Z", end: "2026-12-18T14:00:00.000Z", seconds: 1500 };
+  sockets.at(-1)!.send(
+    envelope("freshness", { candles_30s: 5, walls: 30, flow: 0.2, flow_feed: "100ms", stream: "live", since: "2026-12-18T13:00:00.000Z", candle_gap }),
+  );
+  // Then the Data popover names it, its length and its times in BRT
+  await page.getByTestId("chip-data").click();
+  await expect(page.getByTestId("candle-gap")).toHaveText("! Candle gap 25 min · 18/12 10:35–11:00 BRT");
+});
+
 test("phone: the strip wraps with no horizontal scroll, the charts under it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime(NEGATIVE)] });
