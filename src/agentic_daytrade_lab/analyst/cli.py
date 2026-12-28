@@ -19,6 +19,10 @@ The owner's cases (#203, "I'd take this" on the monitor) are read from `--cases`
 (`--research-store`; `ADL_RESEARCH_STORE`, else `research-data`): each report carries them
 (`case_study.py`). No cases: the report has none.
 
+Each report also has the period's takeovers (PRD E9, `takeovers.py`): per taken-over bot trade,
+the owner's path beside the bot's own (its shadow from the takeover on), grouped by reason and
+setup; none in the period, no section.
+
 The week's report also has "BTC and markets" (#217): the regime and the flags of the week, from
 the summary `adl-research markets` keeps in the same research store (`cross_asset/`), read only,
 and the halving-cycle label (#232: the phase, the halving clock, the ETF era) from `cycle/`.
@@ -44,7 +48,8 @@ from agentic_daytrade_lab.analyst.report import (
     build_report,
     report_id,
 )
-from agentic_daytrade_lab.analyst.stats import statistics
+from agentic_daytrade_lab.analyst.stats import period_days, statistics
+from agentic_daytrade_lab.analyst.takeovers import read_takeovers
 from agentic_daytrade_lab.bot.journal import default_roots
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.monitor.books import BooksStore
@@ -102,6 +107,9 @@ def run_report(
         now,
         cases=study_cases(roots, asset),
         markets=markets(period, day, roots, now),
+        takeovers=read_takeovers(
+            roots.journal, asset, *period_days(period, day), BooksStore(roots.data)
+        ),
     )
     json_path, md_path = ReportStore(roots.reports).write(report)
     log.info("analyst: wrote %s and %s (check %s)", json_path, md_path, narrative.check)

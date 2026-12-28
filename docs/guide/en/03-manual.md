@@ -62,6 +62,7 @@ With Auto off and a bot trade open, the Bot trade chip shows "Take over…" unde
 - "Turn auto on" does not give the trade back. The bot takes no new entry until it closes.
 - The trade stays in the bot's book (its P&L counts for C3–C5, not for the manual limits). The kill switch and C9–C11 still close it.
 - The Performance page and the trade review show "taken over at HH:MM BRT".
+- From the takeover on, a shadow keeps managing a copy of the trade as the bot would have (its exits, its break-even stops, the runner; never an order). The nightly analyst's report then puts your path beside the bot's for each takeover: the P&L net of fees, the furthest the price went against it, the risk carried and the time, grouped by reason and setup.
 - Take over is grey, with the reason beside it, while the bot cannot hand the trade over: for example the kill switch is closing it, or the bot is not running.
 
 ## Limits {#limits}

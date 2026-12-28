@@ -32,7 +32,7 @@ it (`ManualDesk.context`).
 
 import contextlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, get_args
 
@@ -87,6 +87,9 @@ class TakenOver:
     reason: str
     note: str | None
     by: str
+    position: exits.Position | None = field(default=None, compare=False)
+    """The trade as the bot's exits held it at the takeover, before any change of the owner's:
+    where the bot-path shadow starts (`shadow/takeover_path_live.py`). None after a restart."""
 
     @classmethod
     def from_record(cls, record: dict[str, Any]) -> "TakenOver":
@@ -100,6 +103,16 @@ class TakenOver:
             note=str(note) if note else None,
             by=str(record.get("by") or "monitor"),
         )
+
+
+OWNER_CLOSE = "(taken over)"
+"""Ends the reason of the owner's Flatten in `OpenTrade.closes`: the bot-path shadow, which follows
+the bot's own close-alls (C3, C9, C11), leaves the owner's out (`owners_close`)."""
+
+
+def owners_close(reason: str) -> bool:
+    """A close of the taken-over trade the owner made (Flatten), not the bot's rules."""
+    return reason.endswith(OWNER_CLOSE)
 
 
 def clean_note(note: str | None) -> str | None:
@@ -178,7 +191,8 @@ class Takeover:
             steps_taken=trade.meta.steps_taken,
             consequence=CONSEQUENCE.format(trade=trade.trade),
         )
-        trade.taken_over = TakenOver(now, last, str(command.reason), note, command.by)
+        held = self.bot.position()
+        trade.taken_over = TakenOver(now, last, str(command.reason), note, command.by, held)
         await self._stop_working(trade, now)
         self.desk.dirty = True
         return str(trade.trade)
@@ -358,7 +372,7 @@ class Takeover:
         close: its fills and its `trade closed` stay in the bot's book)."""
         trade = self.trade()
         assert trade is not None
-        reason = f"flattened by the {command.by} (taken over)"
+        reason = f"flattened by the {command.by} {OWNER_CLOSE}"
         self._write(now, trade, "flatten", reason=reason, by=command.by)
         state = self.bot.client.state
         label = state.close_label(len(state.closes) + 1)
