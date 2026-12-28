@@ -180,7 +180,10 @@ test("Scenario: resize a column by its edge; the next one absorbs it; reload kee
   await page.mouse.down();
   await page.mouse.move(b.x + 400, b.y + b.height / 2, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(() => width(page, "bid")).toBeCloseTo(40, 0); // MIN_PX.bid
+  // its minimum, measured from the text in this browser's font (ladder-box's data-mins, column order)
+  const bidMin = Number((await page.getByTestId("ladder-box").getAttribute("data-mins"))!.split(",")[1]);
+  expect(bidMin).toBeGreaterThanOrEqual(30);
+  await expect.poll(() => width(page, "bid")).toBeCloseTo(bidMin, 0);
   await expect(bidHandle).toBeVisible();
   // a double-click on the edge puts the column back; "Reset widths" puts back all
   await page.getByRole("button", { name: "Resize VP · Δ day" }).dblclick();
@@ -215,9 +218,18 @@ async function cut(page: Page): Promise<string[]> {
   );
 }
 
-for (const width of [1600, 1366]) {
-  test(`the Cockpit's default DOM at ${width} px shows Bid, Price, Ask, Right 1 and Right 2 whole, the Shadow lane off`, async ({ page }) => {
+// The app ships no font: Inter if installed, else the system's, which differ by OS. Verdana has
+// the metrics of Linux's DejaVu Sans (the CI runner's, about 10 % wider than macOS's), so the
+// second run checks a wide font on any machine (on Linux without Verdana it is DejaVu Sans).
+const WIDE_FONT = 'html body { font-family: Verdana, "DejaVu Sans", sans-serif !important; }';
+for (const [width, font] of [[1600, ""], [1366, ""], [1600, WIDE_FONT], [1366, WIDE_FONT]] as const) {
+  test(`the Cockpit's default DOM at ${width} px shows Bid, Price, Ask, Right 1 and Right 2 whole, the Shadow lane off${font ? ", in a wide font" : ""}`, async ({ page }) => {
     // #390 (owner, 2026-12-28): the DOM 4 columns from 1600 px, 5 at 1280–1599 px
+    if (font) await page.addInitScript((css) => document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = css;
+      document.head.appendChild(style);
+    }), font);
     const flow = await open(page, width, 1000);
     await page.goto("/");
     await page.getByTestId("layers").click();

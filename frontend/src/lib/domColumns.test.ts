@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   columnsOf,
   defaultPx,
+  fitFont,
+  measuredMins,
+  minsAt,
   loadWidths,
   MIN_PX,
   moveEdge,
@@ -95,5 +98,33 @@ describe("the DOM's columns", () => {
     const storage = memoryStorage();
     storage.data[WIDTHS_KEY] = "not json";
     expect(loadWidths(storage, "panel:vp", 1)).toBeNull();
+  });
+
+  // the CI's Linux font is about 10 % wider than macOS's: the minimums come from the text itself
+  const mac = (text: string, weight: number) => text.length * (weight >= 600 ? 7.4 : 7) - (text.includes(",") || text.includes(".") ? 3 : 0);
+  const linux = (text: string, weight: number) => mac(text, weight) * 1.1;
+
+  it("measures each number column's minimum from its widest text, with the cell's padding", () => {
+    const mins = measuredMins(mac);
+    expect(mins.bid).toBe(Math.ceil(5 * 7.4 - 3)); // a bold "888.8"
+    expect(mins.price).toBe(Math.ceil(6 * 7.4 - 3 + 4)); // a semibold "88,888", 2 px a side
+    expect(mins.r1).toBe(Math.ceil(6 * 7 - 3 + 2));
+    expect(mins.mark).toBe(MIN_PX.mark); // not text: as before
+    expect(measuredMins(linux).r1).toBeGreaterThan(mins.r1);
+  });
+
+  it("keeps 12 px when the minimums fit, and steps the font down by half pixels when not", () => {
+    const mins = measuredMins(mac);
+    const need = sum(columnsOf("none").map((c) => mins[c])) - MIN_PX.vp + 8; // the profile at its narrowest
+    expect(fitFont("none", need, mins)).toBe(12);
+    const wide = measuredMins(linux);
+    const size = fitFont("none", need, wide);
+    expect(size).toBeLessThan(12);
+    expect(size % 0.5).toBe(0);
+    // at that size the numbers fit the same ladder
+    const at = minsAt(wide, size);
+    expect(sum(columnsOf("none").map((c) => at[c])) - at.vp + 8).toBeLessThanOrEqual(need);
+    expect(fitFont("none", 50, wide)).toBe(10); // never under 10 px
+    expect(fitFont("none", 0, wide)).toBe(12); // not measured yet
   });
 });

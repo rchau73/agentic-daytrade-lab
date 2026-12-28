@@ -30,6 +30,11 @@ import {
   columnsOf,
   defaultCss,
   defaultPx,
+  fitFont,
+  FONT_PX,
+  measuredMins,
+  minsAt,
+  type MeasureText,
   KEY_STEP_PX,
   loadWidths,
   MIN_PX,
@@ -389,6 +394,7 @@ const NET_TITLE = `+/− 5m: BTC added minus pulled at each price in the last ${
  * double-click puts the column back to its default width. */
 function EdgeHandles({
   columns,
+  mins,
   px,
   onMove,
   onCommit,
@@ -401,9 +407,10 @@ function EdgeHandles({
   /** The widths to save. */
   onCommit: (px: number[]) => void;
   onReset: (index: number) => void;
+  /** Each column's minimum (px), in `columns`' order. */
+  mins: readonly number[];
 }) {
   const drag = useRef<{ index: number; pointer: number; startX: number; start: number[]; last: number[] } | null>(null);
-  const mins = columns.map((c) => MIN_PX[c]);
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>, index: number) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -459,6 +466,22 @@ function EdgeHandles({
   );
 }
 
+const COLUMN_IDS = Object.keys(MIN_PX) as ColumnId[];
+
+/** Measures text as the ladder draws it (its font, tabular figures) at 12 px: a hidden span in
+ * the ladder's box. */
+function textMeasure(box: HTMLElement): MeasureText {
+  return (text, weight) => {
+    const span = document.createElement("span");
+    span.textContent = text;
+    span.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:${FONT_PX}px;font-weight:${weight}`;
+    box.appendChild(span);
+    const width = span.getBoundingClientRect().width;
+    span.remove();
+    return width;
+  };
+}
+
 /** #390: the ladder's column widths: the owner's saved shares, else the defaults, and the
  * ladder's measured width (the handles' places). */
 function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | null) {
@@ -474,17 +497,27 @@ function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | 
     setDragging(null);
   }
   const [tablePx, setTablePx] = useState(0);
+  // the minimums measured from the text in the font this browser uses (it differs by OS)
+  const [measured, setMeasured] = useState<Record<ColumnId, number>>(MIN_PX);
   useEffect(() => {
     // the first observation comes at once: the ladder's width, then each change of it
     if (!box || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setTablePx(entry.contentRect.width);
+      if (!entry) return;
+      setTablePx(entry.contentRect.width);
+      setMeasured((current) => {
+        const next = measuredMins(textMeasure(box));
+        return COLUMN_IDS.every((id) => next[id] === current[id]) ? current : next;
+      });
     });
     observer.observe(box);
     return () => observer.disconnect();
   }, [box]);
+  const fontPx = fitFont(variant, tablePx, measured);
+  const mins = minsAt(measured, fontPx);
+  const minList = columns.map((c) => mins[c]);
   const shares = dragging ? toShares(dragging) : saved.shares;
-  const px = tablePx > 0 ? (shares ? shares.map((s) => s * tablePx) : defaultPx(variant, tablePx)) : null;
+  const px = tablePx > 0 ? (shares ? shares.map((s) => s * tablePx) : defaultPx(variant, tablePx, mins)) : null;
   const css = shares ? shares.map((s) => `${(s * 100).toFixed(3)}%`) : tablePx > 0 && px ? toShares(px).map((s) => `${(s * 100).toFixed(3)}%`) : defaultCss(variant);
   const commit = (next: number[] | null) => {
     const value = next === null ? null : toShares(next);
@@ -494,9 +527,9 @@ function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | 
   };
   const reset = (index: number) => {
     if (!px) return;
-    commit(resetColumn(px, index, defaultPx(variant, tablePx), columns.map((c) => MIN_PX[c])));
+    commit(resetColumn(px, index, defaultPx(variant, tablePx, mins), minList));
   };
-  return { columns, css, px, custom: saved.shares !== null, onMove: setDragging, commit, reset };
+  return { columns, css, px, fontPx, mins: minList, custom: saved.shares !== null, onMove: setDragging, commit, reset };
 }
 
 const noSubscribe = () => () => {};
@@ -815,9 +848,9 @@ export function BookColumn({
       {view.waiting !== null ? (
         <p className="mt-2 text-muted">{view.waiting}</p>
       ) : (
-        <div className="relative mt-1" ref={setLadderBox} data-testid="ladder-box">
-        {cols.px && <EdgeHandles columns={cols.columns} px={cols.px} onMove={cols.onMove} onCommit={cols.commit} onReset={cols.reset} />}
-        <table className="w-full table-fixed text-[12px]" data-testid="ladder" data-rows={rows}>
+        <div className="relative mt-1" ref={setLadderBox} data-testid="ladder-box" data-mins={cols.mins.join(",")}>
+        {cols.px && <EdgeHandles columns={cols.columns} mins={cols.mins} px={cols.px} onMove={cols.onMove} onCommit={cols.commit} onReset={cols.reset} />}
+        <table className="w-full table-fixed" style={{ fontSize: cols.fontPx }} data-testid="ladder" data-rows={rows} data-font={cols.fontPx}>
           <caption className="sr-only">
             Price ladder grouped by {view.group} USD: first the anchored volume profile with the day&apos;s delta per price,
             then bids, the price and asks, the 5-minute averages on their price, each level&apos;s memory mark, then the BTC

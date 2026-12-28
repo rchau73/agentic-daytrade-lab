@@ -92,7 +92,7 @@ BTC added minus pulled at each price in the last 5 minutes, one number per price
 Drag a column's edge in the header to resize it; the column next to it gives or takes the width, so the ladder keeps its size.
 Or focus the edge and press ← or → (4 px a press). Double-click an edge to put that column back; "Reset widths" puts back all of them.
 No column goes narrower than its numbers. The widths are kept on this device, apart for the Cockpit's DOM and the phone's.
-The Cockpit's DOM is 4 grid columns wide from 1600 px and 5 from 1280 px (about 236 and 254 px of ladder at 1600 and 1366 px): every number shows whole with the "Shadow" switch off. With it on, the profile and the Shadow lane get narrow first (at 1600 px a price can lose a pixel); widen the panel for more room.
+The Cockpit's DOM is 4 grid columns wide from 1600 px and 5 from 1280 px. Each number column is at least as wide as its widest number in the font your browser uses (fonts differ by system). When they do not all fit, the profile and the Shadow lane narrow first, then the ladder's text gets a little smaller (down to 10 px), so a number is never cut. Widen the panel for 12 px text with the "Shadow" switch on.
 
 ### Averages on the ladder {#averages}
 

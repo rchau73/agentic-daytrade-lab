@@ -21,9 +21,11 @@ export const COLUMN_NAME: Record<ColumnId, string> = {
   lane: "Shadow",
 };
 
-/** The narrowest a column goes (px): its widest usual text at 12 px with the cells' padding (a
- * bold "145.0" is 37 px, "98,620" 40 px (42 semibold), "+123.4" 40 px, with the padding), the memory mark's glyph, the lane's
- * glyph, the profile's bars. */
+/** The narrowest a column goes (px) when the text cannot be measured (tests without a canvas):
+ * the widest usual text at 12 px in macOS's system font with the cells' padding. On the page the
+ * minimums are measured from the text in the font the browser really uses (`measuredMins`):
+ * system fonts differ by OS (the app ships none: Inter, else the system's), and Linux's
+ * DejaVu Sans is about 10 % wider than macOS's. */
 export const MIN_PX: Record<ColumnId, number> = {
   vp: 16,
   bid: 40,
@@ -34,6 +36,51 @@ export const MIN_PX: Record<ColumnId, number> = {
   r2: 44,
   lane: 16,
 };
+
+/** The widest text each number column usually shows, how heavy, and its cell's padding (px):
+ * bold sizes of 100 BTC or more, a semibold price with an average tag, a six-character net;
+ * the padding is the cell's own (the width is rounded up to the pixel). */
+const SAMPLES: Partial<Record<ColumnId, { text: string; weight: number; pad: number }>> = {
+  bid: { text: "888.8", weight: 700, pad: 0 },
+  ask: { text: "888.8", weight: 700, pad: 2 },
+  price: { text: "88,888", weight: 600, pad: 4 },
+  r1: { text: "+888.8", weight: 400, pad: 2 },
+  r2: { text: "+888.8", weight: 400, pad: 2 },
+};
+
+/** Measures `text` at `weight` in the ladder's font at 12 px (px wide). */
+export type MeasureText = (text: string, weight: number) => number;
+
+/** The minimums measured from the text at 12 px, rounded up; the others as `MIN_PX`. */
+export function measuredMins(measure: MeasureText): Record<ColumnId, number> {
+  const out = { ...MIN_PX };
+  for (const [id, sample] of Object.entries(SAMPLES) as [ColumnId, { text: string; weight: number; pad: number }][]) {
+    out[id] = Math.ceil(measure(sample.text, sample.weight) + sample.pad);
+  }
+  return out;
+}
+
+/** The ladder's font size (px): 12, or as much smaller (to 10, in half pixels) as it takes for
+ * the number columns' minimums to fit the ladder with the profile and the lane at their
+ * narrowest. Text widths scale with the size; the mark, the profile and the lane do not. */
+export const FONT_PX = 12;
+export const MIN_FONT_PX = 10;
+export function fitFont(variant: Variant, tablePx: number, mins: Record<ColumnId, number>): number {
+  const columns = columnsOf(variant);
+  const scaled = columns.filter((id) => SAMPLES[id] !== undefined);
+  const text = scaled.reduce((a, id) => a + mins[id], 0);
+  const fixed = columns.filter((id) => SAMPLES[id] === undefined).reduce((a, id) => a + (SOFT[id] ?? mins[id]), 0);
+  if (tablePx <= 0 || text + fixed <= tablePx) return FONT_PX;
+  const size = Math.floor(((FONT_PX * (tablePx - fixed)) / text) * 2) / 2;
+  return Math.max(MIN_FONT_PX, Math.min(FONT_PX, size));
+}
+
+/** The minimums at a font size: the text columns' scale with it. */
+export function minsAt(mins: Record<ColumnId, number>, fontPx: number): Record<ColumnId, number> {
+  const out = { ...mins };
+  for (const id of Object.keys(SAMPLES) as ColumnId[]) out[id] = Math.ceil((mins[id] * fontPx) / FONT_PX);
+  return out;
+}
 
 /** Under the minimums these columns give way first, down to this (px): the profile's bars and
  * the Shadow lane read by their shape and glyph; the numbers need their width. */
@@ -64,9 +111,9 @@ const EXTRA: Record<Variant, Partial<Record<ColumnId, number>>> = {
  * Shadow lane at 1600 px: about 236 px for 260) first narrows the profile and the lane, then
  * shares what is left in proportion to the minimums: the numbers can lose a pixel or two
  * (their value in the cell's title). */
-export function defaultPx(variant: Variant, tablePx: number): number[] {
+export function defaultPx(variant: Variant, tablePx: number, minPx: Record<ColumnId, number> = MIN_PX): number[] {
   const columns = columnsOf(variant);
-  const mins = columns.map((id) => MIN_PX[id]);
+  const mins = columns.map((id) => minPx[id]);
   const sumMin = mins.reduce((a, b) => a + b, 0);
   if (tablePx < sumMin) {
     const soft = columns.map((id, i) => SOFT[id] ?? mins[i] ?? 0);
