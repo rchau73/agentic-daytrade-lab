@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     # Run controls (#32). The WIP limit: cards the free agents hold In progress at once; the
     # board column is the lock, so a card is never picked twice.
     wip_limit: int = Field(default=2, ge=0, le=10)
+    # The scheduler starts no card while the 5-minute load average is over this, or while the
+    # bot's guard says busy (a trade open, the price at a wall): the owner, 2026-12-28.
+    schedule_max_load: float = Field(default=8.0, gt=0)
     # Tokens (input + output, from each reply's usage metadata) one orchestrator run may spend,
     # and all runs together in one UTC day. A run at its budget stops before its next call.
     run_token_budget: int = Field(default=50_000, ge=0)
