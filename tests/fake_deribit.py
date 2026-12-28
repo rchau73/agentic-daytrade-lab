@@ -111,6 +111,9 @@ class FakeDeribit:
     (`INVALID_REDUCE`, code 11030) when it and the resting reduce-only limits of its side add up
     to more than the position; and when a fill shrinks the position, the resting ones beyond it
     are cancelled, oldest first, each pushed on the orders channel."""
+    average_price: float | None = None
+    """`private/get_position`'s `average_price` (#393): what a position found at start is
+    managed from; None: not given."""
     reduce_held: float = 0.0
     """USD of reduce-only orders the exchange still counts beyond the resting ones (a cancel it
     has not processed yet): with `reduce_only_check`, it takes room from the position."""
@@ -176,7 +179,12 @@ class FakeDeribit:
             return params["channels"]
         if method == "private/get_position":
             direction = "zero" if self.position == 0 else "buy" if self.position > 0 else "sell"
-            return {"instrument_name": INSTRUMENT, "size": self.position, "direction": direction}
+            return {
+                "instrument_name": INSTRUMENT,
+                "size": self.position,
+                "direction": direction,
+                "average_price": self.average_price,
+            }
         if method == "private/get_open_orders_by_instrument":
             stops = {"stop_limit", "stop_market"}
             if params.get("type") == "trigger_all":

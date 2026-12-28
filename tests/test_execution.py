@@ -35,8 +35,8 @@ from agentic_daytrade_lab.execution.state import (
     EntryRequest,
     ExecutionState,
     PlaceStop,
+    found_at_start,
     position_size,
-    startup_refusal,
 )
 from tests.fake_deribit import (
     CLIENT_ID,
@@ -139,24 +139,29 @@ def test_a_stop_limit_entry_fills_and_is_protected() -> None:
 
 def test_the_account_is_not_flat_at_startup(caplog: pytest.LogCaptureFixture) -> None:
     """Given a position the bot did not open, when the bot starts, then it does not trade and
-    says why."""
+    says why. Since #393 the start no longer raises: the client keeps what it found (`found`)
+    and stays not ready, sending nothing, until the bot adopts it (`adopt_found`)."""
 
     async def scenario() -> None:
         fake = FakeDeribit(position=-11_600.0)
         bot = make_client(fake)
-        with pytest.raises(StartupRefused, match="short position of 11600 USD"):
-            await bot.start()
+        await bot.start()
+        assert bot.found is not None and bot.found.position == -11_600.0
+        assert not bot.ready.is_set()
         assert fake.order_calls() == []
-        with pytest.raises(TradingHalted, match="did not open"):
+        with pytest.raises(TradingHalted, match="not connected and reconciled"):
             await bot.place_entry(buy_stop())
         assert fake.order_calls() == []
+        await bot.close()
 
     caplog.set_level(logging.INFO)
     run(scenario)
-    assert "refusing to trade" in caplog.text and "11600" in caplog.text
+    assert "found on the exchange" in caplog.text and "11600" in caplog.text
 
 
 def test_the_account_is_not_flat_at_startup_with_an_order_it_did_not_open() -> None:
+    """Since #393 the order is `found`, nothing is sent, until the bot cancels or adopts it."""
+
     async def scenario() -> None:
         fake = FakeDeribit()
         fake.open["SLTS-1"] = {
@@ -166,9 +171,15 @@ def test_the_account_is_not_flat_at_startup_with_an_order_it_did_not_open() -> N
             "instrument_name": INSTRUMENT,
         }
         bot = make_client(fake)
-        with pytest.raises(StartupRefused, match=r"1 open order.*SLTS-1.*optionsbot"):
-            await bot.start()
+        await bot.start()
+        assert bot.found is not None
+        assert [o["order_id"] for o in bot.found.orders] == ["SLTS-1"]
+        assert not bot.ready.is_set()
         assert fake.order_calls() == []
+        await bot.adopt_found(None, bot.found.orders)  # a flat account: it does not fit
+        assert fake.called("private/cancel") == [{"order_id": "SLTS-1"}]
+        assert bot.ready.is_set() and "SLTS-1" not in fake.open
+        await bot.close()
 
     run(scenario)
 
@@ -633,9 +644,9 @@ def test_the_client_never_imports_the_trading_rules_module() -> None:
 # --- the state machine alone --------------------------------------------------------------------
 
 
-def test_startup_refusal_names_what_it_found() -> None:
-    assert startup_refusal(INSTRUMENT, 0.0, []) is None
-    text = startup_refusal(INSTRUMENT, 30.0, [{"order_id": "1", "order_type": "limit"}])
+def test_found_at_start_names_what_it_found() -> None:
+    assert found_at_start(INSTRUMENT, 0.0, []) is None
+    text = found_at_start(INSTRUMENT, 30.0, [{"order_id": "1", "order_type": "limit"}])
     assert text is not None and "long position of 30 USD" in text and "1 open order" in text
 
 
@@ -907,7 +918,10 @@ def test_a_restart_resumes_the_journaled_slice_and_keeps_its_break_even_stop() -
     run(scenario)
 
 
-def test_a_restart_refuses_an_order_the_journal_does_not_name() -> None:
+def test_a_restart_cancels_an_order_the_journal_does_not_name() -> None:
+    """Since #393 (decision 2026-12-28): a foreign order beside the adopted trade is cancelled,
+    after the trade's stops are placed; its later updates are not foreign."""
+
     async def scenario() -> None:
         fake = FakeDeribit()
         label, _ = await open_with_break_even(fake)
@@ -917,8 +931,14 @@ def test_a_restart_refuses_an_order_the_journal_does_not_name() -> None:
             "order_state": "open", "price": 50_000.0, "label": "manual",
         }  # fmt: skip
         again = make_client(fake)
-        with pytest.raises(StartupRefused, match="not what the bot's journal holds"):
-            await again.resume(adoption(label))
+        await again.resume(adoption(label))
+        assert again.state.halted is None and "999" not in fake.open
+        assert fake.called("private/cancel")[-1] == {"order_id": "999"}
+        assert again.reconciliation is not None
+        assert again.reconciliation.sent[-1] == "cancel manual"
+        assert again.state.on_order({"order_id": "999", "order_state": "cancelled"}) == []
+        assert again.state.halted is None
+        await again.close()
 
     run(scenario)
 
