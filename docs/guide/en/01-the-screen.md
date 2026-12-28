@@ -26,6 +26,8 @@ One row of chips at the top of the Overview. Click a chip for the full story in 
 
 The stream from Deribit through our server. "Stream lost" with an amber dot means the page is reconnecting.
 
+"! Bot offline since 16:47 BRT" under it, in amber, means the bot's own link to Deribit has not been connected for over 30 seconds: an internet outage, or the bot is not running (a restart, a power cut). The stops stay on the exchange meanwhile. When the bot is back it reads the position, the orders and the fills from the exchange and journals what it found ("reconciled while down"). The same line is in the Data popover.
+
 ### Auto · mode {#auto-mode}
 
 For example "Auto on · Counted". Amber means paused. Red means the kill switch is set. A dashed pink border means the mode is "Test · not counted".

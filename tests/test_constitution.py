@@ -187,8 +187,8 @@ def test_c9_ignores_low_impact_events():
     [
         ({"connection_ok": False}, "C10"),
         ({"data_age": FRESH | {"walls": timedelta(minutes=3)}}, "C10"),
-        ({"data_age": FRESH | {"flow": timedelta(seconds=1)}}, "allowed"),
-        ({"data_age": FRESH | {"flow": timedelta(milliseconds=1100)}}, "C10"),
+        ({"data_age": FRESH | {"flow": timedelta(milliseconds=1500)}}, "allowed"),
+        ({"data_age": FRESH | {"flow": timedelta(milliseconds=1600)}}, "C10"),
         ({"data_age": {k: v for k, v in FRESH.items() if k != "flow"}}, "C10"),  # missing feed
         ({}, "allowed"),
     ],

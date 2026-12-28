@@ -103,6 +103,7 @@ export interface FreshnessData {
   flow_feed: FlowFeed | null;
   disk: DiskData | null;
   candle_gap: CandleGapData | null;
+  bot_link: BotLinkData | null;
 }
 
 /** The free space of the data volume (#240), read by the monitor on its own mount. */
@@ -117,6 +118,13 @@ export interface CandleGapData {
   start: string;
   end: string;
   seconds: number;
+}
+
+/** The bot's link to the exchange (#393): its order client's last connected stamp */
+export interface BotLinkData {
+  connected_at: string;
+  age_s: number;
+  connected: boolean;
 }
 
 /** One of the top 3 walls of a side (#84): its strike `wall` and its range [low, high]. */

@@ -330,6 +330,8 @@ CONTINUATION_LABELS = {"buy": "Continuation buy", "sell": "Continuation sell"}
 """The 5-minute signal of a confirmed trend continuation (#143)."""
 ERRORS = (ConnectionLost, TradingHalted, DeribitError, TimeoutError, ValueError)
 RECONCILED = "closed on the exchange, reconciled"
+RECONCILED_WHILE_DOWN = "reconciled while down"
+"""#393: the `bot` line `reconnected`: the exchange read again after an outage."""
 """`trade closed`'s reason when the exchange, not the bot's own state, showed it flat (#175)."""
 LATE_ENTRY = "late entry"
 """A stop entry sent as a limit: the price had passed its trigger, within its slip (#216)."""
@@ -540,6 +542,8 @@ class Bot:
         self.exchange_flat = False
         """That ask's answer, kept until the next one (#242)."""
         self.not_ready_since: datetime | None = None
+        self.reconnects_seen = 0
+        """#393: the order client's reconnects already journaled (`_journal_reconnect`)."""
         """Since when the order client has not been ready (#242); None while it is."""
         self.not_ready_alarm_at: datetime | None = None
         self.health_at: datetime | None = None
@@ -686,6 +690,37 @@ class Bot:
             # #393: journal lines a power cut tore, skipped (`BotJournal.lines`): `<file>:<n>`
             "torn_lines": list(self.journal.torn),
         }
+
+    def _journal_reconnect(self, now: datetime) -> None:
+        """#393: after an outage the order client read the exchange again (`client.
+        _reconcile_after_gap`): the `bot` line `reconnected`, "reconciled while down", with what
+        it read and did and how long it was down. Fills replayed are the trade's fills while
+        down (`while_down` on their `fill` lines, written by the next sync)."""
+        found = self.client.reconciliation
+        record = found.record() if found is not None else {}
+        down = up = None
+        if self.client.gap is not None:
+            lost_ms, back_ms = self.client.gap
+            down = datetime.fromtimestamp(lost_ms / 1000, UTC)
+            up = datetime.fromtimestamp(back_ms / 1000, UTC)
+        fills = list(record.get("fills", []))
+        self.down_fills |= set(fills)
+        halted = self.client.halted
+        self.journal.write(
+            now,
+            bj.BOT,
+            status="reconnected",
+            reason=f"{RECONCILED_WHILE_DOWN}: {len(fills)} fill(s) replayed, "
+            f"{len(record.get('sent', []))} order(s) sent"
+            + (f"; halted: {halted}" if halted else ""),
+            reconciled={
+                **record,
+                "fills_while_down": sorted(fills),
+                "down_since": down,
+                "down_s": None if down is None or up is None else (up - down).total_seconds(),
+            },
+        )
+        self.manual.dirty = True
 
     def _takeover_position(self, journaled: JournaledTrade) -> None:
         """A trade taken over before the restart gets back the position the bot held at the
@@ -1060,6 +1095,9 @@ class Bot:
         """A long disconnect is loud (#242): the order client not ready for more than two
         minutes logs an ERROR once a minute (`connection_ok` is already false, so no entry), and
         the stamp the compose healthcheck reads is renewed only while it is ready."""
+        if self.client.reconnects != self.reconnects_seen:
+            self.reconnects_seen = self.client.reconnects
+            self._journal_reconnect(now)
         if self.client.ready.is_set():
             if self.not_ready_since is not None and self.not_ready_alarm_at is not None:
                 log.info("order client connected again after %s", now - self.not_ready_since)

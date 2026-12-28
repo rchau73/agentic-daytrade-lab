@@ -132,10 +132,11 @@ class ConstitutionConfig(BaseModel, frozen=True):
     max_data_age: dict[str, timedelta] = {  # C10
         "candles_30s": timedelta(seconds=45),
         "walls": timedelta(minutes=2),
-        # Flow = Times & Trades aggression + the DOM, read second by second: its age is the
-        # time since the flow features were last computed from the live streams, not since
-        # the last trade (a quiet book is still a fresh reading).
-        "flow": timedelta(seconds=1),
+        # Flow = Times & Trades aggression + the DOM, read second by second. Its age is the
+        # time since the recorder last confirmed it is up to date with the exchange, not since
+        # the last trade (a quiet book is still a fresh reading). 1.5 s (the owner, 2026-12-28,
+        # decisions/2026-12-28-c10-flow-age.md; was 1 s).
+        "flow": timedelta(milliseconds=1500),
     }
     slice_tolerance: float = Field(default=0.01, ge=0)  # rounding to contract sizes
 

@@ -473,7 +473,11 @@ def test_an_order_gone_during_the_gap_is_not_open_after_the_reconnect() -> None:
     run(scenario)
 
 
-def test_reconnect_halts_on_an_order_it_did_not_open() -> None:
+def test_reconnect_cancels_an_order_it_did_not_open() -> None:
+    """Since #393 (decision 2026-12-28: at every reconnect, orders the journal does not name are
+    adopted when they fit, cancelled otherwise): a foreign limit found at the reconnect is
+    cancelled, not a halt; a foreign fill or position still halts (the next test)."""
+
     async def scenario() -> None:
         fake = FakeDeribit()
         bot = make_client(fake)
@@ -488,10 +492,10 @@ def test_reconnect_halts_on_an_order_it_did_not_open() -> None:
             "instrument_name": INSTRUMENT,
         }
         await until(lambda: bot.reconnects == 1)
-        assert bot.halted is not None and "999" in bot.halted
-        with pytest.raises(TradingHalted):
-            await bot.place_entry(buy_stop())
-        assert fake.called("private/buy") == []
+        assert bot.halted is None
+        assert fake.called("private/cancel") == [{"order_id": "999"}] and "999" not in fake.open
+        assert bot.reconciliation is not None and bot.reconciliation.sent == ("cancel 999",)
+        assert bot.gap is not None and bot.gap[0] <= bot.gap[1]
         await bot.close()
 
     run(scenario)

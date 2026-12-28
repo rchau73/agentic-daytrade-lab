@@ -219,18 +219,25 @@ def default_run() -> str:
     return datetime.now(UTC).strftime("%m%d%H%M%S")
 
 
+def label_prefixes(labels: Iterable[str]) -> tuple[str, ...]:
+    """The trades' label prefixes, `adl-<run>-<trade>-`, of these labels."""
+    prefixes: set[str] = set()
+    for label in labels:
+        parts = label.split("-")
+        if len(parts) >= 3:
+            prefixes.add("-".join(parts[:3]) + "-")
+    return tuple(sorted(prefixes))
+
+
 def adopted_prefixes(adoption: Adoption) -> tuple[str, ...]:
     """The label prefixes of the adopted trade, `adl-<run>-<trade>-`, from its entries and exits.
 
     A restart replays the account's trades from a minute before the trade was decided; an exit
     of the run's previous trade can fall in that minute. Its label is the bot's (`is_ours`) but
     not the adopted trade's, and it must not refuse the start."""
-    prefixes: set[str] = set()
-    for label in [label for label, _ in adoption.entries] + [label for label, _ in adoption.exits]:
-        parts = label.split("-")
-        if len(parts) >= 3:
-            prefixes.add("-".join(parts[:3]) + "-")
-    return tuple(sorted(prefixes))
+    return label_prefixes(
+        [label for label, _ in adoption.entries] + [label for label, _ in adoption.exits]
+    )
 
 
 class DeribitOrderClient:
@@ -281,6 +288,8 @@ class DeribitOrderClient:
         self.ready = asyncio.Event()
         """Set while connected, authenticated, subscribed and reconciled."""
         self.reconnects = 0
+        self.gap: tuple[int, int] | None = None
+        """#393: the last outage, (lost, reconciled) in ms, set by the reconnect's reconcile."""
         self.unseen: tuple[str, ...] = ()
         """#398: the adopted entries `resume` closed: not on the exchange, never filled."""
         self.reconciliation: Reconciliation | None = None
@@ -419,15 +428,7 @@ class DeribitOrderClient:
                 replayed.append(str(trade["trade_id"]))
                 self.state.on_trade(trade)  # replayed: the stops are decided with the orders
             orders = await self.open_orders()
-            for order in orders:
-                label = str(order.get("label") or "")
-                if self.state.knows(order):
-                    continue
-                if self.state.is_exit_label(label) and label.startswith(adopted):
-                    self.state.adopt_exit(label)
-                    log.warning("resume: exit %s rests, the journal never named it: kept", label)
-                else:
-                    unknown.append(order)
+            unknown = self._unknown(orders, adopted, "resume")
             gone = {str(o["order_id"]) for o in unknown}
             actions = self.state.adopt_orders([o for o in orders if str(o["order_id"]) not in gone])
             # #398: an entry neither resting nor filled is closed, not "sending" forever
@@ -642,8 +643,32 @@ class DeribitOrderClient:
             log.info("reconnected (%d) and reconciled", self.reconnects)
             return
 
+    def _unknown(
+        self, orders: Iterable[Mapping[str, Any]], prefixes: tuple[str, ...], when: str
+    ) -> list[dict[str, Any]]:
+        """#393: the open orders the bot does not know. Its own trade's exit whose line was
+        lost (its label, the trade's prefix) is adopted, not returned; the rest are, to cancel
+        (decision 2026-12-28: adopted when they fit, cancelled otherwise)."""
+        unknown: list[dict[str, Any]] = []
+        for order in orders:
+            label = str(order.get("label") or "")
+            if self.state.knows(order):
+                continue
+            if self.state.is_exit_label(label) and label.startswith(prefixes):
+                self.state.adopt_exit(label)
+                log.warning("%s: exit %s rests, the journal never named it: kept", when, label)
+            else:
+                unknown.append(dict(order))
+        return unknown
+
     async def _reconcile_after_gap(self) -> None:
-        since = (self._lost_at_ms or self._now_ms()) - REPLAY_MARGIN_MS
+        """#393: as a restart's `resume`, against what the bot holds: the account's trades
+        since the loss replayed, the open orders linked (its own exit whose line was lost
+        adopted, any other order it does not know cancelled after its stops are placed), the
+        orders gone meanwhile marked gone, the position checked. `reconciliation` and `gap`
+        say what was read and done, for the bot's `reconnected` line."""
+        lost_ms = self._lost_at_ms or self._now_ms()
+        since = lost_ms - REPLAY_MARGIN_MS
         result = await self._call(
             "private/get_user_trades_by_instrument",
             {
@@ -654,18 +679,35 @@ class DeribitOrderClient:
             },
         )
         trades = result.get("trades", []) if isinstance(result, dict) else []
+        seen = {f.trade_id for f in self.state.fills}
         actions = self._take_trades(trades)
+        replayed = [f.trade_id for f in self.state.fills if f.trade_id not in seen]
         open_orders = await self.open_orders()
-        actions += self.state.reconcile_orders(open_orders)
+        mine = label_prefixes([*self.state.entries, *self.state.exit_orders])
+        unknown = self._unknown(open_orders, mine, "reconnect")
+        gone = {str(o["order_id"]) for o in unknown}
+        actions += self.state.reconcile_orders(
+            [o for o in open_orders if str(o["order_id"]) not in gone]
+        )
         # An order cancelled or filled while the connection was down sent its update to no one:
         # what is no longer listed is gone (#175), or the bot waits on it forever.
-        self.state.mark_gone({str(o["order_id"]) for o in open_orders})
+        self.state.mark_gone({str(o["order_id"]) for o in open_orders} - gone)
         # a stop the replayed fill just asked for has no order yet: not asked again (#406: a
         # fill while disconnected got two protective stops)
         asked = {a.label for a in actions}
         actions += [a for a in self.state.retry_unplaced_stops() if a.label not in asked]
-        await self._run(actions)
-        mismatch = self.state.check_position(await self.exchange_position())
+        await self._run(actions)  # the stops first: protected before anything is cancelled
+        for order in unknown:
+            await self._cancel_unknown(order)
+        size = await self.exchange_position()
+        self.reconciliation = Reconciliation(
+            size,
+            order_names(open_orders),
+            tuple(replayed),
+            action_names(actions) + tuple(f"cancel {n}" for n in order_names(unknown)),
+        )
+        self.gap = (lost_ms, self._now_ms())
+        mismatch = self.state.check_position(size)
         if mismatch is not None:
             self.state.halt(f"after a reconnect, {mismatch}")
         if self.halted:
