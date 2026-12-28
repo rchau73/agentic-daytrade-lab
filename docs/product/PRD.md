@@ -204,6 +204,11 @@ Win rate is reported for context only.
   2. **The T&T confirms:** the aggression (market orders, big players and the flow tape) pushes the same way and grows. No confirmation, no trade.
   3. **Then a decision:** enter, wait or stand aside, under the playbook's rules.
 
+  **The two T&T panels have different jobs** (the owner, the same day):
+  - **The big players** (the larger prints, 1/5/10 BTC tiers): the institutional, smart-money aggression. It matters most for **strong moves** and should turn quickly, **red for a selling trend, green for a buying one**.
+  - **The flow tape** (the smaller prints): it **confirms the current trend during a trade**.
+  - **Both together, with the DOM "running like crazy"** (levels pulled or eaten fast), usually sign **a breakout and its direction**.
+
   Today the live gate reads the T&T side only (the 1.2× margin above). The DOM side is measured first: the flow-state shadow, the owner's flow labels (#371, which store the DOM imbalance with the aggression) and M3 calibrate it. Making the DOM's suggestion a condition of the live gate is a later decision with that evidence.
 - **The entry:** with the decision and the gate go, a **sell-stop at the close of the last 30-second candle** (a buy-stop for a buy). If the price comes back our way through it, the slice fills; if not, it was not a trade.
 - **Moving the stop:** while it has not filled, each new 30-second close **inside the range or its edge** moves the stop to that close, so the average entry improves and the stop distance shortens.

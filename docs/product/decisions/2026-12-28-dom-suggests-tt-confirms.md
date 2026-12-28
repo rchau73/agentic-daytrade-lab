@@ -6,6 +6,8 @@ Date: 2026-12-28 · Decided by: the owner · Recorded by: PM · PRD v3.44 (E4 §
 
 "One important thing to document on the help page, but also on how AI should combine DOM and TT: DOM indicated the trend and suggest the flow. The TT validates the suggestion as the aggression should confirm the reading, then a decision must be made."
 
+The owner, before merging, on the two T&T panels: "There are two TT. One to read bigger aggressions (supposed to be from institutional/smart money players), so that is more important for strong movements. They should quickly be impacted reading red for selling trend and green for buying trend. The other TT helps to confirm the current trend during a trade. The combination of both usually signs a breakout moment and its direction, with DOM running like crazy."
+
 ## Decision
 
 1. **The reading order is the owner's method:**
@@ -14,14 +16,20 @@ Date: 2026-12-28 · Decided by: the owner · Recorded by: PM · PRD v3.44 (E4 §
    3. then a decision: enter, wait or stand aside, under the playbook.
 
    A DOM suggestion the T&T does not confirm is no trade.
-2. **The live gate is unchanged.** It reads the T&T aggression, at least 1.2× the other side's (`decisions/2026-12-27-gate-margin-and-slip.md`).
-3. **The DOM side is measured before it gates anything.** These calibrate how often a confirmed DOM suggestion beats the T&T alone:
+2. **The two T&T panels have different jobs:**
+   - **the big players** (institutional, smart money) lead strong moves and should turn fast: red for a selling trend, green for a buying one;
+   - **the flow tape** confirms the current trend during a trade;
+   - **both agreeing, with the DOM moving fast** (levels pulled or eaten), usually sign a breakout and its direction.
+
+   This is a hypothesis to measure, like the reading order: the labels' snapshot stores the big players' net, the tape's aggression and the DOM's activity at the same second.
+3. **The live gate is unchanged.** It reads the T&T aggression, at least 1.2× the other side's (`decisions/2026-12-27-gate-margin-and-slip.md`).
+4. **The DOM side is measured before it gates anything.** These calibrate how often a confirmed DOM suggestion beats the T&T alone:
    - the flow-state shadow;
    - the owner's flow labels from the Cockpit (#371), whose snapshot stores the DOM imbalance next to the aggression;
    - M3.
 
    Adding the DOM's suggestion to the live gate is a later tier-2 decision with that evidence.
-4. **The Help guide teaches it** (#372, chapter 04 and the Training lessons). It links here as the authority.
+5. **The Help guide teaches it** (#372, chapter 04 and the Training lessons). It links here as the authority.
 
 ## Why
 
