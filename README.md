@@ -117,6 +117,7 @@ scripts/deploy.sh rollback            # back to the image before the last deploy
                                       # this project's older images only; never another project's, never forced)
 scripts/deploy.sh down                # stop the stack; the data volume is kept
 scripts/deploy.sh start-bot           # start the bot on Deribit testnet (#109): the owner, or the PM after a deploy
+scripts/deploy.sh start-bot --owner   # the owner only: also lifts a pause the owner set from the monitor (#373)
 scripts/deploy.sh stop-bot            # no new entries; resting entries cancelled, stops kept
 scripts/deploy.sh stop-bot --flatten  # the kill switch (C11): cancel everything, flatten, idle
 scripts/deploy.sh ranges show         # the wall ranges' half-widths now, their source, today's ranges

@@ -13,10 +13,12 @@
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
 #   scripts/deploy.sh status             containers, health, image ids (an old one flagged), data age
 #   scripts/deploy.sh logs [service] [--follow]
-#   scripts/deploy.sh start-bot          allow entries and start the bot (testnet; the owner or the PM, docs/process.md)
+#   scripts/deploy.sh start-bot          allow entries and start the bot (testnet; the owner or the PM, docs/process.md);
+#                                        exit 1, Auto left paused, when the owner paused it from the monitor (#373)
+#   scripts/deploy.sh start-bot --owner  the owner's own override: lifts the owner's pause too (never the PM)
 #   scripts/deploy.sh start-tvhook       start the TradingView receiver and its tunnel (ADR 0010)
 #   scripts/deploy.sh stop-tvhook        stop them
-#   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
+#   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept (an owner's pause stays the owner's)
 #   scripts/deploy.sh stop-bot --flatten the kill switch (C11): cancel, flatten, stay idle
 #   scripts/deploy.sh ranges show|reset [--side call|put]  the wall ranges' widths, their source
 #   scripts/deploy.sh ranges set --normal 0.15 [--side put]  change them: the recorder's next minute
@@ -51,7 +53,7 @@ PROJECT_SOURCE="https://github.com/rchau73/agentic-daytrade-lab"
 SOURCE_LABEL="org.opencontainers.image.source"
 
 usage() {
-    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -454,10 +456,22 @@ case "$cmd" in
         ;;
     start-bot)
         # Placing orders on testnet: the owner, or the PM restoring the bot after a deploy (docs/process.md).
-        [ $# -eq 0 ] || die "start-bot takes no arguments" 2
+        # A pause the owner set from the monitor stays until the owner lifts it (#373): `adl-bot
+        # start` refuses it (exit 1) and nothing starts; `--owner` is the owner's own override.
+        owner=()
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --owner) owner=(--owner) ;;
+                *) die "unknown option for start-bot: $1" 2 ;;
+            esac
+            shift
+        done
         export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
+        if ! bot_switch start ${owner[@]+"${owner[@]}"}; then
+            echo "deploy.sh: start-bot refused: Auto stays paused; the bot was not started" >&2
+            exit 1
+        fi
         echo "starting the bot of stack $project on Deribit testnet: it places orders"
-        bot_switch start
         compose --profile bot up -d --no-build bot
         echo "bot: $(state_of bot); its journal: scripts/deploy.sh logs bot --follow"
         ;;
