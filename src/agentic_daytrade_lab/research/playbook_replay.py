@@ -139,6 +139,8 @@ way `bot/trader.py` calls it, bar by bar:
   `stop_atr_k` x ATR 14 (5 m or 30 s, known when the stop is set) and one tick beyond the 5 m
   touch candle; `us_open` opens new trades only in, or never in, the first `us_open_minutes`
   after the NYSE cash open (`research/market_hours.py`). `U1` and `atr_stops` build the runs;
+- **the open blackout of #374** (research, off by default): `open_blackout_minutes` opens no new
+  trade within N minutes either side of the Tokyo, Europe and US opens (`research/market_open.py`);
 - the constitution: B from the DVOL band at 00:00 (C1), slices of B / 5 (C2; B / 10 on a quiet
   day, #214: a weekend, an NYSE holiday, 24 Dec - 1 Jan, `trading/quiet_days.py`), the day's and the
   week's P&L in BTC on the inverse contract (C3-C5, C8: the books close at 00:00, the trade
@@ -197,7 +199,7 @@ from agentic_daytrade_lab.research.live_candle import (
     first_stop,
     live_candle_entry,
 )
-from agentic_daytrade_lab.research.market_hours import in_open_window
+from agentic_daytrade_lab.research.market_hours import in_open_window, near_an_open
 from agentic_daytrade_lab.research.second_flow import (
     TIGHT_STOP,
     Due,
@@ -511,6 +513,12 @@ class ReplayConfig:
     trade is managed as usual); "skip": never within them. "all": the bot's."""
     us_open_minutes: int = 15
     """#313 B: the window after the NYSE open `us_open` reads, in minutes."""
+    open_blackout_minutes: int = 0
+    """#374, research (never the bot's rule): no new trade when the decision's 5-minute close is
+    within [open - N, open + N) minutes of the Tokyo (09:00 Asia/Tokyo), Europe (08:00
+    Europe/London) or US (09:30 America/New_York) open, each on its own trading days
+    (`market_hours.EXCHANGES`). An open trade, its build's slices and its re-entries go on as
+    usual. 0: off, the bot's."""
     intra_candle: bool = False
     """PRD v3.37 (#311): the re-entries and the pullback slices also armed by a touch of EMA 9 /
     SMA 20 inside the forming 5-minute candle, read on the 1 s bars (the 30 s bar without them).
@@ -611,6 +619,13 @@ class ReplayConfig:
             raise ValueError(f"us_open_minutes must be >= 1, not {self.us_open_minutes}")
         if self.us_open != "all" and self.trend_pullback_setup:
             raise ValueError("us_open reads the bot's decisions only, not trend_pullback_setup")
+        if self.open_blackout_minutes < 0:
+            raise ValueError(
+                f"open_blackout_minutes must be >= 0, not {self.open_blackout_minutes}"
+            )
+        if self.open_blackout_minutes and self.trend_pullback_setup:
+            raise ValueError("open_blackout_minutes reads the bot's decisions only, not "
+                             "trend_pullback_setup")  # fmt: skip
         if self.intra_confirm != "none" and not self.intra_candle:
             raise ValueError("intra_confirm confirms the touch of intra_candle: it needs it")
         if not 1 <= self.slip_latency_s <= 29:
@@ -2866,6 +2881,11 @@ class Replay:
             return
         if not self._us_open_ok(now):
             self._count(f"decisions skipped: us_open={self.cfg.us_open}")
+            self._record(decision, False)
+            return
+        n = self.cfg.open_blackout_minutes
+        if n and near_an_open(now, n, n):
+            self._count(f"decisions skipped: within {n} min of an open (#374)")
             self._record(decision, False)
             return
         gap = next_gap_bp(direction, (build.range_low, build.range_high), row, self.c[k])
