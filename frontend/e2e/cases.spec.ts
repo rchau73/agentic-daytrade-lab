@@ -4,7 +4,7 @@
 // Research page.
 import { expect, test } from "@playwright/test";
 import type { CaseData, CaseInput } from "../src/schema";
-import { fakeServer, NOW } from "./fixtures";
+import { fakeServer, NOW, SESSION_TOKEN } from "./fixtures";
 
 const PICKED = NOW - 5 * 60; // 13:55:00 UTC, 10:55:00 BRT: a closed 30 s candle in view
 
@@ -13,10 +13,12 @@ test("Scenario: the owner tags a candle and sees it saved, drawn and listed", as
   await fakeServer(page);
   const cases: CaseData[] = [];
   const sent: CaseInput[] = [];
+  const tokens: (string | undefined)[] = [];
   await page.route("**/api/cases", async (route) => {
     if (route.request().method() === "POST") {
       const input = route.request().postDataJSON() as CaseInput;
       sent.push(input);
+      tokens.push(route.request().headers()["x-adl-token"]); // #370: behind the write guard
       const saved: CaseData = {
         ...input,
         id: "c-20261218-140000-ab12",
@@ -58,6 +60,7 @@ test("Scenario: the owner tags a candle and sees it saved, drawn and listed", as
   expect(sent).toEqual([
     expect.objectContaining({ tf: "30s", candle: "2026-12-18T13:55:00.000Z", side: "long", note: "sweep of the low, reclaimed at once" }),
   ]);
+  expect(tokens).toEqual([SESSION_TOKEN]);
   // and drawn as a ★ on the 30 s and the 5 min charts (and the 1 h one), under the candle
   const drawn = (name: string) => page.evaluate((n) => window.__adlCharts?.[n]?.cases() ?? [], name);
   await expect.poll(async () => (await drawn("30s")).map((m) => [m.time, m.text, m.position])).toEqual([

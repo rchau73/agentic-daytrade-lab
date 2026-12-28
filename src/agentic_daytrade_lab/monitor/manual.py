@@ -277,9 +277,17 @@ def same_origin(origin: str | None, host: str | None) -> bool:
     return origin in (f"http://{host}", f"https://{host}")
 
 
-GUARDED = ("/api/manual/", "/api/bot/", "/api/flow-labels")
+GUARDED = (
+    "/api/manual/",
+    "/api/bot/",
+    "/api/flow-labels",
+    "/api/settings/trading-mode",
+    "/api/cases",
+)
 """Every non-GET request under these paths passes the guard first (before its body is read);
-#326's flow labels (`flow_labels.py`) write through the same guard."""
+#326's flow labels (`flow_labels.py`) write through the same guard, and so do the test-mode
+switch (`mode_settings.py`, it decides whether bot trades count) and the cases journal
+(`cases.py`) since #370: a page in the owner's browser cannot post to them cross-origin."""
 
 
 def refusal(request: Request, page: ManualPage, now: datetime) -> str | None:

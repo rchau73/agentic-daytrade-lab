@@ -1,15 +1,17 @@
 import { expect, test } from "@playwright/test";
-import { fakeServer } from "./fixtures";
+import { fakeServer, SESSION_TOKEN } from "./fixtures";
 
 // #227 (PRD C12): the owner switches the bot to test mode from the top bar; the page asks first,
 // saying what changes, and then shows TEST MODE in words on every page.
 test("switching to test asks first, states the consequence, then shows the TEST MODE banner", async ({ page }) => {
   await fakeServer(page);
   const posted: unknown[] = [];
+  const tokens: (string | undefined)[] = [];
   await page.route("**/api/settings/trading-mode", async (route) => {
     const request = route.request();
     if (request.method() === "POST") {
       posted.push(request.postDataJSON());
+      tokens.push(request.headers()["x-adl-token"]); // #370: behind the monitor's write guard
       return route.fulfill({
         json: { mode: "test", source: "file", changed_at: "2026-12-18T14:00:00+00:00", by: "monitor top bar", problem: null, writable: true },
       });
@@ -34,4 +36,5 @@ test("switching to test asks first, states the consequence, then shows the TEST 
   await expect(page.getByTestId("test-mode-banner")).toContainText("TEST MODE");
   await expect(page.getByTestId("chip-auto-text")).toContainText("TEST");
   expect(posted).toEqual([{ mode: "test" }]);
+  expect(tokens).toEqual([SESSION_TOKEN]);
 });

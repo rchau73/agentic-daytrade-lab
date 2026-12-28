@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.43 (draft) · 2026-12-28 · owner: PM · status: approved on merge
+Version 3.44 (draft) · 2026-12-28 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -199,6 +199,17 @@ Win rate is reported for context only.
 **3. Entries (only after a decision, only inside the range or its edge)** (decided 2026-12-18, replaces the pullback mechanics of 2026-12-17)
 - **The gate:** after the 5-minute decision, the **market flow is a continuous go/no-go gate**: Times & Trades aggression on our side (the decayed aggression, calibrated in E5 M3), not tied to the 30-second candles. A no-go cancels any working entry; the decision stands until the next 5-minute close.
   - **The gate's margin and the slip** (decided 2026-12-27, `decisions/2026-12-27-gate-margin-and-slip.md`): go needs our side's decayed aggression to be **at least 1.2× the other side's** (was any margin: a near-tie counted as go). Each slice's stop-limit accepts up to **10 points of slip** past its trigger (was 2 points); past it, the slice is not sent.
+- **How to read the flow: the DOM suggests, the T&T confirms, then decide** (decided 2026-12-28, `decisions/2026-12-28-dom-suggests-tt-confirms.md`; tier 2, **the method recorded; the live gate is unchanged**). The owner: "DOM indicates the trend and suggests the flow. The TT validates the suggestion as the aggression should confirm the reading, then a decision must be made."
+  1. **The DOM suggests:** where the book is heavier, where liquidity is created or pulled, where it absorbs the move. That is the suggested direction.
+  2. **The T&T confirms:** the aggression (market orders, big players and the flow tape) pushes the same way and grows. No confirmation, no trade.
+  3. **Then a decision:** enter, wait or stand aside, under the playbook's rules.
+
+  **The two T&T panels have different jobs** (the owner, the same day):
+  - **The big players** (the larger prints, 1/5/10 BTC tiers): the institutional, smart-money aggression. It matters most for **strong moves** and should turn quickly, **red for a selling trend, green for a buying one**.
+  - **The flow tape** (the smaller prints): it **confirms the current trend during a trade**.
+  - **Both together, with the DOM "running like crazy"** (levels pulled or eaten fast), usually sign **a breakout and its direction, or a reversal**. A reversal that is strong and **against an open trade** is a signal to get out. This is the same reading as the shadow "exit on reversal" (2026-12-23, §6) and the rule "Flow against" (§4), which it feeds; neither changes here.
+
+  Today the live gate reads the T&T side only (the 1.2× margin above). The DOM side is measured first: the flow-state shadow, the owner's flow labels (#371, which store the DOM imbalance with the aggression) and M3 calibrate it. Making the DOM's suggestion a condition of the live gate is a later decision with that evidence.
 - **The entry:** with the decision and the gate go, a **sell-stop at the close of the last 30-second candle** (a buy-stop for a buy). If the price comes back our way through it, the slice fills; if not, it was not a trade.
 - **Moving the stop:** while it has not filled, each new 30-second close **inside the range or its edge** moves the stop to that close, so the average entry improves and the stop distance shortens.
 - **The edge:** one half-width of the range beyond its border on the side the price leaves toward. **No slice is placed or moved beyond the edge:** the bot never chases.

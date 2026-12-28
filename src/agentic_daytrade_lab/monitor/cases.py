@@ -9,6 +9,8 @@ The body is the case and nothing else (`CaseInput` refuses any other key), never
 that is not a case's is a 404, never a file name. Writes answer 409 when the cases folder is
 read only here. The journal is the monitor's only other writable mount besides the settings
 (compose.yaml: the `cases` volume); the bot never mounts it, so a case cannot change the bot.
+The writes pass the manual desk's guard first (#370, `monitor/manual.py` `GUARDED`): the
+`X-ADL-Token` header and the monitor's own Origin, else 403.
 """
 
 from collections.abc import Callable
