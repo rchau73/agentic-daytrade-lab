@@ -190,6 +190,19 @@ moves it. With nothing working, the next close places the next slice. A journale
 exchange shows flat with no order resting (its stops filled while the bot was down) is closed at
 start, "closed on the exchange, reconciled" (#175).
 
+**What lives only in memory (#393, part 3).** The journal is written whole and synced
+(`BotJournal._append`); a torn line is skipped and named on the start line (`torn_lines`). What a
+restart rebuilds, and from where: the trade, its slices, working entry, stops, exits, marks, fills
+journaled, last stops, exit state and takeover (the journal); the position, orders and fills (the
+exchange, `resume`); the pullback setup's end and signals, the re-entries' signals, VWAP cross
+used and time stops done (the journal's `pullback` and `reentry` lines); the standing
+continuation (its `continuation` line); the manual trade (`bot/manual.py`). What is not rebuilt,
+by design, as it is re-read or re-derived at the next tick or close: the market and indicators,
+the flow seen, the next targets (`x5`), the plan's reasons, the account, the once-a-candle
+markers (`intra_*`, `marked`, `guarded`), an armed signal (`pb_arm`, `re_watch`: it lapses at the
+next 5-minute close anyway), and the C7 market closes sent (`stop_closed`: the exchange shows the
+slice closed). The pullback setup's "trend seen" is rebuilt only from a signal or the setup's end.
+
 **Crash safety (#393, `tests/test_crash_restart.py`).** A kill at any point (an order sent and
 its answer lost, fills while down) resumes the same way: the resting orders are linked by label
 first and only then is each slice's stop decided from what the exchange holds (a stop an exit
@@ -670,6 +683,8 @@ class Bot:
             "stops_moved": moved,
             "down_since": down_since,
             "down_s": None if down_since is None else round((now - down_since).total_seconds(), 1),
+            # #393: journal lines a power cut tore, skipped (`BotJournal.lines`): `<file>:<n>`
+            "torn_lines": list(self.journal.torn),
         }
 
     def _takeover_position(self, journaled: JournaledTrade) -> None:
@@ -931,6 +946,14 @@ class Bot:
             last_stops=list(journaled.last_stops),
             test=journaled.test,
             taken_over=journaled_takeover(journaled.taken_over),  # PRD E9: it stays the owner's
+            # #393: the rules' per-trade state, rebuilt from the journal, not reset by a restart
+            pb_state=pullback.State(
+                trend_seen=journaled.pb_signals > 0 or journaled.pb_ended is not None,
+                ended=journaled.pb_ended,
+                signals=journaled.pb_signals,
+            ),
+            re_state=reentry.State(vwap_used=journaled.re_vwap_used, signals=journaled.re_signals),
+            re_timers=dict.fromkeys(journaled.re_time_stopped),  # None: its time stop ran
         )
         if journaled.test:
             self.journal.test_trades.add(journaled.trade)  # its mode is kept (#227)
