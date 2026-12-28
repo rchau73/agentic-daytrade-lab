@@ -1,22 +1,25 @@
 // The Cockpit's two Times & Trades (#349, design option A, owner 2026-12-28): the owner reads the
 // tape by colour, not by numbers.
-// - "T&T · big players": the aggressive orders of 1, 5 or 10 BTC or more; the size's colour by
-//   the owner's tiers (10 / 20 / 50 / 100 BTC), bold.
-// - "T&T · flow": the noise out. Orders of 0.1 to 1 BTC, the fills of one aggressive order (one
-//   millisecond, one side: `prints.ts`) always one row; prints under 0.1 BTC dropped. Under it a
-//   60-cell pulse, one cell a second, green or red by the second's net aggression.
+// - "T&T · big players": the aggressive orders of 1, 2, 5, 10 or 20 BTC or more; the size's colour
+//   by the owner's tiers (10 / 20 / 50 / 100 BTC), bold.
+// - "T&T · flow": the noise out. Orders in the owner's band (default 0.1 to under 1 BTC; owner
+//   2026-12-28: 1 BTC fits a quiet day, but in US hours it can be too small, so both bounds are
+//   chosen in the header and remembered on this device), the fills of one aggressive order (one
+//   millisecond, one side: `prints.ts`) always one row. Under it a 60-cell pulse, one cell a
+//   second, green or red by the second's net aggression of the band's orders only.
 // Both have strong backgrounds, white text, and ▲ ▼ instead of the words Buy and Sell; the
 // words stay in each row's accessible name. Pure: the server's clock comes in as `now`.
 import type { Print } from "./prints";
 import { formatBtc, formatPrice, formatSigned } from "./tape";
+import { formatThreshold } from "./tapeFilters";
 import { clockMs, ZONE_LABEL } from "./time";
 
-/** The big players' minimum sizes (BTC): the header's select. */
-export const BIG_CHOICES: readonly number[] = [1, 5, 10];
+/** The big players' minimum sizes (BTC): the header's select (owner, 2026-12-28: 1 to 20). */
+export const BIG_CHOICES: readonly number[] = [1, 2, 5, 10, 20];
 export const DEFAULT_BIG = 1;
 
 /** The saved big-player filter when it is one of the choices, else the default (1 BTC): a value
- * saved before #349 (2, 0.5, a custom one) is not a choice any more. */
+ * saved before #349 (0.5, a custom one) is not a choice. */
 export function bigChoice(saved: number): number {
   return BIG_CHOICES.includes(saved) ? saved : DEFAULT_BIG;
 }
@@ -46,16 +49,76 @@ export function sizeTier(btc: number): SizeTier | null {
   return SIZE_TIERS.find((t) => btc >= t.min) ?? null;
 }
 
-/** The flow tape's band (BTC): from 0.1, under 1 (1 BTC and more is the big players'). */
+/** The flow tape's band (BTC): orders of `min` or more and under `max`. */
+export interface FlowBand {
+  min: number;
+  max: number;
+}
+
+/** The band's choices (owner, 2026-12-28): the lower bound, the upper bound. */
+export const FLOW_MIN_CHOICES: readonly number[] = [0.05, 0.1, 0.2, 0.5];
+export const FLOW_MAX_CHOICES: readonly number[] = [0.5, 1, 2, 5, 10];
+/** The default band: from 0.1, under 1 BTC (1 BTC and more is the big players'). */
 export const FLOW_MIN = 0.1;
 export const FLOW_MAX = 1;
+export const DEFAULT_BAND: FlowBand = { min: FLOW_MIN, max: FLOW_MAX };
 
-/** The flow tape's rows, newest first, at most `limit`: whole orders of 0.1 to 1 BTC. Block
- * trades are off the book and not flow: they stay on the big players' tape. */
-export function flowRows(prints: readonly Print[], limit: number): Print[] {
+/** Remembered on this device (localStorage), never sent to the server. */
+export const FLOW_BAND_KEY = "adl.monitor.flowBand.v1";
+
+/** A band the page accepts: both bounds among the choices and the lower under the upper; else
+ * null. */
+export function validBand(value: unknown): FlowBand | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { min, max } = value as Record<string, unknown>;
+  if (typeof min !== "number" || typeof max !== "number") return null;
+  if (!FLOW_MIN_CHOICES.includes(min) || !FLOW_MAX_CHOICES.includes(max) || min >= max) return null;
+  return { min, max };
+}
+
+/** The saved band, or the default (0.1 to 1 BTC) when none is saved or it is not a valid one. */
+export function loadFlowBand(storage: Pick<Storage, "getItem"> | undefined): FlowBand {
+  try {
+    return validBand(JSON.parse(storage?.getItem(FLOW_BAND_KEY) ?? "null")) ?? { ...DEFAULT_BAND };
+  } catch {
+    return { ...DEFAULT_BAND };
+  }
+}
+
+export function saveFlowBand(storage: Pick<Storage, "setItem"> | undefined, band: FlowBand): void {
+  try {
+    storage?.setItem(FLOW_BAND_KEY, JSON.stringify(band));
+  } catch {
+    // Private mode or a full storage: the choice lasts until the page closes.
+  }
+}
+
+/** The band with one bound changed, or null when the lower would not stay under the upper. */
+export function withBound(band: FlowBand, bound: keyof FlowBand, btc: number): FlowBand | null {
+  return validBand({ ...band, [bound]: btc });
+}
+
+/** Whether an order of `btc` is in the band: lower <= size < upper. */
+export function inBand(btc: number, band: FlowBand): boolean {
+  return btc >= band.min && btc < band.max;
+}
+
+/** "0.1–1 BTC": the band as the title shows it. */
+export function bandLabel(band: FlowBand): string {
+  return `${formatThreshold(band.min)}–${formatThreshold(band.max)} BTC`;
+}
+
+/** "orders from 0.1 to under 1 BTC": the band in words, for the legend and screen readers. */
+export function bandWords(band: FlowBand): string {
+  return `orders from ${formatThreshold(band.min)} to under ${formatThreshold(band.max)} BTC`;
+}
+
+/** The flow tape's rows, newest first, at most `limit`: whole orders in the band. Block trades
+ * are off the book and not flow: they stay on the big players' tape. */
+export function flowRows(prints: readonly Print[], limit: number, band: FlowBand = DEFAULT_BAND): Print[] {
   const out: Print[] = [];
   for (const p of prints) {
-    if (p.block || p.btc < FLOW_MIN || p.btc >= FLOW_MAX) continue;
+    if (p.block || !inBand(p.btc, band)) continue;
     out.push(p);
     if (out.length >= limit) break;
   }
@@ -96,9 +159,14 @@ export interface Pulse {
 }
 
 /** The net aggression of each of the last 60 seconds to `now` (ms, the server's clock): the
- * orders of 0.1 BTC or more (the noise out, the big players in), block trades not counted.
- * `prints` newest first, as the store keeps them. */
-export function pulse(prints: readonly Print[], now: number, seconds = PULSE_SECONDS): Pulse {
+ * orders in the band only (lower <= size < upper: the noise and the big players out, owner
+ * 2026-12-28), block trades not counted. `prints` newest first, as the store keeps them. */
+export function pulse(
+  prints: readonly Print[],
+  now: number,
+  band: FlowBand = DEFAULT_BAND,
+  seconds = PULSE_SECONDS,
+): Pulse {
   const last = Math.floor(now / 1000);
   const first = last - seconds + 1;
   const cells: PulseCell[] = Array.from({ length: seconds }, (_, i) => ({ at: (first + i) * 1000, buy: 0, sell: 0, net: 0 }));
@@ -106,7 +174,7 @@ export function pulse(prints: readonly Print[], now: number, seconds = PULSE_SEC
   for (const p of prints) {
     const s = Math.floor(p.at / 1000);
     if (s < first) break;
-    if (s > last || p.block || p.btc < FLOW_MIN) continue;
+    if (s > last || p.block || !inBand(p.btc, band)) continue;
     const cell = cells[s - first];
     if (cell === undefined) continue;
     if (p.side === "buy") cell.buy += p.btc;
@@ -138,9 +206,10 @@ export function pulseColor(net: number): string | null {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${PULSE_ALPHA[level - 1]})`;
 }
 
-/** The strip's accessible name: "Last 60 s: 20 s net sellers, 5 s net buyers; net −12.40 BTC". */
-export function pulseLabel(p: Pulse): string {
+/** The strip's accessible name: "Last 60 s of orders from 0.1 to under 1 BTC, one cell a second:
+ * 20 s net sellers, 5 s net buyers; net −12.40 BTC". */
+export function pulseLabel(p: Pulse, band: FlowBand = DEFAULT_BAND): string {
   const sellers = p.cells.filter((c) => c.net < -1e-9).length;
   const buyers = p.cells.filter((c) => c.net > 1e-9).length;
-  return `Last ${p.cells.length} s, one cell a second: ${sellers} s net sellers, ${buyers} s net buyers; net ${formatSigned(p.net)} BTC`;
+  return `Last ${p.cells.length} s of ${bandWords(band)}, one cell a second: ${sellers} s net sellers, ${buyers} s net buyers; net ${formatSigned(p.net)} BTC`;
 }
