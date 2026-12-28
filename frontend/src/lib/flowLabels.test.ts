@@ -48,6 +48,12 @@ function label(over: Partial<FlowLabel> = {}): FlowLabel {
     note: "sellers hit, price up",
     created_at: "2026-12-27T12:00:00.000Z",
     updated_at: "2026-12-27T12:00:00.000Z",
+    source: "review",
+    judged: "hindsight",
+    anchor: null,
+    snapshot: null,
+    stale: false,
+    case: null,
     ...over,
   };
 }
@@ -83,6 +89,12 @@ describe("the pure parts", () => {
       t: "2026-12-27T09:22:33.000Z",
       label: "absorption_against",
       note: "sellers hit, price up",
+      // #371's fields: a review's label, judged in hindsight, no stamp bar's extras
+      source: "review",
+      judged: "hindsight",
+      anchor: null,
+      snapshot: null,
+      stale: false,
     });
     expect(labelBody(REVIEW, T, "other", "x".repeat(300))?.note).toHaveLength(NOTE_MAX);
     expect(labelBody(REVIEW, T, "other", "", "20261227-0123456789ab")?.id).toBe("20261227-0123456789ab");

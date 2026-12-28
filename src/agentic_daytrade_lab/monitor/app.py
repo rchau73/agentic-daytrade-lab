@@ -709,7 +709,8 @@ def create_app(
     if service.manual is not None:
         manual_routes(app, service.manual, service.clock)
     if flow_labels is not None:
-        flow_labels_routes(app, flow_labels, service.clock)  # #326, behind the manual guard
+        # #326, behind the manual guard; #371: an "I'd enter" stamp also saves a ★ case
+        flow_labels_routes(app, flow_labels, service.clock, cases)
     if flow is not None:
         _flow_route(app, flow)
     if account is not None:

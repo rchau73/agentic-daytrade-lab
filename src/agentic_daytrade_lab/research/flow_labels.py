@@ -7,6 +7,29 @@ The monitor writes them (`monitor/flow_labels.py`): one JSON line per label, one
 of its `t`, in `<labels dir>/<ASSET>/<YYYY-MM-DD>.jsonl`. This reads those files (only the days
 asked, when asked), read only, into a pyarrow table, one row per label, oldest `t` first. A line
 that is not a label is skipped and logged, never guessed at.
+
+#371 adds the stamp bar's columns: `source` (review, live, ask), `judged` (live, hindsight),
+`stale`, `case` (the ★ case an "I'd enter" stamp saved), the print it was retargeted to
+(`anchor_*`) and what the screen showed (`snapshot_*`, null when the page did not have it, never
+0). `session` is derived from `t` (Asia, Europe, US, late US), not stored. A trade's review keeps
+its trade and direction; a flat stamp has neither (null).
+
+The snapshot's columns, for the owner's breakout hypothesis ("the big players' T&T and the flow
+tape agreeing, with the DOM running like crazy, sign a breakout and its direction"):
+
+    snapshot_price                     the last traded price
+    snapshot_flow_age_s                the flow feed's age (C10: <= 1 s; `stale` above)
+    snapshot_aggression_{buy,sell}_btc the Flow card's decayed meter, both tapes together
+    snapshot_gate_min_ratio, _gate_side the entries' gate (read only) and the side that met it
+    snapshot_big_{min,buy,sell,net}_btc   the big players' tape, last 5 min, orders >= min
+    snapshot_flow_tape_{min,max}_btc   the flow tape's band (min <= size < max)
+    snapshot_flow_tape_{buy,sell,net}_btc the flow tape, last 5 min, orders in the band
+    snapshot_dom_{bid,ask}_btc, _dom_imbalance  the top 10 levels each side
+    snapshot_dom_{added,pulled}_per_s  levels added / pulled in the top 10, per s, last 5 s
+    snapshot_spread                    best ask - best bid
+
+The tapes are not decayed and count each aggressive order once (fills of one millisecond and
+side joined), block trades left out, as the page shows them.
 """
 
 import logging
@@ -16,7 +39,8 @@ from pathlib import Path
 import pyarrow as pa
 from pydantic import ValidationError
 
-from agentic_daytrade_lab.monitor.schema import FlowLabel
+from agentic_daytrade_lab.monitor.flow_labels import session_of
+from agentic_daytrade_lab.monitor.schema import FlowLabel, FlowLabelAnchor, FlowLabelSnapshot
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +55,19 @@ SCHEMA = pa.schema(
         ("note", pa.string()),
         ("created_at", pa.timestamp("ms", tz="UTC")),
         ("updated_at", pa.timestamp("ms", tz="UTC")),
+        ("source", pa.string()),
+        ("judged", pa.string()),
+        ("stale", pa.bool_()),
+        ("case", pa.string()),
+        ("session", pa.string()),
+        ("anchor_time", pa.timestamp("ms", tz="UTC")),
+        ("anchor_price", pa.float64()),
+        ("anchor_amount_btc", pa.float64()),
+        ("anchor_side", pa.string()),
+        *[
+            (f"snapshot_{name}", pa.string() if name == "gate_side" else pa.float64())
+            for name in FlowLabelSnapshot.model_fields
+        ],
     ]
 )
 
@@ -74,12 +111,28 @@ def read_labels(
     return sorted(out, key=lambda x: (x.t, x.created_at))
 
 
+def row(label: FlowLabel) -> dict[str, object]:
+    """One label's columns: the anchor and the snapshot flattened, the session derived."""
+    out: dict[str, object] = {
+        name: getattr(label, name) for name in FlowLabel.model_fields if name in SCHEMA.names
+    }
+    out["session"] = session_of(label.t)
+    anchor = label.anchor
+    for name in FlowLabelAnchor.model_fields:
+        out[f"anchor_{name}"] = getattr(anchor, name) if anchor is not None else None
+    snapshot = label.snapshot
+    for name in FlowLabelSnapshot.model_fields:
+        out[f"snapshot_{name}"] = getattr(snapshot, name) if snapshot is not None else None
+    return out
+
+
 def table(labels: list[FlowLabel]) -> pa.Table:
     """One row per label; times stay UTC."""
     columns: dict[str, list[object]] = {name: [] for name in SCHEMA.names}
     for label in labels:
+        values = row(label)
         for name in SCHEMA.names:
-            columns[name].append(getattr(label, name))
+            columns[name].append(values[name])
     return pa.table(columns, schema=SCHEMA)
 
 
@@ -90,7 +143,9 @@ def text(labels: list[FlowLabel]) -> str:
     lines = [f"{len(labels)} flow labels (times BRT)"]
     for x in labels:
         note = f"  “{x.note}”" if x.note else ""
-        lines.append(f"{_brt(x.t)}  trade {x.trade} {x.direction:<4}  {x.label:<18}  {x.id}{note}")
+        who = f"trade {x.trade} {x.direction:<4}" if x.trade else f"{x.source:<15}"
+        stale = " stale" if x.stale else ""
+        lines.append(f"{_brt(x.t)}  {who}  {x.label:<18}  {x.id}{stale}{note}")
     return "\n".join(lines)
 
 

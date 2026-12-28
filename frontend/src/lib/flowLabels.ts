@@ -27,12 +27,27 @@ export const FLOW_LABEL_KINDS: readonly { kind: FlowLabelKind; text: string; fla
   { kind: "other", text: "Other", flag: "Other" },
 ];
 
+/** #371: the stamp bar's seven market kinds (keys 1–7), as a trade's review shows them. */
+const MARKET_KIND_WORDS: readonly { kind: FlowLabelKind; text: string; flag: string }[] = [
+  { kind: "turn_up", text: "Real turn ↑", flag: "Turn ↑" },
+  { kind: "turn_down", text: "Real turn ↓", flag: "Turn ↓" },
+  { kind: "noise", text: "Noise", flag: "Noise" },
+  { kind: "would_enter_long", text: "I'd enter long", flag: "Long" },
+  { kind: "would_enter_short", text: "I'd enter short", flag: "Short" },
+  { kind: "would_exit", text: "I'd exit", flag: "Exit?" },
+  { kind: "shakeout_trap", text: "Shake-out / trap", flag: "Trap" },
+];
+
+function words(kind: FlowLabelKind) {
+  return FLOW_LABEL_KINDS.find((k) => k.kind === kind) ?? MARKET_KIND_WORDS.find((k) => k.kind === kind);
+}
+
 export function kindText(kind: FlowLabelKind): string {
-  return FLOW_LABEL_KINDS.find((k) => k.kind === kind)?.text ?? kind;
+  return words(kind)?.text ?? kind;
 }
 
 export function flagText(kind: FlowLabelKind): string {
-  return `⚑ ${FLOW_LABEL_KINDS.find((k) => k.kind === kind)?.flag ?? kind}`;
+  return `⚑ ${words(kind)?.flag ?? kind}`;
 }
 
 /** Why the trade cannot be labelled, or null: a label records the trade's direction. */
@@ -58,6 +73,11 @@ export function labelBody(
     t: new Date(t * 1000).toISOString(),
     label: kind,
     note: note.trim().slice(0, NOTE_MAX),
+    source: "review",
+    judged: "hindsight",
+    anchor: null,
+    snapshot: null,
+    stale: false,
   };
 }
 
