@@ -23,7 +23,7 @@ TradingView has all five at 5 minutes, and the owner pays for its data. It has *
 ## Decision
 
 - **Receiver:** `adl-tvhook` (`data/tvhook.py`), one route, `POST /tv`, plus `GET /healthz`.
-  - **Checks:** each alert carries a shared token (at least 32 characters, `ADL_TV_WEBHOOK_TOKEN`, compared in constant time), a symbol from an allow-list (`TVC:US02Y`, `US05Y`, `US10Y`, `VIX`, `DXY`), a 5-minute interval, consistent prices and a 5-minute bar time that is neither in the future nor older than 3 days (`data/tvbars.py`).
+  - **Checks:** each alert carries a shared token (at least 32 characters, `ADL_TV_WEBHOOK_TOKEN`, compared in constant time), a symbol from an allow-list (`TVC:US02Y`, `US05Y`, `US10Y`, `VIX`, `DXY`, and the spot BTC ETFs `NASDAQ:IBIT` and `FBTC` with their volume, the owner, 2026-12-28), a 5-minute interval, consistent prices and a 5-minute bar time that is neither in the future nor older than 3 days (`data/tvbars.py`).
   - **What it reveals:** the body is at most 2 KB. A refusal answers 400 and logs its reason only, never the body or the token. There are no docs and no other routes.
 - **Store:** `<data>/tv/<SYMBOL>/date=<day>.parquet`, one file per day of 5-minute bars, with atomic writes. A retry replaces its bar, and a missing alert stays a missing bar.
 - **Tunnel:** a `cloudflared` service with the tunnel's token from `.env` (`ADL_CLOUDFLARE_TUNNEL_TOKEN`). The public hostname routes only `/tv` to `http://tvhook:8010`.
@@ -35,4 +35,4 @@ TradingView has all five at 5 minutes, and the owner pays for its data. It has *
 
 - **This machine receives traffic from the internet,** on one route behind a token. A leaked token lets someone write fake bars: never orders, never the bot. The monitor marks a bar's source, and the token is rotated in `.env` and in the alerts.
 - **No history before the alerts start.** The cross-asset study counts its weeks from the first day of bars.
-- **The owner sets up 5 alerts in TradingView** (`docs/operations/tradingview-webhook.md`). An alert TradingView stops (the plan's alert limit, an expiry) shows as a stale pane, not as a flat line.
+- **The owner sets up 7 alerts in TradingView** (`docs/operations/tradingview-webhook.md`). An alert TradingView stops (the plan's alert limit, an expiry) shows as a stale pane, not as a flat line.

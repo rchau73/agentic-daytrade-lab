@@ -1,6 +1,6 @@
 # TradingView alerts: the 5-minute macro bars (ADR 0010)
 
-Five alerts in your TradingView account send one bar each at every 5-minute close: US 2, 5 and 10-year yields, VIX and the DXY. A Cloudflare tunnel gives the receiver on this machine an HTTPS address. Your setup takes about 20 minutes; the steps that hold secrets are yours alone.
+Seven alerts in your TradingView account send one bar each at every 5-minute close: US 2, 5 and 10-year yields, VIX, the DXY, and the volume of the two largest spot BTC ETFs, IBIT (BlackRock) and FBTC (Fidelity). A Cloudflare tunnel gives the receiver on this machine an HTTPS address. Your setup takes about 20 minutes; the steps that hold secrets are yours alone.
 
 ## 1. The shared token (secret: yours only)
 
@@ -32,14 +32,15 @@ TradingView requires two-factor authentication for webhooks. In the Pine editor,
 indicator("ADL 5m bar webhook", overlay = true)
 token = input.string("", "ADL token (from .env)")
 num(x) => str.tostring(x, "#.######")
+vol = na(volume) ? "null" : str.tostring(volume, "#")
 if barstate.isconfirmed and timeframe.period == "5"
-    msg = '{"token":"' + token + '","symbol":"' + syminfo.tickerid + '","interval":"' + timeframe.period + '","t":' + str.tostring(time) + ',"o":' + num(open) + ',"h":' + num(high) + ',"l":' + num(low) + ',"c":' + num(close) + '}'
+    msg = '{"token":"' + token + '","symbol":"' + syminfo.prefix + ":" + syminfo.ticker + '","interval":"' + timeframe.period + '","t":' + str.tostring(time) + ',"o":' + num(open) + ',"h":' + num(high) + ',"l":' + num(low) + ',"c":' + num(close) + ',"v":' + vol + '}'
     alert(msg, alert.freq_once_per_bar_close)
 ```
 
-## 4. The five alerts
+## 4. The seven alerts
 
-For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX` and `TVC:DXY`:
+For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX`, `TVC:DXY`, `NASDAQ:IBIT` and `FBTC` (Cboe):
 
 1. Open a chart of the symbol at **5 minutes** and add the indicator. In its settings, paste the token.
 2. Create an alert:
@@ -48,15 +49,17 @@ For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX` and `TVC:DXY`:
    - **Notifications:** Webhook URL `https://adl-tv.<your domain>/tv`, and nothing else checked.
 3. Check: within 5 minutes during market hours, `scripts/deploy.sh logs tvhook` shows `bar stored: US10Y …`.
 
-The yields and the DXY trade almost 24 hours on weekdays. VIX trades in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
+For IBIT and FBTC, keep the chart on the **regular session** (not extended hours): the bars are then the 11:30–18:00 BRT session. Seven alerts fit every paid plan's alert limit.
+
+The yields and the DXY trade almost 24 hours on weekdays. VIX, IBIT and FBTC trade in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
 
 ## When something is wrong
 
 | You see | Why | What to do |
 |---|---|---|
 | `alert refused: bad token` | The token in the indicator and in `.env` differ | Paste the same token in both; restart with `start-tvhook` |
-| `symbol not accepted` | Not one of the five symbols, or another exchange prefix | Use the `TVC:` symbols above |
+| `symbol not accepted` | Not one of the five symbols, or another exchange prefix | Use the symbols above |
 | `interval '1', not 5 minutes` | The chart was not at 5 minutes when the alert was made | Recreate the alert on a 5-minute chart |
 | Nothing in the logs | The tunnel or the alert is down | Check `status` and the alert's log in TradingView |
 
-**To rotate the token** (if it leaks): put a new one in `.env`, restart with `scripts/deploy.sh start-tvhook`, and paste the new token in each of the 5 indicators.
+**To rotate the token** (if it leaks): put a new one in `.env`, restart with `scripts/deploy.sh start-tvhook`, and paste the new token in each of the 7 alerts' indicators.

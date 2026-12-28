@@ -24,6 +24,18 @@ def alert(**changes: Any) -> dict[str, Any]:
     return body
 
 
+def test_an_etf_alert_carries_its_volume() -> None:
+    etf = alert(symbol="NASDAQ:IBIT", o=52.1, h=52.3, l=52.0, c=52.2, v=1_234_567)
+    bar = parse_alert(etf, TOKEN, NOW)
+    assert isinstance(bar, TvBar) and (bar.symbol, bar.volume) == ("IBIT", 1_234_567.0)
+    assert parse_alert(dict(etf, symbol="CBOE:FBTC"), TOKEN, NOW).symbol == "FBTC"  # type: ignore[union-attr]
+    missing = parse_alert(dict(etf, v=None), TOKEN, NOW)
+    assert isinstance(missing, Refused) and "no volume" in missing.reason
+    negative = parse_alert(dict(etf, v=-5), TOKEN, NOW)
+    assert isinstance(negative, Refused) and ">= 0" in negative.reason
+    assert parse_alert(alert(v=None), TOKEN, NOW).volume is None  # type: ignore[union-attr]  # an index
+
+
 def test_a_good_alert_is_its_bar() -> None:
     bar = parse_alert(alert(), TOKEN, NOW)
     assert bar == TvBar("US10Y", BAR, 4.301, 4.305, 4.299, 4.303, NOW)
@@ -56,10 +68,14 @@ def test_the_store_keeps_one_bar_per_open_and_the_latest(tmp_path: Path) -> None
     first = TvBar("US10Y", BAR, 4.301, 4.305, 4.299, 4.303, NOW)
     retry = TvBar("US10Y", BAR, 4.301, 4.306, 4.299, 4.304, NOW + timedelta(seconds=9))
     later = TvBar("US10Y", BAR + timedelta(minutes=5), 4.304, 4.31, 4.3, 4.309, NOW)
+    etf = TvBar("IBIT", BAR, 52.1, 52.3, 52.0, 52.2, NOW, 1_234_567.0)
+    store.add(etf)
+    assert [b.volume for b in store.read_day("IBIT", BAR.date())] == [1_234_567.0]
     store.add(later)
     store.add(first)
     store.add(retry)  # a retry of the same bar replaces it
     assert [b.close for b in store.read_day("US10Y", BAR.date())] == [4.304, 4.309]
+    assert [b.volume for b in store.read_day("US10Y", BAR.date())] == [None, None]
     assert store.path("US10Y", BAR.date()) == tmp_path / "tv/US10Y/date=2026-12-28.parquet"
     assert (
         store.latest()["US10Y"]["start"] == later.start.isoformat()

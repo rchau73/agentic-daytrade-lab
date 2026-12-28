@@ -9,10 +9,11 @@ pure part: what an alert must hold, and where its bar is stored.
 
 **An alert** is a JSON object (TradingView sends no custom header, so the shared secret is in
 the body): `{"token", "symbol" ("TVC:US10Y"), "interval" ("5"), "t" (the bar's open, Unix ms),
-"o", "h", "l", "c"}`. It is accepted only when the token matches (constant-time), the symbol is
-one of `SYMBOLS`, the interval is 5 minutes, the prices are finite, positive and consistent
-(low <= open, close <= high) and the bar's open is on a 5-minute boundary, not in the future and
-at most `MAX_LAG` old. Anything else is refused with a reason and stores nothing.
+"o", "h", "l", "c", "v" (the volume in shares; null for an index)}`. It is accepted only when
+the token matches (constant-time), the symbol is one of `SYMBOLS` (an ETF's with its volume),
+the interval is 5 minutes, the prices are finite, positive and consistent (low <= open,
+close <= high) and the bar's open is on a 5-minute boundary, not in the future and at most
+`MAX_LAG` old. Anything else is refused with a reason and stores nothing.
 
 **Missing stays missing** (AGENTS.md rule 11): an alert TradingView did not send (the market
 closed, a delivery failure) is a missing bar, never a copy of the previous one. Alerts are sent
@@ -46,8 +47,16 @@ SYMBOLS: Mapping[str, str] = {
     "TVC:US10Y": "US10Y",
     "TVC:VIX": "VIX",
     "TVC:DXY": "DXY",
+    # The two largest US spot BTC ETFs (the owner, 2026-12-28): their 5-minute volume, in US
+    # hours, as an intraday proxy for TradFi's activity (the flows themselves are daily, #352).
+    "NASDAQ:IBIT": "IBIT",
+    "CBOE:FBTC": "FBTC",
+    "BATS:FBTC": "FBTC",  # Cboe BZX's other names on TradingView
+    "AMEX:FBTC": "FBTC",
 }
 """The TradingView symbol an alert names -> the name it is stored under."""
+NEEDS_VOLUME = frozenset({"IBIT", "FBTC"})
+"""The symbols whose alert must carry the bar's volume (the indexes have none: theirs is null)."""
 FIVE_MINUTES = timedelta(minutes=5)
 MAX_LAG = timedelta(days=3)
 """How old a bar may be when it arrives (TradingView retries for minutes, not days)."""
@@ -63,6 +72,7 @@ BAR_SCHEMA = pa.schema(
         ("high", pa.float64()),
         ("low", pa.float64()),
         ("close", pa.float64()),
+        ("volume", pa.float64()),  # null for an index (no volume): missing, never 0
         ("received", pa.timestamp("ms", tz="UTC")),
     ]
 )
@@ -79,6 +89,7 @@ class TvBar:
     low: float
     close: float
     received: datetime
+    volume: float | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +117,18 @@ def parse_alert(body: Any, token: str, now: datetime) -> TvBar | Refused:
     o, h, low, c = (p for p in prices if p is not None)
     if not (low <= min(o, c) and max(o, c) <= h):
         return Refused(f"{name}: high/low do not hold the open and close")
+    volume = body.get("v")
+    if volume is not None:
+        if isinstance(volume, bool) or not isinstance(volume, int | float | str):
+            return Refused(f"{name}: the volume is not a number")
+        try:
+            volume = float(volume)
+        except ValueError:
+            return Refused(f"{name}: the volume is not a number")
+        if not math.isfinite(volume) or volume < 0:
+            return Refused(f"{name}: the volume is not a number >= 0")
+    elif name in NEEDS_VOLUME:
+        return Refused(f"{name}: no volume")
     t = body.get("t")
     if isinstance(t, bool) or not isinstance(t, int | float) or not math.isfinite(t):
         return Refused(f"{name}: no bar time")
@@ -116,7 +139,7 @@ def parse_alert(body: Any, token: str, now: datetime) -> TvBar | Refused:
         return Refused(f"{name}: bar {start:%Y-%m-%d %H:%M} UTC is in the future")
     if start < now - MAX_LAG:
         return Refused(f"{name}: bar {start:%Y-%m-%d %H:%M} UTC is too old")
-    return TvBar(name, start, o, h, low, c, now)
+    return TvBar(name, start, o, h, low, c, now, volume)
 
 
 def _price(value: Any) -> float | None:
@@ -145,7 +168,16 @@ class TvStore:
             return []
         rows = atomic.read_parquet(path, use_threads=False).to_pylist()
         return [
-            TvBar(symbol, r["start"], r["open"], r["high"], r["low"], r["close"], r["received"])
+            TvBar(
+                symbol,
+                r["start"],
+                r["open"],
+                r["high"],
+                r["low"],
+                r["close"],
+                r["received"],
+                r.get("volume"),
+            )
             for r in rows
         ]
 
@@ -163,6 +195,7 @@ class TvStore:
                 "high": b.high,
                 "low": b.low,
                 "close": b.close,
+                "volume": b.volume,
                 "received": b.received,
             }
             for b in sorted(bars.values(), key=lambda x: x.start)
