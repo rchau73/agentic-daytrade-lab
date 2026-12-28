@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.46 (draft) · 2026-12-28 · owner: PM · status: approved on merge
+Version 3.47 (draft) · 2026-12-28 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -162,7 +162,7 @@ Win rate is reported for context only.
 | C7 | Every tranche has a stop **on the exchange** from the moment it fills | always |
 | C8 | **00:00 UTC closes the books, not the positions.** Crypto trades 24/7: at 00:00 the day's metrics are recorded, the day's P&L and limits (C3, C4) reset, and B is recomputed from the margin balance, open P&L included. An open trade carries over with its stops; its P&L from 00:00 counts in the new day. Monday 00:00 does the same for the week (C5). **A missed 00:00** (the bot was down): the day's book is recorded at the first run that day, marked late, and the day's P&L counts from it (decided 2026-12-18). | decided 2026-12-17 (replaces "flat before 00:00"); late book 2026-12-18 |
 | C9 | **Close every position before a high-impact release**; no entries from T−15 to T+5 min, unless the event playbook (E8) is approved and enabled | decided; E8 parked until its event study (decided) |
-| C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17) | always |
+| C10 | No entry on stale data or a degraded connection: 30-second candles ≤ 45 s, walls ≤ 2 min, **flow ≤ 1 s** (the flow is read second by second; decided 2026-12-17). The flow's age is the time since the recorder last confirmed it is up to date with the exchange (a confirmation several times a second), not the time since the last whole second ended (decided 2026-12-28, `decisions/2026-12-28-c10-flow-age.md`) | always |
 | C11 | Kill switch: cancel, flatten, stay idle | always |
 | C12 | **Test mode** (2026-12-20, `decisions/2026-12-20-test-mode.md`): one owner switch, `counted` or `test`, fixed per trade when it opens. Test trades send real testnet orders but count in no metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, test trades only). The monitor shows a TEST MODE banner and a Test panel. | decided 2026-12-20 |
 | C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size **3 × the C2 slice** a click (decided 2026-12-24, `decisions/2026-12-24-manual-size-3x.md`): 3 × B ÷ 5, or 3 × B ÷ 10 on quiet days; ≤ 5 slices open; the C2 drawdown cap applies to the manual limits. **The limits and the goal stay on B in BTC, not scaled:** −0.5 % of B a day, −1.5 % a week, a goal of +1 % of B a day (shown, not a lock); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 (size 3× in v3.33) |
