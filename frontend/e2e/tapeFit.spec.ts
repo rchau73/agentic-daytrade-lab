@@ -65,7 +65,8 @@ async function measure(page: Page, tape: string, panel: string) {
       rowHeight: rows[0]!.getBoundingClientRect().height,
       // the drawn rows reach the box's bottom (scrolled to the top): no empty band under them
       rowsBottom: rows.at(-1)!.getBoundingClientRect().bottom - b.top + box.scrollTop,
-      boxHeight: box.clientHeight,
+      // the box's own (fractional) height, as its ResizeObserver sees it; clientHeight rounds
+      boxHeight: b.height,
       boxWidth: box.clientWidth,
       tableWidth: table.getBoundingClientRect().width,
       // the panel never scrolls: the box takes what the header, the summary and the legend leave

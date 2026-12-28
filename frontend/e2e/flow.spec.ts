@@ -369,9 +369,10 @@ test("in the Cockpit the tapes' boxes keep their height as prints come, in whole
   const height = (id: string) => page.getByTestId(id).evaluate((el) => el.clientHeight);
   const bigBox = await height("tape-big-box");
   const smallBox = await height("tape-small-box");
-  // the rows the box shows whole under its header row
-  await expect(page.getByTestId("tape-big-box")).toHaveAttribute("data-rows", String(Math.floor(bigBox / 20) - 1));
-  await expect(page.getByTestId("tape-small-box")).toHaveAttribute("data-rows", String(Math.floor(smallBox / 20) - 1));
+  // the rows the box shows whole under its header row (by its fractional height: clientHeight rounds)
+  const exact = (id: string) => page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().height);
+  await expect(page.getByTestId("tape-big-box")).toHaveAttribute("data-rows", String(Math.floor((await exact("tape-big-box")) / 20) - 1));
+  await expect(page.getByTestId("tape-small-box")).toHaveAttribute("data-rows", String(Math.floor((await exact("tape-small-box")) / 20) - 1));
   // Many more prints: the boxes keep their height and scroll
   flow.at(-1)!.send(envelope("trade", { trades: Array.from({ length: 40 }, (_, i) => print(`m${i}`, 2 + i)) }));
   await expect(big.locator("tbody tr")).toHaveCount(42);
