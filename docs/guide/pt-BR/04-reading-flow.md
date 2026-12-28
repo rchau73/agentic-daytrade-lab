@@ -8,6 +8,7 @@ covers:
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
+  - frontend/src/lib/profileSpan.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -66,15 +67,20 @@ Roda em sombra (shadow): é registrado, mas nenhuma ordem o lê. Seus rótulos d
 
 ## O DOM {#dom}
 
-As colunas: VP · Δ day | Bid | Price | Ask | marca de memória | +/− 5m (Right 1, Right 2).
-◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito; as células Bid e Ask mostram só o número, sem barra.
+As colunas: VP · Δ | Bid | Price | Ask | marca de memória | +/− 5m (Right 1, Right 2).
+◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito.
+Atrás de cada número de Bid e Ask, uma barra de profundidade: verde a partir da direita nas compras (bids), vermelha a partir da esquerda nas vendas (asks), contra o maior tamanho na tela. As grandes ordens paradas aparecem num relance; o número fica por cima.
 "Group by" define o tamanho da linha em USD.
 
-### VP · Δ day {#dom-profile}
+### VP · Δ (Swing ou Day) {#dom-profile}
 
-A coluna da esquerda responde: onde o volume negociou, e quem venceu cada preço hoje?
-- Barra cinza: o perfil de volume ancorado do gráfico (VPVR), o mesmo que o gráfico de 5 min desenha. POC, VAH e VAL ficam marcados nas suas linhas.
-- Sobre ela, uma barra fina: o delta de agressão do dia (compra − venda) naquele preço desde 00:00 UTC (21:00 BRT). Verde: os compradores dominaram. Vermelha: os vendedores.
+A coluna da esquerda responde: onde o volume negociou, e quem venceu cada preço?
+Escolha o período em "VP · Δ Swing | Day", acima da escada. Cada DOM guarda a sua escolha neste aparelho.
+- Swing: o perfil de volume ancorado (VPVR), desde o swing onde o movimento começou. É o mesmo que o gráfico de 5 min desenha.
+- Day: de 00:00 UTC (21:00 BRT) até agora.
+- Barra cinza: o volume naquele preço, contra o preço mais negociado do período.
+- Sobre ela, uma barra fina: o delta de agressão (compra − venda) do mesmo período. Verde: os compradores dominaram. Vermelha: os vendedores. O maior desequilíbrio de compra ou venda na tela preenche a coluna; os outros ficam em proporção.
+- Linhas só nesta coluna: POC vermelha (no meio da sua linha), VAH roxa (no topo da sua linha), VAL laranja (na base da sua linha). Os nomes POC, VAH e VAL também aparecem escritos.
 - Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números.
 
 ### +/− 5m {#dom-net}

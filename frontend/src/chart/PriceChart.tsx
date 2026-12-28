@@ -16,7 +16,8 @@ import { selectionText, type StripEntry } from "../lib/shadowMarks";
 import { levelPrice } from "../lib/shadow";
 import { candleTime, newDraft, type CaseDraft } from "../lib/cases";
 import { CaseDialog } from "../components/CaseForm";
-import { profileLegend, profileTooltip } from "../lib/volumeProfile";
+import { dayLegend, profileLegend, profileTooltip } from "../lib/volumeProfile";
+import { CHART_SPANS, chartDraws, SPAN_LABEL, SPAN_WORDS, type ChartSpan } from "../lib/profileSpan";
 import type { FlowFlag } from "../lib/flowLabels";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
@@ -46,6 +47,11 @@ interface Props {
   /** The anchored volume profile (#247): the 5 min and 30 s charts draw it (#257, `setup.ts`);
    * the 15 min and 1 h charts ignore it. */
   profile?: VolumeProfileData | null;
+  /** #396: the UTC day's volume profile (from 00:00 UTC), drawn as `profileSpan` says. */
+  dayProfile?: VolumeProfileData | null;
+  /** #396: Swing, Day or Both, and its selector in the header (the 5 min and 30 s charts). */
+  profileSpan?: ChartSpan;
+  onProfileSpan?: (span: ChartSpan) => void;
   /** #249: which walls this chart draws, and its "Walls" selector (the 5 min chart only). */
   wallSet?: WallSet;
   onWallSet?: (set: WallSet) => void;
@@ -91,6 +97,9 @@ export function PriceChart({
   casesWritable = true,
   onCaseSaved,
   profile: profileData,
+  dayProfile: dayData,
+  profileSpan = "swing",
+  onProfileSpan,
   wallSet = "today",
   onWallSet,
   desk: deskProp,
@@ -101,6 +110,8 @@ export function PriceChart({
   const desk = drawsManual(tf) ? deskProp : undefined;
   const drawsProfile = profileOn(tf);
   const profile = drawsProfile ? (profileData ?? null) : null;
+  const dayProfile = drawsProfile ? (dayData ?? null) : null;
+  const draws = chartDraws(profileSpan);
   const box = useRef<HTMLDivElement>(null);
   const controller = useRef<ChartController | null>(null);
   const series = useSyncExternalStore(store.subscribe, () => store.get(tf));
@@ -163,6 +174,14 @@ export function PriceChart({
   useEffect(
     () => controller.current?.syncVolumeProfile(profile),
     [profile, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo],
+  );
+  useEffect(
+    () => controller.current?.syncDayProfile(dayProfile),
+    [dayProfile, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo],
+  );
+  useEffect(
+    () => controller.current?.setProfileSpan(profileSpan),
+    [profileSpan, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo],
   );
   useEffect(() => controller.current?.syncShadow(shadow), [shadow, tf, panes, signals, store, reviewFrom, reviewTo]);
   useEffect(() => controller.current?.syncCases(cases), [cases, tf, panes, signals, store, reviewFrom, reviewTo]);
@@ -252,7 +271,14 @@ export function PriceChart({
     switches.shadow && shadow && shadow.signals.length > 0 && "the defended levels with their scores (shadow mode)",
     signals && switches.shadow && shadow && shadow.trades.length > 0 && "the shadow trades, hollow, labelled Shadow",
     switches.cases && cases.length > 0 && "your cases, a ★ at each tagged candle",
-    switches.vpvr && profile?.found && "the anchored volume profile at the right edge, its POC line and its node band",
+    switches.vpvr &&
+      draws.swing &&
+      profile?.found &&
+      "the anchored volume profile at the right edge, its POC (red), VAH (purple) and VAL (orange) lines and its node band",
+    switches.vpvr &&
+      draws.day &&
+      dayProfile?.found &&
+      `the day's volume profile since 00:00 UTC${draws.swing ? ", gray, beside it" : " at the right edge"}, its POC, VAH and VAL lines dashed`,
     drawsBot &&
       switches.trades &&
       botLines(botOrders).length > 0 &&
@@ -261,7 +287,8 @@ export function PriceChart({
       (manual?.orders.length ?? 0) > 0 &&
       "your manual orders: entries dashed blue with an X to cancel, stops red, targets green (drag a line to move it)",
   ].filter(Boolean);
-  const legend = switches.vpvr && drawsProfile ? profileLegend(profile) : null;
+  const legend = switches.vpvr && drawsProfile && draws.swing ? profileLegend(profile) : null;
+  const legendDay = switches.vpvr && drawsProfile && draws.day ? dayLegend(dayProfile) : null;
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +
     (drawn.length ? `, ${drawn.join(", ")}` : "") +
@@ -311,9 +338,33 @@ export function PriceChart({
             <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
           </span>
         )}
+        {switches.vpvr && drawsProfile && onProfileSpan && (
+          <span className="flex items-center gap-1" role="group" aria-label="Volume profile" data-testid={`vp-span-${tf}`}>
+            <span className="text-muted">VP:</span>
+            {CHART_SPANS.map((span) => (
+              <button
+                key={span}
+                type="button"
+                aria-pressed={profileSpan === span}
+                title={`Volume profile: ${SPAN_WORDS[span]}`}
+                onClick={() => onProfileSpan(span)}
+                className={`rounded-full border px-1.5 py-0 text-[12px] ${
+                  profileSpan === span ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
+                }`}
+              >
+                {SPAN_LABEL[span]}
+              </button>
+            ))}
+          </span>
+        )}
         {legend && profile && (
           <span className="text-profile" data-testid={`vpvr-${tf}`} title={profileTooltip(profile)}>
             {legend}
+          </span>
+        )}
+        {legendDay && dayProfile && (
+          <span className="text-muted" data-testid={`vpvr-day-${tf}`} title={profileTooltip(dayProfile)}>
+            {legendDay}
           </span>
         )}
         {onWallSet && (

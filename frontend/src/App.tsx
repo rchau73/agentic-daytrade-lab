@@ -81,6 +81,8 @@ import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
 import { useVolumeProfile } from "./lib/useVolumeProfile";
 import { fetchDayProfile } from "./lib/domProfile";
+import { loadChartSpan, saveChartSpan, type ChartSpan } from "./lib/profileSpan";
+import { usePlaybackProfiles } from "./lib/usePlaybackProfiles";
 import { queuedWhilePaused, STRIP_MAX, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
 import { liveEntries, mergeEntries, withLiveTape } from "./lib/shadowLive";
 import { clock, ZONE_LABEL } from "./lib/time";
@@ -366,6 +368,15 @@ function Overview({
     saveWallSet(window.localStorage, set);
     setWallSet(set);
   }, []);
+  // #396: each chart's volume profile span (Swing, Day or Both), saved per chart
+  const [chartSpans, setChartSpans] = useState<Partial<Record<Timeframe, ChartSpan>>>(() => ({
+    "5m": loadChartSpan(window.localStorage, "5m"),
+    "30s": loadChartSpan(window.localStorage, "30s"),
+  }));
+  const onChartSpan = useCallback((tf: Timeframe, span: ChartSpan) => {
+    saveChartSpan(window.localStorage, tf, span);
+    setChartSpans((current) => ({ ...current, [tf]: span }));
+  }, []);
   const [filters, setFilters] = useState(() => loadFilters(window.localStorage));
   const onFilter = useCallback((id: TapeId, btc: number) => {
     setFilters((current) => {
@@ -393,6 +404,8 @@ function Overview({
   // with the switch on); #390: and the DOM's left column, always, with the day's profile
   const profile = useVolumeProfile(true);
   const dayProfile = useVolumeProfile(true, fetchDayProfile);
+  // #396: while a trade is played back, both profiles as of the playback time
+  const playbackProfiles = usePlaybackProfiles(player);
   const phone = breakpoint === null;
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
@@ -464,7 +477,10 @@ function Overview({
         cases={caseList}
         casesWritable={cases.list?.writable ?? true}
         onCaseSaved={cases.reload}
-        profile={review.state === "ready" ? review.data.profile : null}
+        profile={playbackProfiles?.swing ?? null}
+        dayProfile={playbackProfiles?.day ?? null}
+        profileSpan={chartSpans[tf]}
+        onProfileSpan={(span) => onChartSpan(tf, span)}
         wallSet={tf === "5m" ? wallSet : undefined}
         onWallSet={tf === "5m" ? onWallSet : undefined}
         streamLive={false}
@@ -498,6 +514,9 @@ function Overview({
       casesWritable={cases.list?.writable ?? true}
       onCaseSaved={cases.reload}
       profile={switches.vpvr ? profile : null}
+      dayProfile={switches.vpvr ? dayProfile : null}
+      profileSpan={chartSpans[tf]}
+      onProfileSpan={(span) => onChartSpan(tf, span)}
       wallSet={tf === "5m" ? wallSet : undefined}
       onWallSet={tf === "5m" ? onWallSet : undefined}
       desk={desk}
@@ -610,8 +629,8 @@ function Overview({
       idle={idle}
       market={replay ? null : store}
       memory={!replay}
-      profile={replay ? (review.state === "ready" ? review.data.profile : null) : profile}
-      dayProfile={replay ? null : dayProfile}
+      profile={replay ? (playbackProfiles?.swing ?? null) : profile}
+      dayProfile={replay ? (playbackProfiles?.day ?? null) : dayProfile}
       instance={instance}
     />
   );

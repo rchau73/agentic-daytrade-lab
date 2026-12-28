@@ -8,6 +8,7 @@ covers:
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
+  - frontend/src/lib/profileSpan.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -66,15 +67,20 @@ It runs in shadow: it is journaled, but no order reads it. Your flow labels are 
 
 ## The DOM {#dom}
 
-The columns: VP · Δ day | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Right 2).
-◀ marks the last price. Levels of 25 BTC or more are bold; the Bid and Ask cells show the number only, no bar.
+The columns: VP · Δ | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Right 2).
+◀ marks the last price. Levels of 25 BTC or more are bold.
+Behind each Bid and Ask number, a depth bar: green from the right for bids, red from the left for asks, against the largest size on screen. The big resting orders stand out at a glance; the number stays on top.
 "Group by" sets the row size in USD.
 
-### VP · Δ day {#dom-profile}
+### VP · Δ (Swing or Day) {#dom-profile}
 
-The left column answers: where did the volume trade, and who won each price today?
-- Gray bar: the chart's anchored volume profile (VPVR), the same one the 5 min chart draws. POC, VAH and VAL are marked on their rows.
-- Over it, a thin bar: the day's aggression delta (buy − sell) at that price since 00:00 UTC (21:00 BRT). Green: buyers dominated. Red: sellers did.
+The left column answers: where did the volume trade, and who won each price?
+Pick the span with "VP · Δ Swing | Day" above the ladder. Each DOM keeps its own choice on this device.
+- Swing: the anchored volume profile (VPVR), from the swing where the move started. It is the same one the 5 min chart draws.
+- Day: from 00:00 UTC (21:00 BRT) to now.
+- Gray bar: the volume at that price, against the span's busiest price.
+- Over it, a thin bar: the aggression delta (buy − sell) of the same span. Green: buyers dominated. Red: sellers did. The biggest buy or sell imbalance on screen fills the column; the others are in proportion.
+- Lines in this column only: POC red (through the middle of its row), VAH purple (at the top of its row), VAL orange (at the bottom of its row). The names POC, VAH and VAL are written too.
 - A price with no data has no bar. Hover a cell for its figures.
 
 ### +/− 5m {#dom-net}

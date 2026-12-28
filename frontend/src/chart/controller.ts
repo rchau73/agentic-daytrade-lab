@@ -12,6 +12,8 @@
 //      `ShadowPrimitive` in the "top" layer
 // #247, #257: on the 5 min and 30 s charts, the anchored volume profile (`VolumeProfilePrimitive`,
 // "bottom" layer, under the candles): the histogram at the right edge, the POC line, the node band.
+// #396: and the UTC day's profile, a second `VolumeProfilePrimitive` in its own tint, as the
+// chart's span says (Swing, Day or Both); each with its POC, VAH and VAL lines, the day's dashed.
 // #203: the owner's cases are markers too (a ★ at the candle, every chart, the "My cases"
 // switch), and a click on the chart picks a candle for "I'd take this".
 // #218: the zoom (bar spacing, live edge or parked times, price scale) is remembered per chart
@@ -48,8 +50,9 @@ import { buildLevels, wallsOf, type LevelsModel } from "./levels";
 import { LevelsPrimitive } from "./levelsPrimitive";
 import { buildShadow, shadowTooltips, type ShadowModel } from "./shadow";
 import { ShadowPrimitive, type ShadowSelection } from "./shadowPrimitive";
-import { buildProfile, type AnchorMark, type ProfileModel } from "./volumeProfile";
-import { PROFILE_ID, VolumeProfilePrimitive } from "./volumeProfilePrimitive";
+import { buildProfile, profileSlots, type AnchorMark, type ProfileModel } from "./volumeProfile";
+import { DAY_PROFILE_ID, PROFILE_ID, VolumeProfilePrimitive, type DrawnLine } from "./volumeProfilePrimitive";
+import { chartDraws, DEFAULT_CHART_SPAN, type ChartSpan } from "../lib/profileSpan";
 import { markerTooltips, stopLines, tradeMarkers, type StopPoint } from "./trades";
 import { FlowLabelsPrimitive } from "./flowLabelsPrimitive";
 import type { FlowFlag } from "../lib/flowLabels";
@@ -150,6 +153,10 @@ export interface ChartProbe {
   /** Where the profile's anchor line was last drawn (#257): at x, off the "left" or "right" edge,
    * or null (nothing drawn). */
   volumeProfileAnchor(): AnchorMark;
+  /** #396: the day's profile as drawn; empty when the span is "Swing" or the switch is off. */
+  dayVolumeProfile(): ProfileModel;
+  /** #396: the profiles' POC, VAH and VAL lines as drawn (y in the pane, dashed for the day's). */
+  volumeProfileLines(): { swing: DrawnLine[]; day: DrawnLine[] };
   /** #270: the manual desk as drawn (lines, the preview, the line dragged), where each line and
    * X was drawn, and the keys held; null on a chart without manual trading. */
   manual(): (ManualModel & { hits: ManualHit[]; keys: Keys; dragging: string | null }) | null;
@@ -228,6 +235,12 @@ export class ChartController {
   private shadowData: ShadowDay | null = null;
   private shadowTips = new Map<string, string>();
   private readonly profile: VolumeProfilePrimitive | null = null;
+  /** #396: the UTC day's profile, beside or instead of the anchored one. */
+  private readonly dayProfile: VolumeProfilePrimitive | null = null;
+  private dayProfileData: VolumeProfileData | null = null;
+  private profileSpan: ChartSpan = DEFAULT_CHART_SPAN;
+  /** The profiles were last drawn before the first bars (so not at all): draw them when bars come. */
+  private profileWaiting = true;
   private readonly manualLines: ManualPrimitive | null = null;
   /** The bot's own trade lines (5 min and 30 s), read only, under the manual ones. */
   private readonly botLines: BotPrimitive | null = null;
@@ -317,6 +330,8 @@ export class ChartController {
     if (setup.profile) {
       this.profile = new VolumeProfilePrimitive((time) => this.levels.xOf(time));
       this.candles.attachPrimitive(this.profile);
+      this.dayProfile = new VolumeProfilePrimitive((time) => this.levels.xOf(time), "day");
+      this.candles.attachPrimitive(this.dayProfile);
     }
     // 3. the lines over them
     for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
@@ -591,6 +606,8 @@ export class ChartController {
       view: () => this.currentView(),
       volumeProfile: () => this.profile?.drawn() ?? buildProfile(null, false),
       volumeProfileAnchor: () => this.profile?.drawnAnchor() ?? null,
+      dayVolumeProfile: () => this.dayProfile?.drawn() ?? buildProfile(null, false, "day"),
+      volumeProfileLines: () => ({ swing: this.profile?.drawnLines() ?? [], day: this.dayProfile?.drawnLines() ?? [] }),
       bot: () => this.botLines?.drawn() ?? null,
       flowFlags: () => (this.flowLabels?.drawn() ?? []).map((flag) => ({ ...flag, x: this.levels.xOf(flag.time) })),
       manual: () => {
@@ -603,6 +620,7 @@ export class ChartController {
 
   private tooltipOf(id: string): string | undefined {
     if (id === PROFILE_ID) return this.profile?.drawn().tooltip || undefined;
+    if (id === DAY_PROFILE_ID) return this.dayProfile?.drawn().tooltip || undefined;
     return this.tooltips.get(id) ?? this.shadowTips.get(id) ?? this.caseTips.get(id);
   }
 
@@ -705,7 +723,7 @@ export class ChartController {
     this.drawStops();
     this.drawTargets();
     this.drawShadow();
-    if (this.profile && this.profile.drawn().bars.length === 0) this.drawProfile();
+    if (this.profileWaiting && this.bars.length > 0) this.drawProfile();
     if (!this.framed && series.loaded) {
       this.framed = true;
       // #218: the saved zoom, else the opening span
@@ -775,8 +793,29 @@ export class ChartController {
     this.drawProfile();
   }
 
+  /** #396: the UTC day's profile (`GET /api/volume-profile/day`), drawn as the span says. */
+  syncDayProfile(data: VolumeProfileData | null): void {
+    if (data === this.dayProfileData) return;
+    this.dayProfileData = data;
+    this.drawProfile();
+  }
+
+  /** #396: Swing, Day or Both (the chart's own choice, saved per chart). */
+  setProfileSpan(span: ChartSpan): void {
+    if (span === this.profileSpan) return;
+    this.profileSpan = span;
+    this.drawProfile();
+  }
+
   private drawProfile(): void {
-    this.profile?.setModel(buildProfile(this.profileData, (this.switches?.vpvr ?? true) && this.bars.length > 0));
+    this.profileWaiting = this.bars.length === 0;
+    const on = (this.switches?.vpvr ?? true) && this.bars.length > 0;
+    const draws = chartDraws(this.profileSpan);
+    const slots = profileSlots(this.profileSpan);
+    this.profile?.setSlot(slots.swing);
+    this.dayProfile?.setSlot(slots.day);
+    this.profile?.setModel(buildProfile(this.profileData, on && draws.swing));
+    this.dayProfile?.setModel(buildProfile(this.dayProfileData, on && draws.day, "day"));
   }
 
   /** The day's defended levels and shadow trades (#179), as the "Shadow" switch says. */

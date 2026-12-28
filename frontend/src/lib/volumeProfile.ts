@@ -9,9 +9,11 @@ import type { VolumeProfileData, VpAnchorKind, VpPosition } from "../schema";
 import { price } from "./journal";
 import { hhmm, ZONE_LABEL } from "./time";
 
-export async function fetchVolumeProfile(signal?: AbortSignal): Promise<VolumeProfileData> {
-  const response = await fetch("/api/volume-profile", { signal });
-  if (!response.ok) throw new Error(`GET /api/volume-profile: ${response.status}`);
+/** `GET /api/volume-profile`; with `at` (ISO UTC: the trade playback, #321, #396) as it stood then. */
+export async function fetchVolumeProfile(signal?: AbortSignal, at?: string): Promise<VolumeProfileData> {
+  const url = at ? `/api/volume-profile?${new URLSearchParams({ at }).toString()}` : "/api/volume-profile";
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`GET ${url}: ${response.status}`);
   return (await response.json()) as VolumeProfileData;
 }
 
@@ -46,6 +48,13 @@ export function profileLegend(p: VolumeProfileData | null): string | null {
   if (!p || !p.found || p.poc === null) return null;
   const node = p.node_low !== null && p.node_high !== null ? ` · node ${price(p.node_low)}–${price(p.node_high)}` : "";
   return `VPVR · POC ${price(p.poc)}${node}${p.position ? ` · ${p.position}` : ""}`;
+}
+
+/** #396: the day's profile's short line: "Day VP · POC 47,505.3 · VA 47,450.0–47,560.0". */
+export function dayLegend(p: VolumeProfileData | null): string | null {
+  if (!p || !p.found || p.poc === null) return null;
+  const va = p.va_low !== null && p.va_high !== null ? ` · VA ${price(p.va_low)}–${price(p.va_high)}` : "";
+  return `Day VP · POC ${price(p.poc)}${va}`;
 }
 
 /** What hovering the histogram shows: the anchor, the POC, the value area, the node, the price. */
