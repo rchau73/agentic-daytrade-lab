@@ -6,7 +6,12 @@
 // /api/manual/session, one per page load) and the browser's own `Origin`; a 403 asks for a new
 // token once and tries again. The answer is the bot's `ManualResult`: 200 done, 409 refused or
 // expired, 502 the exchange failed, 202 no answer within 2 s (the state will tell).
-import type { ManualResult, ManualSession, ManualStateData, TradeSide } from "../schema";
+//
+// Taking over a bot trade (PRD E9): `takeOver` sends the owner's reason with it; after a move, a
+// cancel or Flatten on a taken-over trade the desk asks for an optional reason (`ask`), sent
+// after the change (`giveReason`) or dropped (`skipReason`): it never holds the action back.
+import type { ManualResult, ManualSession, ManualStateData, TakeoverChange, TakeoverReason, TradeSide } from "../schema";
+import type { ReasonAsk } from "./takeover";
 import {
   answerToast,
   fillToasts,
@@ -107,6 +112,14 @@ export class ManualApi {
   auto(on: boolean): Promise<Answer> {
     return this.post("/api/bot/auto", { on });
   }
+
+  takeOver(reason: TakeoverReason, note: string | null): Promise<Answer> {
+    return this.post("/api/bot/take-over", { reason, note });
+  }
+
+  reason(change: TakeoverChange, order: string | null, reason: TakeoverReason, note: string | null): Promise<Answer> {
+    return this.post("/api/bot/take-over/reason", { change, order, reason, note });
+  }
 }
 
 export interface Toast extends ToastText {
@@ -122,6 +135,8 @@ export interface DeskSnapshot {
   /** The POSTs in flight, by kind ("order", "flatten", "auto"...). */
   busy: ReadonlySet<string>;
   toasts: readonly Toast[];
+  /** A change just made to a taken-over trade: its optional reason may follow (PRD E9). */
+  ask: ReasonAsk | null;
   revision: number;
 }
 
@@ -144,6 +159,7 @@ export class ManualDesk {
     cancelled: new Set(),
     busy: new Set(),
     toasts: [],
+    ask: null,
     revision: 0,
   };
   private listeners = new Set<Listener>();
@@ -230,19 +246,48 @@ export class ManualDesk {
     const settled = settleMove(this.snap.moves, label, answer, this.clock.now());
     // the state may have shown the new price before the answer came
     this.set({ moves: reconcileMoves(settled, this.state?.orders ?? [], this.clock.now()) });
+    this.askWhy(answer, "move", label, `Moved ${describe(this.state, label)} to ${priceText(price)}`);
     return answer;
   }
 
   /** The X on a pending entry: the entry and its bracket go. */
   async cancel(label: string): Promise<Answer> {
-    const answer = await this.run(`cancel:${label}`, `Cancel ${describe(this.state, label)}`, () => this.api.cancel(label));
+    const what = `Cancel ${describe(this.state, label)}`;
+    const answer = await this.run(`cancel:${label}`, what, () => this.api.cancel(label));
     if (answer.result?.status === "done") this.set({ cancelled: new Set([...this.snap.cancelled, label]) });
+    this.askWhy(answer, "cancel", label, `Cancelled ${describe(this.state, label)}`);
     return answer;
   }
 
-  flatten(): Promise<Answer> {
+  async flatten(): Promise<Answer> {
     this.arm(null);
-    return this.run("flatten", "Flatten", () => this.api.flatten());
+    const answer = await this.run("flatten", "Flatten", () => this.api.flatten());
+    this.askWhy(answer, "flatten", null, "Flattened the taken-over trade");
+    return answer;
+  }
+
+  /** The open bot trade becomes the owner's (PRD E9), with the reason the confirmation asked. */
+  takeOver(reason: TakeoverReason, note: string | null): Promise<Answer> {
+    const trade = this.state?.bot_orders?.trade_id;
+    return this.run("takeover", `Take over trade${trade ? ` #${trade}` : ""}`, () => this.api.takeOver(reason, note));
+  }
+
+  /** A change on a taken-over trade went through: ask for its optional reason. */
+  private askWhy(answer: Answer, change: TakeoverChange, order: string | null, what: string): void {
+    if (answer.result?.status !== "done" || !this.state?.taken_over) return;
+    this.set({ ask: { change, order, what } });
+  }
+
+  /** The optional reason for the last change, sent after it; the prompt closes either way. */
+  async giveReason(reason: TakeoverReason, note: string | null): Promise<Answer | null> {
+    const ask = this.snap.ask;
+    if (!ask) return null;
+    this.set({ ask: null });
+    return this.run("reason", `Reason for "${ask.what}"`, () => this.api.reason(ask.change, ask.order, reason, note));
+  }
+
+  skipReason(): void {
+    if (this.snap.ask) this.set({ ask: null });
   }
 
   setAuto(on: boolean): Promise<Answer> {

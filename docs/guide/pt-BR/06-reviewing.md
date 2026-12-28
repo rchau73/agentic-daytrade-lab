@@ -17,6 +17,7 @@ Onde ver o que o bot fez, e por quê: a página Performance, o replay de uma ope
 ## Performance {#performance}
 
 Os livros, o gráfico de P&L e a lista de operações. Clique numa operação, na lista ou no gráfico, para ver o replay.
+Uma operação do bot que você assumiu mostra "taken over at HH:MM BRT" na lista e na faixa do replay. Ela fica no livro do bot.
 
 ## Replay {#playback}
 

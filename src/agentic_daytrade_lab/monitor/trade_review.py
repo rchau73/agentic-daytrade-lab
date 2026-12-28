@@ -10,7 +10,9 @@ on it. The candles and the walls come from the history APIs (`/api/candles`, `/a
   and the closing `fill` lines, so the page can draw each target as a step line over time;
 - its `trade` line (side, rule, the decision's time and reason) and its `trade closed` line;
 - its `flow state` lines (#325): each change of its flow state in shadow, with the evidence and
-  the risk/return left, for the playback's event log.
+  the risk/return left, for the playback's event log;
+- its `takeover` lines (PRD E9): when the owner took it over (`taken_over_at`, price, reason),
+  and each target the owner moved or cancelled after, as a target change.
 
 **Bounded.** It never scans the history: it reads the day asked (the trade's closing day, as the
 Performance page gives it) and, only until it finds the trade's first line, at most
@@ -28,6 +30,8 @@ from agentic_daytrade_lab.bot.journal import (
     FILL,
     FLOW_STATE,
     MARK,
+    TAKEN_OVER,
+    TAKEOVER,
     TEST_MODE,
     TRADE,
     TRADE_CLOSED,
@@ -107,6 +111,7 @@ def review(
     fills: list[datetime] = []
     opened: dict[str, Any] | None = None
     closed_at: datetime | None = None
+    taken: dict[str, Any] | None = None
     test = False
     for record in records:
         test = test or record.get("mode") == TEST_MODE
@@ -127,6 +132,13 @@ def review(
             change = _exit_order(record)
             if change is not None:
                 targets.append(change)
+        elif event == TAKEOVER:
+            if record.get("action") == TAKEN_OVER and taken is None:
+                taken = record
+            elif record.get("role") == "target" and record.get("action") in ("move", "cancel"):
+                change = _exit_order({**record, "reason": "moved or cancelled by the owner"})
+                if change is not None:
+                    targets.append(change)
         elif event == FILL:
             at = _time(record.get("fill_time")) or _time(record.get("time"))
             if at is not None:
@@ -162,6 +174,9 @@ def review(
         days_read=[d.isoformat() for d in days],
         as_of=now,
         flow_states=flow_states,
+        taken_over_at=_time(taken.get("time")) if taken else None,
+        taken_over_price=_float(taken.get("price")) if taken else None,
+        taken_over_reason=_text(taken, "reason"),
     )
 
 

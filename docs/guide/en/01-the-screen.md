@@ -47,7 +47,7 @@ The dealers' gamma regime from today's options walls, with the flip price.
 ### Bot trade {#bot-trade}
 
 "Flat", or for example "Long 3/5 · avg 94,180.0 · +7.1 bp": 3 of at most 5 slices open, the average entry, and the move in basis points.
-The chip's name becomes "Bot trade · manual open" while you hold a manual trade.
+The chip's name becomes "Bot trade · manual open" while you hold a manual trade, and "Bot trade · taken over" while you manage a bot trade you took over (with Auto off its popover shows "Take over…": see 03 · Manual trades).
 
 ### Data · C10 {#data}
 

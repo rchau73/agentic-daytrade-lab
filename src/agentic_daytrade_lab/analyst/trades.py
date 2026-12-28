@@ -21,6 +21,11 @@ by the side, **net of fees** (#215): every fill's fee, entries and exits, the ex
 A **stop** is a protective stop's fill; once step 4 has filled, a stop fill is the **runner's**
 trailing stop, and so is a step 5 fill.
 
+**Taken-over trades** (PRD E9, decision 2026-12-28): a live trade the owner took over from the
+bot (its `takeover` `taken over` line) stays a live trade of the bot's book and counts in every
+result here, as before; `ClosedTrade.taken_over_at` (and the analyst's `AnalystTrade` row) names
+it, so a study can split "finished by the bot" from "taken over". No result changes by default.
+
 **Test trades** (#227, PRD C12: lines with `mode: "test"`) are left out: they count in no
 result. Their `trade` line is skipped, so none of their later lines is folded.
 
@@ -53,7 +58,14 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from agentic_daytrade_lab.bot.journal import TEST_MODE, BotJournal, fill_fee, parse_time
+from agentic_daytrade_lab.bot.journal import (
+    TAKEN_OVER,
+    TAKEOVER,
+    TEST_MODE,
+    BotJournal,
+    fill_fee,
+    parse_time,
+)
 from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
 
 log = logging.getLogger(__name__)
@@ -113,6 +125,8 @@ class ClosedTrade:
     mae_r: float | None = None
     mfe_r: float | None = None
     lines: list[str] = field(default_factory=list)
+    taken_over_at: datetime | None = None
+    """PRD E9: when the owner took the live trade over (None: the bot finished it)."""
 
     @property
     def session(self) -> str:
@@ -147,6 +161,7 @@ class _Live:
     mae_r: float | None = None
     mfe_r: float | None = None
     lines: list[str] = field(default_factory=list)
+    taken_over_at: datetime | None = None
 
 
 @dataclass
@@ -255,6 +270,12 @@ def _fold(
         trade.lines.append(_line(record, what, when))
     elif event in ("close", "close all"):
         trade.lines.append(_line(record, f"{event}: {record.get('reason')}"))
+    elif event == TAKEOVER and record.get("action") == TAKEN_OVER:
+        trade.taken_over_at = parse_time(record["time"])
+        why = " · ".join(str(x) for x in (record.get("reason"), record.get("note")) if x)
+        trade.lines.append(
+            _line(record, f"taken over by the owner at {record.get('price')}: {why}")
+        )
 
 
 def _fold_shadow(record: dict[str, Any], shadow: dict[str, _Shadow]) -> None:
@@ -360,6 +381,7 @@ def _live_closed(trade: _Live, decisions: dict[datetime, str]) -> ClosedTrade | 
         mae_r=trade.mae_r,
         mfe_r=trade.mfe_r,
         lines=_keep(trade.lines),
+        taken_over_at=trade.taken_over_at,
     )
 
 

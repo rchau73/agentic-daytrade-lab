@@ -230,6 +230,7 @@ def _trade_row(trade: ClosedTrade, b_pct: float | None) -> AnalystTrade:
         exit=trade.exit,
         lines=trade.lines,
         fees_btc=round(trade.fees_btc, BTC_DIGITS),
+        taken_over_at=trade.taken_over_at,
     )
 
 

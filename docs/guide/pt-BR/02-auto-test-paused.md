@@ -30,6 +30,7 @@ Clique no chip "Auto · mode" e depois em "Turn auto off". Age na hora, sem conf
 - Pausado quer dizer nenhuma entrada nova do bot. As entradas pendentes do bot são canceladas.
 - Uma operação do bot já aberta para de ser montada (nenhuma fatia nova). Ela termina com seus stops e saídas. Os stops continuam na corretora.
 - O chip mostra "Auto paused since 14:05 BRT", ou "Auto paused, finishing trade 5990001…" enquanto essa operação corre.
+- Com o Auto pausado você pode assumir a operação aberta do bot: veja "Assumir uma operação do bot" em 03 · Operações manuais. Uma operação assumida continua sua quando o Auto volta: o chip mostra "Auto paused · trade 5990001 taken over".
 - Suas ordens manuais continuam funcionando com o Auto pausado.
 - "Turn auto on" libera de novo as entradas do bot.
 - O botão fica cinza quando o bot não está rodando ("its state is older than 5 s"). O Auto não liga o bot.

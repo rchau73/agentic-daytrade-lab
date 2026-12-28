@@ -33,10 +33,16 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agentic_daytrade_lab.data import atomic
-from agentic_daytrade_lab.monitor.schema import ManualResult, ManualStateData
+from agentic_daytrade_lab.monitor.schema import (
+    TAKEOVER_NOTE_MAX,
+    ManualResult,
+    ManualStateData,
+    TakeoverChange,
+    TakeoverReason,
+)
 
 log = logging.getLogger(__name__)
 
@@ -50,12 +56,14 @@ STATE_EVERY = timedelta(seconds=1)
 STATE_STALE = timedelta(seconds=5)
 """A state older than this: the bot is not running, the controls are disabled."""
 
-CommandKind = Literal["order", "move", "cancel", "flatten", "auto"]
+CommandKind = Literal["order", "move", "cancel", "flatten", "auto", "takeover", "reason"]
 
 
 class ManualCommand(BaseModel):
     """One command from the monitor. `side`, `price`, `market` for an order; `order` (a label)
-    and `price` for a move; `order` for a cancel; `on` for the auto switch."""
+    and `price` for a move; `order` for a cancel; `on` for the auto switch; `reason` and `note`
+    for a takeover of the bot trade (PRD E9), and for the `reason` of a later change of it
+    (`change`, `order`)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -68,6 +76,9 @@ class ManualCommand(BaseModel):
     market: bool = False
     order: str | None = None
     on: bool | None = None
+    reason: TakeoverReason | None = None
+    note: str | None = Field(default=None, max_length=TAKEOVER_NOTE_MAX)
+    change: TakeoverChange | None = None
 
 
 def commands_root(journal_root: Path) -> Path:

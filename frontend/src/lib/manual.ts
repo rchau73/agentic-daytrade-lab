@@ -255,13 +255,15 @@ export function lineText(order: ManualOrderData, price: number = order.price): s
 }
 
 /** The lines as drawn: each order at its price, or where a move in flight put it. Orders of an
- * entry being cancelled (`hidden`) are left out. */
+ * entry being cancelled (`hidden`) are left out. A taken-over bot trade's (PRD E9) read "Taken
+ * over · …", and its targets have an X (a target may be cancelled; a stop never, C7). */
 export function manualLines(
   state: ManualStateData | null | undefined,
   moves: Moves = new Map(),
   hidden: ReadonlySet<string> = new Set(),
 ): ManualLine[] {
   if (!state) return [];
+  const taken = !!state.taken_over;
   return state.orders
     .filter((o) => !hidden.has(o.entry_label))
     .map((order) => {
@@ -272,7 +274,7 @@ export function manualLines(
         label: order.label,
         role: order.role,
         price,
-        text: lineText(order, price),
+        text: taken ? `Taken over · ${lineText(order, price)}` : lineText(order, price),
         note:
           move?.status === "refused"
             ? `refused: ${move.reason ?? "no reason given"}`
@@ -280,7 +282,7 @@ export function manualLines(
               ? "pending"
               : null,
         refused: move?.status === "refused",
-        cancellable: order.role === "entry",
+        cancellable: order.role === "entry" || (taken && order.role === "target"),
         draggable: true,
       };
     });
@@ -313,7 +315,7 @@ export interface PositionLine {
 export function positionLine(state: ManualStateData | null | undefined, last: number | null | undefined): PositionLine | null {
   const trade = state?.trade;
   if (!state || !trade) return null;
-  return positionLineOf(trade, state.max_slices, last);
+  return positionLineOf(trade, state.max_slices, last, state.taken_over ? "Taken over" : null);
 }
 
 /** A position's line: solid at its average entry, "Long 2/5 · 400 USD · 48,215.5 · +1.20 USD",
@@ -512,7 +514,15 @@ export function fillToasts(
       out.push({ tone: "ok", text: `Target ${o.slice} filled at ${priceText(o.price)} (${targetLevel(o)})` });
     }
   }
-  if (before && !after) out.push({ tone: "info", text: "Manual trade closed: its orders are cancelled" });
+  if (before && !after) {
+    const taken = prev.taken_over;
+    out.push({
+      tone: "info",
+      text: taken
+        ? `Taken-over trade #${taken.trade_id} closed: in the bot's book`
+        : "Manual trade closed: its orders are cancelled",
+    });
+  }
   return out;
 }
 
@@ -540,6 +550,7 @@ export function autoView(
   botTradeOpen: boolean,
   botTradeId: string | null,
   stale: boolean,
+  takenOver = false,
 ): AutoView {
   if (!auto) {
     return {
@@ -565,10 +576,15 @@ export function autoView(
       by,
     };
   }
+  // PRD E9: a taken-over trade stays the owner's, Auto on or off, until it closes
+  const owners = takenOver && botTradeOpen ? `trade ${botTradeId ?? "the bot's trade"} taken over` : null;
   if (auto.on) {
-    return { label: "Auto: on", tone: "on", note: AUTO_OFF_NOTE, action: "Turn auto off", next: false, disabled: down, by };
+    const note = owners ? `${AUTO_OFF_NOTE} The ${owners} stays yours: no new bot entry until it closes.` : AUTO_OFF_NOTE;
+    return { label: owners ? `Auto: on · ${owners}` : "Auto: on", tone: "on", note, action: "Turn auto off", next: false, disabled: down, by };
   }
-  const label = botTradeOpen
+  const label = owners
+    ? `Auto: paused · ${owners}`
+    : botTradeOpen
     ? `Auto: paused, finishing trade ${botTradeId ?? "the bot's trade"}…`
     : auto.since
       ? `Auto: paused since ${hhmm(auto.since)} ${ZONE_LABEL}`

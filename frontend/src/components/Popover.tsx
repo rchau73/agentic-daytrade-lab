@@ -2,8 +2,13 @@
 // "Manual ▾". A disclosure, not a modal: a real <button> with aria-expanded and aria-controls,
 // Escape closes it and gives the focus back to the button, a click outside closes it. The panel
 // stays mounted while closed (hidden), so what it holds keeps its state and its keys (the manual
-// toolbar's Esc disarms, its armed order) whether it shows or not.
+// toolbar's Esc disarms, its armed order) whether it shows or not. The panel stacks above the
+// charts' own layers (`PANEL_Z`): lightweight-charts puts a 9 px pane-separator handle at
+// z-index 50, which took the clicks of a tall panel's controls over it (PRD E9's Take over).
 import { useEffect, useId, useRef, type ReactNode } from "react";
+
+/** Above lightweight-charts' pane-separator handle (z-index 50) and its resize cover (49). */
+export const PANEL_Z = 60;
 
 export function Popover({
   open,
@@ -78,9 +83,10 @@ export function Popover({
       <div
         id={id}
         role="group"
+        style={{ zIndex: PANEL_Z }}
         aria-label={panelLabel}
         hidden={!open}
-        className={`absolute top-full z-40 mt-1 max-h-[min(80vh,720px)] max-w-[calc(100vw-16px)] overflow-auto rounded-[var(--radius-card)] border border-line bg-surface p-3 text-[12px] shadow-xl ${width} ${
+        className={`absolute top-full mt-1 max-h-[min(80vh,720px)] max-w-[calc(100vw-16px)] overflow-auto rounded-[var(--radius-card)] border border-line bg-surface p-3 text-[12px] shadow-xl ${width} ${
           align === "right" ? "right-0" : "left-0"
         }`}
         data-testid={`${testId}-panel`}
