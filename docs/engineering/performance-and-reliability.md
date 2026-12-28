@@ -176,4 +176,29 @@ while True:
 
 - Heavy jobs (the coding benchmark, Ollama, big replays, image builds with the stack busy) run at night or on weekends: `scripts/bench-night.sh` asks `adl-guard` first.
 - Run checks and tests under `nice -n 19` on the owner's machine.
-- Never deploy or restart while `scripts/deploy.sh guard` says busy (price at a wall, a trade open, stale data). A coding agent never deploys at all (see [for-ai-agents.md](for-ai-agents.md)).
+- Never deploy or restart while `scripts/deploy.sh guard` says busy (price at a wall, an order in flight, stale data; a trade open no longer holds it, #393). A coding agent never deploys at all (see [for-ai-agents.md](for-ai-agents.md)).
+
+## 6. Runbook: power cut, outage, or a deploy with a trade open (#393)
+
+The rule (decision 2026-12-28, "the exchange is the truth"): the exchange holds the truth for the position, the orders and the fills; the journal holds the context. The stops rest on Deribit, so a bot that is down leaves the position protected.
+
+| What happened | What the bot does by itself | What to check |
+|---|---|---|
+| **Internet down, the bot running** | The order client reconnects with backoff. It replays the fills since the loss and protects them, adopts its own exit whose line was lost, cancels any other order it does not know, and checks the position. It journals `bot` `reconnected`, "reconciled while down" (`reconciled`: position, orders, fills, sent, `down_since`, `down_s`). The monitor shows "! Bot offline since HH:MM BRT" while it is down. | The `reconnected` line. A halt (a foreign fill, or a position the fills do not explain) is in its reason. The next restart adopts the position. |
+| **Power cut, or the bot killed** | At the next start it reads the journal (a torn last line is skipped and named: `reconciled.torn_lines`), then the exchange: the fills while down (`while_down`), the resting orders (linked, resized, stops placed), the stop moves it had begun. It journals the start line with `reconciled`, `down_since` and `down_s`. | The start line, and the card's stops against the exchange. |
+| **A position or orders the journal does not name** | They become a bot trade "found on the exchange" (side and average from the exchange, the stop kept or placed at once, live exits, no new slice). The orders that fit are adopted and the others cancelled, each journaled `found`. | The `trade` line's `stop_reason` (the playbook's rule, or C7's protective stop and why). |
+| **A deploy with a trade open** | `adl-guard` waits only for an order request in flight (`health/<ASSET>-orders.json`, at most 30 s old) and for the price at a wall. The restarted bot resumes as after a power cut. | As after a power cut. |
+
+**What still refuses to start** (`StartupRefused`, exit 3), and needs a person:
+- an exchange position that the journaled trade's fills do not explain;
+- a foreign fill in the replay window;
+- a found position with no average price from the exchange.
+
+Read the refusal's reason in the journal (`bot` `refused`). Then flatten from Deribit, or fix the journal, and start the bot again.
+
+**Tests:**
+- `tests/test_crash_restart.py`: a kill at every phase;
+- `tests/test_exchange_is_the_truth.py`;
+- `tests/test_durable_journal.py`;
+- `tests/test_outages.py`;
+- `tests/test_deploy_with_a_trade_open.py`.
