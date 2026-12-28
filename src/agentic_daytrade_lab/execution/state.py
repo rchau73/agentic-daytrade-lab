@@ -264,6 +264,10 @@ class Entry:
     late: str | None = None
     """Why a stop-limit went out as a plain limit (#216): the price had already passed its
     trigger, within the slice's allowed slip. None: sent as asked."""
+    gone: str | None = None
+    """#398: why an adopted entry is closed though no order of it was ever seen: a restart
+    found it neither resting nor filled (cancelled by the gate, replaced by the next slice, or
+    never sent). Its state is then "cancelled", never "sending"."""
 
     @property
     def filled(self) -> float:
@@ -280,6 +284,8 @@ class Entry:
         """sending (no answer yet), then Deribit's order_state of its newest order."""
         if self.refused:
             return "rejected"
+        if self.gone is not None and not self.order_ids:
+            return "cancelled"
         if not self.order_ids:
             return "sending"
         return self.order_states.get(self.order_ids[-1], "sending")
@@ -526,6 +532,20 @@ class ExecutionState:
             if stop is not None and stop.resting:
                 actions += self._protect(entry)
         return actions + self.retry_unplaced_stops()
+
+    def close_unseen(self, reason: str) -> list[str]:
+        """After a restart's replay and linking (#398): every adopted entry with no order on the
+        exchange and no fill is closed (`Entry.gone`), so none stays "sending" forever. Returns
+        their labels, in order."""
+        closed = []
+        for entry in self.entries.values():
+            if entry.order_ids or entry.refused or entry.gone is not None:
+                continue
+            if entry.filled > EPSILON:
+                continue
+            entry.gone = reason
+            closed.append(entry.label)
+        return closed
 
     def retry_unplaced_stops(self) -> list[Action]:
         """After a reconnect: a stop whose answer was lost and that no open order shows."""

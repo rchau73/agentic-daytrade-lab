@@ -85,10 +85,15 @@ def _entry_kind(entry: Entry, trade: "OpenTrade | None") -> str:
 
 
 def _entry_order(entry: Entry, trade: "OpenTrade | None") -> BotOrderData | None:
-    """An entry still resting: sent and not filled, cancelled or refused."""
+    """An entry still resting: sent and not filled, cancelled or refused. One on its way
+    ("sending", no answer yet) is listed only for the open trade (#398: an old trade's or a
+    closed trade's never is); one the exchange shows resting always is."""
     if entry.refused or entry.cancel_requested or entry.done:
         return None
     request = entry.request
+    sending = not entry.order_ids
+    if sending and (trade is None or request.trade != trade.trade):
+        return None
     left = request.amount - entry.filled
     if left <= EPSILON or request.market:
         return None
