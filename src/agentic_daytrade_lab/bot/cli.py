@@ -1,9 +1,12 @@
 """`adl-bot`: the bot on Deribit testnet (#109), for the bot's asset (`ADL_ASSET`).
 
 adl-bot run                 # reconcile, then trade: the 5-minute decision, 30 s entries, exits
-adl-bot stop                # the owner's stop: no new entries, the open position keeps its stops
+adl-bot stop                # no new entries, the open position keeps its stops (an owner's pause
+                            # set from the monitor stays the owner's, #373)
 adl-bot stop --flatten      # the kill switch (C11): cancel, flatten, stay idle
-adl-bot start               # entries allowed again (the running bot sees it within a second)
+adl-bot start               # entries allowed again (the running bot sees it within a second);
+                            # exit 1 when the pause is the owner's, from the monitor (#373)
+adl-bot start --owner       # the owner's own override: lifts the owner's pause too
 adl-bot status              # stopped or not, the journal read, and the open trade it holds
 adl-bot backfill-fill --day D --label L [--write]
                             # #256: journal an order's fills a restart replayed but never wrote,
@@ -31,12 +34,14 @@ import argparse
 import asyncio
 import contextlib
 import logging
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from agentic_daytrade_lab.bot.backfill import run_backfill
-from agentic_daytrade_lab.bot.control import Control, Mode
+from agentic_daytrade_lab.bot.control import Control, Mode, owners_pause_message
 from agentic_daytrade_lab.bot.journal import BOT, BotJournal, default_roots, read_open_trade
+from agentic_daytrade_lab.bot.manual import SWITCH_BY
 from agentic_daytrade_lab.bot.manual import journaled as manual_journaled
 from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.stores import Stores
@@ -69,9 +74,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("run", help="reconcile with the exchange, then trade")
-    stop = sub.add_parser("stop", help="no new entries; the open position keeps its stops")
-    stop.add_argument("--flatten", action="store_true", help="the kill switch: cancel, flatten")
-    sub.add_parser("start", help="entries allowed again")
+    off = sub.add_parser("stop", help="no new entries; the open position keeps its stops")
+    off.add_argument("--flatten", action="store_true", help="the kill switch: cancel, flatten")
+    on = sub.add_parser("start", help="entries allowed again")
+    on.add_argument(
+        "--owner",
+        action="store_true",
+        help="the owner's own override: also lift a pause the owner set from the monitor (#373)",
+    )
     sub.add_parser("status", help="stopped or not, and the open trade")
     fill = sub.add_parser(
         "backfill-fill",
@@ -90,19 +100,39 @@ def main(argv: list[str] | None = None) -> int:
     control = Control(journal_root, asset)
     journal = BotJournal(journal_root, asset)
     if args.command == "stop":
-        mode: Mode = "flatten" if args.flatten else "pause"
-        control.stop(mode)
-        print(f"bot {asset}: stopped ({mode}); the running bot acts on it within a second")
-        return 0
+        return stop(control, asset, "flatten" if args.flatten else "pause", datetime.now(UTC))
     if args.command == "start":
-        control.start()
-        print(f"bot {asset}: entries allowed")
-        return 0
+        return start(control, asset, owner=args.owner)
     if args.command == "status":
         return status(journal_root, asset, control, datetime.now(UTC))
     if args.command == "backfill-fill":
         return asyncio.run(run_backfill(settings, journal, args.day, args.label, args.write))
     return asyncio.run(run(settings, root, journal, control))
+
+
+def stop(control: Control, asset: str, mode: Mode, now: datetime) -> int:
+    """`deploy.sh stop-bot`. A pause the owner set stays the owner's (#373): a PM's pause on top
+    of it would let the PM's start-bot clear it. The kill switch replaces any pause."""
+    current = control.read_stop()
+    if mode == "pause" and current is not None and current.owners_pause:
+        print(f"bot {asset}: already paused by the owner; the pause stays the owner's")
+        return 0
+    control.stop(mode, by=SWITCH_BY, at=now)
+    print(f"bot {asset}: stopped ({mode}); the running bot acts on it within a second")
+    return 0
+
+
+def start(control: Control, asset: str, owner: bool) -> int:
+    """`deploy.sh start-bot`: entries allowed again. A pause the owner set from the monitor
+    stays until the owner lifts it (#373, the owner 2026-12-28): refused (exit 1) unless
+    `--owner`, the owner's own override. The PM's pause and the kill switch clear as before."""
+    current = control.read_stop()
+    if current is not None and current.owners_pause and not owner:
+        print(f"bot {asset}: {owners_pause_message(current)}", file=sys.stderr)
+        return 1
+    control.start()
+    print(f"bot {asset}: entries allowed")
+    return 0
 
 
 def status(journal_root: Path, asset: str, control: Control, now: datetime) -> int:
