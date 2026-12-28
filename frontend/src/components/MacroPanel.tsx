@@ -23,6 +23,8 @@ import {
   type PaneState,
 } from "../lib/macro";
 import { tokens } from "../lib/tokens";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 
 /** `GET /api/macro` now and once a minute; a failed read keeps what was shown and says so. */
 export function useMacro(): { data: MacroData | null; error: string | null } {
@@ -135,8 +137,9 @@ export function MacroPanel({ grip }: { grip?: ReactNode }) {
   const byPane = useMemo(() => PANES.map((def) => seriesOf(data, def.pane)), [data]);
   return (
     <section className="flex h-full min-h-0 min-w-0 flex-col gap-1" aria-label="Macro panes" data-testid="macro-panel">
-      <div className="flex items-baseline gap-2 text-[12px]">
+      <div className="flex items-center gap-2 text-[12px]">
         <b className="text-text">Macro</b>
+        <HelpLink to={helpLink("the-screen#macro")} name="Macro panes" />
         <span className="text-muted" data-testid="macro-caption">
           context, not a signal
         </span>

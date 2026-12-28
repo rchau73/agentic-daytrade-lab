@@ -3,7 +3,9 @@
 // with the full story. The chips: the stream, Auto · mode, Day P&L, Balance, Gamma, the bot's
 // trade and the data's age (C10), then "Layers ▾". What moved to the Performance page (the
 // realized/open split, the BTC to the target and the drawdown, the BTC balance and B's sizing,
-// the books reset, the manual position) is in `TodayBooks.tsx`.
+// the books reset, the manual position) is in `TodayBooks.tsx`. #372: each chip's popover ends with a
+// "? Help" line to its section of the guide; nothing is added beside the chips, so the strip's width
+// (and the charts' place under it) does not change.
 import { useCallback, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import {
   balanceView,
@@ -24,6 +26,8 @@ import { formatAge, type ChipState, type StreamView } from "../lib/status";
 import { balanceChip, dataChip, gammaChip, pnlChip, tradeChip } from "../lib/strip";
 import { switchView } from "../lib/tradingMode";
 import type { TradingModeState } from "../lib/useTradingMode";
+import { helpLink } from "../lib/guide";
+import { HelpText } from "./HelpLink";
 import { AutoSwitch } from "./Manual";
 import { OpenTradeCard } from "./OpenTradeCard";
 import { Popover } from "./Popover";
@@ -407,6 +411,7 @@ export function StatusStrip({
         <div className="flex flex-col gap-2">
           <AutoSwitch desk={desk} store={market} />
           <TradingModeSwitch mode={mode} />
+          <HelpText to={helpLink("auto-test-paused#auto-chip")} name="Auto, Test and paused" />
         </div>
       </Popover>
 
@@ -440,6 +445,7 @@ export function StatusStrip({
           <PnlMeter title="Day P&L · counted only" view={day} testId="day-pnl" />
           <PnlMeter title="Week P&L · counted only" view={weekMeter(account.account)} testId="week-pnl" />
           <PerformanceLink text="Realized and open, the BTC to the target and to the drawdown: Performance" />
+          <HelpText to={helpLink("the-screen#day-pnl")} name="Day P&L" />
         </div>
       </Popover>
 
@@ -460,6 +466,7 @@ export function StatusStrip({
         }
       >
         <Balance store={account} />
+        <HelpText to={helpLink("the-screen#balance")} name="Balance" />
       </Popover>
 
       <Popover
@@ -480,6 +487,7 @@ export function StatusStrip({
         }
       >
         <GammaDetails store={account} market={market} />
+        <HelpText to={helpLink("the-screen#gamma")} name="Gamma · 0DTE" />
       </Popover>
 
       <Popover
@@ -506,6 +514,7 @@ export function StatusStrip({
         }
       >
         <OpenTradeCard store={market} />
+        <HelpText to={helpLink("the-screen#bot-trade")} name="Bot trade" />
       </Popover>
 
       <Popover
@@ -528,6 +537,7 @@ export function StatusStrip({
         }
       >
         <DataAge view={view} />
+        <HelpText to={helpLink("the-screen#data")} name="Data · C10" />
       </Popover>
 
       {view.disk && (

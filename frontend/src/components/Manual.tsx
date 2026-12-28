@@ -17,6 +17,8 @@ import {
   targetLevel,
 } from "../lib/manual";
 import type { ManualOrderData } from "../schema";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 
 const CARD = "rounded-[var(--radius-card)] border border-line bg-surface";
 const BUTTON =
@@ -62,7 +64,10 @@ export function ManualToolbar({ desk, store, streamLive }: { desk: ManualDesk; s
       data-testid="manual-toolbar"
       data-disabled={allowed.orders !== null}
     >
-      <span className="mr-1 font-semibold text-text">Manual</span>
+      <span className="mr-1 flex items-center gap-1 font-semibold text-text">
+        Manual
+        <HelpLink to={helpLink("manual#place")} name="Manual orders" />
+      </span>
       {tradeOpen && (
         <strong
           className="rounded-sm bg-entry px-1.5 text-[11px] tracking-wide text-bg"
@@ -204,6 +209,7 @@ export function ManualPanels({ desk, store, streamLive, grip }: { desk: ManualDe
     <section className={`${CARD} flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3`} aria-label="Manual trading" data-testid="manual-panels">
       <header className="flex items-center gap-2">
         <h2 className="text-[13px] font-semibold">Manual position</h2>
+        <HelpLink to={helpLink("manual#limits")} name="Manual position" />
         {state && (
           <span className="text-[11px] text-muted">
             1 slice = {state.slice_usd === null ? "–" : `${state.slice_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD`} · up to{" "}

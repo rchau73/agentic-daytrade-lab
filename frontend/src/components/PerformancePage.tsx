@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 import { PerformanceChart } from "../chart/PerformanceChart";
 import {
   bucketWords,
@@ -369,6 +371,7 @@ function TestPanel({ test, asset }: { test: PerformanceTest; asset: string }) {
       <h2 id="performance-test-title" className="flex flex-wrap items-baseline gap-2 text-[13px] font-semibold">
         <span className="rounded-sm bg-test px-1.5 text-[11px] tracking-wide text-bg">TEST</span>
         Test trades · in no metric above
+        <HelpLink to={helpLink("reviewing#test-panel")} name="Test trades" />
         {test.mode === "test" && <span className="text-[12px] font-normal text-test">the switch is on test now</span>}
       </h2>
       <dl className="mt-1 grid gap-x-4 gap-y-1 text-[12px] sm:grid-cols-2 xl:grid-cols-4">

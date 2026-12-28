@@ -1,4 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 import { averageLabel, latestAverages, pinnedLabel, placeAverages } from "../lib/averages";
 import { belowTick, bucketOf, DEFAULT_GROUP, GROUPS, priceDecimals, type BookSide, type Group } from "../lib/book";
 import { detailLine, glyphOf, KIND_STYLE, KINDS, markLabel, memoryRows, whenText } from "../lib/levelMemory";
@@ -470,7 +472,10 @@ export function BookColumn({
       data-testid="dom"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-[13px] font-semibold">DOM</h2>
+        <span className="flex items-center gap-1">
+          <h2 className="text-[13px] font-semibold">DOM</h2>
+          <HelpLink to={helpLink("reading-flow#dom")} name="DOM" />
+        </span>
         <div className="flex items-center gap-1">
           {onPause && (
             <button

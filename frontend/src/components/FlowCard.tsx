@@ -2,6 +2,8 @@
 // aggression and by how much, the big players' net, the day's range in one line, and the
 // aggression meter (#113) with its controls, as the tapes and the DOM count them.
 import { useSyncExternalStore, type ReactNode } from "react";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 import { meter } from "../lib/aggression";
 import type { FlowStore } from "../lib/flow";
 import { bigNetText, gateText, ratioText } from "../lib/flowCard";
@@ -46,16 +48,13 @@ export function FlowCard({
   const leads = m.buy > m.sell ? "text-up-text" : m.sell > m.buy ? "text-down-text" : "text-muted";
   return (
     <section className="flex min-w-0 flex-col gap-1.5" aria-label="Flow" data-testid="flow-card">
-      {grip ? (
-        <div className="flex items-start gap-1">
-          <div className="min-w-0 flex-1">
-            <FlowStateChip store={market} />
-          </div>
-          {grip}
+      <div className="flex items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <FlowStateChip store={market} />
         </div>
-      ) : (
-        <FlowStateChip store={market} />
-      )}
+        <HelpLink to={helpLink("reading-flow#flow-card")} name="the Flow card" align="right" />
+        {grip}
+      </div>
       <div className="flex flex-col gap-0.5 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-1.5 text-[12px] tabular-nums">
         <p className="flex flex-wrap gap-x-2">
           <span className="font-semibold">Aggression</span>

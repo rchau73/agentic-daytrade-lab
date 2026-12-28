@@ -147,8 +147,9 @@ DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
 WALLS_WINDOW = timedelta(days=1)
 """`GET /api/walls` without `from`: the last day (the 15 min chart opens on it)."""
 CLOSED = None  # put in a page's queue when the server drops it
-PAGE_ROUTES = ("/detail", "/performance", "/research", "/settings")
-"""The page's client-side routes (#154, #166, #180): the server answers them with `index.html`."""
+PAGE_ROUTES = ("/detail", "/performance", "/research", "/settings", "/help", "/help/{chapter}")
+"""The page's client-side routes (#154, #166, #180; #372 Help and its chapters): the server answers
+them with `index.html`."""
 
 
 def no_ages(now: datetime) -> tuple[float | None, float | None]:

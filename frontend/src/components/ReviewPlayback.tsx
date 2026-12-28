@@ -2,6 +2,8 @@
 // (`lib/reviewPlayer.ts`) on its own, so only the controls re-render every animation frame: the
 // log when an event shows, the flow when a 30 s candle closes, the Overview never.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 import { nextEvent, SPEEDS, flowBars, hasFlow } from "../lib/playback";
 import type { ReviewPlayer } from "../lib/reviewPlayer";
 import { clock, ZONE_LABEL } from "../lib/time";
@@ -119,7 +121,10 @@ export function EventLog({ player, reducedMotion }: { player: ReviewPlayer; redu
   }, [marks.lines, reducedMotion]);
   return (
     <div className="mt-1 text-[12px]" data-testid="event-log">
-      <div className="text-muted">Bot events up to the playback time ({ZONE_LABEL})</div>
+      <div className="flex items-center gap-1 text-muted">
+        Bot events up to the playback time ({ZONE_LABEL})
+        <HelpLink to={helpLink("reviewing#event-log")} name="Event log" />
+      </div>
       {shown.length === 0 ? (
         <p className="text-muted" data-testid="event-log-empty">
           No bot event yet at this time.

@@ -40,6 +40,8 @@ import {
 import { clock, sinceLabel, utcExact, ZONE_LABEL } from "../lib/time";
 import { isAbsorbed, isIceberg, withTurns, type TapeShadow } from "../lib/shadowMarks";
 import { formatThreshold } from "../lib/tapeFilters";
+import { helpLink } from "../lib/guide";
+import { HelpLink } from "./HelpLink";
 
 /** A tape row's height (px): the boxes are sized in rows (#113). */
 export const ROW_PX = 20;
@@ -55,6 +57,7 @@ function Card({
   control,
   grip,
   notice,
+  help,
 }: {
   title: string;
   children: ReactNode;
@@ -64,6 +67,8 @@ function Card({
   grip?: ReactNode;
   /** #330: what time the panel shows while a trade is reviewed (live, or the replay's state). */
   notice?: ReactNode;
+  /** #372: the "?" beside the title. */
+  help?: ReactNode;
 }) {
   return (
     <section
@@ -72,9 +77,12 @@ function Card({
       aria-label={title}
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-[13px] font-semibold" data-testid={`${testId}-title`}>
-          {title}
-        </h2>
+        <span className="flex items-center gap-1">
+          <h2 className="text-[13px] font-semibold" data-testid={`${testId}-title`}>
+            {title}
+          </h2>
+          {help}
+        </span>
         <div className="flex items-center gap-1">
           {control}
           {grip}
@@ -460,6 +468,7 @@ export function TapeTable({
       grip={grip}
       notice={notice}
       control={<BigPicker value={minBtc} onChange={onChange} testId={testId} />}
+      help={<HelpLink to={helpLink("reading-flow#big-players")} name="T&T · big players" />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
         {summaryLine(shown.summary, minBtc)}
@@ -634,6 +643,7 @@ export function FlowTape({
       grip={grip}
       notice={notice}
       control={<BandPicker band={band} onChange={onBand} testId={testId} />}
+      help={<HelpLink to={helpLink("reading-flow#flow-tape")} name="T&T · flow" />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
         Under {formatThreshold(band.min)} BTC dropped; one order, one row

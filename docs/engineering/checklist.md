@@ -113,6 +113,7 @@ monitor/schema.py changed: python -m agentic_daytrade_lab.monitor.schema_ts, com
 - [ ] README / docs/process.md updated if a command or setting changed; `.env.example` for a new setting.
 - [ ] An architecture choice with trade-offs has an ADR.
 - [ ] A changed `.mmd` diagram re-rendered (`python scripts/diagrams.py`).
+- [ ] A change to a file in a guide chapter's `covers:` updates that chapter in both `docs/guide/en/` and `docs/guide/pt-BR/` (#372), or says why not.
 
 **Checks run (paste the summary lines; `PYTHONPATH=src` in a worktree)**
 - [ ] `ruff check .` and `ruff format --check .`

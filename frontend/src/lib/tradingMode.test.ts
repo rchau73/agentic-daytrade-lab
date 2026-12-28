@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PerformanceTest, TradingModeView } from "../schema";
-import { BANNER, consequence, switchView, testPanel } from "./tradingMode";
+import { BANNER, BANNER_TITLE, consequence, switchView, testPanel } from "./tradingMode";
 
 function view(over: Partial<TradingModeView> = {}): TradingModeView {
   return { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true, ...over };
@@ -40,14 +40,22 @@ describe("the test-mode switch (#227)", () => {
     expect(consequence("counted").text).toContain("the open trade keeps its mode");
   });
 
-  it("the banner says TEST MODE in words", () => {
-    expect(BANNER.startsWith("TEST MODE")).toBe(true);
+  it("the banner says TEST · NOT COUNTED in words, and that the orders are real (#372)", () => {
+    expect(BANNER_TITLE).toBe("TEST · NOT COUNTED");
+    expect(BANNER.startsWith("real testnet orders that count in no book or limit")).toBe(true);
+    expect(BANNER).toContain("−0.5 % of B a day, −1.5 % a week");
+  });
+
+  it("the switch's words say not counted, never paper (#372)", () => {
+    expect(consequence("test").confirm).toBe("Switch to test (not counted)");
+    expect(consequence("test").text).toContain("real testnet orders");
+    expect(consequence("counted").confirm).toBe("Switch to counted");
   });
 
   it("the switch offers the other mode", () => {
     expect(switchView(view()).next).toBe("test");
     const on = switchView(view({ mode: "test", source: "file", changed_at: "2026-12-20T10:15:00.000Z" }));
-    expect(on).toEqual({ label: "TEST mode", detail: "new trades are test trades since 2026-12-20 10:15 UTC", next: "counted" });
+    expect(on).toEqual({ label: "Test · not counted", detail: "new trades are test trades since 2026-12-20 10:15 UTC", next: "counted" });
     expect(switchView(view({ problem: "bad file" })).detail).toContain("ignored (counted)");
     expect(switchView(null).label).toBe("Mode unknown");
   });
