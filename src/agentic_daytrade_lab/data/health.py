@@ -10,7 +10,7 @@ back here, so the two cannot drift apart unnoticed.
 
     python -m agentic_daytrade_lab.data.health candles BTC-PERPETUAL   # last closed 30 s candle
     python -m agentic_daytrade_lab.data.health walls BTC               # last wall row
-    python -m agentic_daytrade_lab.data.health flow BTC-PERPETUAL      # last flow row (C10: 1 s)
+    python -m agentic_daytrade_lab.data.health flow BTC-PERPETUAL      # last flow row (C10: 1.5 s)
     python -m agentic_daytrade_lab.data.health bot BTC --root /app/bot  # order client connected
     python -m agentic_daytrade_lab.data.health xmarkets QQQUSDT    # newest live 1 min bar (#328)
     python -m agentic_daytrade_lab.data.health xmarkets all        # every cross-asset symbol

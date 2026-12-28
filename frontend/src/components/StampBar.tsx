@@ -164,7 +164,7 @@ export function StampBar({ bar, inputs, active }: { bar: StampBarStore; inputs: 
           )}
           {stale && (
             <p role="status" className="text-[12px] text-warn" data-testid="stamp-stale">
-              The flow is {formatAge(ageS)} old (C10 wants ≤ 1 s). You can still label: the label is saved marked stale,
+              The flow is {formatAge(ageS)} old (C10 wants ≤ 1.5 s). You can still label: the label is saved marked stale,
               and the studies can leave it out.
             </p>
           )}

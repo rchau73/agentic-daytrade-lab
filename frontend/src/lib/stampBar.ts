@@ -37,7 +37,7 @@ export const COVERAGE_API = `${FLOW_LABELS_API}/coverage`;
 /** Undo stays offered this long after a stamp (the handoff: 10 s). */
 export const UNDO_MS = 10_000;
 /** C10's flow limit: older than this, the stamp is saved marked stale. */
-export const STALE_S = 1;
+export const STALE_S = 1.5;
 /** Older than this (or the stream lost), nothing is saved: the owner's decision 2. */
 export const LOST_S = 10;
 /** At most one "What is this?" every this long (the owner's decision 6). */
@@ -147,7 +147,7 @@ export function stampKey(event: KeyLike): StampKey | null {
 
 export type FlowCondition = "live" | "stale" | "lost";
 
-/** live: the flow at most 1 s old; stale: 1–10 s (saved marked stale); lost: older, unknown, or
+/** live: the flow at most 1.5 s old; stale: 1.5–10 s (saved marked stale); lost: older, unknown, or
  * the stream lost (nothing saved). */
 export function flowCondition(ageS: number | null, streamLost: boolean): FlowCondition {
   if (streamLost || ageS === null || !Number.isFinite(ageS) || ageS > LOST_S) return "lost";

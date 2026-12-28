@@ -37,7 +37,7 @@ export function shownReadings(now: FlowStateNow | null, openSide: TradeSide | nu
 export function evidenceTitle(side: TradeSide, reading: FlowStateReading | null, stale: boolean): string {
   if (!reading) return `${SIDE_LABEL[side]}: no reading (too few flow seconds known)`;
   const head = `${SIDE_LABEL[side]}: ${STATE_LABEL[reading.state]} (score ${reading.score >= 0 ? "+" : ""}${reading.score.toFixed(2)})`;
-  return [head, ...reading.evidence, stale ? "stale: the newest flow second is older than 1 s" : null, "shadow: no order reads it"]
+  return [head, ...reading.evidence, stale ? "stale: the newest flow second is older than 1.5 s" : null, "shadow: no order reads it"]
     .filter(Boolean)
     .join("\n");
 }
