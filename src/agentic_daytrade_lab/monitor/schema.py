@@ -119,6 +119,21 @@ class CandleGapData(_Model):
     seconds: float
 
 
+class BotLinkData(_Model):
+    """The bot's link to the exchange (#393): its order client's last connected stamp
+    (`data/health.py`, renewed every 10 s while connected and reconciled), its age by the
+    server's clock, and `connected`: the stamp at most `BOT_LINK_LIMIT_S` old. Not connected:
+    the page says "Bot offline since <connected_at> BRT" (an outage, or the bot not running)."""
+
+    connected_at: UtcTime
+    age_s: float
+    connected: bool
+
+
+BOT_LINK_LIMIT_S: float = 30.0
+"""Three missed stamps (`bot/trader.py` HEALTH_EVERY, 10 s): the bot is not connected."""
+
+
 class FreshnessData(_Model):
     """The age in seconds of each feed C10 reads (None: never seen), and the stream's state.
 
@@ -127,6 +142,7 @@ class FreshnessData(_Model):
     data-age card says "flow: 100 ms"); None when the monitor has no flow stream.
     `disk` (#240): the data volume's free space; None when the monitor cannot read it.
     `candle_gap` (#294): the newest hole in the 30 s candles of the last 24 h; None without one.
+    `bot_link` (#393): the bot's link to the exchange; None when the bot never stamped one.
     """
 
     candles_30s: float | None
@@ -137,6 +153,7 @@ class FreshnessData(_Model):
     flow_feed: FlowFeed | None = None
     disk: DiskData | None = None
     candle_gap: CandleGapData | None = None
+    bot_link: BotLinkData | None = None
 
 
 class RankedWallData(_Model):
@@ -834,6 +851,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     FreshnessData,
     DiskData,
     CandleGapData,
+    BotLinkData,
     RankedWallData,
     StableWallsData,
     WallsData,

@@ -255,6 +255,7 @@ class World:
             connect=self.fake.connect,
             run=run,
             request_timeout=1.0,
+            now_ms=lambda: self.fake.now_ms,  # the exchange's clock: a gap replays from it
         )
 
     async def start(self, now: datetime, run: str = RUN) -> Bot:

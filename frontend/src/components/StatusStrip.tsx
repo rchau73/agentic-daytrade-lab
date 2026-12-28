@@ -317,6 +317,11 @@ function DataAge({ view }: { view: StreamView }) {
           {view.gap.text}
         </div>
       )}
+      {view.bot && (
+        <div className="text-[12px] text-warn" data-testid="bot-link-data" title={view.bot.title}>
+          {view.bot.text}
+        </div>
+      )}
       <p className="text-[11px] text-muted">The bot takes no entry on data older than its limit (C10).</p>
     </section>
   );
@@ -397,6 +402,11 @@ export function StatusStrip({
           <span className={`inline-block size-2 shrink-0 rounded-full ${stream.dot}`} aria-hidden />
           {stream.word}
         </span>
+        {view.bot && (
+          <span className="whitespace-nowrap text-[12px] text-warn" data-testid="bot-link" title={view.bot.title}>
+            {view.bot.text}
+          </span>
+        )}
       </div>
 
       <Popover

@@ -125,8 +125,14 @@ function isFreshness(d: Record<string, unknown>): d is Record<string, unknown> &
     typeof d.since === "string" &&
     (d.flow_feed === undefined || d.flow_feed === null || d.flow_feed === "raw" || d.flow_feed === "100ms") &&
     (d.disk === undefined || d.disk === null || isDisk(d.disk)) &&
-    (d.candle_gap === undefined || d.candle_gap === null || isCandleGap(d.candle_gap))
+    (d.candle_gap === undefined || d.candle_gap === null || isCandleGap(d.candle_gap)) &&
+    (d.bot_link === undefined || d.bot_link === null || isBotLink(d.bot_link))
   );
+}
+
+/** `freshness.bot_link` (#393); an older server sends none. */
+function isBotLink(d: unknown): boolean {
+  return isObject(d) && typeof d.connected_at === "string" && num(d.age_s) && typeof d.connected === "boolean";
 }
 
 /** `freshness.candle_gap` (#294); an older server sends none. */

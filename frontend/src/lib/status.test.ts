@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FreshnessMessage } from "../schema";
 import { freshness } from "./fixtures";
 import type { Freshness, Link } from "./market";
-import { diskView, formatAge, gapView, streamView } from "./status";
+import { botLinkView, diskView, formatAge, gapView, streamView } from "./status";
 
 const OPEN: Link = { state: "open", attempt: 0, retryAt: null, lostAt: null, refused: null };
 
@@ -98,5 +98,23 @@ describe("the candle gap (#294)", () => {
     expect(view?.text).toBe("! Candle gap 25 min · 25/12 04:35–05:00 BRT");
     expect(view?.title).toContain("never flat fillers");
     expect(view?.title).toContain("2026-12-25 07:35:00.000 UTC");
+  });
+});
+
+describe("Scenario: the bot loses the exchange (#393)", () => {
+  const at = "2026-12-28T19:47:10.000Z"; // 16:47 BRT
+
+  it("connected, or never stamped, or an older server: no line", () => {
+    expect(streamView(OPEN, fresh(), 0).bot).toBeNull();
+    expect(botLinkView(undefined)).toBeNull();
+    expect(botLinkView({ connected_at: at, age_s: 12, connected: true })).toBeNull();
+  });
+
+  it("offline: says since when, in BRT, from the server's stamp", () => {
+    const view = streamView(OPEN, fresh({ bot_link: { connected_at: at, age_s: 600, connected: false } }), 0).bot;
+    expect(view?.text).toBe("! Bot offline since 16:47 BRT");
+    expect(view?.title).toContain("28/12 16:47:10 BRT");
+    expect(view?.title).toContain("reconciled while down");
+    expect(view?.title).toContain("2026-12-28 19:47:10.000 UTC");
   });
 });

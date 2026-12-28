@@ -2,7 +2,7 @@
 // Ages come from the server's `freshness` (ADR 0008: never from this device's wall clock, which
 // on a phone can be minutes off); between messages they grow by the time elapsed on this page's
 // monotonic clock, so a page cut off from the server still shows the age growing.
-import type { CandleGapData, DiskData, FlowFeed } from "../schema";
+import type { BotLinkData, CandleGapData, DiskData, FlowFeed } from "../schema";
 import type { Freshness, Link } from "./market";
 import { clock, dayTime, utcExact, ZONE_LABEL } from "./time";
 
@@ -37,6 +37,28 @@ export interface StreamView {
   disk: DiskView | null;
   /** The newest hole in the recorded 30 s candles of the last 24 h (#294); null without one. */
   gap: GapView | null;
+  /** The bot's link to the exchange (#393), only when it is offline: null when connected or
+   * unknown (the bot never stamped one, or an older server). */
+  bot: BotLinkView | null;
+}
+
+/** "! Bot offline since 16:47 BRT" (#393): the bot's order client has not been connected and
+ * reconciled for over 30 s by the server's clock: an outage, or the bot is not running. */
+export interface BotLinkView {
+  text: string;
+  title: string;
+}
+
+export function botLinkView(link: BotLinkData | null | undefined): BotLinkView | null {
+  if (!link || link.connected) return null;
+  return {
+    text: `! Bot offline since ${clock(link.connected_at).slice(0, 5)} ${ZONE_LABEL}`,
+    title:
+      `The bot's link to Deribit was last connected at ${dayTime(link.connected_at, true)} ${ZONE_LABEL} ` +
+      `(${formatAge(link.age_s)} ago): an outage, or the bot is not running. The stops rest on the ` +
+      "exchange meanwhile; at its reconnect or restart the bot reads the position, the orders and " +
+      `the fills again and journals them ("reconciled while down"). ${utcExact(link.connected_at)}.`,
+  };
 }
 
 /** The candle-gap line of the Data popover (#294): "! Candle gap 25 min · 25/12 04:35–05:00 BRT". */
@@ -106,6 +128,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
   const asOf = fresh ? { text: `${clock(fresh.ts)} ${ZONE_LABEL}`, utc: utcExact(fresh.ts) } : null;
   const disk = diskView(fresh?.data.disk);
   const gap = gapView(fresh?.data.candle_gap);
+  const bot = botLinkView(fresh?.data.bot_link);
 
   if (link.refused) {
     return {
@@ -117,6 +140,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       asOf,
       disk,
       gap,
+      bot,
     };
   }
   if (link.state === "lost") {
@@ -135,6 +159,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       asOf,
       disk,
       gap,
+      bot,
     };
   }
   if (fresh && serverLost) {
@@ -154,9 +179,10 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       asOf,
       disk,
       gap,
+      bot,
     };
   }
-  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf, disk, gap };
+  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf, disk, gap, bot };
 }
 
 function chip(feed: Feed, age: number | null, lost: boolean): Chip {
