@@ -173,3 +173,6 @@ class Settings(BaseSettings):
     # an order) or live (the slice is placed). Live since PRD v3.36 (2026-12-27, the owner's word,
     # `decisions/2026-12-27-pullback-slices-live.md`), with the re-entries' RSI table at EMA 9.
     pullback_slices: Literal["off", "shadow", "live"] = "live"
+    # The range edge as the first target of the continuation pullbacks, in shadow (PRD v3.43,
+    # decision 2026-12-28): journaled beside the live trade, never an order. False: not run.
+    edge_exit_shadow: bool = True

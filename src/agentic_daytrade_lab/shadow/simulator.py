@@ -59,9 +59,16 @@ ExitLabel = Literal[
     "trailed target",
     "reversal exit",
     "live exit",
+    "first exit",
+    "exit",
+    "X5 signal",
+    "runner exit",
+    "live close",
 ]
 """The defended level's exits, then the sweep reclaim's ladder steps 1-4 (`ladder.py`, #204), then
-the flow exits' (`flow_exits.py`, #248: the trailed last target, the reversal, the live exits)."""
+the flow exits' (`flow_exits.py`, #248: the trailed last target, the reversal, the live exits),
+then the edge first exit's (`first_exit_edge.py`, PRD v3.43: its first and later resting exits,
+X5's 30 s exception, the runner, the live trade's close-all)."""
 DEFENDED = "defended level"
 FIVE_MIN = timedelta(minutes=5)
 EPSILON = 1e-9

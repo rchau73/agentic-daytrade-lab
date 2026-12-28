@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entryText, exitsText, levelBadge, levelTooltip, nextShadowRead, resultText, resultTone, signalsSummary } from "./shadow";
+import { edgeText, entryText, exitsText, levelBadge, levelTooltip, nextShadowRead, resultText, resultTone, signalsSummary } from "./shadow";
 import { SHADOW_DAY, shadowSignal, shadowTrade, sweepSignal } from "./shadow.fixture";
 
 describe("the shadow day in words (#179)", () => {
@@ -31,6 +31,21 @@ describe("the shadow day in words (#179)", () => {
     expect(text).toContain("Shadow flow exits");
     expect(text).toContain("the last target follows the flow (now 47,642.0)");
     expect(text).toContain("a reversal closes every slice and the runner · not an order");
+  });
+
+  it("names the edge first exit beside the live one (PRD v3.43), in BRT, and never an order", () => {
+    const resting = shadowTrade({
+      setup: "edge first exit", side: "sell", status: "open", live_trade: 5994751, amount_usd: 50_000, entry: 48_639.4,
+      first_exit: 48_354.5, first_exit_levels: ["EDGE"], live_first_exit: 48_144, exits: [],
+    });
+    expect(entryText(resting)).toBe(
+      "Shadow edge first exit · live trade 5994751's sell slices, 50,000 USD at 48,639.4 · first exit rests at 48,354.5, the range edge (live: 48,144.0) · stops at full risk · then today's exits · not an order",
+    );
+    const filled = shadowTrade({
+      ...resting, first_exit: null, first_exit_at: "2026-12-28T00:10:30Z", first_exit_fill: 48_354.5,
+      break_even_at: "2026-12-28T00:10:30Z",
+    });
+    expect(edgeText(filled)).toBe("first exit filled at 48,354.5 21:10 BRT (live: 48,144.0) · stops at break-even since 21:10 BRT");
   });
 
   it("sums up the day's levels by status", () => {

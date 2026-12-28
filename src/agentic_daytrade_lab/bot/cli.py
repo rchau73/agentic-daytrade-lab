@@ -44,6 +44,7 @@ from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
+from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
@@ -135,6 +136,7 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     # Pullback slices (#222): ADL_PULLBACK_SLICES=off|shadow|live, live by default (v3.36).
     pullback = PullbackSettings(mode=settings.pullback_slices)
     log.info("pullback slices: %s", pullback.mode)
+    log.info("edge first exit shadow: %s", "on" if settings.edge_exit_shadow else "off")
     bot = Bot(
         made,
         stores,
@@ -145,6 +147,9 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         pullback_settings=pullback,
         # The flow-trailed last target and the reversal exit (#248): shadow, journal only.
         flow_exits=FlowExitShadow(stores, journal),
+        # The range edge as the pullbacks' first target (PRD v3.43): shadow, journal only;
+        # ADL_EDGE_EXIT_SHADOW=false switches it off.
+        edge_exit=EdgeExitShadow(stores, journal) if settings.edge_exit_shadow else None,
         # The open trade's flow state (#325): shadow, a `flow state` line per change.
         flow_state=FlowStateShadow(journal),
         manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands

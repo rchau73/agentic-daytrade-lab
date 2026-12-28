@@ -20,6 +20,10 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
   `flow_exits_live.py` follows the live trade in shadow from the bot's tick and journals
   `shadow entry`/`update`/`exit` lines with `setup` "flow exit" (the reversal closes every slice
   and the runner). Never an order.
+- `first_exit_edge.py` (PRD v3.43): the range edge as the first target of a continuation
+  pullback, pure: the live trade's exits copied with `ExitSettings.first_exit_target="edge"`;
+  `first_exit_edge_live.py` follows each such live trade from the bot's tick and journals
+  `shadow entry`/`update`/`exit` lines with `setup` "edge first exit". Never an order.
 
 Shadow lines never count in the books: their `trade` is a string id, never a live trade's int
 number, and the books, the Detail page and the restart read only their own events. The AI

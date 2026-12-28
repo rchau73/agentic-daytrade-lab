@@ -2062,14 +2062,25 @@ ShadowExitLabel = Literal[
     "trailed target",
     "reversal exit",
     "live exit",
+    "first exit",
+    "exit",
+    "X5 signal",
+    "runner exit",
+    "live close",
 ]
 """A defended level's exits, then the sweep reclaim's ladder steps 1-4 (#204, E4 §6), then the
 flow exits' (#248): the trailed last target, the reversal (every slice and the runner), and the
-slices that followed the live exits."""
-ShadowSetup = Literal["defended level", "sweep reclaim", "pullback slice", "flow exit"]
+slices that followed the live exits; then the edge first exit's (PRD v3.43): its first resting
+exit, the later ones, X5's 30 s exception, the runner, and the live trade's close-all (with
+"stop" at full risk and "break-even" after the first exit)."""
+ShadowSetup = Literal[
+    "defended level", "sweep reclaim", "pullback slice", "flow exit", "edge first exit"
+]
 """Which shadow hypothesis made the signal: a defended level (#178), a sweep reclaim (#204), a
-pullback slice added to the live trade (#222: trades only, no signal listed), or the flow exits
-on the live trade (#248: the flow-trailed last target and the exit on reversal; trades only)."""
+pullback slice added to the live trade (#222: trades only, no signal listed), the flow exits
+on the live trade (#248: the flow-trailed last target and the exit on reversal; trades only), or
+the range edge as the first target of a continuation pullback (PRD v3.43: the live trade's exits
+with the first one at the entry range's far edge; trades only)."""
 ShadowExtremeType = Literal["day extreme", "open %", "sigma", "wall edge", "previous day"]
 """The extremes a sweep may take (#204, `shadow/sweep.py`)."""
 
@@ -2190,6 +2201,19 @@ class ShadowTradeData(_Model):
     result_r: float | None
     result_btc: float | None
     fees_btc: float | None
+    live_trade: int | None = None
+    """The live trade a shadow of its exits follows (the flow exits, the edge first exit)."""
+    first_exit: float | None = None
+    """The edge first exit (PRD v3.43): the shadow's first exit as it rests (the edge, or the
+    ladder's when the edge does not apply); null once taken or with none."""
+    first_exit_levels: list[str] | None = None
+    live_first_exit: float | None = None
+    """The live trade's first exit at the same plan, for the comparison."""
+    first_exit_at: UtcTime | None = None
+    """When the shadow's first exit filled (null: not yet, or never)."""
+    first_exit_fill: float | None = None
+    break_even_at: UtcTime | None = None
+    """When the shadow's stops reached the break-even that pays the fees."""
 
 
 class ShadowDay(_Model):

@@ -48,6 +48,10 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
+|                | (also `setup` "flow exit", #248, and "edge first exit", PRD v3.43:      |
+|                | `shadow/first_exit_edge_live.py`, a continuation pullback's exits with   |
+|                | the first one at the entry range's edge, `trade` "E-<trade>", the live   |
+|                | trade in `live_trade`)                                                   |
 | `shadow pullback slice` / `shadow pullback exit` | pullback slices in shadow mode (#222,  |
 |                | `trading/pullback.py`): the signal, the hypothetical fill, its stop move or |
 |                | expiry, then its exit; `shadow: true`, `trade` "P-<trade>-<n>", the live |

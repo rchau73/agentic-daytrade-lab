@@ -545,7 +545,13 @@ function ShadowTable({ trades }: { trades: ShadowTradeData[] }) {
               </td>
               <td className={`whitespace-nowrap px-2 py-1 ${t.side === "buy" ? "text-up-text" : "text-down-text"}`}>
                 Shadow {t.side === "buy" ? "▲ Long" : "▼ Short"}
-                {t.setup === "sweep reclaim" ? " · sweep" : t.setup === "flow exit" ? " · flow exits" : ""}
+                {t.setup === "sweep reclaim"
+                  ? " · sweep"
+                  : t.setup === "flow exit"
+                    ? " · flow exits"
+                    : t.setup === "edge first exit"
+                      ? ` · edge first exit (live ${t.live_trade ?? "?"})`
+                      : ""}
               </td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{Math.round(t.score)}</td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{price(t.entry)}</td>

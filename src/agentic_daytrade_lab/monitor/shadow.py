@@ -8,6 +8,10 @@ with `status` entry or update, then its `shadow pullback exit`); their signals a
 but not listed here. The flow exits on the live trade (#248, `shadow/flow_exits_live.py`) are a
 trade too, `setup` "flow exit": the live trade's slices followed in shadow, the trailed last
 target's steps as updates, and its exits (`trailed target`, `reversal exit`, `stop`, `live exit`).
+The range edge as the first target of a continuation pullback (PRD v3.43,
+`shadow/first_exit_edge_live.py`) is a trade too, `setup` "edge first exit": the live trade's
+exits copied with the first one at the entry range's far edge, with its first exit beside the
+live one, when it filled and when its stops reached break-even.
 
 Read only from the bot's journal: the `shadow signal`, `shadow entry`, `shadow update` and
 `shadow exit` lines `shadow/runner.py` writes (`shadow: true`). The figures are the runner's, as
@@ -35,6 +39,7 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowSweep,
     ShadowTradeData,
 )
+from agentic_daytrade_lab.shadow.first_exit_edge import SETUP as EDGE_FIRST_EXIT
 from agentic_daytrade_lab.shadow.flow_exits import SETUP as FLOW_EXIT
 from agentic_daytrade_lab.shadow.runner import (
     ENTRY,
@@ -206,7 +211,18 @@ def _read(
         result_r=record.get("result_r") if final else None,
         result_btc=record.get("result_btc") if final else None,
         fees_btc=record.get("fees_btc") if final else None,
+        live_trade=record.get("live_trade"),
+        first_exit=state.get("first_exit"),
+        first_exit_levels=state.get("first_exit_levels"),
+        live_first_exit=state.get("live_first_exit"),
+        first_exit_at=_time_or_none(state.get("first_exit_at")),
+        first_exit_fill=state.get("first_exit_fill"),
+        break_even_at=_time_or_none(state.get("break_even_at")),
     )
+
+
+def _time_or_none(raw: Any) -> datetime | None:
+    return None if raw is None else parse_time(raw)
 
 
 def _sweep(raw: Any) -> ShadowSweep | None:
@@ -236,4 +252,6 @@ def _setup(record: dict[str, Any]) -> ShadowSetup:
         return "pullback slice"
     if setup == FLOW_EXIT:
         return "flow exit"
+    if setup == EDGE_FIRST_EXIT:
+        return "edge first exit"
     return "sweep reclaim" if setup == SWEEP else "defended level"
