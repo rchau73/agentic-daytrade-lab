@@ -4,6 +4,7 @@
 // tile or analyst result, and have their own limits on the same B (-0.5 % a day, -1.5 % a week).
 import type { PerformanceTest, TradingMode, TradingModeView } from "../schema";
 import { formatPnlBtc, formatPnlUsd } from "./account";
+import { ManualApi } from "./manualDesk";
 
 export const MODE_API = "/api/settings/trading-mode";
 /** The bot rereads the switch every minute; the page reads it again as often. */
@@ -105,11 +106,10 @@ export async function fetchMode(signal?: AbortSignal): Promise<TradingModeView> 
   return answer(await fetch(MODE_API, { signal }), `GET ${MODE_API}`);
 }
 
-export async function saveMode(mode: TradingMode): Promise<TradingModeView> {
-  const response = await fetch(MODE_API, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode }),
-  });
-  return answer(response, `POST ${MODE_API}`);
+/** POST the mode with the page's session token, behind the monitor's write guard (#370), as the
+ * manual desk does: a refusal (403) or a failure throws with the monitor's words. */
+export async function saveMode(mode: TradingMode, api: ManualApi = new ManualApi()): Promise<TradingModeView> {
+  const sent = await api.request("POST", MODE_API, { mode });
+  if (sent.http >= 200 && sent.http < 300) return sent.json as TradingModeView;
+  throw new Error(sent.detail ?? `POST ${MODE_API}: ${sent.http === 0 ? "no answer" : sent.http}`);
 }
