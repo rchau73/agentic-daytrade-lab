@@ -3,12 +3,13 @@
 // close, as the charts draw them), each on the ladder row its value falls in, in the charts'
 // colours; one outside the ladder is pinned above or below it with its distance from the last
 // price. A value the server has not sent (an average's warm-up) is not drawn. Pure.
+// #416: the 5-minute SMA200 too, purple, tagged "SMA200" (display only, as on the charts).
 import type { Bar } from "./market";
 import { bucketOf } from "./book";
 import { formatPrice } from "./tape";
 import { tokens } from "./tokens";
 
-export type AverageId = "ema9" | "sma20" | "vwap";
+export type AverageId = "ema9" | "sma20" | "sma200" | "vwap";
 
 export interface Average {
   id: AverageId;
@@ -20,6 +21,7 @@ export interface Average {
 const AVERAGES: readonly { id: AverageId; name: string; color: string }[] = [
   { id: "ema9", name: "EMA 9", color: tokens.ema9 },
   { id: "sma20", name: "SMA 20", color: tokens.sma20 },
+  { id: "sma200", name: "SMA200", color: tokens.sma200 },
   { id: "vwap", name: "VWAP", color: tokens.vwap },
 ];
 

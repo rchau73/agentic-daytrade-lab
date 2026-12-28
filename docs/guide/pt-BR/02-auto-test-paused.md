@@ -57,6 +57,8 @@ O chip fica vermelho: "Auto off · kill switch". O monitor não aciona nem liber
 - O modo: sim. Fica em `settings/trading_mode.json`. Um arquivo ausente ou quebrado vale como Counted, nunca como teste.
 - O kill switch: sim, até o `start-bot`.
 - Uma operação manual aberta: o bot a retoma pelo diário (journal).
+- Uma operação do bot aberta: sim, depois de um deploy, um crash, uma queda de energia ou de internet (#393). O bot lê a posição, as ordens e as execuções na Deribit (a corretora é a verdade) e o contexto no journal. Ele registra o que encontrou e quanto tempo ficou fora. Um deploy não espera mais a operação fechar. Só espera uma ordem a caminho da Deribit e o preço numa wall.
+- Uma posição ou ordens que o journal não conhece: a conta é só do bot, então a posição vira uma operação do bot "found on the exchange". O stop dela é mantido, ou colocado na hora. As ordens que servem para ela ficam, o resto é cancelado.
 
 ## Atenção {#watch-out}
 

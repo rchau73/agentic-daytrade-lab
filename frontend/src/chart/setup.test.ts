@@ -18,6 +18,7 @@ describe("chartSetup", () => {
   it("keeps each chart's step, span, name and time axis", () => {
     expect(chartSetup("30s", true, true)).toEqual({
       panes: true,
+      delta: true,
       seconds: true,
       signals: true,
       openSpan: 3600,

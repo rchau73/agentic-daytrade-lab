@@ -9,7 +9,7 @@
 #   scripts/deploy.sh mark-stable <name> keep the image the stack runs as :stable-<name>, never pruned
 #   scripts/deploy.sh up --tag stable-<name> --force  go back to a kept stable image (no build, no pull)
 #   scripts/deploy.sh build              build the image only (allowed while busy: nothing restarts)
-#   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, a trade)
+#   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, an order in flight)
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
 #   scripts/deploy.sh status             containers, health, image ids (an old one flagged), data age
 #   scripts/deploy.sh logs [service] [--follow]
@@ -28,7 +28,9 @@
 # seconds `up` waits for the recorders to be healthy (default 120). `up` never starts a stopped
 # bot; a running bot is recreated on the new image with the rest (#133).
 # Before `up` restarts a running stack it asks adl-guard (#124): busy near any ranked wall range
-# (#164), while the bot has a trade open, or when the data is stale; then it refuses.
+# (#164), while the bot has an order request in flight, or when the data is stale; then it
+# refuses. A trade open no longer holds it (#393): the bot resumes it from the journal and the
+# exchange, and its start line journals how long it was down.
 # A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
 # 30 / 1800) set the --wait loop.
 # `ranges` (#139, #166) runs adl-walls in the walls container; it writes the settings volume, which
@@ -390,7 +392,7 @@ case "$cmd" in
         # The build or pull may run while busy; the restart may not (#124).
         guard_before_restart "$wait_quiet" "$force"
         # A running bot follows the deploy (#133): left alone it keeps the old image and can crash
-        # on what the new one writes. The guard refused while it had a trade open; a stopped bot
+        # on what the new one writes; a trade open is resumed (#393). A stopped bot
         # stays stopped (only start-bot starts it: the owner, or the PM after its own deploy).
         bot_follows=0
         if bot_running; then

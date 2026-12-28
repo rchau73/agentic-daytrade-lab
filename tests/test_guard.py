@@ -1,4 +1,5 @@
-"""`adl-guard` (#124): busy at a wall range, during a trade, on stale data; otherwise quiet.
+"""`adl-guard` (#124): busy at a wall range, with an order in flight (#393), on stale data;
+otherwise quiet. Since #393 a trade open is named, not busy.
 
 Synthetic stores (candles, a wall row) and a fake bot journal, written with the same classes the
 recorders and the bot use, so the guard reads exactly what they write.
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from agentic_daytrade_lab import guard
+from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.data.walls import WallRow
@@ -120,13 +122,60 @@ def test_quiet_between_the_walls_with_no_trade(
     assert out.startswith("quiet:") and "no open trade" in out
 
 
-def test_no_deploy_during_a_trade(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """Given the bot has an open trade in its journal (entries still working), then busy."""
+def test_a_trade_open_no_longer_holds_a_deploy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#393 (decision 2026-12-28, "the exchange is the truth": deploys may restart with a trade
+    open once the crash tests pass; they wait only for an order in flight and for a wall).
+    Given the bot has an open trade in its journal (entries still working), then quiet, and the
+    trade is named."""
     root = market(tmp_path, 44_000.0)
     write_journal(root, trade_line())
     code, out = run(root, capsys)
-    assert code == 1
-    assert "busy: the bot has trade 1 open (short, entries working)" in out
+    assert code == 0
+    assert "the bot has trade 1 open (short, entries working): a restart resumes it" in out
+
+
+def test_an_order_in_flight_holds_a_deploy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 44_000.0)
+    health.write_orders_in_flight(root, "BTC", 1, NOW - timedelta(seconds=2))
+    code, out = run(root, capsys)
+    assert code == 1 and "busy: the bot has 1 order request(s) in flight (since 2 s)" in out
+    health.write_orders_in_flight(root, "BTC", 0, NOW)
+    assert run(root, capsys)[0] == 0
+
+
+def test_a_stale_in_flight_flag_does_not_hold_a_deploy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bot that stopped mid-request left the flag up: a restart is what it needs."""
+    root = market(tmp_path, 44_000.0)
+    health.write_orders_in_flight(root, "BTC", 2, NOW - timedelta(minutes=5))
+    code, out = run(root, capsys)
+    assert code == 0 and "an in-flight flag 300 s old" in out
+
+
+def test_an_unreadable_in_flight_flag_cannot_tell(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 44_000.0)
+    path = health.orders_path(root, "BTC")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{torn")
+    code, out = run(root, capsys)
+    assert code == 1 and "cannot be read" in out
+
+
+def test_busy_at_a_wall_still_names_the_trade(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 45_300.0)
+    write_journal(root, trade_line())
+    code, out = run(root, capsys)
+    assert code == 1 and "busy: price 45,300.0 inside the call range" in out
+    assert "also: " in out and "the bot has trade 1 open" in out
 
 
 def test_a_closed_trade_is_quiet(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -143,8 +192,10 @@ def test_the_journal_is_read_from_its_own_root(
     data = market(tmp_path / "data", 44_000.0)
     write_journal(tmp_path / "bot", trade_line(7))
     argv = ["--root", str(data), "--journal-root", str(tmp_path / "bot"), "--asset", "BTC"]
-    assert guard.main(argv, now=NOW) == 1
+    assert guard.main(argv, now=NOW) == 0  # #393: a trade open no longer holds a deploy
     assert "trade 7 open" in capsys.readouterr().out
+    health.write_orders_in_flight(tmp_path / "bot", "BTC", 1, NOW)  # the bot's volume too
+    assert guard.main(argv, now=NOW) == 1
 
 
 def test_stale_candles_are_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

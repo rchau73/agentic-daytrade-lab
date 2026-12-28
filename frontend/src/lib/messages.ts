@@ -113,7 +113,8 @@ function isIndicator(d: Record<string, unknown>): d is Record<string, unknown> &
     TIMEFRAMES.has(d.tf as string) &&
     typeof d.start === "string" &&
     ["vwap", "vwap_p1", "vwap_m1", "vwap_p2", "vwap_m2", "delta"].every((k) => num(d[k])) &&
-    ["ema9", "sma20", "rsi14"].every((k) => numOrNull(d[k])) &&
+    ["ema9", "sma20", "sma200", "rsi14"].every((k) => numOrNull(d[k])) &&
+    Number.isInteger(d.sma200_needs) &&
     (d.swing === null || d.swing === "high" || d.swing === "low")
   );
 }

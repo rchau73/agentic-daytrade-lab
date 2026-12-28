@@ -13,7 +13,16 @@ import { tokens, withAlpha } from "../lib/tokens";
 
 type Time = UTCTimestamp;
 export type LinePoint = LineData<Time> | WhitespaceData<Time>;
-export type LineKey = "ema9" | "sma20" | "vwap" | "vwap_p1" | "vwap_m1" | "vwap_p2" | "vwap_m2" | "rsi14";
+export type LineKey =
+  | "ema9"
+  | "sma20"
+  | "sma200"
+  | "vwap"
+  | "vwap_p1"
+  | "vwap_m1"
+  | "vwap_p2"
+  | "vwap_m2"
+  | "rsi14";
 
 export interface Point {
   candle: CandlestickData<Time> | WhitespaceData<Time>;
@@ -25,6 +34,7 @@ export interface Point {
 export const LINE_KEYS: readonly LineKey[] = [
   "ema9",
   "sma20",
+  "sma200",
   "vwap",
   "vwap_p1",
   "vwap_m1",
@@ -77,6 +87,16 @@ export function swingMarkers(bars: readonly Bar[]): SeriesMarker<Time>[] {
     });
   }
   return out;
+}
+
+/** #416: the SMA200's legend: "SMA200 98,512.3", or "SMA200 · needs 50 more bars" while the
+ * timeframe has fewer than 200 closed candles (the server counts them: the chart loads only part
+ * of the history). Nothing before the bar's indicators come. */
+export function sma200Legend(ind: IndicatorData | undefined): string | null {
+  if (!ind) return null;
+  if (typeof ind.sma200 === "number") return `SMA200 ${formatPrice(ind.sma200)}`;
+  const n = ind.sma200_needs;
+  return n > 0 ? `SMA200 · needs ${n} more ${n === 1 ? "bar" : "bars"}` : "SMA200 –";
 }
 
 /** The legend's numbers for a bar: "O 98,620.5 H … L … C …". */

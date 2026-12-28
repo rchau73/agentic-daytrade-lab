@@ -92,7 +92,7 @@ Pick the span with "VP · Δ Swing | Day" above the ladder. Each DOM keeps its o
 - Day: from 00:00 UTC (21:00 BRT) to now.
 - Gray bar: the volume at that price, against the span's busiest price.
 - Over it, a thin bar: the aggression delta (buy − sell) of the same span. Green: buyers dominated. Red: sellers did. The biggest buy or sell imbalance on screen fills the column; the others are in proportion.
-- Lines in this column only: POC red (through the middle of its row), VAH purple (at the top of its row), VAL orange (at the bottom of its row). The names POC, VAH and VAL are written too.
+- Lines in this column only: POC red (through the middle of its row), VAH pink (at the top of its row), VAL orange (at the bottom of its row). The names POC, VAH and VAL are written too.
 - A price with no data has no bar. Hover a cell for its figures.
 
 ### +/− 5m {#dom-net}
@@ -114,7 +114,7 @@ The Cockpit's DOM is 4 grid columns wide from 1600 px and 5 from 1280 px. Each n
 
 ### Averages on the ladder {#averages}
 
-EMA 9 (green), SMA 20 (yellow) and VWAP (white) sit on their rows. They come from the last closed 5-minute candle.
+EMA 9 (green), SMA 20 (yellow), SMA200 (purple) and VWAP (white) sit on their rows, tagged with their names. They come from the last closed 5-minute candle. The SMA200 shows once the 5-minute chart has 200 closed candles.
 An average outside the ladder is pinned above or below it, with its distance.
 
 ### Level memory {#memory}

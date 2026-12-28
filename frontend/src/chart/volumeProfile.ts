@@ -4,7 +4,7 @@
 // paints it. Pure, so the tests read the model without a canvas.
 // #396: the day's profile (`GET /api/volume-profile/day`, from 00:00 UTC) is drawn the same way
 // in its own tint, with no node and no anchor line; each profile has its POC, VAH and VAL lines
-// (red, purple, orange), the day's dashed. With "Both" the two histograms sit side by side
+// (red, pink since #416, orange), the day's dashed. With "Both" the two histograms sit side by side
 // (`profileSlots`).
 import type { VolumeProfileData } from "../schema";
 import type { ProfileMark } from "../lib/domProfile";

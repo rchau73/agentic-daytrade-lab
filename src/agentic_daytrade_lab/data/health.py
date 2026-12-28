@@ -153,6 +153,31 @@ def write_bot_connected(root: Path, asset: str, at: datetime) -> None:
     atomic.write_text(bot_health_path(root, asset), json.dumps(payload))
 
 
+def orders_path(root: Path, asset: str) -> Path:
+    """Where the bot says how many order requests it has in flight (#393): what a deploy waits
+    for (`guard.py`), as it may restart with a trade open."""
+    return root / "health" / f"{asset}-orders.json"
+
+
+IN_FLIGHT_MAX_AGE_S = 30.0
+"""#393: an in-flight flag older than this is from a bot that stopped mid-request (a request
+times out in seconds): it no longer holds a deploy."""
+
+
+def write_orders_in_flight(root: Path, asset: str, count: int, at: datetime) -> None:
+    payload = {"in_flight": count, "at": at.astimezone(UTC).isoformat()}
+    atomic.write_text(orders_path(root, asset), json.dumps(payload))
+
+
+def orders_in_flight(root: Path, asset: str) -> tuple[int, datetime] | None:
+    """(order requests in flight, when the bot said so), or None before its first word."""
+    path = orders_path(root, asset)
+    if not path.exists():
+        return None
+    body = json.loads(path.read_text())
+    return int(body["in_flight"]), datetime.fromisoformat(body["at"])
+
+
 def bot_connected_at(root: Path, asset: str) -> datetime | None:
     """The last time the bot's order client was connected, from its stamp."""
     path = bot_health_path(root, asset)

@@ -61,7 +61,7 @@ from agentic_daytrade_lab.monitor.account import AccountService, account_reader,
 from agentic_daytrade_lab.monitor.books import BooksStore, books_inputs
 from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.flow_feed import FlowSource, mainnet_key
-from agentic_daytrade_lab.monitor.market import KEEP, THIRTY_S, Market, seed
+from agentic_daytrade_lab.monitor.market import THIRTY_S, Market, keep_since, seed
 from agentic_daytrade_lab.shadow.settings import RuntimeDefended
 
 log = logging.getLogger(__name__)
@@ -243,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def start_market(store: CandleStore, asset: str, instrument: str, backfill_hours: float) -> Market:
     now = datetime.now(UTC)
-    stored = store.read(instrument, THIRTY_S, now - KEEP, now)
+    stored = store.read(instrument, THIRTY_S, keep_since(now), now)
     earliest = now - timedelta(hours=backfill_hours)
     # from the last stored candle's start: its trades tell whether the sequence went on (#369)
     since = max(stored[-1].start, earliest) if stored else earliest

@@ -3,12 +3,12 @@ import type { CandleData, CaseData, ShadowDay, Timeframe, TradeTargetChange, Vol
 import type { MarketStore } from "../lib/market";
 import { WALL_SETS, type Switches, type WallSet } from "../lib/switches";
 import { ChartController } from "./controller";
-import { chartSetup, drawsManual, drawsProfile as profileOn } from "./setup";
+import { chartSetup, drawsDelta, drawsManual, drawsProfile as profileOn } from "./setup";
 import type { ManualDesk } from "../lib/manualDesk";
 import { controls, manualLines, positionLine } from "../lib/manual";
 import { botLines, botPositionLine, liveMoves, MOVE_SHOWN_MS } from "../lib/botOrders";
 import { NO_MANUAL } from "./manualGestures";
-import { formatPrice } from "./chartData";
+import { formatPrice, sma200Legend } from "./chartData";
 import { shadowNote, wallsOf } from "./levels";
 import { BOOKS_RESET, ZONE_LABEL } from "../lib/time";
 import { lateIv, lateNote } from "../lib/dayRange";
@@ -29,7 +29,7 @@ interface Props {
   switches: Switches;
   /** Today's defended levels and shadow trades (#179), null until read. */
   shadow: ShadowDay | null;
-  /** The volume, RSI 14 and delta panes: the 5 min and 30 s charts. */
+  /** The volume and RSI 14 panes (#416: every chart); the 5 min and 30 s charts add the delta. */
   panes: boolean;
   /** The bot's signals, entries, exits and stop lines (#136): the 5 min and 30 s charts. */
   signals: boolean;
@@ -258,9 +258,14 @@ export function PriceChart({
   const sigmaShown = switches.daySigma ? levels.sigma : null;
   const late = sigmaShown ? lateIv(sigmaShown) : null;
   const name = NAMES[tf];
+  const sma200 = sma200Legend(last?.indicator);
   const drawn = [
     "EMA 9",
     "SMA 20",
+    last?.indicator &&
+      (typeof last.indicator.sma200 === "number"
+        ? "SMA200 (purple)"
+        : `no SMA200 yet (it starts at the 200th closed bar: ${last.indicator.sma200_needs} more)`),
     "VWAP",
     switches.vwapBands && "VWAP σ bands",
     sigmaShown && (late ? `the day σ lines (${late})` : "the day σ lines"),
@@ -278,7 +283,7 @@ export function PriceChart({
     switches.vpvr &&
       draws.swing &&
       profile?.found &&
-      "the anchored volume profile at the right edge, its POC (red), VAH (purple) and VAL (orange) lines and its node band",
+      "the anchored volume profile at the right edge, its POC (red), VAH (pink) and VAL (orange) lines and its node band",
     switches.vpvr &&
       draws.day &&
       dayProfile?.found &&
@@ -296,7 +301,9 @@ export function PriceChart({
   const label =
     `${name} chart, time in ${ZONE_LABEL}: candles` +
     (drawn.length ? `, ${drawn.join(", ")}` : "") +
-    (panes ? "; panes: volume in BTC, RSI 14 with guides at 70, 50 and 30, delta in BTC" : "");
+    (panes
+      ? `; panes: volume in BTC, RSI 14 with guides at 70, 50 and 30${drawsDelta(tf) ? ", delta in BTC" : ""}`
+      : "");
 
   return (
     <section
@@ -336,10 +343,17 @@ export function PriceChart({
           </span>
         )}
         {last?.indicator && (
-          <span className="flex gap-2">
-            <span className="text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>
-            <span className="text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>
-            <span className="text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
+          // #416: each average wraps whole (a narrow chart puts the next one on a new line, never
+          // its name apart from its value)
+          <span className="flex flex-wrap gap-x-2">
+            <span className="whitespace-nowrap text-ema9">EMA 9 {formatPrice(last.indicator.ema9)}</span>
+            <span className="whitespace-nowrap text-sma20">SMA 20 {formatPrice(last.indicator.sma20)}</span>
+            {sma200 && (
+              <span className="whitespace-nowrap text-sma200" data-testid={`sma200-${tf}`}>
+                {sma200}
+              </span>
+            )}
+            <span className="whitespace-nowrap text-vwap">VWAP {formatPrice(last.indicator.vwap)}</span>
           </span>
         )}
         {switches.vpvr && drawsProfile && onProfileSpan && (

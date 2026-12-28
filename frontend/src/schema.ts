@@ -83,6 +83,8 @@ export interface IndicatorData {
   start: string;
   ema9: number | null;
   sma20: number | null;
+  sma200: number | null;
+  sma200_needs: number;
   vwap: number;
   vwap_p1: number;
   vwap_m1: number;

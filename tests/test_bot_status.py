@@ -154,7 +154,7 @@ def test_status_and_the_guard_agree(tmp_path: Path, capsys: pytest.CaptureFixtur
         headline = read_open_trade(bot, "BTC", NOW).headline()
         shown = status(bot, capsys)[1]
         assert headline in said and headline in shown
-        assert code == (0 if headline == "no open trade" else 1)
+        assert code == 0  # #393: a trade open no longer holds a deploy; it is named
 
 
 def test_a_missing_journal_is_said_not_read_as_none(

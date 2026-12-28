@@ -43,6 +43,10 @@ The volume-weighted average price of the session, from 00:00 UTC.
 
 The 9- and 20-period moving averages. The bot reads them on 5-minute candles.
 
+## SMA200 {#sma200}
+
+The 200-period simple moving average, purple on every chart and on the DOM (the 5-minute one). Drawn only: no rule reads it.
+
 ## Aggression {#aggression}
 
 Market orders: who is in a hurry.
