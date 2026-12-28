@@ -33,11 +33,17 @@ log = logging.getLogger(__name__)
 
 Tier = Literal["free", "premium"]
 
-# What CI runs, in the worktree's own environment. The install comes first so a story that adds
-# a dependency (sentence-transformers, nautilus_trader…) is checked with it.
+# What CI's check and frontend jobs run, in the agent's own copy and environment. The install
+# comes first (CI's extras) so a story that adds a dependency is checked with it. The frontend
+# checks run when frontend/ differs from main; Playwright (e2e) and the ml job stay CI-only.
 CHECKS = (
-    ".venv/bin/pip install -q -e '.[dev]' && .venv/bin/ruff check . && "
-    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x"
+    ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
+    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
+    ".venv/bin/python -m agentic_daytrade_lab.monitor.schema_ts --check && "
+    '{ { [ -z "$(git status --porcelain -- frontend/)" ] && '
+    "git diff --quiet origin/main -- frontend/; } || "
+    "(cd frontend && npm ci --no-audit --no-fund && npm run typecheck && npm run lint && "
+    "npm test); }"
 )
 FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round
 

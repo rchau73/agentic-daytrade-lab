@@ -60,8 +60,23 @@ from agentic_daytrade_lab.orchestrator.coding import (
 
 log = logging.getLogger(__name__)
 
-# Files only the owner changes: the constitution, the playbook's rules, the product contract.
-PROTECTED = ("src/agentic_daytrade_lab/trading/", "docs/product/PRD.md", "docs/product/decisions/")
+# Files a free agent's PR may not change without the owner or the PM: the rules (trading/), the
+# product contract (all of docs/product/), the agents' own sandbox and this list, the testnet
+# guard, CI and the dependencies, and the guidelines the agents read (the owner, 2026-12-28).
+# A PR touching one goes to Blocked, not In review. Only ever add to it (AGENTS.md rule 14).
+PROTECTED = (
+    "src/agentic_daytrade_lab/trading/",
+    "docs/product/",
+    "src/agentic_daytrade_lab/orchestrator/coding.py",
+    "src/agentic_daytrade_lab/orchestrator/develop.py",
+    "src/agentic_daytrade_lab/orchestrator/policy.py",
+    "src/agentic_daytrade_lab/execution/client.py",
+    ".github/",
+    "pyproject.toml",
+    "AGENTS.md",
+    "docs/engineering/",
+    ".claude/",
+)
 
 
 @dataclass(frozen=True)
@@ -170,7 +185,8 @@ class Developer:
                 return self.block(
                     n,
                     f"{pr} changes owner-only files ({', '.join(touched)}): "
-                    "a tier 1/2 rule or the PRD. Review and merge it yourself.",
+                    "a rule, the PRD, the sandbox, the testnet guard, CI or the guidelines. "
+                    "Review and merge it yourself.",
                 )
             self.board.move(n, "In review")
             self.board.comment(

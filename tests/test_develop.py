@@ -214,6 +214,32 @@ def test_a_change_to_owner_only_files_goes_to_the_owner():
     assert shell.ran("gh", "pr", "create")  # the PR exists for the owner to review
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/product/epics/e4.md",
+        "src/agentic_daytrade_lab/orchestrator/develop.py",
+        "src/agentic_daytrade_lab/orchestrator/coding.py",
+        "src/agentic_daytrade_lab/execution/client.py",
+        ".github/workflows/ci.yml",
+        "pyproject.toml",
+        "AGENTS.md",
+        "docs/engineering/checklist.md",
+        ".claude/skills/developer/SKILL.md",
+    ],
+)
+def test_the_sandbox_ci_guard_and_guidelines_are_owner_only_too(path):
+    """The owner, 2026-12-28: an agent may not loosen its own rules or CI in its own PR."""
+    result = developer(FakeShell(changed=f"{path}\ntests/t.py\n")).build(card(20))
+    assert result.status == "Blocked"
+    assert path in result.detail
+
+
+def test_an_ordinary_change_goes_to_review():
+    shell = FakeShell(changed="src/agentic_daytrade_lab/monitor/macro.py\ntests/t.py\n")
+    assert developer(shell).build(card(20)).status == "In review"
+
+
 def test_no_change_blocks():
     shell = FakeShell(changed="")
     assert developer(shell).build(card(20)).status == "Blocked"
