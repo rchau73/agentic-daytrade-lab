@@ -598,8 +598,12 @@ def test_a_gap_the_backfill_cannot_get_stays_a_gap(tmp_path: Path) -> None:
     assert joined.index_close is None  # partial, and the backfill failed: missing
     assert stored[2].index_updates == 60
     # One backfill a connect: the first from midnight (nothing stored), the second from the
-    # newest stored minute (asked again) to the end of the joined minute.
-    assert asked[-1] == (SESSION, SESSION + timedelta(minutes=5))
+    # newest stored minute (asked again) to the end of the joined minute. Each runs in a thread
+    # (`asyncio.to_thread`), so the order they record their asks in is not fixed (CI, #359).
+    midnight = SESSION.replace(hour=0, minute=0)
+    assert len(asked) == 2
+    assert asked[0][0] == midnight or asked[1][0] == midnight
+    assert (SESSION, SESSION + timedelta(minutes=5)) in asked
 
 
 def test_a_backfill_fills_the_gap_and_the_joined_minute(tmp_path: Path) -> None:
