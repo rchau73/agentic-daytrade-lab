@@ -36,7 +36,7 @@ export type MarketReturns = "log" | "change";
 export type ShadowSignalStatus = "new" | "entered" | "skipped" | "expired" | "invalidated";
 export type LevelKind = "support" | "resistance";
 export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
-export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4" | "trailed target" | "reversal exit" | "live exit";
+export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4" | "trailed target" | "reversal exit" | "live exit" | "first exit" | "exit" | "X5 signal" | "runner exit" | "live close";
 export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
 export type ShadowDirection = "up" | "down";
 export type VpAnchorKind = "swing high" | "swing low" | "day open";
@@ -1237,7 +1237,7 @@ export interface ShadowSignalData {
   time: string;
   status: ShadowSignalStatus;
   why: string | null;
-  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit";
   sweep: ShadowSweep | null;
   side: TradeSide;
   kind: LevelKind;
@@ -1273,7 +1273,7 @@ export interface ShadowExitData {
 /** A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode). */
 export interface ShadowTradeData {
   id: string;
-  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit";
   side: TradeSide;
   status: TradeStatus;
   signal_time: string;
@@ -1291,6 +1291,13 @@ export interface ShadowTradeData {
   result_r: number | null;
   result_btc: number | null;
   fees_btc: number | null;
+  live_trade: number | null;
+  first_exit: number | null;
+  first_exit_levels: string[] | null;
+  live_first_exit: number | null;
+  first_exit_at: string | null;
+  first_exit_fill: number | null;
+  break_even_at: string | null;
 }
 
 /** `GET /api/shadow?date=YYYY-MM-DD`: the day's defended-level signals and shadow trades. */

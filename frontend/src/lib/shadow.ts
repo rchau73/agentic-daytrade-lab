@@ -10,6 +10,7 @@
 import type { ShadowDay, ShadowExitData, ShadowSignalData, ShadowSignalStatus, ShadowTradeData } from "../schema";
 import { formatPnlBtc, signed } from "./account";
 import { price } from "./journal";
+import { hhmm, ZONE_LABEL } from "./time";
 
 /** The detector runs on each 30 s close; the page reads the day this long after it, so the
  * runner has written its line (a level shows within one 30 s candle of its detection). */
@@ -89,8 +90,30 @@ export const isPullback = (t: ShadowTradeData) => t.setup === "pullback slice";
  * the flow and a reversal that closes every slice and the runner. */
 export const isFlowExit = (t: ShadowTradeData) => t.setup === "flow exit";
 
+/** The range edge as the first target of a continuation pullback (PRD v3.43): the live trade's
+ * exits in shadow with the first one at the entry range's far edge, then today's exits. */
+export const isEdgeExit = (t: ShadowTradeData) => t.setup === "edge first exit";
+
+/** The edge shadow's first exit in words: where it rests or filled, beside the live one, and
+ * when its stops reached break-even. */
+export function edgeText(t: ShadowTradeData): string {
+  const live = t.live_first_exit === null ? "" : ` (live: ${price(t.live_first_exit)})`;
+  const first =
+    t.first_exit_at !== null && t.first_exit_fill !== null
+      ? `first exit filled at ${price(t.first_exit_fill)} ${at(t.first_exit_at)}${live}`
+      : t.first_exit !== null
+        ? `first exit rests at ${price(t.first_exit)}${t.first_exit_levels?.includes("EDGE") ? ", the range edge" : ""}${live}`
+        : `no first exit resting${live}`;
+  const be = t.break_even_at === null ? "stops at full risk" : `stops at break-even since ${at(t.break_even_at)}`;
+  return `${first} · ${be}`;
+}
+
+const at = (iso: string) => `${hhmm(iso)} ${ZONE_LABEL}`;
+
 export function entryText(t: ShadowTradeData): string {
   const side = t.side === "buy" ? "buy" : "sell";
+  if (isEdgeExit(t))
+    return `Shadow edge first exit · live trade ${t.live_trade ?? "?"}'s ${side} slices, ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · ${edgeText(t)} · then today's exits · not an order`;
   if (isFlowExit(t))
     return `Shadow flow exits · the live trade's ${side} slices, ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · the last target follows the flow${t.target === null ? "" : ` (now ${price(t.target)})`} · a reversal closes every slice and the runner · not an order`;
   if (isPullback(t))

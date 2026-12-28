@@ -60,6 +60,13 @@ export function shadowTrade(over: Partial<ShadowTradeData> = {}): ShadowTradeDat
     result_r: 1.5,
     result_btc: 0.000012,
     fees_btc: 0.0000004,
+    live_trade: null,
+    first_exit: null,
+    first_exit_levels: null,
+    live_first_exit: null,
+    first_exit_at: null,
+    first_exit_fill: null,
+    break_even_at: null,
     ...over,
   };
 }

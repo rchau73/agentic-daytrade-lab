@@ -139,6 +139,14 @@ close's reads; never a read of its own, #289) update the open trade's flow state
 turning, against), and a change writes one `flow state` line with its evidence and the
 risk/return left. Recorded only: no order, gate or exit reads it.
 
+**The range edge as the first target, in shadow (PRD v3.43, `shadow/first_exit_edge.py`).** At
+the end of each tick, after the bot's own work, each live trade entered on a continuation
+pullback is copied in shadow with one change: its first exit rests at the entry range's far
+edge (`ExitSettings.first_exit_target="edge"`) when that pays the slice's fees and is nearer than
+the live one; after it, today's exits. It reads the trade, its position and `exit_rules`, and
+journals `shadow entry`/`update`/`exit` lines (`setup` "edge first exit"). Never an order, and
+no rule reads it (`ADL_EDGE_EXIT_SHADOW`, on by default).
+
 **Manual trading (#269, PRD E9, C13, `bot/manual.py`).** The owner's orders from the monitor come
 through the command channel (`bot/manual_channel.py`) and the bot executes them each tick, right
 after the close-all, on the same order client: one writer. While a manual trade is open or a
@@ -208,6 +216,7 @@ from agentic_daytrade_lab.execution.state import (
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
+from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
@@ -423,6 +432,7 @@ class Bot:
         reentry_settings: reentry.ReentrySettings | None = None,
         manual_channel: Channel | None = None,
         entry_filter_shadow: bool = True,
+        edge_exit: EdgeExitShadow | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -472,6 +482,9 @@ class Bot:
         self.shadow = shadow
         self.flow_exits = flow_exits
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
+        self.edge_exit = edge_exit
+        """The range edge as the first target of the continuation pullbacks, in shadow (PRD
+        v3.43): the live trade's exits copied with `first_exit_target="edge"`, journal only."""
         self.flow_state = flow_state
         """The open trade's flow state in shadow (#325): `flow state` lines only, from the rows
         the tick already read (`read_rows`), never a read of its own."""
@@ -686,6 +699,8 @@ class Bot:
             self.shadow.tick(now)
         if self.flow_exits is not None:
             self.flow_exits.tick(now, self.trade, self.position)
+        if self.edge_exit is not None:
+            self.edge_exit.tick(now, self.trade, self.position, self.exit_rules)
         if self.flow_state is not None:
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
 

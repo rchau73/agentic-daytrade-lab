@@ -15,7 +15,7 @@
 // Each level and mark carries its tooltip (the detector's reason, the hypothetical order).
 import type { ShadowDay, ShadowSignalData, ShadowSignalStatus, ShadowTradeData } from "../schema";
 import { toTime } from "../lib/messages";
-import { entryText, exitSide, exitText, isFlowExit, isPullback, levelBadge, levelTooltip } from "../lib/shadow";
+import { entryText, exitSide, exitText, isEdgeExit, isFlowExit, isPullback, levelBadge, levelTooltip } from "../lib/shadow";
 import { barTime } from "./trades";
 import type { Dash } from "./levels";
 
@@ -121,7 +121,7 @@ function marks(t: ShadowTradeData, step: number, lastBar: number | null): Shadow
       time: barTime(t.entry_time, step, lastBar),
       price: t.entry,
       shape: buy ? "arrowUp" : "arrowDown",
-      text: isPullback(t) ? "Shadow PB" : isFlowExit(t) ? "Shadow FX" : "Shadow E",
+      text: isPullback(t) ? "Shadow PB" : isFlowExit(t) ? "Shadow FX" : isEdgeExit(t) ? "Shadow EF" : "Shadow E",
       tooltip: entryText(t),
     },
   ];
