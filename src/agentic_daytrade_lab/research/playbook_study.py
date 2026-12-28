@@ -788,6 +788,12 @@ def config_name(config: ReplayConfig) -> str:
             parts.append(
                 f"fast exit C: stop {value:g} bp until MFE ≥ {config.fast_release_bp:g} bp"
             )
+        elif name == "first_exit_target":  # the owner's question of 2026-12-28
+            where = "the entry range's far edge" if value == "edge" else "the nearest VWAP band"
+            scope = "every first exit" if config.first_exit_scope == "all" else "past X1-X3"
+            front = config.first_exit_front_atr
+            early = f", {front:g} x ATR earlier" if front else ""
+            parts.append(f"first exit at {where} ({scope}{early})")
         elif name in VOL_STOP_NAMES:  # #313
             parts.append(VOL_STOP_NAMES[name](config))
         elif name in SLICE_NAMES:  # #304
@@ -862,6 +868,8 @@ ENTRY_OPTIONS = frozenset(
         "fast_horizon_s",
         "stop_atr_k",
         "us_open_minutes",
+        "first_exit_scope",
+        "first_exit_front_atr",
     }
 )
 """Options named with the rule they tune (`config_name`)."""

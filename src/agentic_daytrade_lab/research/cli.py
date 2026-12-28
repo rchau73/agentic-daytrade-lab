@@ -58,6 +58,8 @@
         --first 2026-10-07 --last 2026-12-19 --report docs/research/fast-exit.md  # #309
     adl-research fast-exit next | run --variant A-60-5 --sample in | report     # #309
                                  # the fast exit's runs one at a time (cached), then the report
+    adl-research first-exit-target [--first 2026-10-07 --last 2026-12-19] [--variant BAND] \
+        [--report-only]   # the first exit at the range's edge or a VWAP band (2026-12-28)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -98,6 +100,7 @@ from agentic_daytrade_lab.research import (
     exits_beyond_range,
     exits_per_slice,
     fast_exit,
+    first_exit_target,
     flow_exits,
     flow_labels,
     flow_state_gate,
@@ -663,6 +666,19 @@ def _parser() -> argparse.ArgumentParser:
     fx_.add_argument("--variant", default=None, help="run: baseline, A-60-5, B-150000, C-8-5...")
     fx_.add_argument("--sample", choices=("in", "out"), default="in")
     fx_.add_argument("--report", type=Path, default=Path("docs/research/fast-exit.md"))
+    fe = sub.add_parser(
+        "first-exit-target",
+        help="the first exit at the entry range's edge or a VWAP band (the owner, 2026-12-28)",
+    )
+    fe.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    fe.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    fe.add_argument("--variant", action="append", choices=tuple(first_exit_target.BY_ID),
+                    help="repeat to run some (BASE always runs); default: all")  # fmt: skip
+    fe.add_argument("--cache", type=Path, default=None,
+                    help="the cached runs (default: <root>/first-exit-target/)")  # fmt: skip
+    fe.add_argument("--report", type=Path, default=Path("docs/research/first-exit-target.md"))
+    fe.add_argument("--no-report", action="store_true", help="print only, write no report")
+    fe.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1047,6 +1063,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         print(fast_exit.run_variant(store, args.variant, args.sample))
         return 0
+    if args.command == "first-exit-target":
+        return first_exit_target.study(
+            store,
+            args.first,
+            args.last,
+            None if args.no_report else args.report,
+            args.cache or store.root / first_exit_target.KEY,
+            args.variant or tuple(first_exit_target.BY_ID),
+            args.report_only,
+        )
     if args.command == "pays-fees":
         # imported here: the models need the optional `ml` extra, the rest of the CLI does not
         from agentic_daytrade_lab.research import pays_fees_model
