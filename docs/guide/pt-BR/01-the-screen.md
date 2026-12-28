@@ -24,6 +24,8 @@ Uma linha de chips no topo do Overview. Clique num chip para ver tudo num popove
 
 O stream da Deribit pelo nosso servidor. "Stream lost" com um ponto âmbar quer dizer que a página está reconectando.
 
+"! Bot offline since 16:47 BRT" logo abaixo, em âmbar, quer dizer que a conexão do próprio bot com a Deribit está fora há mais de 30 segundos: queda de internet, ou o bot não está rodando (um restart, uma queda de energia). Os stops continuam na corretora enquanto isso. Quando o bot volta, ele lê a posição, as ordens e as execuções na corretora e registra no journal o que encontrou ("reconciled while down"). A mesma linha aparece no popover Data.
+
 ### Auto · mode {#auto-mode}
 
 Por exemplo "Auto on · Counted". Âmbar quer dizer pausado. Vermelho, kill switch acionado. Borda rosa tracejada quer dizer que o modo é "Test · not counted".

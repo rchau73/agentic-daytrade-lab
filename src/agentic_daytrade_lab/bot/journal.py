@@ -6,6 +6,8 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `event`        | when                                                                     |
 |----------------|--------------------------------------------------------------------------|
 | `bot`          | started, took over a trade, refused to start, stopped or started by the owner |
+|                | or `reconnected` (#393): "reconciled while down" after an outage, with   |
+|                | the same `reconciled` (its `down_since`, `down_s` from the client's gap) |
 |                | (#393: the start's `reconciled`: the exchange's `position`, the open      |
 |                | `orders`, the `fills` replayed, the stops `sent`, `fills_while_down`,     |
 |                | `stops_moved`, `down_since` and `down_s`, `torn_lines`: lines a power    |

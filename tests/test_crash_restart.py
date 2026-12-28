@@ -134,8 +134,9 @@ def assert_resumed(world: World, bot: Bot) -> None:
         assert known, f"{label} rests on the exchange and the bot does not know it"
     if abs(fake.position) <= EPSILON and bot.trade is None and bot.manual.trade is None:
         assert not fake.open, f"flat with no trade, yet {sorted(by_label(world))} rest"
-    # 4. the journal says what the restart found and did
-    started = [x for x in world.events("bot") if x.get("status") in ("resumed", "started")]
+    # 4. the journal says what the restart (or the last reconnect, #393 part 4) found and did
+    read_again = ("resumed", "started", "reconnected")
+    started = [x for x in world.events("bot") if x.get("status") in read_again]
     assert started, "no start line"
     reconciled = started[-1].get("reconciled")
     assert isinstance(reconciled, dict), "the start line names no reconciliation"

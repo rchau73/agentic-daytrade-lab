@@ -29,7 +29,7 @@ Every line has `time` (UTC ISO 8601), `asset` and `event`. A test trade's lines 
 
 | `event` | When | Key fields |
 |---|---|---|
-| `bot` | started, took over a trade, refused to start, stopped, switch changed | `status`, `reason`, `mode` |
+| `bot` | started, took over a trade, refused to start, stopped, switch changed; `reconnected` after an outage (#393, "reconciled while down") | `status`, `reason`, `mode`, `reconciled` (position, orders, fills, sent, `fills_while_down`, `down_since`, `down_s`) |
 | `trade` | a decision opens a trade | `trade` number, run, side, range, zone, stop edge |
 | `exit order` | just **before** an exit order is sent | label, slices, `action`, levels, limit price, amount |
 | `exit state` | after an exit decision | steps taken, base, levels used |
