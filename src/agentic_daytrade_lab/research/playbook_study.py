@@ -794,6 +794,8 @@ def config_name(config: ReplayConfig) -> str:
             front = config.first_exit_front_atr
             early = f", {front:g} x ATR earlier" if front else ""
             parts.append(f"first exit at {where} ({scope}{early})")
+        elif name == "open_blackout_minutes":  # #374
+            parts.append(f"no new trade within {value} min of the Tokyo, Europe and US opens")
         elif name in VOL_STOP_NAMES:  # #313
             parts.append(VOL_STOP_NAMES[name](config))
         elif name in SLICE_NAMES:  # #304
