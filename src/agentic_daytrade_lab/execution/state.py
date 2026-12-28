@@ -29,7 +29,11 @@ Three rules carry the design:
   them. A manual entry may also be a market order (`EntryRequest.market`).
 - **Anything the bot did not open halts it.** An order or a fill the bot cannot link to its own
   labels, a protective stop the exchange refused, or an exchange position that differs from the
-  bot's own fills: `halted` says why, and no new entry is sent.
+  bot's own fills: `halted` says why, and no new entry is sent. At a start or a restart
+  (#393, decision 2026-12-28: the exchange is the truth, the account is the bot's alone) a
+  position the journal does not name becomes a bot trade (`Adoption.found`), and an order it
+  does not name is adopted when it fits (`Adoption.aliases`, `adopt_exit`) or cancelled
+  (`cancelled`): neither halts.
 - **A stop halt ends when the stop rests again** (C7, PRD v3.33,
   `docs/product/decisions/2026-12-24-manual-size-3x.md`). The halt's cause is kept
   (`halt_cause`): a protective stop refused, rejected or unanswered is a `stop` halt, naming its
@@ -209,6 +213,54 @@ class Adoption:
     entries: tuple[tuple[str, EntryRequest], ...]
     exits: tuple[tuple[str, tuple[tuple[str, float], ...]], ...]
     since_ms: int
+    found: tuple[tuple[str, float, float], ...] = ()
+    """#393: (entry label, USD, average price) of a position found on the exchange that the
+    journal did not name: filled before `since_ms`, so no replayed trade explains it."""
+    aliases: tuple[tuple[str, str], ...] = ()
+    """#393: (order id, the bot's label) of an order found on the exchange and adopted (a stop,
+    an exit): its own label is not the bot's, its id links it."""
+
+
+@dataclass(frozen=True)
+class Reconciliation:
+    """What a start, a resume or a reconnect read on the exchange and did about it (#393): the
+    journal's `reconciled` part. `orders` are the open orders' labels (an order with none by
+    its id); `fills` the account's trades replayed; `sent` the stops placed or changed to match
+    ("place <label>", "edit <label>", "cancel <label>")."""
+
+    position: float
+    orders: tuple[str, ...] = ()
+    fills: tuple[str, ...] = ()
+    sent: tuple[str, ...] = ()
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "position": self.position,
+            "orders": list(self.orders),
+            "fills": list(self.fills),
+            "sent": list(self.sent),
+        }
+
+
+@dataclass(frozen=True)
+class Found:
+    """#393: what an account the journal names nothing of holds at start: the position (signed
+    USD), its average price on the exchange (None: not given) and the open orders."""
+
+    position: float
+    average: float | None
+    orders: tuple[Mapping[str, Any], ...]
+
+
+def order_names(orders: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The open orders as the journal names them: their label, else their id."""
+    return tuple(str(o.get("label") or o.get("order_id")) for o in orders)
+
+
+def action_names(actions: Iterable["Action"]) -> tuple[str, ...]:
+    """What a reconciliation sent, one word and the stop's label each."""
+    verbs = {"PlaceStop": "place", "EditStop": "edit", "CancelStop": "cancel"}
+    return tuple(f"{verbs[type(a).__name__]} {a.label}" for a in actions)
 
 
 @dataclass
@@ -268,6 +320,8 @@ class Entry:
     """#398: why an adopted entry is closed though no order of it was ever seen: a restart
     found it neither resting nor filled (cancelled by the gate, replaced by the next slice, or
     never sent). Its state is then "cancelled", never "sending"."""
+    found_price: float | None = None
+    """#393: a position found on the exchange: its average price there (no fill of its own)."""
 
     @property
     def filled(self) -> float:
@@ -354,6 +408,9 @@ class ExecutionState:
         """A stop halt's protective stop labels: each must rest again before it lifts."""
         self.fills: list[Fill] = []
         """Every fill linked to the bot's own orders, in arrival order (the run's log reads it)."""
+        self.cancelled_unknown: set[str] = set()
+        """#393: the ids of orders found on the exchange that the bot cancelled (they did not
+        fit the position): their updates are not foreign any more."""
 
     # --- labels -------------------------------------------------------------------------------
 
@@ -396,6 +453,11 @@ class ExecutionState:
         """The entry's average fill price from its fills (USD-weighted harmonic: an inverse
         contract), or None before any fill is seen."""
         fills = [(f.amount, f.price) for f in self.fills if f.label == label]
+        found = self.entries[label].found_price if label in self.entries else None
+        if found is not None:  # #393: the exchange's average, then its fills since
+            entry = self.entries[label]
+            fills.insert(0, (entry.filled - sum(a for a, _ in fills), found))
+            fills = [(a, p) for a, p in fills if a > EPSILON]
         usd = sum(a for a, _ in fills)
         return usd / sum(a / p for a, p in fills) if usd > EPSILON else None
 
@@ -513,6 +575,49 @@ class ExecutionState:
                 raise ValueError(f"{label} is not an exit label of run {self.run}")
             self.closes.setdefault(label, 0.0)
             self.exit_plans.setdefault(label, [[name, amount] for name, amount in allocations])
+        for label, amount, price in adoption.found:
+            entry = self.entries[label]
+            entry.filled_by_trades = amount
+            entry.found_price = price
+        for order_id, label in adoption.aliases:
+            self._by_order[order_id] = label
+            base = label.removesuffix(STOP_SUFFIX)
+            if label.endswith(STOP_SUFFIX) and base in self.entries:
+                entry = self.entries[base]
+                if entry.stop is None:  # linked by `adopt_orders`, its size and price from it
+                    entry.stop = Stop(
+                        label,
+                        opposite(entry.request.direction),
+                        entry.request.stop_price,
+                        0.0,
+                    )
+
+    def knows(self, order: Mapping[str, Any]) -> bool:
+        """The order is the bot's (#393): linked by its id, its label or its trigger's. One the
+        journal does not name is not, though its label carries the run (a lost line)."""
+        order_id = str(order.get("order_id"))
+        if order_id in self._by_order or order.get("trigger_order_id") in self._by_order:
+            return True
+        label = order.get("label")
+        if not self.is_ours(label):
+            return False
+        text = str(label)
+        base = text.removesuffix(STOP_SUFFIX)
+        return (
+            text in self.entries
+            or text in self.closes
+            or (text.endswith(STOP_SUFFIX) and base in self.entries)
+        )
+
+    def adopt_exit(self, label: str) -> None:
+        """#393: a resting exit of the open trade under its own label that the journal never
+        named (its line lost): kept, its fill taken off the open slices, latest first."""
+        self.closes.setdefault(label, 0.0)
+        self.exit_plans.setdefault(label, [])
+
+    def cancelled(self, order_id: str) -> None:
+        """#393: an order found on the exchange and cancelled: its updates are not foreign."""
+        self.cancelled_unknown.add(order_id)
 
     def adopt_orders(self, open_orders: Sequence[Mapping[str, Any]]) -> list[Action]:
         """Link the resting orders after a restart; the stop orders still needed (#109).
@@ -523,7 +628,9 @@ class ExecutionState:
         halts it, as `on_order` does.
         """
         for order in open_orders:
-            self.on_order(order)  # what it asks for is decided below, with the exchange's prices
+            # linked only: what it asks for is decided below, with the exchange's prices. A
+            # protection here would mark a stop cancelled or moved that is never sent (#393)
+            self._on_order(order, protect=False)
         actions: list[Action] = []
         for entry in self.entries.values():
             stop = entry.stop
@@ -531,7 +638,10 @@ class ExecutionState:
                 stop.trigger_price = stop.exchange_trigger
             if stop is not None and stop.resting:
                 actions += self._protect(entry)
-        return actions + self.retry_unplaced_stops()
+            elif stop is None and entry.open_amount > EPSILON:
+                actions += self._protect(entry)  # #393: a found position with no stop: placed
+        asked = {a.label for a in actions}
+        return actions + [a for a in self.retry_unplaced_stops() if a.label not in asked]
 
     def close_unseen(self, reason: str) -> list[str]:
         """After a restart's replay and linking (#398): every adopted entry with no order on the
@@ -738,9 +848,16 @@ class ExecutionState:
 
     def on_order(self, order: Mapping[str, Any]) -> list[Action]:
         """One order object: an answer to buy/sell/edit, or a `user.orders.*.raw` update."""
+        return self._on_order(order, protect=True)
+
+    def _on_order(self, order: Mapping[str, Any], protect: bool) -> list[Action]:
+        """`on_order`; with `protect` False the order is only linked (a restart's adoption):
+        its slice's stop is decided afterwards, from what the exchange holds."""
         if order.get("instrument_name", self.instrument) != self.instrument:
             return []
         order_id = str(order["order_id"])
+        if order_id in self.cancelled_unknown:
+            return []  # #393: found, did not fit, cancelled by the bot
         label = self._owner(order_id, order.get("label"), order.get("trigger_order_id"))
         if label is None:
             self.halt(
@@ -762,7 +879,7 @@ class ExecutionState:
             if state:
                 entry.order_states[order_id] = state
             entry.filled_by_orders[order_id] = filled
-            return self._protect(entry)
+            return self._protect(entry) if protect else []
         entry = self.entries[label.removesuffix(STOP_SUFFIX)]
         stop = entry.stop
         assert stop is not None
@@ -781,7 +898,7 @@ class ExecutionState:
         if state == "rejected":
             self.halt(f"protective stop {stop.label} rejected by the exchange", stop=stop.label)
             return []
-        return self._protect(entry)
+        return self._protect(entry) if protect else []
 
     def on_trade(self, trade: Mapping[str, Any]) -> list[Action]:
         """One of the account's own trades (`user.trades.*.raw`, or an order's answer)."""
@@ -792,6 +909,10 @@ class ExecutionState:
             return []
         self._trades.add(trade_id)
         order_id = str(trade["order_id"])
+        if order_id in self.cancelled_unknown:
+            # #393: a fill racing the cancel of a found order: not the bot's, so the position
+            # check (before each entry, after a reconnect) sees it and halts
+            return []
         label = self._owner(order_id, trade.get("label"), None)
         amount = float(trade["amount"])
         direction = str(trade["direction"])
@@ -978,10 +1099,12 @@ class ExecutionState:
         return actions
 
 
-def startup_refusal(
+def found_at_start(
     instrument: str, position_size: float, open_orders: Iterable[Mapping[str, Any]]
 ) -> str | None:
-    """At startup the bot has opened nothing yet: any position or order is not its own."""
+    """At startup with no journaled trade, what the account holds that the journal does not
+    name, or None when flat with no order. Since #393 (decision 2026-12-28) it is the bot's:
+    the bot adopts it (`bot/found.py`), no longer refuses."""
     reasons = []
     if abs(position_size) > EPSILON:
         side = "long" if position_size > 0 else "short"
@@ -997,9 +1120,9 @@ def startup_refusal(
     if not reasons:
         return None
     return (
-        "refusing to trade: the account holds "
+        "the account holds "
         + " and ".join(reasons)
-        + " that the bot did not open. Close them, or use the bot's own sub-account."
+        + " that the bot's journal does not name: the bot adopts what fits, cancels the rest"
     )
 
 

@@ -23,6 +23,11 @@ Every key and gesture of the monitor.
 - Esc disarms an armed Buy or Sell.
 - Drag a line to move a manual entry, stop or target.
 
+## On the DOM {#dom-keys}
+
+- The wheel, a trackpad or a drag scrolls the ladder to other levels.
+- With the ladder focused (click it): ↑ / ↓ move one row, Page Up / Page Down half the ladder.
+
 ## In a trade's playback {#playback-keys}
 
 - Space plays or pauses.

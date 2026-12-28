@@ -179,28 +179,57 @@ when flat, `trade closed` with `taken_over_at`. It stays `trade` until then: the
 trade, Auto on or off. A restart reads the takeover back from the journal.
 
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
-orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
-the account the journal does not name refuses the start (`StartupRefused`). A working stop
+orders, the account's trades since, the resting orders) or, with none, starts flat. The
+exchange is the truth (#393, decision 2026-12-28, `bot/found.py`): a position the journal does
+not name becomes the bot's trade "found on the exchange" (its stop kept or placed at once, the
+live exits, no new slice); an order it does not name is adopted when it fits, cancelled
+otherwise, each journaled `found`. `StartupRefused` remains for what cannot be made to agree
+(see `execution.client.StartupRefused`). A working stop
 still resting keeps working (#129): the next flow second reads the gate again, the next close
 moves it. With nothing working, the next close places the next slice. A journaled trade the
 exchange shows flat with no order resting (its stops filled while the bot was down) is closed at
 start, "closed on the exchange, reconciled" (#175).
+
+**What lives only in memory (#393, part 3).** The journal is written whole and synced
+(`BotJournal._append`); a torn line is skipped and named on the start line (`torn_lines`). What a
+restart rebuilds, and from where: the trade, its slices, working entry, stops, exits, marks, fills
+journaled, last stops, exit state and takeover (the journal); the position, orders and fills (the
+exchange, `resume`); the pullback setup's end and signals, the re-entries' signals, VWAP cross
+used and time stops done (the journal's `pullback` and `reentry` lines); the standing
+continuation (its `continuation` line); the manual trade (`bot/manual.py`). What is not rebuilt,
+by design, as it is re-read or re-derived at the next tick or close: the market and indicators,
+the flow seen, the next targets (`x5`), the plan's reasons, the account, the once-a-candle
+markers (`intra_*`, `marked`, `guarded`), an armed signal (`pb_arm`, `re_watch`: it lapses at the
+next 5-minute close anyway), and the C7 market closes sent (`stop_closed`: the exchange shows the
+slice closed). The pullback setup's "trend seen" is rebuilt only from a signal or the setup's end.
+
+**Crash safety (#393, `tests/test_crash_restart.py`).** A kill at any point (an order sent and
+its answer lost, fills while down) resumes the same way: the resting orders are linked by label
+first and only then is each slice's stop decided from what the exchange holds (a stop an exit
+freed while down is cancelled, a moved one kept where it rests); a stop move the journal wrote
+and the exchange never got (a break-even move cut between two slices) is finished
+(`_finish_stop_moves`); a re-entry stays out of the build and keeps its own stop; the fills the
+journal did not hold are written at start with `while_down`, then the card; a taken-over trade
+gets back the position it had at the takeover when nothing filled since, so its bot path can
+start. The start line's `reconciled` says what was found and done: the exchange's position, the
+open orders, the fills replayed, the stops sent, the moves finished, and since when the bot was
+down (`down_since`, `down_s`: the journal's last line before the start).
 """
 
 import contextlib
 import json
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
 from typing import Any
 
-from agentic_daytrade_lab.bot import evidence
+from agentic_daytrade_lab.bot import evidence, found
 from agentic_daytrade_lab.bot import journal as bj
 from agentic_daytrade_lab.bot.control import Control, Mode
-from agentic_daytrade_lab.bot.journal import BotJournal, JournaledTrade
+from agentic_daytrade_lab.bot.journal import FOUND_RULE, BotJournal, JournaledTrade
 from agentic_daytrade_lab.bot.manual import ManualDesk
 from agentic_daytrade_lab.bot.manual import adoption as manual_adoption
 from agentic_daytrade_lab.bot.manual import journaled as manual_journaled
@@ -229,6 +258,7 @@ from agentic_daytrade_lab.execution.client import (
     ConnectionLost,
     DeribitError,
     DeribitOrderClient,
+    StartupRefused,
     TradingHalted,
 )
 from agentic_daytrade_lab.execution.state import (
@@ -237,6 +267,7 @@ from agentic_daytrade_lab.execution.state import (
     Entry,
     EntryRequest,
     Fill,
+    Found,
 )
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
@@ -258,6 +289,7 @@ from agentic_daytrade_lab.trading import (
     pullback,
     reentry,
 )
+from agentic_daytrade_lab.trading import manual as manual_rules
 from agentic_daytrade_lab.trading.constitution import (
     AccountState,
     ConstitutionConfig,
@@ -482,6 +514,9 @@ class Bot:
         self.ledger = LedgerReader(journal.root, stores.asset)
         self.test_ledger: ModeLedger | None = None
         """The test trades' fills, reread with the balance: what the counted P&L leaves out."""
+        self.down_fills: set[str] = set()
+        """The account's trades a restart replayed that the journal did not hold (#393): their
+        `fill` lines say `while_down`."""
         self.late_journaled: set[str] = set()
         """The entries sent as a limit after a passed trigger whose line is written (#216)."""
         self.trade: OpenTrade | None = None
@@ -553,9 +588,12 @@ class Bot:
     async def start(self, now: datetime) -> None:
         """Reconcile with the exchange: take over the journal's open trade, or start flat.
 
-        Raises `StartupRefused` (from the order client) when the account holds anything the
-        journal does not name; the refusal is journaled first.
+        A position or orders the journal does not name are adopted (#393, `_adopt_found`).
+        Raises `StartupRefused` when the exchange cannot be made to agree (see its docstring);
+        the refusal is journaled first.
         """
+        down_since = self.journal.last_time(now)  # #393: the last line before this start
+        found_now = found.trade_number(now)
         journaled = self.journal.open_trade(now)
         manual = manual_journaled(self.journal, now)  # #269: an open manual trade
         try:
@@ -570,6 +608,9 @@ class Bot:
             adopted = merge_adoptions(parts)
             if adopted is None:
                 await self.client.start()
+                if self.client.found is not None:  # #393: the account is the bot's alone
+                    await self._adopt_found(self.client.found, now)
+                    journaled = self.journal.open_trade(now)  # the found trade, if any
             else:
                 await self.client.resume(adopted)
         except Exception as error:
@@ -582,14 +623,22 @@ class Bot:
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if manual is not None:
             self.manual.restore(manual)
+        moved: list[str] = []
         if journaled is not None:
             await self._restore(journaled, now)
+            self.down_fills = {f.trade_id for f in self.client.state.fills} - journaled.fills
+            self._takeover_position(journaled)
+            moved = await self._finish_stop_moves(journaled)
             self.market = self._market(now)
             managed = self._managed()
             if managed is not None and last is not None:
                 self._aim(managed, last.close, now)
             await self._rest_exits(now)  # the resting exits match by label: none placed twice
             await self._reconcile_on_start(journaled, now)
+            if self.trade is not None:  # the fills and the card as the exchange holds them (#393)
+                self._journal_fills(self.trade, now)
+                self._journal_stops(self.trade, now)
+                self._journal_card(self.trade, now)
         self.journal.write(
             now,
             bj.BOT,
@@ -608,10 +657,202 @@ class Bot:
                 if journaled is None
                 else f"trade {journaled.trade} {RECONCILED}"
                 if self.trade is None
+                else f"trade {journaled.trade} {FOUND_RULE}: the bot's, managed as any trade"
+                if journaled.found and journaled.trade == found_now
                 else f"took over trade {journaled.trade} from the journal and the exchange"
             ),
+            reconciled=self._reconciled(down_since, moved, now),
         )
         await self._read_account(now)
+
+    def _reconciled(
+        self, down_since: datetime | None, moved: list[str], now: datetime
+    ) -> dict[str, Any]:
+        """The start line's `reconciled` (#393): what the order client read on the exchange and
+        did (`Reconciliation`), the stop moves finished, and how long the bot was down (from
+        the journal's last line before this start)."""
+        found = self.client.reconciliation
+        record = (
+            found.record()
+            if found is not None
+            else {"position": self.client.state.position, "orders": [], "fills": [], "sent": []}
+        )
+        return {
+            **record,
+            "fills_while_down": sorted(self.down_fills),
+            "stops_moved": moved,
+            "down_since": down_since,
+            "down_s": None if down_since is None else round((now - down_since).total_seconds(), 1),
+            # #393: journal lines a power cut tore, skipped (`BotJournal.lines`): `<file>:<n>`
+            "torn_lines": list(self.journal.torn),
+        }
+
+    def _takeover_position(self, journaled: JournaledTrade) -> None:
+        """A trade taken over before the restart gets back the position the bot held at the
+        takeover (#393), so the bot-path shadow can still start when the bot died before its
+        first line: the slices as they are now, each with the stop the `takeover` line's orders
+        show. Only when nothing filled since: the open USD is the line's `open` and no fill
+        was replayed; otherwise it stays unknown (None) and there is no bot path."""
+        trade = self.trade
+        record = journaled.taken_over
+        if trade is None or trade.taken_over is None or record is None:
+            return
+        position = self.position()
+        open_at = record.get("open")
+        if position is None or self.down_fills or not isinstance(open_at, int | float):
+            return
+        if abs(position.size - float(open_at)) > EPSILON:
+            return
+        stops = {
+            str(o.get("label", "")).removesuffix(bj.STOP_SUFFIX): float(o["price"])
+            for o in record.get("orders") or ()
+            if isinstance(o, dict) and o.get("role") == "stop" and o.get("price") is not None
+        }
+        slices = tuple(replace(s, stop=stops.get(s.label, s.stop)) for s in position.slices)
+        trade.taken_over = replace(trade.taken_over, position=replace(position, slices=slices))
+
+    async def _adopt_found(self, what: Found, now: datetime) -> None:
+        """#393 (`bot/found.py`): a position the journal does not name becomes the bot's trade,
+        "found on the exchange", its lines written before anything is sent; orders that fit it
+        are adopted, the others cancelled, each journaled `found`. A flat account's orders are
+        all cancelled. No average price from the exchange: refused (never guessed)."""
+        run = self.client.state.run
+        if abs(what.position) > EPSILON and what.average is None:
+            raise StartupRefused(
+                f"refusing to trade: a position of {what.position:g} USD the journal does not "
+                "name, and the exchange gave no average price to manage it from"
+            )
+        planned = found.plan(what, now)
+        if planned is None:
+            flat = "the account is flat: it could only open a position"
+            for order in what.orders:
+                self._journal_found(now, None, order, "cancelled", reason=flat)
+            await self.client.adopt_found(None, what.orders)
+            return
+        number, direction, average = planned.trade, planned.direction, planned.average
+        request_label = f"adl-{run}-{number}-1"
+        if planned.stop_order is not None:
+            stop = float(planned.stop_order["trigger_price"])
+            stop_reason = f"stop {stop:g}: the stop resting on the exchange, kept"
+            trade_range = self._found_range(average, now) or (average, average)
+        else:
+            stop, stop_reason, trade_range = self._found_stop(direction, average, now)
+        side = "long" if direction == "buy" else "short"
+        reason = (
+            f"{FOUND_RULE}: a {side} of {planned.amount:g} USD at {average:g} the journal did not "
+            "name; the account is the bot's alone (decision 2026-12-28): managed as any trade, "
+            "its exits the live rules, no new slice"
+        )
+        self.journal.write(now, bj.TRADE, trade=number, run=run, direction=direction,
+                           decided_at=now, range=list(trade_range), last_close=average,
+                           reason=reason, rule=FOUND_RULE, stop=stop, stop_reason=stop_reason,
+                           found=True)  # fmt: skip
+        self.journal.write(now, "slice", trade=number, direction=direction, slice=1,
+                           trigger=average, limit=average, stop=stop, amount=planned.amount,
+                           found=True, reason=reason)  # fmt: skip
+        aliases: list[tuple[str, str]] = []
+        exits_: list[tuple[str, tuple[tuple[str, float], ...]]] = []
+        if planned.stop_order is not None:
+            stop_label = request_label + bj.STOP_SUFFIX
+            aliases.append((str(planned.stop_order["order_id"]), stop_label))
+            self._journal_found(now, number, planned.stop_order, "adopted", role="stop",
+                                label=stop_label, reason=stop_reason)  # fmt: skip
+        for step, order in enumerate(planned.exits, start=1):
+            label = self.client.state.exit_label(number, step)
+            amount = float(order.get("amount") or 0.0) - float(order.get("filled_amount") or 0)
+            allocations = ((request_label, amount),)
+            aliases.append((str(order["order_id"]), label))
+            exits_.append((label, allocations))
+            self._journal_found(now, number, order, "adopted", role="exit", label=label,
+                                reason="a reduce-only limit that fits the position: the "
+                                "live plan moves, resizes or cancels it")  # fmt: skip
+            self.journal.write(now, bj.EXIT_ORDER, trade=number, step=step, label=label,
+                               action="adopt", price=order.get("price"), amount=amount,
+                               allocations=list(allocations))  # fmt: skip
+        for order in planned.cancel:
+            self._journal_found(now, number, order, "cancelled",
+                                reason="it does not fit the position")  # fmt: skip
+        ended = f"{FOUND_RULE}: its build counts as finished, no new slice"
+        self.journal.write(now, "build ended", trade=number, direction=direction, reason=ended)
+        self._mark(now, "entry", now, average, direction, "E1", number, amount=planned.amount,
+                   order=request_label, reason=reason)  # fmt: skip
+        request = EntryRequest(number, 1, direction, planned.amount, average, stop, average)
+        adopted = Adoption(
+            ((request_label, request),),
+            tuple(exits_),
+            math.floor(now.timestamp() * 1000),
+            found=((request_label, planned.amount, average),),
+            aliases=tuple(aliases),
+        )
+        await self.client.adopt_found(adopted, planned.cancel)
+
+    def _journal_found(
+        self, now: datetime, trade: int | None, order: Mapping[str, Any], action: str, **fields: Any
+    ) -> None:
+        self.journal.write(now, bj.FOUND, trade=trade, action=action,
+                           order_id=str(order.get("order_id")), order_label=order.get("label"),
+                           order_type=order.get("order_type"), direction=order.get("direction"),
+                           amount=order.get("amount"), price=order.get("price"),
+                           trigger_price=order.get("trigger_price"), **fields)  # fmt: skip
+
+    def _found_range(self, price: float, now: datetime) -> tuple[float, float] | None:
+        """The ranked wall range (either side) holding `price` now, or None."""
+        walls = self.stores.walls_at(now)
+        if walls is None:
+            return None
+        ranges = [(w.low, w.high) for w in (*walls.put_walls, *walls.call_walls)]
+        return found.range_holding(price, ranges)
+
+    def _found_stop(
+        self, direction: Direction, average: float, now: datetime
+    ) -> tuple[float, str, tuple[float, float]]:
+        """A found position's stop (#393) when none rests: the playbook's stop rule (E4 §4,
+        `entries.initial_stop`) at the wall range holding the average, from the 5-minute swings;
+        without its inputs, C7's protective stop at the manual bracket's distance. Its reason,
+        and the range the trade keeps (the average alone when there is none)."""
+        held = self._found_range(average, now)
+        missing = "no ranked wall range holds the average"
+        if held is not None:
+            try:
+                history = self.stores.closed(FIVE_MIN, now - HISTORY, now)
+                swings = indicator_set(history, self.entry_settings.swing_fractal).swings
+                stop, why = entries.initial_stop(direction, swings, average, now, *held)
+                rule = f"the playbook's stop rule at the range {held[0]:g}-{held[1]:g}"
+                return stop, f"{why} ({rule})", held
+            except ValueError as error:
+                missing = f"the 5-minute swings were not read ({error})"
+        stop = manual_rules.stop_for(direction, average)
+        points = manual_rules.DEFAULT_MANUAL.stop_points
+        why = (
+            f"stop {stop:g} = C7's protective stop, {points:g} points from the average: the "
+            f"playbook's stop rule had no input ({missing})"
+        )
+        return stop, why, (average, average)
+
+    async def _finish_stop_moves(self, journaled: JournaledTrade) -> list[str]:
+        """A stop move the journal wrote and the exchange never got (#393): the bot died between
+        the line and the edit, or between two slices' edits of one break-even move. A stop still
+        resting where the move started (or anywhere but its target, for a move with no known
+        start) is moved now; one resting elsewhere was moved since and stays. Returns the entry
+        labels moved."""
+        state = self.client.state
+        moved = []
+        for label, (old, new) in sorted(journaled.stop_moves.items()):
+            entry = state.entries.get(label)
+            stop = None if entry is None else entry.stop
+            if stop is None or not stop.resting or stop.exchange_trigger is None:
+                continue
+            at = stop.exchange_trigger
+            if abs(at - new) <= EPSILON or (old is not None and abs(at - old) > EPSILON):
+                continue
+            log.warning("restart: stop %s rests at %g, the journal moved it to %g", label, at, new)
+            try:
+                await self.client.move_stop(label, new)
+            except ERRORS as error:
+                log.error("restart: stop %s not moved to %g: %s", label, new, error)
+                continue
+            moved.append(label)
+        return moved
 
     async def _reconcile_on_start(self, journaled: JournaledTrade, now: datetime) -> None:
         """The journal's open trade, flat on the exchange with no order resting, is closed (#175).
@@ -688,12 +929,16 @@ class Bot:
             # filled slices' stops rest
             fixed_stop=journaled.initial_stop or journaled.trade_stop,
         )
+        meta = ExitMeta.from_journal(journaled.exit_state)
+        reentered = frozenset(labels[n] for n, js in journaled.slices.items() if js.reentry)
+        if not reentered <= meta.own_stops:  # #393: died before the `exit state` line
+            meta = replace(meta, own_stops=meta.own_stops | reentered)
         self.trade = OpenTrade(
             trade=journaled.trade,
             run=journaled.run,
             direction=journaled.direction,
             build=build,
-            meta=ExitMeta.from_journal(journaled.exit_state),
+            meta=meta,
             exit_steps={label: step for label, (step, _) in journaled.exits.items()},
             exit_levels=dict(journaled.exit_levels),
             entry_marks=dict(journaled.entry_marks),
@@ -701,6 +946,14 @@ class Bot:
             last_stops=list(journaled.last_stops),
             test=journaled.test,
             taken_over=journaled_takeover(journaled.taken_over),  # PRD E9: it stays the owner's
+            # #393: the rules' per-trade state, rebuilt from the journal, not reset by a restart
+            pb_state=pullback.State(
+                trend_seen=journaled.pb_signals > 0 or journaled.pb_ended is not None,
+                ended=journaled.pb_ended,
+                signals=journaled.pb_signals,
+            ),
+            re_state=reentry.State(vwap_used=journaled.re_vwap_used, signals=journaled.re_signals),
+            re_timers=dict.fromkeys(journaled.re_time_stopped),  # None: its time stop ran
         )
         if journaled.test:
             self.journal.test_trades.add(journaled.trade)  # its mode is kept (#227)
@@ -2674,6 +2927,7 @@ class Bot:
             fee=fill.fee,
             fee_currency=fill.fee_currency,
             liquidity=fill.liquidity,
+            **({"while_down": True} if fill.trade_id in self.down_fills else {}),
         )
         self._mark_fill(trade, fill, at, now)
 
@@ -2884,8 +3138,21 @@ def adoption(journaled: JournaledTrade, instrument: str) -> Adoption:
             )
         )
     exits_ = tuple((label, allocations) for label, (_, allocations) in journaled.exits.items())
-    since = journaled.decided_at - timedelta(minutes=1)
-    return Adoption(tuple(requests), exits_, math.floor(since.timestamp() * 1000))
+    # a found trade (#393) is replayed from the second it was found: the trades before it made
+    # the position the journal did not name, and they are not the bot's labels
+    since = journaled.decided_at - (timedelta(0) if journaled.found else timedelta(minutes=1))
+    found = tuple(
+        (journaled.label(n), js.amount, js.trigger)
+        for n, js in sorted(journaled.slices.items())
+        if js.found
+    )
+    return Adoption(
+        tuple(requests),
+        exits_,
+        math.floor(since.timestamp() * 1000),
+        found=found,
+        aliases=tuple(sorted(journaled.aliases.items())),
+    )
 
 
 def _loads(line: str) -> dict[str, Any]:

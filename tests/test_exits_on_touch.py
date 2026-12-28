@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from agentic_daytrade_lab.execution.client import DeribitOrderClient, StartupRefused
+from agentic_daytrade_lab.execution.client import DeribitOrderClient
 from agentic_daytrade_lab.execution.state import Adoption, EntryRequest
 from agentic_daytrade_lab.trading.exit_orders import (
     Cancel,
@@ -465,7 +465,10 @@ def test_every_exit_is_a_whole_slice_however_small() -> None:
     assert on_close_5m(tiny, m).steps == ()
 
 
-def test_a_restart_refuses_a_resting_exit_the_journal_does_not_name() -> None:
+def test_a_restart_keeps_a_resting_exit_the_journal_does_not_name() -> None:
+    """Since #393 (decision 2026-12-28): the trade's own exit resting under its label, whose
+    line was lost, fits the position: it is adopted, not refused, and its fill is counted."""
+
     async def scenario() -> None:
         fake = FakeDeribit(market_price=44_900.0)
         first = make_client(fake)
@@ -480,8 +483,13 @@ def test_a_restart_refuses_a_resting_exit_the_journal_does_not_name() -> None:
             exits=(),  # the journal never named x1
             since_ms=NOW_MS - 60_000,
         )
-        with pytest.raises(StartupRefused, match="not what the bot's journal holds"):
-            await make_client(fake).resume(adoption)
+        again = make_client(fake)
+        await again.resume(adoption)
+        [x1] = [o for o in fake.open.values() if o["order_type"] == "limit"]
+        assert again.state.halted is None
+        assert sorted(again.state.resting_exits) == [x1["label"]]
+        assert fake.called("private/cancel") == []
+        await again.close()
 
     run(scenario)
 

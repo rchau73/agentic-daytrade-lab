@@ -23,6 +23,11 @@ Todas as teclas e gestos do monitor.
 - Esc desarma um Buy ou Sell armado.
 - Arraste uma linha para mover uma entrada, um stop ou um alvo manual.
 
+## No DOM {#dom-keys}
+
+- A roda do mouse, o trackpad ou um arrasto rola a escada para outros níveis.
+- Com a escada em foco (clique nela): ↑ / ↓ anda uma linha, Page Up / Page Down meia escada.
+
 ## No replay de uma operação {#playback-keys}
 
 - Espaço toca ou pausa.

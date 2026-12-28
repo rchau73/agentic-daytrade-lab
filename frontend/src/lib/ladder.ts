@@ -4,6 +4,9 @@
 // ATAS), when the owner presses ⟳ Center, or when the grouping (the zoom) changes. Each row also
 // shows the BTC traded there since the last recenter: sells (hitting the bids) and buys
 // (lifting the asks). Prices are worked in whole cents, as in book.ts.
+// #399: the owner scrolls it (wheel, drag, keys) to look at other levels (`scroll`); while it is
+// scrolled the edge recentering waits, and `back` brings it to the price again keeping the
+// traded counts (a look elsewhere is not a new start, as ⟳ Center is).
 import type { TapeTrade } from "../schema";
 import { bucketOf, type BookSide } from "./book";
 
@@ -41,6 +44,8 @@ export class Ladder {
   auto = true;
   /** Bumped by every change the page draws. */
   revision = 0;
+  /** #399: the owner scrolled away from the price: no edge recentering until `back` or ⟳ Center. */
+  scrolled = false;
 
   constructor(public readonly rows: number) {}
 
@@ -85,12 +90,40 @@ export class Ladder {
     const step = cents(this.step());
     this.topCents = cents(this.rowOf(price)) + Math.floor(this.rows / 2) * step;
     this.traded = new Map();
+    this.scrolled = false;
+    this.revision += 1;
+  }
+
+  /** #399: move the window `rows` rows up (to higher prices; negative: down). Nothing before the
+   * ladder has a centre. The rows it reaches are only prices: their sizes come from the book. */
+  scroll(rows: number): void {
+    if (this.topCents === null || rows === 0 || !Number.isFinite(rows)) return;
+    this.topCents += Math.trunc(rows) * cents(this.step());
+    this.scrolled = true;
+    this.revision += 1;
+  }
+
+  /** #399: rows from the ladder's middle row to `price`'s row: positive when the price is above
+   * it (scroll up that many to centre it); 0 before the ladder has a centre. */
+  offsetOf(price: number): number {
+    if (this.topCents === null) return 0;
+    return Math.floor(this.rows / 2) - this.indexOf(price);
+  }
+
+  /** #399: back on `price` after a scroll, the traded counts kept. */
+  back(price: number): void {
+    if (this.topCents === null) {
+      this.recenter(price);
+      return;
+    }
+    this.topCents = cents(this.rowOf(price)) + Math.floor(this.rows / 2) * cents(this.step());
+    this.scrolled = false;
     this.revision += 1;
   }
 
   /** Recenter if the ladder has no centre yet, or (auto on) the price is near an edge. */
   follow(price: number): void {
-    if (this.topCents === null || (this.auto && needsRecenter(this.indexOf(price), this.rows))) {
+    if (this.topCents === null || (this.auto && !this.scrolled && needsRecenter(this.indexOf(price), this.rows))) {
       this.recenter(price);
     }
   }

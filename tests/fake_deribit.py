@@ -3,11 +3,14 @@
 No network. It answers the methods the client may call, keeps a position and open orders, and
 lets a test play the exchange: trigger a stop-limit (under a NEW order id, as Deribit does),
 fill it in parts, push any message, or drop the connection. Every request is recorded.
+A crash test (#393) kills the bot the moment it sends a chosen request (`kill_on`): the exchange
+applies it, its answer goes nowhere, and nothing the dead process sends after reaches it.
 The credentials the tests use are made up.
 """
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from itertools import count
 from typing import Any
@@ -39,9 +42,16 @@ class FakeConnection:
     async def send(self, message: str) -> None:
         if self.closed:
             raise ConnectionError("closed")
+        if self.exchange.killed:
+            return  # the process is dead: nothing it would send reaches the exchange
         body = json.loads(message)
         self.exchange.requests.append(Request(body["method"], body["params"], message))
         reply = self.exchange.answer(body["method"], body["params"])
+        kill_on = self.exchange.kill_on
+        if kill_on is not None and kill_on(body["method"], body["params"]):
+            self.exchange.kill_on = None
+            self.exchange.killed = True  # applied on the exchange; the answer goes nowhere
+            return
         if reply is None:
             return
         if isinstance(reply, Error):
@@ -101,11 +111,19 @@ class FakeDeribit:
     (`INVALID_REDUCE`, code 11030) when it and the resting reduce-only limits of its side add up
     to more than the position; and when a fill shrinks the position, the resting ones beyond it
     are cancelled, oldest first, each pushed on the orders channel."""
+    average_price: float | None = None
+    """`private/get_position`'s `average_price` (#393): what a position found at start is
+    managed from; None: not given."""
     reduce_held: float = 0.0
     """USD of reduce-only orders the exchange still counts beyond the resting ones (a cancel it
     has not processed yet): with `reduce_only_check`, it takes room from the position."""
     refuse_stops: int = 0
     """The next stop-market placements refused (`INVALID_REDUCE`)."""
+    kill_on: Callable[[str, dict[str, Any]], bool] | None = None
+    """#393: the bot dies the moment it sends a request this matches (method, params): the
+    exchange applies it and the answer is lost, as a SIGKILL or a power cut right after a send."""
+    killed: bool = False
+    """Set by `kill_on`: until the test clears it, nothing more the bot sends arrives."""
     _ids: Any = field(default_factory=lambda: count(1000))
 
     async def connect(self, url: str) -> FakeConnection:
@@ -161,7 +179,12 @@ class FakeDeribit:
             return params["channels"]
         if method == "private/get_position":
             direction = "zero" if self.position == 0 else "buy" if self.position > 0 else "sell"
-            return {"instrument_name": INSTRUMENT, "size": self.position, "direction": direction}
+            return {
+                "instrument_name": INSTRUMENT,
+                "size": self.position,
+                "direction": direction,
+                "average_price": self.average_price,
+            }
         if method == "private/get_open_orders_by_instrument":
             stops = {"stop_limit", "stop_market"}
             if params.get("type") == "trigger_all":

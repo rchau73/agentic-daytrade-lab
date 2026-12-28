@@ -19,7 +19,7 @@ One JSON object a line, one file per **UTC** day, written by `BotJournal.write` 
 ```python
 def write(self, now: datetime, event: str, **fields: Any) -> dict[str, Any]:
     record = self.tag({"time": now, "asset": self.asset, "event": event, **fields})
-    trading_journal.append_line(self.path(now), dumps(record))
+    self._append(self.path(now), dumps(record))  # one whole write, then fsync (#393)
     return record
 ```
 
@@ -34,6 +34,7 @@ Every line has `time` (UTC ISO 8601), `asset` and `event`. A test trade's lines 
 | `exit order` | just **before** an exit order is sent | label, slices, `action`, levels, limit price, amount |
 | `exit state` | after an exit decision | steps taken, base, levels used |
 | `fill` | a fill of the bot's orders | price, `fill_time`, `fee`, `fee_currency`, `liquidity` (M/T) |
+| `found` | #393: an order on the exchange the journal did not name, at start | `action` (adopted, cancelled), `role`, `label`, `order_id`, `reason` |
 | `mark` | what the monitor draws: signal, entry, exit, stop | `trade_event`, `evidence` (levels, swings, flow gate, B, slice, drawdown left) |
 | `open trade` | the open-trade card | side, average entry, slices, stops, exits taken |
 | `close all` | the constitution's close-all (C3, C9, C11) | reason |
@@ -57,6 +58,7 @@ The rules also write their own lines (`playbook.journal_line`, `entries.journal_
 5. **New fields are additive.** Readers (`monitor/journal_day.py`, `monitor/trades.py`, the analyst) must keep working with old lines.
 6. **Recorded-only events say so** in the table ("Recorded only: no rule reads it").
 7. **Update the table** in the `bot/journal.py` docstring when you add an event or a field.
+8. **Power-cut safe (#393).** `BotJournal._append` writes each line whole, in one `write`, then `fsync`; a file whose last line a power cut tore gets a newline first. `BotJournal.lines` skips a line that is not whole JSON, logs it once and names it on the start line (`reconciled.torn_lines`): a reader never crashes on one. (The entries' lines `trading/entry_orders.py` writes go through `trading/journal.append_line`, not synced.)
 
 ✅ Right: the line first, with the facts a reader needs, then the action (`src/agentic_daytrade_lab/bot/stop_keeper.py`):
 

@@ -85,3 +85,42 @@ describe("the DOM ladder (#113)", () => {
     expect(l.prices().slice(19, 22)).toEqual([98_620.5, 98_620, 98_619.5]);
   });
 });
+
+describe("#399: scrolling the ladder", () => {
+  it("moves the window by rows and holds the edge recentering while scrolled", () => {
+    const l = ladder();
+    l.scroll(30); // 30 rows up: 98,670 at the top
+    expect(l.prices()[0]).toBe(98_670);
+    expect(l.scrolled).toBe(true);
+    expect(l.offsetOf(98_620)).toBe(-30); // the price is 30 rows below the middle
+    // a trade at the price (off the ladder now) does not pull it back while scrolled
+    l.addFills([fill(98_620)]);
+    expect(l.prices()[0]).toBe(98_670);
+    l.scroll(-5);
+    expect(l.prices()[0]).toBe(98_665);
+  });
+
+  it("comes back on the price keeping the traded counts; ⟳ Center starts them again", () => {
+    const l = ladder();
+    l.addFills([fill(98_621, 2, "buy")]);
+    l.scroll(-12);
+    l.back(98_621);
+    expect(l.scrolled).toBe(false);
+    expect(l.prices()[20]).toBe(98_621);
+    expect(l.traded.get(98_621)).toEqual({ buy: 2, sell: 0 });
+    l.scroll(3);
+    l.recenter(98_621);
+    expect(l.scrolled).toBe(false);
+    expect(l.traded.size).toBe(0);
+  });
+
+  it("does nothing before the ladder has a centre, or for no rows", () => {
+    const l = new Ladder(40);
+    l.scroll(5);
+    expect(l.prices()).toEqual([]);
+    expect(l.scrolled).toBe(false);
+    const m = ladder();
+    m.scroll(0);
+    expect(m.scrolled).toBe(false);
+  });
+});
