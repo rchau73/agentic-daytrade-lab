@@ -276,6 +276,8 @@ class JournaledSlice:
     extra: bool = False
     """A slice placed outside the build, with its own stop: a breakout add (#210) or a pullback
     slice (#222). A restart never makes it the build's working stop."""
+    closed: bool = False
+    """#398: a `cancelled` or `refused` line closed it (a replaced slice has none)."""
 
 
 @dataclass
@@ -385,6 +387,8 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
     elif event == "filled":
         trade.trade_stop = float(record["stop"])
         trade.filled += float(record.get("filled") or 0.0)
+    elif event in ("cancelled", "refused") and record.get("slice") in trade.slices:
+        trade.slices[record["slice"]].closed = True
     elif event == "build ended":
         trade.ended = str(record["reason"])
     elif event == EXIT_ORDER:

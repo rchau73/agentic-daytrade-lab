@@ -114,6 +114,8 @@ TRIGGER_PASSED_CODE = 10034
 TRIGGER_PASSED_MESSAGES = ("trigger_price_too_high", "trigger_price_too_low")
 """Deribit's refusals of a trigger the price has already passed (a sell stop; a buy stop)."""
 
+NOT_AT_RESTART = "not on the exchange at restart"
+"""#398: why `resume` closes an adopted entry with no order and no fill."""
 REAUTH_BEFORE = 60.0  # seconds before the token expires
 REPLAY_MARGIN_MS = 10_000  # trades replayed from this long before a connection was lost
 
@@ -270,6 +272,8 @@ class DeribitOrderClient:
         self.ready = asyncio.Event()
         """Set while connected, authenticated, subscribed and reconciled."""
         self.reconnects = 0
+        self.unseen: tuple[str, ...] = ()
+        """#398: the adopted entries `resume` closed: not on the exchange, never filled."""
 
     def __repr__(self) -> str:
         return (
@@ -334,6 +338,8 @@ class DeribitOrderClient:
                     continue
                 self.state.on_trade(trade)  # replayed: the stops are decided with the orders
             actions = self.state.adopt_orders(await self.open_orders())
+            # #398: an entry neither resting nor filled is closed, not "sending" forever
+            self.unseen = tuple(self.state.close_unseen(NOT_AT_RESTART))
             refusal = self.state.halted
             if refusal is None:
                 refusal = self.state.check_position(await self.exchange_position())
