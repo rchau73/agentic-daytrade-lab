@@ -62,6 +62,7 @@ import { BotPrimitive, EMPTY_BOT, type BotModel } from "./botPrimitive";
 import { ManualGestures, type Keys, type ManualHandlers, type ManualInput } from "./manualGestures";
 import { debounce } from "../lib/debounce";
 import { publishCrosshair, publishRange, timeAtLogical } from "../lib/timeSync";
+import { withRoom } from "../lib/countdown";
 import {
   EDGE_OFFSET,
   loadView,
@@ -166,6 +167,9 @@ export interface ChartProbe {
   /** #326: the owner's flow labels as flagged on the time axis (a review chart only), each with
    * the x it is drawn at (null: off the chart). */
   flowFlags(): (FlowFlag & { x: number | null })[];
+  /** #410: the price scale's width and the time axis' height, px (the countdown badge keeps clear
+   * of both), and the room kept right of the last bar for it. */
+  axes(): { scaleWidth: number; axisHeight: number; room: number };
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -218,6 +222,10 @@ function storage(): Storage | undefined {
   }
 }
 
+/** #410: the room kept right of the last bar for the candle countdown badge, in px, until the
+ * badge has measured itself (`setEdgeRoom`). */
+export const BADGE_ROOM_PX = 120;
+
 const PRICE_PANE = 0;
 const VOLUME_PANE = 1;
 const RSI_PANE = 2;
@@ -267,6 +275,8 @@ export class ChartController {
   private switches: Switches | null = null;
   private revision = -1;
   private framed = false;
+  /** #410: the px right of the last bar the countdown badge needs (`setEdgeRoom`). */
+  private room = BADGE_ROOM_PX;
   private bars: Series["bars"] = [];
   /** #218: the owner zoomed or scrolled this chart since its view was last set, so its changes
    * are saved; a chart only moved by new bars or a reset saves nothing. */
@@ -301,6 +311,9 @@ export class ChartController {
         timeVisible: true,
         secondsVisible: setup.seconds,
         rightOffset: EDGE_OFFSET,
+        // #410: the room right of the last bar is in px (the countdown badge's width), kept as
+        // the owner zooms; the bars' `rightOffset` above only counts when it is unset
+        rightOffsetPixels: BADGE_ROOM_PX,
         tickMarkFormatter: tickMark,
         // #322: a review's bars keep their places while it plays (they fill the window, as from
         // the start); live, a new bar moves the chart on when the last bar is in sight.
@@ -492,7 +505,8 @@ export class ChartController {
       scale.setVisibleRange({ from: plan.from as UTCTimestamp, to: plan.to as UTCTimestamp });
     } else {
       scale.applyOptions({ barSpacing: plan.barSpacing });
-      scale.scrollToPosition(plan.rightOffset, false);
+      // #410: never less room than the countdown badge needs (a zoom saved before it, 4 bars)
+      scale.scrollToPosition(Math.max(plan.rightOffset, this.room / plan.barSpacing), false);
     }
     const price = this.chart.priceScale("right");
     if (view.price.auto) {
@@ -503,21 +517,40 @@ export class ChartController {
     }
   }
 
-  /** The opening span (handoff: 6 h, 1 h, 1 day, 5 days back from the last bar), price automatic. */
+  /** The opening span (handoff: 6 h, 1 h, 1 day, 5 days back from the last bar; a review's
+   * window), price automatic, and #410 the countdown badge's room right of it. */
   private frameDefault(): void {
     const last = this.bars.at(-1)?.time;
     if (last === undefined) return;
-    const review = this.setup.review;
-    if (review) {
-      this.chart.timeScale().setVisibleRange({ from: review.from as UTCTimestamp, to: review.to as UTCTimestamp });
-      this.chart.priceScale("right").setAutoScale(true);
-      return;
+    const span = this.setup.review ?? { from: last - this.setup.openSpan, to: last };
+    const scale = this.chart.timeScale();
+    const from = scale.timeToIndex(span.from as UTCTimestamp, true);
+    const to = scale.timeToIndex(span.to as UTCTimestamp, true);
+    const width = scale.width() || this.chart.chartElement().clientWidth;
+    if (from === null || to === null || to < from) {
+      scale.setVisibleRange({ from: span.from as UTCTimestamp, to: span.to as UTCTimestamp });
+    } else {
+      scale.setVisibleLogicalRange(withRoom({ from, to }, width, this.room));
     }
-    this.chart.timeScale().setVisibleRange({
-      from: (last - this.setup.openSpan) as UTCTimestamp,
-      to: last as UTCTimestamp,
-    });
     this.chart.priceScale("right").setAutoScale(true);
+  }
+
+  /** #410: the countdown badge's width plus its margins, in px: the room it needs right of the
+   * last bar. A live chart at its live edge moves to keep it; a parked one, or a review (its bars
+   * keep their places), takes it at its next framing. */
+  setEdgeRoom(px: number): void {
+    if (!(px > 0) || Math.abs(px - this.room) < 1) return;
+    this.room = px;
+    const following = this.chart.timeScale().scrollPosition() >= -0.5;
+    if (!this.framed || (!this.setup.review && following)) {
+      this.chart.timeScale().applyOptions({ rightOffsetPixels: px });
+    }
+  }
+
+  /** #410: where the countdown badge goes: the price scale's width (right) and the time axis'
+   * height (bottom), in px from the chart's bottom-right corner. */
+  badgeInsets(): { right: number; bottom: number } {
+    return { right: this.chart.priceScale("right").width(), bottom: this.chart.timeScale().height() };
   }
 
   /** "Reset layout" (#218): back to the opening span; nothing saved until the owner zooms again. */
@@ -614,6 +647,10 @@ export class ChartController {
         if (!this.manualLines || !this.gestures) return null;
         const state = this.gestures.state();
         return { ...this.manualLines.drawn(), hits: this.manualLines.drawnHits(), keys: state.keys, dragging: state.dragging };
+      },
+      axes: () => {
+        const insets = this.badgeInsets();
+        return { scaleWidth: insets.right, axisHeight: insets.bottom, room: this.room };
       },
     };
   }

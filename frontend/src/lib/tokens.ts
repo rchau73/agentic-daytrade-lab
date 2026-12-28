@@ -46,7 +46,14 @@ export const tokens = {
   poc: "#E5364F",
   vah: "#A66EFA",
   val: "#D97A0B",
+  // #410: the candle countdown badge: the surface at COUNTDOWN_ALPHA, its digits in `text`, the
+  // last 5 s in `warn`. At 92 % the badge keeps 7:1 for both over anything drawn under it, white
+  // included (`countdown.test.ts`); the issue's "about 85 %" fell to 5.6:1 for amber over white.
+  countdownBg: "#121722",
 } as const;
+
+/** #410: the countdown badge's background opacity (`--color-countdown-bg` in index.css). */
+export const COUNTDOWN_ALPHA = 0.92;
 
 /** `#RRGGBB` at an opacity, for the semi-transparent volume bars. */
 export function withAlpha(hex: string, alpha: number): string {
