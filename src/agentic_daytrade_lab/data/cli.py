@@ -17,7 +17,7 @@ adl-walls ranges set --normal 0.15   # change them at runtime: the recorder's ne
 adl-walls ranges set --side put --quiet 0.15   # only the put ranges' (#166); both when omitted
 adl-walls ranges reset           # back to the env widths (ADL_WALL_HALF_WIDTH_PCT_*)
 adl-flow record                  # the bot's asset: flow features every second
-adl-flow age                     # how old the last flow row is (C10: at most 1 s)
+adl-flow age                     # how old the last flow row is (C10: at most 1.5 s)
 """
 
 import argparse

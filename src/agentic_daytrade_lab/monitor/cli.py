@@ -108,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.app import (
         FlowService,
         MarketService,
+        bot_link_reader,
         create_app,
         disk_reader,
         gap_reader,
@@ -184,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         trades=TradeJournal(journal_root, asset),
         disk=disk_reader(root),
         gap=gap_reader(root, instrument),
+        bot_link=bot_link_reader(journal_root, asset),  # #393: where the bot stamps it
         # #269: manual trading, relayed to the bot through its command channel; never the key
         manual=ManualPage(
             Channel(journal_root, asset), asset, control=Control(journal_root, asset)

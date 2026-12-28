@@ -6,9 +6,12 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `event`        | when                                                                     |
 |----------------|--------------------------------------------------------------------------|
 | `bot`          | started, took over a trade, refused to start, stopped or started by the owner |
+|                | or `reconnected` (#393): "reconciled while down" after an outage, with   |
+|                | the same `reconciled` (its `down_since`, `down_s` from the client's gap) |
 |                | (#393: the start's `reconciled`: the exchange's `position`, the open      |
 |                | `orders`, the `fills` replayed, the stops `sent`, `fills_while_down`,     |
-|                | `stops_moved`, `down_since` and `down_s`)                                |
+|                | `stops_moved`, `down_since` and `down_s`, `torn_lines`: lines a power    |
+|                | cut tore, skipped)                                                       |
 | `trade`        | a look-to decision opens a trade: its number, the run, side and range    |
 |                | (and since #154 its zone and the stop's edge)                            |
 | `exit order`   | just BEFORE an exit order is sent: its label and the slices it closes; a |
@@ -57,6 +60,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | (`target`, `stop`, `reward_pts`, `risk_pts`, `rr`). `recorded_only`: no   |
 |                | rule reads it                                                            |
 | `error`        | an order the client refused or could not send                            |
+| `found`        | #393 (`bot/found.py`): an order on the exchange the journal did not name |
+|                | at start: `action` `adopted` (its `role` stop or exit, the `label` it    |
+|                | now goes by, its `order_id`) or `cancelled` (it did not fit). A position |
+|                | it did not name opens a `trade` line with `rule` "found on the exchange" |
+|                | (`found: true`), its one `slice` (`found: true`), `build ended` and E1   |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
@@ -106,6 +114,7 @@ stores) set the commands' defaults there, so `docker exec <bot> adl-bot status` 
 
 import contextlib
 import json
+import logging
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -114,9 +123,10 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from agentic_daytrade_lab.trading import flow_state
-from agentic_daytrade_lab.trading import journal as trading_journal
 from agentic_daytrade_lab.trading.entries import Direction
 from agentic_daytrade_lab.trading.playbook import Rule
+
+log = logging.getLogger(__name__)
 
 TRADE = "trade"
 TRADE_CLOSED = "trade closed"
@@ -139,6 +149,15 @@ TAKEOVER = "takeover"
 TAKEN_OVER = "taken over"
 """The `takeover` line's `action` at the takeover itself: what a restart reads back."""
 ERROR = "error"
+FOUND = "found"
+"""#393: an order found on the exchange that the journal did not name: `adopted` (its `role`,
+stop or exit, and the bot's `label` it now goes by) or `cancelled`, with its `order_id`."""
+PULLBACK: Final = "pullback"
+"""`trading.pullback.LIVE_EVENT`: a live pullback slice's signal, skip or the setup's end."""
+REENTRY: Final = "reentry"
+"""`trading.reentry.EVENT`: a re-entry's signal, stop or time stop."""
+FOUND_RULE = "found on the exchange"
+"""#393: the `trade` line's `rule` of a position the journal did not name (`bot/found.py`)."""
 FLOW_STATE: Final = flow_state.EVENT
 """The open trade's flow state changed (#325, `shadow/flow_state.py`): recorded only."""
 STOP_SUFFIX = "-stop"
@@ -181,6 +200,11 @@ class BotJournal:
         self.asset = asset
         self.test_trades: set[int] = set()
         """The test trades (#227): their lines are written with `mode: "test"`."""
+        self.torn: list[str] = []
+        """#393: the lines read that were not whole JSON (a power cut mid-write), each once:
+        `<file>:<line>`. The start line names them (`Bot.start`)."""
+        self._reported: set[tuple[str, int]] = set()
+        self._checked: set[Path] = set()  # the files whose end `_append` has checked
 
     def tag(self, record: dict[str, Any]) -> dict[str, Any]:
         """The record with `mode: "test"` when it is a test trade's line."""
@@ -208,12 +232,33 @@ class BotJournal:
 
     def write(self, now: datetime, event: str, **fields: Any) -> dict[str, Any]:
         record = self.tag({"time": now, "asset": self.asset, "event": event, **fields})
-        trading_journal.append_line(self.path(now), dumps(record))
+        self._append(self.path(now), dumps(record))
         return record
 
     def write_line(self, now: datetime, line: str) -> None:
         """A line one of the rules built (its own `time` may be the close it is about)."""
-        trading_journal.append_line(self.path(now), self.tag_line(line))
+        self._append(self.path(now), self.tag_line(line))
+
+    def _append(self, path: Path, line: str) -> None:
+        """#393, power-cut safe: the line goes out whole, in one `write` on a file opened for
+        appending, then `fsync`, so a line the bot moved on from is on the disk. A file whose
+        last line a power cut tore (no newline at its end) gets a newline first, checked once
+        a file a process, so the torn line stays alone and the next one is whole."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = (line + "\n").encode("utf-8")
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            if path not in self._checked:
+                self._checked.add(path)
+                if not _ends_whole(path):
+                    log.warning("journal %s ends in a torn line: closed with a newline", path)
+                    data = b"\n" + data
+            written = 0
+            while written < len(data):
+                written += os.write(fd, data[written:])
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     def directory(self) -> Path:
         return self.root / "journal" / self.asset
@@ -222,17 +267,27 @@ class BotJournal:
         path = self.path(day)
         if not path.exists():
             return
-        with path.open(encoding="utf-8") as text:
-            for raw in text:
+        with path.open(encoding="utf-8", errors="replace") as text:
+            for number, raw in enumerate(text, start=1):
                 raw = raw.strip()
                 if not raw:
                     continue
                 try:
                     record = json.loads(raw)
-                except json.JSONDecodeError:  # a line cut short by a crash
+                except json.JSONDecodeError as error:  # a line cut short by a power cut
+                    self._report_torn(path, number, error)
                     continue
                 if isinstance(record, dict):
                     yield record
+
+    def _report_torn(self, path: Path, number: int, error: json.JSONDecodeError) -> None:
+        """#393: a line that is not whole JSON is skipped, never a crash, and reported once."""
+        key = (str(path), number)
+        if key in self._reported:
+            return
+        self._reported.add(key)
+        self.torn.append(f"{path.name}:{number}")
+        log.warning("journal %s line %d is not whole (%s): skipped", path, number, error)
 
     def last_time(self, now: datetime, days: int = RESUME_DAYS) -> datetime | None:
         """When the bot was last heard of (#393): the latest `time` of the newest day file's
@@ -324,6 +379,9 @@ class JournaledSlice:
     reentry: bool = False
     """A re-entry (#262): it keeps its own stop, out of the break-even moves (`own_stops`), even
     when the bot died before the `exit state` line that says so (#393)."""
+    found: bool = False
+    """#393: the slice of a position found on the exchange: `amount` held at `trigger` (the
+    exchange's average) before the trade's first line, so no replayed trade explains it."""
     closed: bool = False
     """#398: a `cancelled` or `refused` line closed it (a replaced slice has none)."""
 
@@ -376,9 +434,33 @@ class JournaledTrade:
     """A test trade (#227): its `trade` line says `mode: "test"`."""
     taken_over: dict[str, Any] | None = None
     """Its `takeover` line `taken over` (PRD E9): the owner manages it, the bot no longer does."""
+    found: bool = False
+    """#393: a position found on the exchange that the journal did not name (`bot/found.py`)."""
+    aliases: dict[str, str] = field(default_factory=dict)
+    """#393: order id -> the bot's label of an order found on the exchange and adopted."""
+    pb_signals: int = 0
+    """#393: the live pullback slices' signals (`pullback` lines `signal` or `skipped`)."""
+    pb_ended: str | None = None
+    """#393: why the pullback setup ended (its `pullback` line `ended`): no more slices."""
+    re_signals: int = 0
+    """#393: the re-entries' signals (`reentry` lines `signal`)."""
+    re_vwap_used: datetime | None = None
+    """#393: the last VWAP cross a re-entry took: one re-entry per cross."""
+    re_time_stopped: set[str] = field(default_factory=set)
+    """#393: the re-entered slices whose time stop already ran (`reentry` `time stop`)."""
 
     def label(self, number: int) -> str:
         return f"adl-{self.run}-{self.trade}-{number}"
+
+
+def _ends_whole(path: Path) -> bool:
+    """True when the file is empty or ends with a newline (its last line is whole)."""
+    with path.open("rb") as raw:
+        raw.seek(0, os.SEEK_END)
+        if raw.tell() == 0:
+            return True
+        raw.seek(-1, os.SEEK_END)
+        return raw.read(1) == b"\n"
 
 
 def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
@@ -403,6 +485,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             ),
             initial_stop=float(record["stop"]) if record.get("stop") is not None else None,
             test=record.get("mode") == TEST_MODE,
+            found=record.get("rule") == FOUND_RULE,
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None
@@ -421,6 +504,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             parse_time(record["time"]),
             bool(record.get("pullback") or record.get("breakout_add") or record.get("reentry")),
             bool(record.get("reentry")),
+            bool(record.get("found")),
         )
         trade.stops[trade.label(n)] = float(record["stop"])
     elif event == "moved" and record.get("slice") in trade.slices:  # the working stop (#129)
@@ -457,6 +541,20 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.exits[label] = (int(record["step"]), allocations)
     elif event == EXIT_STATE:
         trade.exit_state = record
+    elif event == PULLBACK:
+        if record.get("status") in ("signal", "skipped"):
+            trade.pb_signals += 1
+        elif record.get("status") == "ended":
+            trade.pb_ended = str(record.get("reason") or "ended")
+    elif event == REENTRY:
+        if record.get("status") == "signal":
+            trade.re_signals += 1
+            if record.get("cross"):
+                trade.re_vwap_used = parse_time(record["cross"])
+        elif record.get("status") == "time stop" and record.get("label"):
+            trade.re_time_stopped.add(str(record["label"]))
+    elif event == FOUND and record.get("action") == "adopted":
+        trade.aliases[str(record["order_id"])] = str(record["label"])
     elif event == FILL:
         trade.fills.add(str(record["trade_id"]))
     elif event == MARK and record.get("kind") == "entry" and record.get("order"):

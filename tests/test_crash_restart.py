@@ -102,8 +102,8 @@ def sends(method: str, **match: Any) -> KillOn:
 
 def by_label(world: World) -> dict[str, list[dict[str, Any]]]:
     out: dict[str, list[dict[str, Any]]] = {}
-    for order in world.fake.open.values():
-        out.setdefault(order["label"], []).append(order)
+    for order in world.fake.open.values():  # an adopted foreign order has no label of ours
+        out.setdefault(order["label"] or order["order_id"], []).append(order)
     return out
 
 
@@ -130,16 +130,13 @@ def assert_resumed(world: World, bot: Bot) -> None:
     # 3. no duplicate, no orphan
     for label, orders in by_label(world).items():
         assert len(orders) == 1, f"{label} rests {len(orders)} times"
-        known = (
-            label in client.state.entries
-            or label.removesuffix("-stop") in client.state.entries
-            or label in client.state.exit_orders
-        )
+        known = client.state.knows(orders[0]) or label in client.state.exit_orders
         assert known, f"{label} rests on the exchange and the bot does not know it"
     if abs(fake.position) <= EPSILON and bot.trade is None and bot.manual.trade is None:
         assert not fake.open, f"flat with no trade, yet {sorted(by_label(world))} rest"
-    # 4. the journal says what the restart found and did
-    started = [x for x in world.events("bot") if x.get("status") in ("resumed", "started")]
+    # 4. the journal says what the restart (or the last reconnect, #393 part 4) found and did
+    read_again = ("resumed", "started", "reconnected")
+    started = [x for x in world.events("bot") if x.get("status") in read_again]
     assert started, "no start line"
     reconciled = started[-1].get("reconciled")
     assert isinstance(reconciled, dict), "the start line names no reconciliation"

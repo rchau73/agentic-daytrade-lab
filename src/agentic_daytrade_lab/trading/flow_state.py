@@ -106,7 +106,7 @@ class FlowStateSettings(BaseModel, frozen=True):
     confirm_s: int = Field(default=3, ge=1)
     """A new state must read this many seconds in a row before it replaces the last one: the
     journal gets one line per change, not one per flicker."""
-    max_age: timedelta = timedelta(seconds=1)
+    max_age: timedelta = timedelta(milliseconds=1500)  # C10's flow limit (1.5 s since 2026-12-28)
     """C10: a reading whose newest second ended longer ago than this is stale."""
 
 

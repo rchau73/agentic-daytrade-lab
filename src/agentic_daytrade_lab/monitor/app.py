@@ -72,10 +72,12 @@ from agentic_daytrade_lab.monitor.performance import Performance
 from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage, range_settings_routes
 from agentic_daytrade_lab.monitor.replay import BookTapeReader, check_span, empty_replay
 from agentic_daytrade_lab.monitor.schema import (
+    BOT_LINK_LIMIT_S,
     AnalystReport,
     AnalystReportList,
     BookMessage,
     BookTapeReplay,
+    BotLinkData,
     CandleGapData,
     CandleHistory,
     DiskData,
@@ -130,6 +132,7 @@ FeedKind = Callable[[], FlowFeed | None]
 DiskReader = Callable[[], DiskData | None]
 """The data volume's free space now (#240); None: it cannot be read."""
 GapReader = Callable[[datetime], CandleGapData | None]
+BotLinkReader = Callable[[datetime], BotLinkData | None]
 """The newest hole in the 30 s candles at a time (#294); None: no hole, or it cannot be read."""
 RAW_PUBLISH_EVERY = 0.05
 """On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
@@ -166,6 +169,37 @@ def no_disk() -> DiskData | None:
 
 def no_gap(now: datetime) -> CandleGapData | None:
     return None
+
+
+def no_bot_link(now: datetime) -> BotLinkData | None:
+    return None
+
+
+def bot_link_reader(root: Path, asset: str) -> BotLinkReader:
+    """The bot's link to the exchange (#393) from its connected stamp (`health.bot_connected_at`,
+    under the journal root): read again only when the file changed; a stamp that cannot be read
+    is logged and gives no answer."""
+    cache: dict[str, Any] = {"key": None, "at": None}
+    path = health.bot_health_path(root, asset)
+
+    def read(now: datetime) -> BotLinkData | None:
+        try:
+            stat = path.stat()
+            key = (stat.st_mtime_ns, stat.st_size)
+            if key != cache["key"]:
+                cache["at"], cache["key"] = health.bot_connected_at(root, asset), key
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError):
+            log.exception("bot link: cannot read %s", path)
+            return None
+        at: datetime | None = cache["at"]
+        if at is None:
+            return None
+        age = max(0.0, (now - at).total_seconds())
+        return BotLinkData(connected_at=at, age_s=age, connected=age <= BOT_LINK_LIMIT_S)
+
+    return read
 
 
 def gap_reader(root: Path, instrument: str) -> GapReader:
@@ -234,9 +268,11 @@ class MarketService:
         disk: DiskReader = no_disk,
         manual: ManualPage | None = None,
         gap: GapReader = no_gap,
+        bot_link: BotLinkReader = no_bot_link,
     ) -> None:
         self.market = market
         self._gap = gap
+        self._bot_link = bot_link
         self.manual = manual
         """The manual desk (#269): its routes, and its state pushed on `/ws/market`."""
         self._disk = disk
@@ -274,6 +310,7 @@ class MarketService:
                 flow_feed=self._flow_feed(),
                 disk=self._disk(),
                 candle_gap=self._gap(now),
+                bot_link=self._bot_link(now),
             ),
         )
 
