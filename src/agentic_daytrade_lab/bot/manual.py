@@ -689,8 +689,8 @@ class ManualDesk:
             )
         if on:
             control.start()
-        else:
-            control.stop("pause")
+        else:  # the owner's pause (#373): deploy.sh start-bot refuses to clear it
+            control.stop("pause", by=command.by, at=now)
         self.auto = AutoMeta("trading" if on else "pause", now, command.by)
         self._save_auto()
         trade = self.bot.trade
