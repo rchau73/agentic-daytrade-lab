@@ -494,6 +494,8 @@ function Overview({
       footer={replay ? null : shadowFooter(phone)}
       notice={flowNotice("dom")}
       idle={idle}
+      market={replay ? null : store}
+      memory={!replay}
     />
   );
   const FILL = "min-h-0 flex-1";
