@@ -1,10 +1,10 @@
 // #390 (owner, 2026-12-28): the yellow ⚑ added/pulled flag leaves the price cell for Right 1 /
-// Right 2, next to the row's 5-minute net ("⚑ +26.0"); the depth bars are gone. One ladder row,
-// rendered to markup (no browser needed).
+// Right 2, next to the row's 5-minute net ("⚑ +26.0"). The depth bars, removed then, are back
+// (owner, 2026-12-28). One ladder row, rendered to markup (no browser needed).
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { LadderRow } from "./BookColumn";
+import { depthPct, LadderRow } from "./BookColumn";
 
 function render(over: Record<string, unknown>): string {
   const props = {
@@ -12,7 +12,7 @@ function render(over: Record<string, unknown>): string {
     markGlyph: "", markColor: "", markLabel: "", vpPct: null, deltaPct: null, deltaUp: false, vpMarks: "", vpLabel: "",
     net: null, netColumn: null,
     laneId: null, glyph: "", text: "", label: "", opacity: 0, extra: 0, book: false, level: false, zone: 0, area: 0,
-    decimals: 0, showLane: false, compact: false, outlined: false, open: false, onMark: () => {},
+    scale: 0, decimals: 0, showLane: false, compact: false, outlined: false, open: false, onMark: () => {},
     ...over,
   };
   return renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement(LadderRow, props as never))));
@@ -44,9 +44,24 @@ describe("a ladder row (#390)", () => {
     expect(cell(html, "ladder-price")).not.toContain("⚑");
   });
 
-  it("draws the Bid and Ask as numbers only: no depth bar", () => {
-    const html = render({ bid: 30, ask: 12.5 });
-    expect(cell(html, "ladder-bid")).not.toContain("<span");
-    expect(cell(html, "ladder-ask").replace(/<[^>]+>/g, "")).toBe("12.5");
+  it("draws the depth bars behind the Bid and Ask numbers, in proportion to the size (owner, 2026-12-28)", () => {
+    // the largest on screen is 40 BTC: a 30 BTC bid fills 75 %, a 10 BTC ask 25 %
+    const html = render({ bid: 30, ask: 10, scale: 40 });
+    const bid = cell(html, "ladder-bid");
+    expect(bid).toMatch(/class="absolute inset-y-px right-0 bg-up\/25" style="width:75%"/);
+    expect(bid).toContain('data-pct="75"');
+    expect(bid.replace(/<[^>]+>/g, "")).toBe("30.0");
+    const ask = cell(html, "ladder-ask");
+    expect(ask).toMatch(/class="absolute inset-y-px left-0 bg-down\/25" style="width:25%"/);
+    expect(ask.replace(/<[^>]+>/g, "")).toBe("10.0");
+    // the number sits on top of the bar
+    expect(ask.indexOf("depth-bar")).toBeLessThan(ask.indexOf('<span class="relative">'));
+  });
+
+  it("draws no bar where the side is empty, and caps a bar at the cell", () => {
+    expect(cell(render({ bid: 0, ask: 0, scale: 40 }), "ladder-bid")).not.toContain("depth-bar");
+    expect(depthPct(50, 40)).toBe(100);
+    expect(depthPct(10, 0)).toBe(0);
+    expect(depthPct(20, 40)).toBe(50);
   });
 });

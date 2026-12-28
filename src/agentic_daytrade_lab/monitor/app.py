@@ -652,17 +652,20 @@ def create_app(
         return profile.read(when)
 
     @app.get("/api/volume-profile/day")
-    def volume_profile_day() -> VolumeProfileData:
-        """The day's volume profile now (#390): the same bins and 30 s computation as the
-        anchored one, from 00:00 UTC; the DOM draws its buy minus sell per price. Cached for its
-        30 s step (`VolumeProfileReader.read_day`). Drawn only.
+    def volume_profile_day(at: datetime | None = None) -> VolumeProfileData:
+        """The day's volume profile now (#390): the same bins, 30 s computation, POC and value
+        area as the anchored one, from 00:00 UTC; the DOM draws it and its buy minus sell per
+        price, the 5 min and 30 s charts beside the anchored one (#396). Cached for its 30 s step
+        (`VolumeProfileReader.read_day`). Drawn only. With `at` (#396, the trade playback), as it
+        stood then, from 00:00 UTC of that day (never after now), not cached.
 
         A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
         stream."""
         now = service.clock()
+        when = min(_utc(at), now) if at is not None else now
         if profile is None:
-            return no_profile(service.market.asset, now)
-        return profile.read_day(now)
+            return no_profile(service.market.asset, when)
+        return profile.read_day(when, cache=at is None)
 
     @app.get("/api/performance")
     def performance_period(
