@@ -152,6 +152,6 @@ test("Scenario: a level remembers", async ({ page }) => {
   await expect(legend).toContainText("⇣ pulled");
   await expect(legend).toContainText("5 min:EMA 9SMA 20VWAP");
   await expect(page.getByTestId("memory-since")).toHaveText(
-    "Kept: today and yesterday (UTC); live marks since 17/12 17:00 BRT",
+    "Kept: the last 5 days (UTC); live marks since 17/12 17:00 BRT",
   );
 });
