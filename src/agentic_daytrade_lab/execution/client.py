@@ -44,7 +44,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from itertools import count
@@ -57,6 +57,7 @@ from pydantic import SecretStr
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data.deribit import TESTNET_WS, TLS
 from agentic_daytrade_lab.execution.state import (
+    EPSILON,
     Action,
     Adoption,
     CancelStop,
@@ -66,13 +67,14 @@ from agentic_daytrade_lab.execution.state import (
     EntryRequest,
     ExecutionState,
     Fill,
+    Found,
     PlaceExit,
     PlaceStop,
     Reconciliation,
     action_names,
+    found_at_start,
     order_names,
     position_size,
-    startup_refusal,
 )
 
 log = logging.getLogger(__name__)
@@ -132,7 +134,11 @@ class MethodNotAllowed(Exception):
 
 
 class StartupRefused(RuntimeError):
-    """The account holds a position or an order the bot did not open."""
+    """The start cannot be made to agree with the exchange. Since #393 (decision 2026-12-28) a
+    position or an order the journal does not name no longer refuses: the bot adopts it. What
+    still refuses: an exchange position the journaled fills do not explain, a foreign fill in a
+    journaled trade's replay window, a journal of another run, a found position with no
+    average price from the exchange."""
 
 
 class TradingHalted(RuntimeError):
@@ -279,6 +285,8 @@ class DeribitOrderClient:
         """#398: the adopted entries `resume` closed: not on the exchange, never filled."""
         self.reconciliation: Reconciliation | None = None
         """What the last start or resume read on the exchange and did (#393): the journal's."""
+        self.found: Found | None = None
+        """#393: what `start` found on an account that was not flat; None once adopted."""
 
     def __repr__(self) -> str:
         return (
@@ -301,18 +309,21 @@ class DeribitOrderClient:
     # --- life cycle ---------------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Connect, authenticate, subscribe, then refuse to trade on a non-flat account."""
+        """Connect, authenticate, subscribe and read the account. Flat with no order: ready.
+
+        Anything else (#393: the account is the bot's alone, decision 2026-12-28) is `found`
+        and the client stays not ready, reading no event yet, until the bot adopts it or
+        cancels it (`adopt_found`): nothing is sent before."""
         await self._open()
-        self._spawn(self._process())
-        size = await self.exchange_position()
+        size, average = await self.position_details()
         orders = await self.open_orders()
-        refusal = startup_refusal(self.instrument, size, orders)
         self.reconciliation = Reconciliation(size, order_names(orders))
-        if refusal is not None:
-            self.state.halt(refusal)
-            log.error("%s", refusal)
-            await self.close()
-            raise StartupRefused(refusal)
+        what = found_at_start(self.instrument, size, orders)
+        if what is not None:
+            self.found = Found(size, average, tuple(orders))
+            log.warning("found on the exchange: %s", what)
+            return
+        self._spawn(self._process())
         self.ready.set()
         log.info(
             "order client ready on Deribit testnet: %s flat, no open orders; labels adl-%s-*",
@@ -320,18 +331,77 @@ class DeribitOrderClient:
             self.state.run,
         )
 
+    async def adopt_found(
+        self, adoption: Adoption | None, cancel: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """#393: take what `start` found. `adoption`: the position as a trade of the bot's (its
+        found slice, the stop and exits adopted under its labels, `Adoption.aliases`), its
+        missing stop placed and an adopted stop resized to it; then `cancel`, the orders that do
+        not fit, each cancelled. Refuses (`StartupRefused`) when the exchange position is not
+        then the bot's."""
+        found = self.found
+        orders = [] if found is None else list(found.orders)
+        gone = {str(o["order_id"]) for o in cancel}
+        actions: list[Action] = []
+        refusal = None
+        try:
+            if adoption is not None:
+                self.state.adopt(adoption)
+                kept = [o for o in orders if str(o["order_id"]) not in gone]
+                actions = self.state.adopt_orders(kept)
+            refusal = self.state.halted
+        except (KeyError, ValueError) as error:
+            refusal = str(error)
+        if refusal is None:
+            await self._run(actions)  # the stop first: protected before anything is cancelled
+            for order in cancel:
+                await self._cancel_unknown(order)
+            refusal = self.state.halted or self.state.check_position(await self.exchange_position())
+        self.reconciliation = replace(
+            self.reconciliation or Reconciliation(self.state.position),
+            sent=action_names(actions) + tuple(f"cancel {n}" for n in order_names(cancel)),
+        )
+        if refusal is not None:
+            reason = f"refusing to trade: {refusal}; what the exchange holds could not be adopted"
+            self.state.halted, self.state.halt_cause = reason, "other"
+            log.error("%s", reason)
+            await self.close()
+            raise StartupRefused(reason)
+        self.found = None
+        self._spawn(self._process())
+        self.ready.set()
+        log.info(
+            "order client ready on Deribit testnet: adopted %g USD found on the exchange",
+            self.state.position,
+        )
+
+    async def _cancel_unknown(self, order: Mapping[str, Any]) -> None:
+        """Cancel an order found on the exchange that does not fit (#393). Already gone (filled
+        or cancelled meanwhile): logged; a fill of it shows in the position check."""
+        order_id = str(order["order_id"])
+        self.state.cancelled(order_id)
+        try:
+            await self._call("private/cancel", {"order_id": order_id})
+        except DeribitError as error:
+            log.warning("found order %s not cancelled: %s", order_id, error)
+            return
+        log.info("found order %s (label %s) cancelled", order_id, order.get("label") or "none")
+
     async def resume(self, adoption: Adoption) -> None:
         """Connect and take over the open trade the journal names (#109), or refuse.
 
         Subscribed first, so nothing is missed: the journal's entries and exits are registered,
         the account's trades since the trade began are replayed (fills, stops that fired, exits
-        made while the bot was down), and the resting orders are linked. An order or a trade the
-        journal does not name, or an exchange position its fills do not explain, refuses the
-        start as `start` does. The stops still needed are placed; nothing else is sent.
+        made while the bot was down), and the resting orders are linked. An order the journal
+        does not name (#393) is adopted when it is a resting exit of the trade under its own
+        label (its line lost), and cancelled otherwise. A trade the journal does not name, or an
+        exchange position its fills do not explain, refuses the start. The stops still needed
+        are placed; nothing else is sent.
         """
         await self._open()
         size: float | None = None
         orders: list[dict[str, Any]] = []
+        unknown: list[dict[str, Any]] = []
         replayed: list[str] = []
         actions: list[Action] = []
         try:
@@ -349,7 +419,17 @@ class DeribitOrderClient:
                 replayed.append(str(trade["trade_id"]))
                 self.state.on_trade(trade)  # replayed: the stops are decided with the orders
             orders = await self.open_orders()
-            actions = self.state.adopt_orders(orders)
+            for order in orders:
+                label = str(order.get("label") or "")
+                if self.state.knows(order):
+                    continue
+                if self.state.is_exit_label(label) and label.startswith(adopted):
+                    self.state.adopt_exit(label)
+                    log.warning("resume: exit %s rests, the journal never named it: kept", label)
+                else:
+                    unknown.append(order)
+            gone = {str(o["order_id"]) for o in unknown}
+            actions = self.state.adopt_orders([o for o in orders if str(o["order_id"]) not in gone])
             # #398: an entry neither resting nor filled is closed, not "sending" forever
             self.unseen = tuple(self.state.close_unseen(NOT_AT_RESTART))
             refusal = self.state.halted
@@ -362,7 +442,7 @@ class DeribitOrderClient:
             self.state.position if size is None else size,
             order_names(orders),
             tuple(replayed),
-            action_names(actions),
+            action_names(actions) + tuple(f"cancel {n}" for n in order_names(unknown)),
         )
         if refusal is not None:
             reason = f"refusing to trade: {refusal}; it is not what the bot's journal holds"
@@ -370,8 +450,10 @@ class DeribitOrderClient:
             log.error("%s", reason)
             await self.close()
             raise StartupRefused(reason)
+        await self._run(actions)  # the stops first: protected before anything is cancelled
+        for order in unknown:
+            await self._cancel_unknown(order)
         self._spawn(self._process())
-        await self._run(actions)
         self.ready.set()
         log.info(
             "order client ready on Deribit testnet: took over %d entries of run %s, %g USD",
@@ -710,6 +792,17 @@ class DeribitOrderClient:
     async def exchange_position(self) -> float:
         result = await self._call("private/get_position", {"instrument_name": self.instrument})
         return position_size(result if isinstance(result, dict) else {})
+
+    async def position_details(self) -> tuple[float, float | None]:
+        """The position's signed size and its average price on the exchange (None when Deribit
+        does not say: never guessed, #393)."""
+        result = await self._call("private/get_position", {"instrument_name": self.instrument})
+        position = result if isinstance(result, dict) else {}
+        average = position.get("average_price")
+        size = position_size(position)
+        if not isinstance(average, int | float) or average <= 0 or abs(size) <= EPSILON:
+            return size, None
+        return size, float(average)
 
     async def open_orders(self) -> list[dict[str, Any]]:
         """Every open order, plain and trigger ones, by order id."""

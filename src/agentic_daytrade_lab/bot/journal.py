@@ -57,6 +57,11 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | (`target`, `stop`, `reward_pts`, `risk_pts`, `rr`). `recorded_only`: no   |
 |                | rule reads it                                                            |
 | `error`        | an order the client refused or could not send                            |
+| `found`        | #393 (`bot/found.py`): an order on the exchange the journal did not name |
+|                | at start: `action` `adopted` (its `role` stop or exit, the `label` it    |
+|                | now goes by, its `order_id`) or `cancelled` (it did not fit). A position |
+|                | it did not name opens a `trade` line with `rule` "found on the exchange" |
+|                | (`found: true`), its one `slice` (`found: true`), `build ended` and E1   |
 | `shadow ...`   | defended levels in shadow mode (#178, `shadow/runner.py`): `shadow`      |
 |                | `signal`, `entry`, `update` and `exit`, `shadow: true`, `trade` a string |
 |                | id (never an int number): hypothetical, never orders, never in the books |
@@ -139,6 +144,11 @@ TAKEOVER = "takeover"
 TAKEN_OVER = "taken over"
 """The `takeover` line's `action` at the takeover itself: what a restart reads back."""
 ERROR = "error"
+FOUND = "found"
+"""#393: an order found on the exchange that the journal did not name: `adopted` (its `role`,
+stop or exit, and the bot's `label` it now goes by) or `cancelled`, with its `order_id`."""
+FOUND_RULE = "found on the exchange"
+"""#393: the `trade` line's `rule` of a position the journal did not name (`bot/found.py`)."""
 FLOW_STATE: Final = flow_state.EVENT
 """The open trade's flow state changed (#325, `shadow/flow_state.py`): recorded only."""
 STOP_SUFFIX = "-stop"
@@ -324,6 +334,9 @@ class JournaledSlice:
     reentry: bool = False
     """A re-entry (#262): it keeps its own stop, out of the break-even moves (`own_stops`), even
     when the bot died before the `exit state` line that says so (#393)."""
+    found: bool = False
+    """#393: the slice of a position found on the exchange: `amount` held at `trigger` (the
+    exchange's average) before the trade's first line, so no replayed trade explains it."""
     closed: bool = False
     """#398: a `cancelled` or `refused` line closed it (a replaced slice has none)."""
 
@@ -376,6 +389,10 @@ class JournaledTrade:
     """A test trade (#227): its `trade` line says `mode: "test"`."""
     taken_over: dict[str, Any] | None = None
     """Its `takeover` line `taken over` (PRD E9): the owner manages it, the bot no longer does."""
+    found: bool = False
+    """#393: a position found on the exchange that the journal did not name (`bot/found.py`)."""
+    aliases: dict[str, str] = field(default_factory=dict)
+    """#393: order id -> the bot's label of an order found on the exchange and adopted."""
 
     def label(self, number: int) -> str:
         return f"adl-{self.run}-{self.trade}-{number}"
@@ -403,6 +420,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             ),
             initial_stop=float(record["stop"]) if record.get("stop") is not None else None,
             test=record.get("mode") == TEST_MODE,
+            found=record.get("rule") == FOUND_RULE,
         )
         return
     trade = trades.get(number) if isinstance(number, int) else None
@@ -421,6 +439,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             parse_time(record["time"]),
             bool(record.get("pullback") or record.get("breakout_add") or record.get("reentry")),
             bool(record.get("reentry")),
+            bool(record.get("found")),
         )
         trade.stops[trade.label(n)] = float(record["stop"])
     elif event == "moved" and record.get("slice") in trade.slices:  # the working stop (#129)
@@ -457,6 +476,8 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.exits[label] = (int(record["step"]), allocations)
     elif event == EXIT_STATE:
         trade.exit_state = record
+    elif event == FOUND and record.get("action") == "adopted":
+        trade.aliases[str(record["order_id"])] = str(record["label"])
     elif event == FILL:
         trade.fills.add(str(record["trade_id"]))
     elif event == MARK and record.get("kind") == "entry" and record.get("order"):

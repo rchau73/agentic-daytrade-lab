@@ -1489,11 +1489,13 @@ def adoption(trade: ManualTrade) -> Adoption:
 
 def merge(adoptions: Iterable[Adoption]) -> Adoption | None:
     """One `Adoption` of the bot's trade and the manual trade (either may be missing)."""
-    found = list(adoptions)
-    if not found:
+    parts = list(adoptions)
+    if not parts:
         return None
     return Adoption(
-        tuple(e for a in found for e in a.entries),
-        tuple(x for a in found for x in a.exits),
-        min(a.since_ms for a in found),
+        tuple(e for a in parts for e in a.entries),
+        tuple(x for a in parts for x in a.exits),
+        min(a.since_ms for a in parts),
+        found=tuple(f for a in parts for f in a.found),  # #393: a found trade's parts
+        aliases=tuple(x for a in parts for x in a.aliases),
     )
