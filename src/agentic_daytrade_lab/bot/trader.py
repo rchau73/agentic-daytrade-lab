@@ -225,6 +225,7 @@ from agentic_daytrade_lab.data.indicators import (
 )
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.execution.client import (
+    NOT_AT_RESTART,
     ConnectionLost,
     DeribitError,
     DeribitOrderClient,
@@ -703,6 +704,14 @@ class Bot:
         )
         if journaled.test:
             self.journal.test_trades.add(journaled.trade)  # its mode is kept (#227)
+        # #398: a slice the journal never closed (replaced by the next, or its cancel line lost)
+        # and that the exchange neither holds nor filled is closed now, journaled
+        unseen = set(self.client.unseen)
+        for number, js in sorted(journaled.slices.items()):
+            if labels[number] in unseen and not js.closed:
+                self._entry_event(self.trade, now, entries.CANCELLED,
+                                  f"slice {number}: {NOT_AT_RESTART}, never filled: closed",
+                                  number, label=labels[number])  # fmt: skip
 
     # --- the loop ---------------------------------------------------------------------------
 

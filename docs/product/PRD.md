@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.45 (draft) · 2026-12-28 · owner: PM · status: approved on merge
+Version 3.46 (draft) · 2026-12-28 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -168,6 +168,18 @@ Win rate is reported for context only.
 | C13 | **The manual book** (2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`): the owner's trades from the monitor (E9) run on the bot's sub-account, never while the bot has a trade open, and the bot takes no new entry while a manual trade or entry is open. Manual trades count in no bot metric, book, tile, analyst result or C3–C5; they have their own limits on the same B (−0.5 % a day, −1.5 % a week, manual trades only). Size **3 × the C2 slice** a click (decided 2026-12-24, `decisions/2026-12-24-manual-size-3x.md`): 3 × B ÷ 5, or 3 × B ÷ 10 on quiet days; ≤ 5 slices open; the C2 drawdown cap applies to the manual limits. **The limits and the goal stay on B in BTC, not scaled:** −0.5 % of B a day, −1.5 % a week, a goal of +1 % of B a day (shown, not a lock); every fill has its stop on the exchange (C7, an OCO bracket); C9–C11 apply. | decided 2026-12-24 (size 3× in v3.33) |
 
 **The bot monitors the budget and proposes calibrations** (E6): the size of B within the band, the daily and weekly limits, and whether C4 should stop trading or only tighten. Proposals go to the owner. No model changes a value.
+
+**Restarts and outages: the exchange is the truth** (decided 2026-12-28, `decisions/2026-12-28-exchange-is-the-truth.md`; v3.46, #393). The account is used by the bot alone, so whatever it holds is the bot's.
+- **Any stop, with a trade open:** a deploy, a crash, a power cut, or the internet or Deribit unreachable. At every start and every reconnect, the bot reads the position, the open orders and the fills since its last journal line from the exchange, adopts them and journals the difference ("reconciled while down"). The journal gives the context: the trade, its plan, its levels and its labels.
+- **A position the journal does not name** (a lost line, a fill while down) is the bot's. It manages it as any other open trade:
+  - its side and average price come from the exchange;
+  - its stop is kept if one rests on the exchange; otherwise one is placed at once by the playbook's stop rule (C7);
+  - its exits are the live rules from the current market;
+  - its build counts as finished, so no new slice;
+  - it is journaled "found on the exchange";
+  - the start is no longer refused for it.
+- **Orders the journal does not name** are adopted when they match the position (a stop, an exit) and cancelled otherwise, each journaled.
+- **Deploys** may restart the bot with a trade open once the crash tests of #393 pass. They wait only while an order is in flight and while the price is at a wall.
 
 ### E4 · The playbook: wall ranges, 5 entries, 5 exits
 <!-- epic: {"id": "E4", "status": "approved", "rank": 4, "rule_areas": ["entry", "exits", "orders", "reconcile", "gateway"], "ui": false} -->
