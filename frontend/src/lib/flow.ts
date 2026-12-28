@@ -13,6 +13,7 @@ import { DayDelta } from "./aggression";
 import type { BookSide, Level } from "./book";
 import type { ParsedAs } from "./connection";
 import { Ladder } from "./ladder";
+import { NetLiquidity } from "./netLiquidity";
 import { byTimeAndSeq, joinFill, printKey, type Print } from "./prints";
 import { applyLive, isShadowLive, NO_LIVE, type LiveState } from "./shadowLive";
 
@@ -61,6 +62,8 @@ export class FlowStore {
   /** False until the first message of any kind. */
   connected = false;
   flags: Flag[] = [];
+  /** #390: the BTC added minus pulled by price over the last 5 minutes (the DOM's "+/− 5m"). */
+  net = new NetLiquidity();
   /** The server's time of the last message (ms): the tapes' and flags' "now". */
   serverNow = 0;
   /** The shadow detector's live marks (#201): replaced (a new object) by each `shadow` message,
@@ -87,6 +90,7 @@ export class FlowStore {
   apply(message: FlowMessage): void {
     this.connected = true;
     this.serverNow = Math.max(this.serverNow, Date.parse(message.ts));
+    this.net.expire(this.serverNow);
     if (message.type === "trade") this.addTrades(message.data);
     else if (message.type === "book") this.applyBook(message.data);
     else if (message.type === "day_delta") this.loadDay(message.data);
@@ -242,7 +246,11 @@ export class FlowStore {
       ["added", data.added],
       ["pulled", data.pulled],
     ] as const) {
-      for (const [price] of levels) flags.push({ side: sideOf(price), price, kind, at: this.serverNow });
+      for (const [price, btc] of levels) {
+        const side = sideOf(price);
+        flags.push({ side, price, kind, at: this.serverNow });
+        this.net.add(side, price, kind === "added" ? btc : -btc, this.serverNow);
+      }
     }
     this.flags = flags;
   }

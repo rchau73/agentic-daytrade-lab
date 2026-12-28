@@ -5,15 +5,19 @@ import { fetchVolumeProfile } from "./volumeProfile";
 
 /** The anchored volume profile (#247): read now, then a few seconds after each 30 s close (its
  * bins grow with each closed 30 s candle), while `enabled` (the "Volume profile" switch). A failed
- * read keeps what was shown and tries again at the next close. */
-export function useVolumeProfile(enabled: boolean): VolumeProfileData | null {
+ * read keeps what was shown and tries again at the next close. #390: `read` picks the profile
+ * (the anchored one by default, the day's for the DOM's left column). */
+export function useVolumeProfile(
+  enabled: boolean,
+  read: (signal: AbortSignal) => Promise<VolumeProfileData> = fetchVolumeProfile,
+): VolumeProfileData | null {
   const [profile, setProfile] = useState<VolumeProfileData | null>(null);
   useEffect(() => {
     if (!enabled) return;
     const abort = new AbortController();
     let timer: number | undefined;
     const go = () => {
-      fetchVolumeProfile(abort.signal)
+      read(abort.signal)
         .then(setProfile)
         .catch((error: unknown) => {
           if (!abort.signal.aborted) console.warn(error);
@@ -27,6 +31,6 @@ export function useVolumeProfile(enabled: boolean): VolumeProfileData | null {
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, read]);
   return enabled ? profile : null;
 }

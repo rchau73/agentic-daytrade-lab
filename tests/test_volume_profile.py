@@ -249,3 +249,74 @@ def test_the_monitor_serves_the_profile(tmp_path: Path) -> None:
     assert body.bin == 9.5 and body.close is not None and 47_405.0 <= body.close <= 47_595.0
     empty = TestClient(create_app(service)).get("/api/volume-profile").json()
     assert empty["found"] is False and empty["bins"] == []
+
+
+# --- the day's profile (#390): the DOM's left column ---------------------------------------------
+
+
+def _day_stores(tmp_path: Path) -> tuple[Stores, datetime]:
+    """Yesterday's last 30 s candle (23:59:30) at 48,400-48,410, then from 00:00 UTC to 00:10 a
+    buyer at 48,500-48,509.5 (3 bought, 1 sold a candle) and, from 00:05, a seller at 48,600 (1
+    bought, 4 sold)."""
+    midnight = DAY + timedelta(days=1)
+    thirty = [c30(midnight - THIRTY_S, 48_400.0, 48_410.0, 50.0, 0.0)]
+    t = midnight
+    while t < midnight + timedelta(minutes=10):
+        if t < midnight + FIVE_MIN:
+            thirty.append(c30(t, 48_500.0, 48_509.5, 3.0, 1.0))
+        else:
+            thirty.append(c30(t, 48_600.0, 48_600.0, 1.0, 4.0))
+        t += THIRTY_S
+    store = CandleStore(tmp_path)
+    store.write(INSTRUMENT, thirty)
+    store.write(INSTRUMENT, aggregate(thirty, FIVE_MIN))
+    return Stores(tmp_path, "BTC", INSTRUMENT), midnight + timedelta(minutes=10)
+
+
+def test_the_day_profile_starts_at_00_00_utc_with_buy_sell_and_delta(tmp_path: Path) -> None:
+    stores, now = _day_stores(tmp_path)
+    body = VolumeProfileReader(stores).read_day(now + timedelta(seconds=5))
+    assert body.found and body.anchor_kind == "day open" and body.anchor_time == now - 2 * FIVE_MIN
+    assert body.bin == 9.5  # the same bin: 0.02 % of the last close, in whole ticks
+    # yesterday's 23:59:30 candle (48,400-48,410, 50 bought) is not in today's profile
+    assert min(b.low for b in body.bins) >= 48_450.0
+    assert sum(b.buy for b in body.bins) == pytest.approx(10 * 3.0 + 10 * 1.0)
+    assert sum(b.sell for b in body.bins) == pytest.approx(10 * 1.0 + 10 * 4.0)
+    by_low = {b.low: b for b in body.bins}
+    buyer = [b for low, b in by_low.items() if 48_490.0 <= low < 48_510.0 and b.buy > 0]
+    assert buyer and all(b.delta > 0 for b in buyer)
+    seller = next(b for b in body.bins if b.low <= 48_600.0 < b.high)
+    assert seller.buy == pytest.approx(10.0) and seller.sell == pytest.approx(40.0)
+    assert seller.delta == pytest.approx(-30.0)
+    assert body.poc is not None and body.va_low is not None and body.va_high is not None
+    assert body.node_low is None and body.node_high is None and body.position is None
+
+
+def test_the_day_profile_is_computed_once_per_complete_30_s_step(tmp_path: Path) -> None:
+    stores, now = _day_stores(tmp_path)
+    reader = VolumeProfileReader(stores)
+    first = reader.read_day(now + timedelta(seconds=2))
+    again = reader.read_day(now + timedelta(seconds=29))
+    assert reader.day_computed == 1 and again.bins == first.bins
+    assert again.as_of == now + timedelta(seconds=29)
+    reader.read_day(now + timedelta(seconds=31))  # the next step: its 30 s candle is not in yet
+    reader.read_day(now + timedelta(seconds=40))
+    assert reader.day_computed == 3  # an incomplete step is never kept
+
+
+def test_no_data_gives_no_bins(tmp_path: Path) -> None:
+    reader = VolumeProfileReader(Stores(tmp_path, "BTC", INSTRUMENT))
+    body = reader.read_day(DAY)
+    assert body.found is False and body.bins == []
+    assert reader.day_computed == 0
+
+
+def test_the_monitor_serves_the_day_profile(tmp_path: Path) -> None:
+    stores, now = _day_stores(tmp_path)
+    service = MarketService(Market("BTC", candles(20, end=now), started=now), quiet,
+                            clock=Clock(now + timedelta(seconds=10)))  # fmt: skip
+    client = TestClient(create_app(service, profile=VolumeProfileReader(stores)))
+    body = schema.VolumeProfileData.model_validate(client.get("/api/volume-profile/day").json())
+    assert body.found and body.anchor_kind == "day open" and body.bins
+    empty = TestClient(create_app(service)).get("/api/volume-profile/day").json()
+    assert empty["found"] is False and empty["bins"] == []

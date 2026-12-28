@@ -1,4 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
 import { helpLink } from "../lib/guide";
 import { HelpLink } from "./HelpLink";
 import { averageLabel, latestAverages, pinnedLabel, placeAverages } from "../lib/averages";
@@ -11,7 +22,25 @@ import { useMediaQuery, useNow } from "../lib/hooks";
 import { heartbeat, liveLaneMarks, type LiveState } from "../lib/shadowLive";
 import { levelPrice } from "../lib/shadow";
 import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEntry } from "../lib/shadowMarks";
-import type { ShadowDay } from "../schema";
+import type { ShadowDay, VolumeProfileData } from "../schema";
+import { barPct, binsToRows, largest, profileCellLabel, profileMarks } from "../lib/domProfile";
+import { columnAt, formatNet, netByRow, placeNet, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
+import {
+  COLUMN_NAME,
+  columnsOf,
+  defaultCss,
+  defaultPx,
+  KEY_STEP_PX,
+  loadWidths,
+  MIN_PX,
+  moveEdge,
+  resetColumn,
+  saveWidths,
+  toShares,
+  widthsKey,
+  type ColumnId,
+  type Variant,
+} from "../lib/domColumns";
 import { formatPrice } from "../lib/tape";
 import { tokens } from "../lib/tokens";
 
@@ -34,8 +63,9 @@ interface LadderRowData {
   price: number;
   bid: number;
   ask: number;
-  /** The pulled/added flag in the price cell (the Shadow switch off). */
+  /** The pulled/added flag (the Shadow switch off); #390: in Right 1 or Right 2, by `flagColumn`. */
   flag: FlagKind | null;
+  flagColumn: NetColumn | null;
   last: boolean;
   /** #348: the 5-minute averages on this row, "EMA 9 48,687.5 (5 min)", "" when none. */
   average: string;
@@ -45,6 +75,19 @@ interface LadderRowData {
   markGlyph: string;
   markColor: string;
   markLabel: string;
+  /** #390: the anchored VPVR's gray bar (% of the cell), null when no bin covers the row. */
+  vpPct: number | null;
+  /** The day's delta bar (% of the cell), null when no bin of the day covers the row. */
+  deltaPct: number | null;
+  /** The delta's sign: buyers (+) or sellers (−) dominated. */
+  deltaUp: boolean;
+  /** "POC", "VAH", "VAL" (several joined by a space), "" when none. */
+  vpMarks: string;
+  /** The left cell's words, "" when it has nothing. */
+  vpLabel: string;
+  /** #390: BTC added − pulled in the last 5 minutes, null when none (or off the ±10 rows). */
+  net: number | null;
+  netColumn: NetColumn | null;
 }
 
 /** One Shadow lane cell, flattened so the row's memo compares numbers and strings. */
@@ -172,10 +215,68 @@ function LaneHead({ live, compact }: { live: LiveState; compact: boolean }) {
   );
 }
 
+/** #390: the left cell. The anchored VPVR as a gray bar from the left, the day's delta as a thin
+ * green (buyers) or red (sellers) bar over it, and the POC, VAH or VAL at the right. A row no bin
+ * covers is empty: no bar, not a zero one. */
+function VpCell({ row }: { row: LadderRowData }) {
+  return (
+    <td
+      className="relative overflow-hidden p-0"
+      data-testid="ladder-vp"
+      data-vp={row.vpPct === null ? undefined : Math.round(row.vpPct)}
+      data-delta={row.deltaPct === null ? undefined : `${row.deltaUp ? "+" : "−"}${Math.round(row.deltaPct)}`}
+      data-marks={row.vpMarks || undefined}
+      title={row.vpLabel || undefined}
+    >
+      {row.vpPct !== null && (
+        <span aria-hidden className="absolute inset-y-px left-0 bg-muted/35" style={{ width: `${row.vpPct}%` }} data-testid="vp-bar" />
+      )}
+      {row.deltaPct !== null && row.deltaPct > 0 && (
+        <span
+          aria-hidden
+          className={`absolute top-[5px] bottom-[5px] left-0 ${row.deltaUp ? "bg-up" : "bg-down"}`}
+          style={{ width: `${row.deltaPct}%` }}
+          data-testid="delta-bar"
+        />
+      )}
+      {row.vpMarks && (
+        <span aria-hidden className="relative block truncate pr-0.5 text-right text-[10px] leading-none font-semibold text-profile" data-testid="vp-mark">
+          {row.vpMarks}
+        </span>
+      )}
+      {row.vpLabel && <span className="sr-only">{row.vpLabel}</span>}
+    </td>
+  );
+}
+
+/** #390: Right 1 or Right 2: the row's net added − pulled when it goes in this column, "+26.0"
+ * green or "−8.1" red (the sign says it too), after the row's yellow ⚑ added/pulled flag when one
+ * is up (owner 2026-12-28: "⚑ +26.0"; the word for a screen reader and in the title). */
+function NetCellView({ net, flag, testId }: { net: number | null; flag: FlagKind | null; testId: string }) {
+  const words = [
+    flag ? `${flag} now` : null,
+    net !== null ? `${formatNet(net)} BTC added − pulled here in the last 5 minutes` : null,
+  ].filter(Boolean);
+  return (
+    <td className="truncate pr-0.5 text-right" data-testid={testId} data-net={net ?? undefined} title={words.join(" · ") || undefined}>
+      {flag && (
+        <span className="text-wall" data-testid="book-flag" data-flag={flag}>
+          ⚑<span className="sr-only"> {flag}</span>
+        </span>
+      )}
+      {flag && net !== null && " "}
+      {net !== null && (
+        <span className={net > 0 ? "text-up-text" : "text-down-text"} data-testid="net-btc">
+          {formatNet(net)}
+        </span>
+      )}
+    </td>
+  );
+}
+
 /** One price row: memoised on its numbers, so a frame redraws only the rows that changed.
  * #348: Bid | Price | Ask | the 12 px memory mark (then the Shadow lane when it is on). */
-const LadderRow = memo(function LadderRow({
-  scale,
+export const LadderRow = memo(function LadderRow({
   decimals,
   showLane,
   compact,
@@ -195,7 +296,6 @@ const LadderRow = memo(function LadderRow({
   ...row
 }: LadderRowData &
   LaneProps & {
-    scale: number;
     decimals: number;
     showLane: boolean;
     compact: boolean;
@@ -206,7 +306,6 @@ const LadderRow = memo(function LadderRow({
     onMark: (price: number) => void;
   }) {
   const lane: LaneProps = { laneId, glyph, text, label, opacity, extra, book, level, zone, area };
-  const bar = (btc: number) => (scale > 0 ? Math.min(100, (100 * btc) / scale) : 0);
   const bold = (btc: number) => (btc >= BOLD_BTC ? "font-bold" : "");
   const highlight = outlined
     ? "outline outline-2 -outline-offset-2 outline-shadow"
@@ -222,29 +321,28 @@ const LadderRow = memo(function LadderRow({
       data-last={row.last || undefined}
       data-selected={outlined || undefined}
     >
-      <td className={`relative text-right ${bold(row.bid)}`} data-testid="ladder-bid">
-        <span aria-hidden className="absolute inset-y-px right-0 bg-up/25" style={{ width: `${bar(row.bid)}%` }} />
-        <span className="relative">{blank(row.bid)}</span>
+      <VpCell row={row} />
+      <td className={`truncate text-right ${bold(row.bid)}`} data-testid="ladder-bid" title={blank(row.bid) || undefined}>
+        {blank(row.bid)}
       </td>
       <td
-        className={`px-1 text-center ${row.averageColor ? "font-semibold" : ""}`}
+        className={`relative truncate px-1 text-center ${row.averageColor ? "font-semibold" : ""}`}
         data-testid="ladder-price"
         data-average={row.average || undefined}
         title={row.average || undefined}
         style={row.averageColor ? { color: row.averageColor, boxShadow: `inset 2px 0 0 ${row.averageColor}` } : undefined}
       >
-        {row.last && <span aria-label="last price">◀ </span>}
-        {formatPrice(row.price, decimals)}
-        {row.average && <span className="sr-only">, {row.average}</span>}
-        {row.flag && (
-          <span className="ml-1 text-[11px] font-normal text-wall" data-testid="book-flag">
-            ⚑ {row.flag}
+        {/* #390: the ◀ in the cell's left padding, so the narrower column keeps the price whole */}
+        {row.last && (
+          <span aria-label="last price" className="absolute top-1/2 left-0 -translate-y-1/2 text-[9px] leading-none">
+            ◀
           </span>
         )}
+        {formatPrice(row.price, decimals)}
+        {row.average && <span className="sr-only">, {row.average}</span>}
       </td>
-      <td className={`relative text-left ${bold(row.ask)}`} data-testid="ladder-ask">
-        <span aria-hidden className="absolute inset-y-px left-0 bg-down/25" style={{ width: `${bar(row.ask)}%` }} />
-        <span className="relative">{blank(row.ask)}</span>
+      <td className={`truncate pl-0.5 text-left ${bold(row.ask)}`} data-testid="ladder-ask" title={blank(row.ask) || undefined}>
+        {blank(row.ask)}
       </td>
       <td className="p-0 text-center" data-testid="ladder-memory">
         {row.markGlyph && (
@@ -262,6 +360,8 @@ const LadderRow = memo(function LadderRow({
           </button>
         )}
       </td>
+      <NetCellView net={row.netColumn === "r1" ? row.net : null} flag={row.flagColumn === "r1" ? row.flag : null} testId="ladder-r1" />
+      <NetCellView net={row.netColumn === "r2" ? row.net : null} flag={row.flagColumn === "r2" ? row.flag : null} testId="ladder-r2" />
       {showLane && <LaneCellView lane={lane} compact={compact} />}
     </tr>
   );
@@ -274,21 +374,130 @@ interface LadderView {
   above: { label: string; color: string }[];
   below: { label: string; color: string }[];
   prices: number[];
-  scale: number;
   decimals: number;
   mid: string;
   waiting: string | null;
   group: Group;
 }
 
-/** Column widths (#348): Bid | Price | Ask | the 12 px memory mark, with the Shadow lane (40 %,
- * 17 % on a phone) or without it. */
-const MARK_PX = "12px";
-const WIDTHS = {
-  none: ["30%", "40%", "30%", MARK_PX],
-  lane: ["18%", "24%", "18%", MARK_PX, "40%"],
-  compact: ["24%", "32%", "24%", MARK_PX, "20%"],
-};
+/** #390: the headers' one-line readings. */
+const VP_TITLE =
+  "VP · Δ day: gray, the chart's anchored volume profile (POC, VAH, VAL marked); over it, the day's aggression delta per price since 00:00 UTC (21:00 BRT), green where buyers dominated, red where sellers did";
+const NET_TITLE = `+/− 5m: BTC added minus pulled at each price in the last ${WINDOW_MS / 60_000} minutes (changes of 5 BTC or more), below the price on the left, above it on the right, 10 rows each side; empty after a page load, it fills over 5 minutes. A large + where aggression keeps hitting: an iceberg or a refill holding the price`;
+
+/** #390: the column edges' handles, over the header: drag, or focus and press ← →; a
+ * double-click puts the column back to its default width. */
+function EdgeHandles({
+  columns,
+  px,
+  onMove,
+  onCommit,
+  onReset,
+}: {
+  columns: readonly ColumnId[];
+  px: readonly number[];
+  /** A step of a drag: the widths drawn, not saved. */
+  onMove: (px: number[]) => void;
+  /** The widths to save. */
+  onCommit: (px: number[]) => void;
+  onReset: (index: number) => void;
+}) {
+  const drag = useRef<{ index: number; pointer: number; startX: number; start: number[]; last: number[] } | null>(null);
+  const mins = columns.map((c) => MIN_PX[c]);
+  const onPointerDown = (event: PointerEvent<HTMLButtonElement>, index: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    drag.current = { index, pointer: event.pointerId, startX: event.clientX, start: [...px], last: [...px] };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus();
+  };
+  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const d = drag.current;
+    if (!d || d.pointer !== event.pointerId) return;
+    d.last = moveEdge(d.start, d.index, event.clientX - d.startX, mins);
+    onMove(d.last);
+  };
+  const finish = (event: PointerEvent<HTMLButtonElement>, commit: boolean) => {
+    const d = drag.current;
+    if (!d || d.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (commit && d.last.some((w, i) => w !== d.start[i])) onCommit(d.last);
+    else onMove(d.start);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const dx = event.key === "ArrowLeft" ? -KEY_STEP_PX : event.key === "ArrowRight" ? KEY_STEP_PX : 0;
+    if (dx === 0) return;
+    event.preventDefault();
+    onCommit(moveEdge(px, index, dx, mins));
+  };
+  const edges = px.map((_, i) => px.slice(0, i + 1).reduce((a, b) => a + b, 0));
+  return (
+    <>
+      {columns.slice(0, -1).map((id, index) => {
+        const left = edges[index] ?? 0;
+        return (
+          <button
+            key={id}
+            type="button"
+            className="group absolute top-0 z-10 w-2 -translate-x-1/2 cursor-col-resize touch-none focus-visible:outline-2 focus-visible:outline-info"
+            style={{ left, height: ROW_PX }}
+            aria-label={`Resize ${COLUMN_NAME[id]}`}
+            title={`Resize ${COLUMN_NAME[id]}: drag, or ← →; double-click for its default width`}
+            data-testid={`resize-col-${id}`}
+            onPointerDown={(event) => onPointerDown(event, index)}
+            onPointerMove={onPointerMove}
+            onPointerUp={(event) => finish(event, true)}
+            onPointerCancel={(event) => finish(event, false)}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            onDoubleClick={() => onReset(index)}
+          >
+            <span aria-hidden className="mx-auto block h-full w-px bg-line group-hover:bg-muted group-focus-visible:bg-info" />
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+/** #390: the ladder's column widths: the owner's saved shares, else the defaults, and the
+ * ladder's measured width (the handles' places). */
+function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | null) {
+  const columns = useMemo(() => columnsOf(variant), [variant]);
+  const key = widthsKey(instance, columns);
+  const [saved, setSaved] = useState<{ key: string; shares: number[] | null }>(() => ({
+    key,
+    shares: loadWidths(window.localStorage, key, columns.length),
+  }));
+  const [dragging, setDragging] = useState<number[] | null>(null);
+  if (saved.key !== key) {
+    setSaved({ key, shares: loadWidths(window.localStorage, key, columns.length) });
+    setDragging(null);
+  }
+  const [tablePx, setTablePx] = useState(0);
+  useEffect(() => {
+    // the first observation comes at once: the ladder's width, then each change of it
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setTablePx(entry.contentRect.width);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [box]);
+  const shares = dragging ? toShares(dragging) : saved.shares;
+  const px = tablePx > 0 ? (shares ? shares.map((s) => s * tablePx) : defaultPx(variant, tablePx)) : null;
+  const css = shares ? shares.map((s) => `${(s * 100).toFixed(3)}%`) : tablePx > 0 && px ? toShares(px).map((s) => `${(s * 100).toFixed(3)}%`) : defaultCss(variant);
+  const commit = (next: number[] | null) => {
+    const value = next === null ? null : toShares(next);
+    saveWidths(window.localStorage, key, value);
+    setSaved({ key, shares: value });
+    setDragging(null);
+  };
+  const reset = (index: number) => {
+    if (!px) return;
+    commit(resetColumn(px, index, defaultPx(variant, tablePx), columns.map((c) => MIN_PX[c])));
+  };
+  return { columns, css, px, custom: saved.shares !== null, onMove: setDragging, commit, reset };
+}
 
 const noSubscribe = () => () => {};
 
@@ -343,6 +552,9 @@ export function BookColumn({
   idle,
   market = null,
   memory = false,
+  profile = null,
+  dayProfile = null,
+  instance = "panel",
 }: {
   store: FlowStore;
   depth: number;
@@ -366,6 +578,12 @@ export function BookColumn({
   market?: MarketStore | null;
   /** #348: read and show the level memory (the live DOM; not a playback). */
   memory?: boolean;
+  /** #390: the chart's anchored volume profile (the left column's gray bars), null: none. */
+  profile?: VolumeProfileData | null;
+  /** #390: the UTC day's volume profile (the left column's delta bars), null: none. */
+  dayProfile?: VolumeProfileData | null;
+  /** #390: which DOM this is ("panel", "phone"): its column widths are saved apart. */
+  instance?: string;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
   // #348: redraw when a 5-minute bar comes (its averages)
@@ -412,21 +630,49 @@ export function BookColumn({
   // #348: each row's newest event from the level memory
   const memoryByRow = useMemo(() => memoryRows(memoryData, group, tick), [memoryData, group, tick]);
   const asOf = memoryData?.as_of ?? "";
-  const data = prices.map((price) => {
+  // #390: the profiles on the rows (the whole profile, so a bar's width keeps its scale as the
+  // ladder moves), and the 5-minute added − pulled on the 10 rows each side of the price
+  const vp = useMemo(() => binsToRows(profile?.found ? profile.bins : [], group, tick), [profile, group, tick]);
+  const vpScale = useMemo(() => largest(vp.volume), [vp]);
+  const marks = useMemo(() => profileMarks(profile, group, tick), [profile, group, tick]);
+  const day = useMemo(() => binsToRows(dayProfile?.found ? dayProfile.bins : [], group, tick), [dayProfile, group, tick]);
+  // the delta against the day's busiest price, so a bar says how one-sided that price traded
+  const dayScale = useMemo(() => largest(day.volume), [day]);
+  const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null);
+  // #390: the ⚑ flag's column, on any row: above the price Right 2, below it Right 1; with no
+  // price on the ladder, by the flag's side (a bid's below, an ask's above)
+  const lastIndex = lastRow === null ? -1 : prices.indexOf(lastRow);
+  const data = prices.map((price, index) => {
     const avg = onLadder.rows.get(price) ?? [];
+    const bidFlag = flags.get(`bid${price}`);
+    const flag = bidFlag ?? flags.get(`ask${price}`) ?? null;
+    const flagColumn: NetColumn | null =
+      flag === null ? null : lastIndex >= 0 ? columnAt(index, lastIndex, last?.side ?? null) : bidFlag ? "r1" : "r2";
     const events = memoryByRow.get(price) ?? [];
     const newest = events[0];
+    const volume = vp.volume.get(price);
+    const delta = day.delta.get(price);
+    const rowMarks = marks.get(price) ?? [];
+    const cell = net.get(price);
     return {
       price,
       bid: bids.get(price) ?? 0,
       ask: asks.get(price) ?? 0,
-      flag: flags.get(`bid${price}`) ?? flags.get(`ask${price}`) ?? null,
+      flag,
+      flagColumn,
       last: price === lastRow,
       average: avg.map(averageLabel).join(", "),
       averageColor: avg[0]?.color ?? null,
       markGlyph: newest ? glyphOf(newest) : "",
       markColor: newest ? KIND_STYLE[newest.kind].color : "",
       markLabel: newest ? markLabel(price, decimals, events, asOf) : "",
+      vpPct: volume === undefined ? null : barPct(volume, vpScale),
+      deltaPct: delta === undefined ? null : barPct(delta, dayScale),
+      deltaUp: (delta ?? 0) > 0,
+      vpMarks: rowMarks.join(" "),
+      vpLabel: profileCellLabel(volume, delta, rowMarks),
+      net: cell?.btc ?? null,
+      netColumn: cell?.column ?? null,
       lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price), placed.area.get(price)) : NO_LANE,
     };
   });
@@ -443,7 +689,6 @@ export function BookColumn({
     above: onLadder.above.map((a) => pin(a, "above")),
     below: onLadder.below.map((a) => pin(a, "below")),
     prices,
-    scale: Math.max(0, ...data.map((r) => Math.max(r.bid, r.ask))),
     decimals,
     mid:
       (last !== null ? `Last ${formatPrice(last.price, 1)}` : "No trade yet") +
@@ -463,7 +708,8 @@ export function BookColumn({
 
   const selectedRow = selected ? rowOf(selected.price) : null;
   const away = selected ? offLadder(selected.price, view.prices, rowOf) : null;
-  const widths = lane ? (compact ? WIDTHS.compact : WIDTHS.lane) : WIDTHS.none;
+  const [ladderBox, setLadderBox] = useState<HTMLElement | null>(null);
+  const cols = useColumnWidths(lane ? (compact ? "compact" : "lane") : "none", instance, ladderBox);
   return (
     <section
       // relative: its screen-reader-only text stays inside the panel's scroll, not below the page
@@ -534,8 +780,18 @@ export function BookColumn({
           Below the tick size ({tick}): each tick shows as it is.
         </p>
       )}
-      <p className="mt-1 text-[12px] text-muted" data-testid="book-mid">
-        {view.mid}
+      <p className="mt-1 flex items-center gap-2 text-[12px] text-muted" data-testid="book-mid">
+        <span className="min-w-0 flex-1">{view.mid}</span>
+        {cols.custom && (
+          <button
+            type="button"
+            className="shrink-0 rounded-full border border-line px-2 py-0.5 text-[11px] text-muted hover:text-text"
+            onClick={() => cols.commit(null)}
+            data-testid="reset-widths"
+          >
+            Reset widths
+          </button>
+        )}
       </p>
       {selected && away && (
         <button
@@ -559,23 +815,33 @@ export function BookColumn({
       {view.waiting !== null ? (
         <p className="mt-2 text-muted">{view.waiting}</p>
       ) : (
-        <table className="mt-1 w-full table-fixed text-[12px]" data-testid="ladder" data-rows={rows}>
+        <div className="relative mt-1" ref={setLadderBox} data-testid="ladder-box">
+        {cols.px && <EdgeHandles columns={cols.columns} px={cols.px} onMove={cols.onMove} onCommit={cols.commit} onReset={cols.reset} />}
+        <table className="w-full table-fixed text-[12px]" data-testid="ladder" data-rows={rows}>
           <caption className="sr-only">
-            Price ladder grouped by {view.group} USD: bids on the left, asks on the right, the 5-minute averages on their
-            price, then each level&apos;s memory mark{lane ? "; then what the shadow detector sees at each price" : ""}
+            Price ladder grouped by {view.group} USD: first the anchored volume profile with the day&apos;s delta per price,
+            then bids, the price and asks, the 5-minute averages on their price, each level&apos;s memory mark, then the BTC
+            added minus pulled in the last 5 minutes below and above the price
+            {lane ? "; then what the shadow detector sees at each price" : ""}
           </caption>
           <colgroup>
-            {widths.map((w, i) => (
-              <col key={i} style={w === "auto" ? undefined : { width: w }} />
+            {cols.css.map((w, i) => (
+              <col key={cols.columns[i]} style={{ width: w }} data-testid={`col-${cols.columns[i]}`} />
             ))}
           </colgroup>
           <thead className="text-muted">
             <tr style={{ height: ROW_PX }}>
-              <th scope="col" className="text-right font-normal">Bid</th>
-              <th scope="col" className="text-center font-normal">Price</th>
-              <th scope="col" className="text-left font-normal">Ask</th>
+              <th scope="col" className="truncate text-left font-normal" title={VP_TITLE} data-testid="head-vp">
+                VP · Δ day
+              </th>
+              <th scope="col" className="truncate text-right font-normal" data-testid="head-bid">Bid</th>
+              <th scope="col" className="truncate text-center font-normal" data-testid="head-price">Price</th>
+              <th scope="col" className="truncate pl-0.5 text-left font-normal" data-testid="head-ask">Ask</th>
               <th scope="col" className="p-0 font-normal" title="Level memory">
                 <span className="sr-only">Level memory</span>
+              </th>
+              <th scope="col" colSpan={2} className="truncate text-center font-normal" title={NET_TITLE} data-testid="head-net">
+                +/− 5m
               </th>
               {lane && <LaneHead live={store.live} compact={compact} />}
             </tr>
@@ -586,7 +852,6 @@ export function BookColumn({
                 key={r.price}
                 {...r}
                 {...cell}
-                scale={view.scale}
                 decimals={view.decimals}
                 showLane={lane !== null}
                 compact={compact}
@@ -597,6 +862,7 @@ export function BookColumn({
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {view.waiting === null &&
         view.below.map((a) => (

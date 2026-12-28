@@ -216,9 +216,11 @@ test("Scenario: the Shadow switch, and quiet", async ({ page }) => {
   await expect(page.getByTestId("tape-small").locator("thead th").first()).toHaveText("Side");
   await expect(page.getByTestId("shadow-legend")).toHaveCount(0);
   await expect(page.getByTestId("shadow-strip")).toHaveCount(0);
-  // and the ⚑ flags are back in the price cell
+  // and the ⚑ flags are back on the ladder: #390, in Right 2 on the price's row (the last trade a buy)
   flow.at(-1)!.send(envelope("book", { ...book(0), snapshot: false, asks: [[MID, 0]], pulled: [[MID, 50]] }));
-  await expect(row(page, MID).getByTestId("book-flag")).toHaveText("⚑ pulled");
+  await expect(row(page, MID).getByTestId("ladder-r2").getByTestId("book-flag")).toHaveText("⚑ pulled");
+  await expect(row(page, MID).getByTestId("ladder-r2")).toHaveText("⚑ pulled −50.0");
+  await expect(row(page, MID).getByTestId("ladder-price").getByTestId("book-flag")).toHaveCount(0);
 });
 
 test("Scenario: phone, glyphs only in the lane", async ({ page }) => {
