@@ -4,6 +4,7 @@ title: Lendo o fluxo no T&T e no DOM
 covers:
   - frontend/src/components/Tape.tsx
   - frontend/src/lib/cockpitTape.ts
+  - frontend/src/lib/tapeFit.ts
   - frontend/src/components/FlowCard.tsx
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
@@ -27,6 +28,7 @@ O bot só entra com o fluxo a favor. Você também deveria.
 Cada linha é uma ordem agressora: as execuções de um milissegundo e de um lado formam uma linha.
 ▲ no verde quer dizer que um comprador pagou o ask. ▼ no vermelho, que um vendedor bateu no bid. Leia as cores primeiro.
 Suas escolhas nos T&T ficam guardadas só neste aparelho.
+No Cockpit cada T&T ocupa o seu painel: arraste o painel para baixo para ver mais linhas, para o lado para colunas mais largas. Cada coluna tem pelo menos a largura do seu texto na fonte que o seu navegador usa. Num T&T estreito o texto fica um pouco menor (até 10 px); mais estreito ainda, a hora perde os décimos, depois os segundos, antes que o preço ou o tamanho sejam cortados (o tooltip da linha tem a hora exata).
 
 ### T&T · big players {#big-players}
 

@@ -4,6 +4,7 @@ title: Reading flow on the T&T and the DOM
 covers:
   - frontend/src/components/Tape.tsx
   - frontend/src/lib/cockpitTape.ts
+  - frontend/src/lib/tapeFit.ts
   - frontend/src/components/FlowCard.tsx
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
@@ -27,6 +28,7 @@ The bot enters only with the flow on its side. You should too.
 Each row is one aggressive order: the fills of one millisecond and one side make one row.
 ▲ on green means a buyer paid the ask. ▼ on red means a seller hit the bid. Read the colours first.
 Your tape choices are remembered on this device only.
+In the Cockpit each tape fills its panel: drag the panel taller for more rows, wider for wider columns. Each column is at least as wide as its text in the font your browser uses. On a narrow tape the text gets a little smaller (down to 10 px); narrower still, the time loses its tenths, then its seconds, before the price or the size is cut (the row's tooltip has the exact time).
 
 ### T&T · big players {#big-players}
 

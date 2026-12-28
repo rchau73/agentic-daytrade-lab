@@ -581,9 +581,11 @@ function Overview({
       gate={gate}
     />
   );
-  const bigTape = (grip?: ReactNode) => (
+  // #397: in the Cockpit's grid (`fill`) a tape is as tall as its panel; on the phone, `rows` tall
+  const bigTape = (grip?: ReactNode, fill = false) => (
     <TapeTable
       grip={grip}
+      fill={fill}
       store={panelStore}
       minBtc={bigChoice(filters.big)}
       testId="tape-big"
@@ -596,9 +598,10 @@ function Overview({
       idle={idle}
     />
   );
-  const oneTape = (grip?: ReactNode) => (
+  const oneTape = (grip?: ReactNode, fill = false) => (
     <FlowTape
       grip={grip}
+      fill={fill}
       band={flowBand}
       onBand={onFlowBand}
       store={panelStore}
@@ -692,9 +695,9 @@ function Overview({
       case "flow":
         return flowCard(grip);
       case "big":
-        return bigTape(grip);
+        return bigTape(grip, true);
       case "small":
-        return oneTape(grip);
+        return oneTape(grip, true);
       case "macro":
         return <MacroPanel grip={grip} />;
       case "dom": {
