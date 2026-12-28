@@ -147,6 +147,13 @@ the live one; after it, today's exits. It reads the trade, its position and `exi
 journals `shadow entry`/`update`/`exit` lines (`setup` "edge first exit"). Never an order, and
 no rule reads it (`ADL_EDGE_EXIT_SHADOW`, on by default).
 
+**The bot's own path after a takeover, in shadow (PRD E9, `shadow/takeover_path.py`).** Once the
+owner takes a trade over, a copy of it, from the position the bot held at the takeover, is
+managed by today's exit rules as the bot would have managed it: `shadow entry`/`update`/`exit`
+lines (`setup` "bot path after takeover", ids `T-<trade>`), ending when its own path is flat.
+The bot's close-alls close it too; the owner's Flatten does not. Never an order; the analyst
+compares both paths (`analyst/takeovers.py`).
+
 **The shadows' share of a tick (#290, `shadow/budget.py`).** The shadows run last, after the
 order client, the stops, C10 and the health stamp, and each reads at most 10 closes or 50 ms of
 work per tick, the oldest first: a backlog (a long pause) is caught up over the next ticks, in
@@ -161,6 +168,15 @@ skipped"); while the bot has a trade open, manual orders are refused. The owner'
 (`POST /api/bot/auto`) is the pause switch above. The manual trades' P&L is out of the counted
 P&L (`mode_ledger.py`) and has its own limits (C13). A restart takes an open manual trade back
 from its `manual` lines with the bot's own (`resume`).
+
+**Taking over a bot trade (PRD E9, decision 2026-12-28, `bot/takeover.py`).** With Auto off the
+owner may take the open trade over (`OpenTrade.taken_over`). `_managed` is the one gate: it is
+None for a taken-over trade, so every step above that manages the trade (the entries, the exits
+at the closes and at their fills, X5, the breakout add, the pullback slices, the re-entries, the
+resting exits, the continuation's close) leaves it alone. Its fills are still journaled, C7
+still keeps its stops on the exchange, the close-all (C3, C9, C11) still closes it, and it ends
+when flat, `trade closed` with `taken_over_at`. It stays `trade` until then: the bot opens no new
+trade, Auto on or off. A restart reads the takeover back from the journal.
 
 **Restart safety.** `start` takes over the trade the journal left open (`resume`: the journal's
 orders, the account's trades since, the resting orders) or, with none, starts flat; anything on
@@ -193,6 +209,7 @@ from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.sizing import slice_size
 from agentic_daytrade_lab.bot.stop_keeper import keep_stop
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
+from agentic_daytrade_lab.bot.takeover import TakenOver, journaled_takeover
 from agentic_daytrade_lab.bot.trading_mode import TEST, ModeReading, RuntimeMode
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data import volume_profile as vpvr
@@ -228,6 +245,7 @@ from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
+from agentic_daytrade_lab.shadow.takeover_path_live import BotPathShadow
 from agentic_daytrade_lab.trading import (
     continuation,
     entries,
@@ -412,6 +430,8 @@ class OpenTrade:
     guarded: dict[str, float] = field(default_factory=dict)  # exit label -> price the guard kept
     stop_closed: dict[str, str] = field(default_factory=dict)
     """C7 (#281): entry label -> the market close sent because its stop could not be placed."""
+    taken_over: TakenOver | None = None
+    """PRD E9: the owner took it over; the bot no longer manages it (`Bot._managed`)."""
 
     @property
     def side(self) -> exits.Side:
@@ -441,6 +461,7 @@ class Bot:
         manual_channel: Channel | None = None,
         entry_filter_shadow: bool = True,
         edge_exit: EdgeExitShadow | None = None,
+        takeover_path: BotPathShadow | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -493,6 +514,8 @@ class Bot:
         self.flow_exits = flow_exits
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
         self.edge_exit = edge_exit
+        self.takeover_path = takeover_path
+        """The bot's own path after a takeover (PRD E9, item 6): shadow, journal only."""
         """The range edge as the first target of the continuation pullbacks, in shadow (PRD
         v3.43): the live trade's exits copied with `first_exit_target="edge"`, journal only."""
         self.flow_state = flow_state
@@ -561,8 +584,9 @@ class Bot:
         if journaled is not None:
             await self._restore(journaled, now)
             self.market = self._market(now)
-            if self.trade is not None and last is not None:
-                self._aim(self.trade, last.close, now)
+            managed = self._managed()
+            if managed is not None and last is not None:
+                self._aim(managed, last.close, now)
             await self._rest_exits(now)  # the resting exits match by label: none placed twice
             await self._reconcile_on_start(journaled, now)
         self.journal.write(
@@ -675,11 +699,19 @@ class Bot:
             fills_seen=set(journaled.fills),
             last_stops=list(journaled.last_stops),
             test=journaled.test,
+            taken_over=journaled_takeover(journaled.taken_over),  # PRD E9: it stays the owner's
         )
         if journaled.test:
             self.journal.test_trades.add(journaled.trade)  # its mode is kept (#227)
 
     # --- the loop ---------------------------------------------------------------------------
+
+    def _managed(self) -> OpenTrade | None:
+        """The open trade the bot manages: None with no trade, or when the owner took it over
+        (PRD E9, decision 2026-12-28). The one gate of every step that places, moves, takes or
+        cancels an order of the trade: its stops, exits, slices and re-entries."""
+        trade = self.trade
+        return trade if trade is not None and trade.taken_over is None else None
 
     async def tick(self, now: datetime) -> None:
         self.tick_rows = None
@@ -724,6 +756,10 @@ class Bot:
             began = perf_counter()
             self.edge_exit.tick(now, self.trade, self.position, self.exit_rules)
             spent["edge first exit"] = perf_counter() - began
+        if self.takeover_path is not None:
+            began = perf_counter()
+            self.takeover_path.tick(now, self.trade, self.position, self.exit_rules)
+            spent["bot path after takeover"] = perf_counter() - began
         if self.flow_state is not None:
             began = perf_counter()
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
@@ -946,7 +982,7 @@ class Bot:
     async def _on_30s(self, candle: Candle, now: datetime) -> None:
         self.last_30s = candle.end
         self.last_price = candle.close
-        trade = self.trade
+        trade = self._managed()  # PRD E9: a taken-over trade is the owner's
         if trade is not None:
             await self._take_exit_fills(trade, now)  # an exit touched first ends the build
             await self._settle_add(trade, now)
@@ -1006,7 +1042,7 @@ class Bot:
 
     async def _on_flow(self, now: datetime, force: bool = False) -> None:
         """The flow gate, once per new flow second (`latest.json`), while the trade is built."""
-        trade = self.trade
+        trade = self._managed()
         if trade is None or trade.build.ended is not None:
             return
         flow_end = self.stores.flow_end()
@@ -1068,7 +1104,7 @@ class Bot:
         ind = indicator_set(history, fractal)
         self.market = exits.market_5m(ind, now)  # a trade's exits rest there
         self.levels_5m = evidence.levels_5m(ind, now)
-        if self.trade is not None and position is not None and position.size > EPSILON:
+        if self._managed() is not None and position is not None and position.size > EPSILON:
             assert self.market is not None
             closed = exits.on_close_5m(position, self.market, self.exit_rules)
             await self._apply_exits(closed, now)
@@ -1338,7 +1374,7 @@ class Bot:
         """A confirmed trend continuation (#143): the 5-minute signal, and a trade open on the
         other side closed at once. The entry waits for the pullback."""
         direction: Direction = "buy" if decision.action is Action.LOOK_TO_BUY else "sell"
-        trade = self.trade
+        trade = self._managed()  # PRD E9: the continuation never closes a taken-over trade
         self._mark(
             now,
             kind="signal",
@@ -1585,7 +1621,7 @@ class Bot:
         journalled; live: the signal stands until the next 5-minute close and its entry is
         placed at this close."""
         settings = self.pullback_settings
-        trade = self.trade
+        trade = self._managed()
         if trade is None or not ind.candles:
             return
         arm = trade.pb_arm
@@ -1744,7 +1780,7 @@ class Bot:
         """At most once a second: the flow seconds this tick already read (the build's gate or
         the re-entry's watch: no store read of its own), each second's price against the
         forming averages (`intra_candle.check`, O(1) a price)."""
-        trade, rows = self.trade, self.tick_rows
+        trade, rows = self._managed(), self.tick_rows
         seed = None if trade is None else self._intra_ready(trade)
         if trade is None or seed is None or not rows:
             return
@@ -1960,7 +1996,7 @@ class Bot:
         order at the entry candle's close (with the gate go and the price still on that side);
         while it rests, its own stop follows the running extreme and a no-go gate cancels it; a
         fill sets its stop as of the fill."""
-        trade = self.trade
+        trade = self._managed()
         watch = trade.re_watch if trade is not None else None
         if trade is None or watch is None or watch.done or now < watch.start:
             return
@@ -2283,6 +2319,8 @@ class Bot:
             return
         if await self._end_if_halted_flat(now):
             return  # no exit is sent for a position the exchange no longer holds (#242)
+        if self._managed() is None:
+            return  # PRD E9: the owner manages a taken-over trade's exits
         await self._take_exit_fills(trade, now)
         position = self.position()
         plan: tuple[exits.RestingExit, ...] = ()
@@ -2451,7 +2489,7 @@ class Bot:
             return
         if await self._end_if_halted_flat(now):
             return
-        if await self._take_exit_fills(trade, now):
+        if self._managed() is not None and await self._take_exit_fills(trade, now):
             await self._rest_exits(now)
             if self.trade is not trade:
                 return
@@ -2507,7 +2545,18 @@ class Bot:
             with contextlib.suppress(*ERRORS):
                 await self.client.cancel_all()  # a stop or an exit left over once flat
         self._journal_card(trade, now, closed=True)
-        self.journal.write(now, bj.TRADE_CLOSED, trade=trade.trade, reason=reason)
+        taken = trade.taken_over
+        self.journal.write(
+            now,
+            bj.TRADE_CLOSED,
+            trade=trade.trade,
+            reason=reason,
+            **(
+                {"taken_over_at": taken.at, "taken_over_price": taken.price}
+                if taken is not None
+                else {}
+            ),
+        )
         self.trade = None
         self.exchange_flat = False
 

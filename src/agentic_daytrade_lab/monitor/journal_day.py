@@ -15,6 +15,8 @@ lines into the page's rows, one per event, grouped by trade:
 | `continuation` | a `continuation` line: confirmed, pullback or ended (not "watching")      |
 | `close`        | `close all` (C3, C9, C11) or `close` (a playbook close, #143)             |
 | `closed`       | `trade closed`                                                            |
+| `takeover`     | a `takeover` line (PRD E9): the owner took the trade over, or changed it |
+|                | after; the trade carries `taken_over_at`, `_price` and `_reason`          |
 
 Each signal, entry and exit row carries its **evidence**: the 5-minute decision line's snapshot
 (the close, the wall range, the regime, the flip), the `trade` line (the stop and why, the
@@ -47,7 +49,14 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agentic_daytrade_lab.bot.journal import TEST_MODE, BotJournal, fill_fee, parse_time
+from agentic_daytrade_lab.bot.journal import (
+    TAKEN_OVER,
+    TAKEOVER,
+    TEST_MODE,
+    BotJournal,
+    fill_fee,
+    parse_time,
+)
 from agentic_daytrade_lab.monitor.books import BooksStore, book_index
 from agentic_daytrade_lab.monitor.schema import (
     FeeSource,
@@ -102,6 +111,8 @@ class _Trade:
     """The last gate reading a `slice`, `moved` or `gate` line gave (lines before #154)."""
     b: float | None = None
     test: bool = False
+    taken_over: dict[str, Any] | None = None
+    """Its `takeover` `taken over` line (PRD E9): the owner took it over then."""
 
 
 class JournalReader:
@@ -244,7 +255,20 @@ def figures(
         duration_s=duration,
         events=sorted(trade.rows, key=lambda r: r.time),
         mode=TEST_MODE if trade.test else "counted",
+        **taken_over_fields(trade.taken_over),
     )
+
+
+def taken_over_fields(record: dict[str, Any] | None) -> dict[str, Any]:
+    """`taken_over_at`, `taken_over_price` and `taken_over_reason` from a trade's `takeover`
+    `taken over` line (PRD E9); empty with none."""
+    if record is None:
+        return {}
+    return {
+        "taken_over_at": _time(record),
+        "taken_over_price": _float(record.get("price")),
+        "taken_over_reason": None if record.get("reason") is None else str(record["reason"]),
+    }
 
 
 # --- the rows ----------------------------------------------------------------------------------
@@ -373,6 +397,8 @@ def _row(
         label = f"Continuation {record['status']}"
         return _plain(time, "continuation", label, None, None, None, None, None,
                       reason or record.get("ended"))  # fmt: skip
+    if event == TAKEOVER:
+        return _takeover_row(time, side, record)
     if event in ("close all", "close"):
         label = "Close-all" if event == "close all" else "Close"
         return _plain(time, "close", label, side, None, None, None, None, reason)
@@ -383,9 +409,40 @@ def _row(
     return None
 
 
+TAKEOVER_LABELS = {
+    TAKEN_OVER: "Taken over",
+    "move": "Owner moved the {role}",
+    "cancel": "Owner cancelled a target",
+    "flatten": "Owner flattened",
+    "reason": "Owner's reason",
+}
+"""The Detail page's row of each `takeover` line (PRD E9)."""
+
+
+def _takeover_row(time: datetime, side: str | None, record: dict[str, Any]) -> JournalEventData:
+    action = str(record.get("action"))
+    label = TAKEOVER_LABELS.get(action, f"Takeover {action}").format(
+        role=record.get("role") or "order"
+    )
+    why = [str(x) for x in (record.get("reason"), record.get("note")) if x]
+    return _plain(
+        time,
+        "takeover",
+        label,
+        side,
+        _float(record.get("price")),
+        _float(record.get("amount")),
+        _float(record.get("price")) if record.get("role") == "stop" else None,
+        None,
+        " · ".join(why) or None,
+    )
+
+
 def _follow(record: dict[str, Any], trade: _Trade) -> None:
     """What a line changes in the trade: its stop, its last gate reading, its fills."""
     event = record.get("event")
+    if event == TAKEOVER and record.get("action") == TAKEN_OVER:
+        trade.taken_over = record
     if event == "fill":
         amount, price = float(record["amount"]), float(record["price"])
         at = parse_time(record.get("fill_time") or record["time"])

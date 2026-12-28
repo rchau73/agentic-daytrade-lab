@@ -68,7 +68,16 @@ export function ManualToolbar({ desk, store, streamLive }: { desk: ManualDesk; s
         Manual
         <HelpLink to={helpLink("manual#place")} name="Manual orders" />
       </span>
-      {tradeOpen && (
+      {tradeOpen && state?.taken_over && (
+        <strong
+          className="rounded-sm bg-warn px-1.5 text-[11px] tracking-wide text-bg"
+          data-testid="manual-taken-over-badge"
+          title="You took the bot's trade over: drag its stop and targets, cancel a target, or Flatten. It stays in the bot's book."
+        >
+          TAKEN OVER #{state.taken_over.trade_id}
+        </strong>
+      )}
+      {tradeOpen && !state?.taken_over && (
         <strong
           className="rounded-sm bg-entry px-1.5 text-[11px] tracking-wide text-bg"
           data-testid="manual-badge"
@@ -341,7 +350,13 @@ export function AutoSwitch({ desk, store }: { desk: ManualDesk; store: MarketSto
   const snap = useDesk(desk);
   const state = useManual(store);
   const botTrade = useSyncExternalStore(store.subscribe, () => store.trades.open);
-  const view = autoView(state?.auto, state?.bot_trade_open ?? false, botTrade?.trade_id ?? null, state?.stale ?? false);
+  const view = autoView(
+    state?.auto,
+    state?.bot_trade_open ?? false,
+    botTrade?.trade_id ?? null,
+    state?.stale ?? false,
+    !!state?.taken_over,
+  );
   const busy = snap.busy.has("auto");
   return (
     <section

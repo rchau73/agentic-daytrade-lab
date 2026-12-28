@@ -216,6 +216,9 @@ export function manualState(over: Partial<ManualStateData> = {}): ManualStateDat
     },
     auto: { on: true, switch: "trading", since: null, by: null },
     bot_orders: null,
+    taken_over: null,
+    take_over_ready: false,
+    take_over_refusal: null,
     ...over,
   };
 }

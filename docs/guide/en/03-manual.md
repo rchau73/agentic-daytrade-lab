@@ -8,6 +8,9 @@ covers:
   - frontend/src/lib/manualDesk.ts
   - frontend/src/chart/manualGestures.ts
   - src/agentic_daytrade_lab/bot/manual.py
+  - frontend/src/components/TakeOver.tsx
+  - frontend/src/lib/takeover.ts
+  - src/agentic_daytrade_lab/bot/takeover.py
 checked: 2026-12-28
 ---
 
@@ -46,6 +49,21 @@ The target is +50 points only when no exit level exists. When one fills, the bot
 
 Flatten closes the whole manual trade at market and cancels its orders.
 **It asks no confirmation.** What it will do is written beside it, for example "Flatten: close 3 slices, cancel 4 orders".
+
+## Take over a bot trade {#take-over}
+
+With Auto off and a bot trade open, the Bot trade chip shows "Take over…" under the trade. The rules are in PRD E9.
+
+- The confirmation says what changes: "The bot stops managing trade #N: no stop moves, exits, slices or re-entries. You manage it as a manual trade. It stays in the bot's book, marked taken over."
+- It asks why: pick a reason ("stop too far", "target too far", "flow turned against", "news", "other") and add a note if you want (up to 200 characters). "Take over" stays grey until a reason is picked.
+- Then the trade's stop and targets are your lines on the charts, marked "Taken over". Drag the stop or a target; "✕" cancels a target. A stop is never cancelled (C7): Flatten closes the trade.
+- The bot's stops for the slices sit at one price and move together.
+- After each change a one-line "why? (optional)" appears beside "Manual ▾". Pick a reason and press Send, or Skip. It never holds the change back.
+- "Turn auto on" does not give the trade back. The bot takes no new entry until it closes.
+- The trade stays in the bot's book (its P&L counts for C3–C5, not for the manual limits). The kill switch and C9–C11 still close it.
+- The Performance page and the trade review show "taken over at HH:MM BRT".
+- From the takeover on, a shadow keeps managing a copy of the trade as the bot would have (its exits, its break-even stops, the runner; never an order). The nightly analyst's report then puts your path beside the bot's for each takeover: the P&L net of fees, the furthest the price went against it, the risk carried and the time, grouped by reason and setup.
+- Take over is grey, with the reason beside it, while the bot cannot hand the trade over: for example the kill switch is closing it, or the bot is not running.
 
 ## Limits {#limits}
 

@@ -16,6 +16,7 @@ import type {
 import { approxUsd, formatBtc, formatPct, formatPnlBtc, formatPnlUsd, signed } from "./account";
 import { duration, feesWords } from "./journal";
 import { clock, dayTime, ZONE_LABEL } from "./time";
+import { takenOverAt } from "./takeover";
 
 const DASH = "–";
 const MINUS = "−";
@@ -310,14 +311,16 @@ export function tradeMarkers(data: PerformanceData): TradeMarker[] {
 }
 
 /** A trade in one line, for the marker's tooltip and the trades table:
- * "Trade 5992083 · ▲ Long · closed 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)". */
+ * "Trade 5992083 · ▲ Long · closed 17:40:10 BRT · −43.06 USD (−0.00094715 BTC · −0.11 % of B)";
+ * a bot trade the owner took over (PRD E9) adds "· taken over at 17:20 BRT": still the bot's. */
 export function tradeLine(t: PerformanceTrade, asset = "BTC"): string {
   const side = t.side === "buy" ? "▲ Long" : "▼ Short";
   const pnl = t.pnl_usd === null ? "P&L unknown" : formatPnlUsd(t.pnl_usd);
   const extra = [t.pnl_btc === null ? null : formatCoin(t.pnl_btc, asset), t.pnl_b_pct === null ? null : formatPct(t.pnl_b_pct)]
     .filter(Boolean)
     .join(" · ");
-  return `Trade ${t.trade_id} · ${side} · closed ${dayTime(t.closed_at, true)} ${ZONE_LABEL} · ${pnl}${extra ? ` (${extra})` : ""}`;
+  const taken = t.taken_over_at ? ` · ${takenOverAt(t.taken_over_at).replace(/^T/, "t")}` : "";
+  return `Trade ${t.trade_id} · ${side} · closed ${dayTime(t.closed_at, true)} ${ZONE_LABEL} · ${pnl}${extra ? ` (${extra})` : ""}${taken}`;
 }
 
 /** The trades whose marker sits at a chart time (the crosshair's), for the tooltip. */

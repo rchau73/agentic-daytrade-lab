@@ -10,6 +10,10 @@
     POST /api/manual/cancel    {"order": "<label>"}  a pending entry, with its bracket
     POST /api/manual/flatten   the manual trade at market, every order of it cancelled
     POST /api/bot/auto         {"on": false}  the bot's automatic trading off (the pause switch)
+    POST /api/bot/take-over    {"reason": "stop too far", "note": "…"}  the open bot trade becomes
+                               the owner's (PRD E9, Auto off only; `bot/takeover.py`)
+    POST /api/bot/take-over/reason  {"change": "move", "order": "<label>", "reason": "news"}
+                               the optional reason for a change just made to a taken-over trade
 
 The same guard protects the writes of the owner's flow labels (#326, `flow_labels.py`).
 
@@ -52,6 +56,7 @@ from agentic_daytrade_lab.monitor.schema import (
     BotOrdersData,
     BotOrdersMessage,
     BotSwitch,
+    BotTakeOverRequest,
     ManualBookData,
     ManualCancelRequest,
     ManualMoveRequest,
@@ -60,6 +65,7 @@ from agentic_daytrade_lab.monitor.schema import (
     ManualSession,
     ManualStateData,
     ManualStateMessage,
+    TakeoverReasonRequest,
 )
 
 Clock = Callable[[], datetime]
@@ -344,3 +350,18 @@ def manual_routes(app: FastAPI, page: ManualPage, clock: Clock) -> None:
     @app.post("/api/bot/auto", response_model=ManualResult)
     async def auto(body: Annotated[BotAutoRequest, Body()]) -> JSONResponse:
         return await page.send("auto", clock(), on=body.on)
+
+    @app.post("/api/bot/take-over", response_model=ManualResult)
+    async def take_over(body: Annotated[BotTakeOverRequest, Body()]) -> JSONResponse:
+        return await page.send("takeover", clock(), reason=body.reason, note=body.note)
+
+    @app.post("/api/bot/take-over/reason", response_model=ManualResult)
+    async def take_over_reason(body: Annotated[TakeoverReasonRequest, Body()]) -> JSONResponse:
+        return await page.send(
+            "reason",
+            clock(),
+            change=body.change,
+            order=body.order,
+            reason=body.reason,
+            note=body.note,
+        )

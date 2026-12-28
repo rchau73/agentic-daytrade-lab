@@ -1,6 +1,6 @@
 %% State diagram: one trade, from the decision to flat (the playbook, PRD E4). Built: the decision (#21) and its rejection rule (#122), the build (#107, rebuilt at the range by #129), the exits (#108), on touch (#130), and the live loop on testnet (#109); re-entries not yet.
-%% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing), bot/trader.py (the clock, the journal, restart); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
-%% Reviewed: 2026-12-18 (#129)
+%% Code: src/agentic_daytrade_lab/trading/playbook.py (decide), trading/entries.py + entry_orders.py (Watching, Building), trading/exits.py + exit_orders.py (Managing), bot/trader.py (the clock, the journal, restart), bot/takeover.py (TakenOver, PRD E9); rules in docs/product/PRD.md §9 E4 and docs/product/decisions/
+%% Reviewed: 2026-12-28 (PRD E9 taking over a bot trade)
 stateDiagram-v2
     [*] --> Flat
     Flat --> Watching: 5-minute close inside a wall range, or a rejection at it (high into the call range, close below it, mirrored at the put range), buy at the put range or sell at the call range (no buys in negative gamma)
@@ -37,6 +37,12 @@ stateDiagram-v2
         W4 --> W4: re-entry (not built yet)
     }
 
+    Building --> TakenOver: owner's Take over (Auto off, a reason), the trade's open entries cancelled
+    Managing --> TakenOver: owner's Take over (Auto off, a reason)
+    state "Taken over (the owner's)" as TakenOver
+    TakenOver --> TakenOver: owner drags the stop (never removed, C7) or a target, cancels a target, each with an optional reason
+    TakenOver --> Closed: owner's Flatten, the stop hit, a target fills it out, or close-all (C3, C9, C11)
+
     Building --> Stopped: stop hit
     Managing --> Stopped: stop hit / flow strongly against
     Building --> Closed: close-all (C3, C9, C11)
@@ -52,6 +58,13 @@ stateDiagram-v2
         the exchange as reduce-only limits (labels -x1 to -x3),
         and fill on touch, never waiting for a close.
         No re-entries after the +2 B target (C4).
+    end note
+
+    note right of TakenOver
+        The bot moves no stop, places no exit, slice
+        or re-entry for it. Auto on does not return it;
+        no new bot entry while it is open. It stays in
+        the bot's book (C3-C5), marked taken over.
     end note
 
     note right of Flat

@@ -6,21 +6,29 @@ import type { MarketStore } from "../lib/market";
 import type { BotOrdersData, OpenTradeData } from "../schema";
 import { builtLabel, builtLine, exitParts, openLine, stopParts } from "../lib/openTrade";
 import { dayTime, utcExact } from "../lib/time";
+import type { ManualDesk } from "../lib/manualDesk";
+import { TakeOver } from "./TakeOver";
 
 const STATUS = { watching: "watching", building: "building", open: "exits" } as const;
 
 /** The open trade, under the day's range (handoff "Flow column"), from the bot's journal (#109:
  * `open_trade` on /ws/market). What is open now comes first, apart from what was built (#191):
  * exits are a % of the trade, not whole slices. */
-export function OpenTradeCard({ store }: { store: MarketStore }) {
+export function OpenTradeCard({ store, desk }: { store: MarketStore; desk?: ManualDesk }) {
   const trade = useSyncExternalStore(store.subscribe, () => store.trades.open);
   const manualState = useSyncExternalStore(store.subscribe, () => store.manual);
   // the manual trade's P&L at the last trade price (the 30 s chart's last close)
   const last = useSyncExternalStore(store.subscribe, () => store.get("30s").bars.at(-1)?.candle?.close ?? null);
-  const manual = manualOpenView(manualState, last ?? manualState?.last_price);
+  // a taken-over bot trade (PRD E9) is the bot's trade: shown once, with its badge
+  const manual = manualState?.taken_over ? null : manualOpenView(manualState, last ?? manualState?.last_price);
   const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
   const orders = trade && botOrders?.trade_id === trade.trade_id ? botOrdersView(botOrders, trade.slices) : null;
-  return <OpenTradeView trade={trade} manual={manual} orders={orders} botOrders={botOrders} />;
+  return (
+    <>
+      <OpenTradeView trade={trade} manual={manual} orders={orders} botOrders={botOrders} />
+      {desk && trade && <TakeOver desk={desk} store={store} />}
+    </>
+  );
 }
 
 /** The box as drawn: the bot's trade (undefined while its journal loads), and the manual trade

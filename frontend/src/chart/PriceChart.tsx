@@ -197,15 +197,17 @@ export function PriceChart({
   useEffect(() => {
     if (!drawsBot) return;
     const now = performance.now();
+    // PRD E9: a taken-over trade's orders are the owner's lines (the manual desk's), not BOT's
+    const taken = manual?.taken_over && manual.taken_over.trade_id === botOrders?.trade_id;
     controller.current?.syncBot({
-      lines: botLines(botOrders, botMoves, now, botTrade && botTrade.trade_id === botOrders?.trade_id ? botTrade.slices : null),
-      position: botPositionLine(botTrade, lastClose),
+      lines: taken ? [] : botLines(botOrders, botMoves, now, botTrade && botTrade.trade_id === botOrders?.trade_id ? botTrade.slices : null),
+      position: taken ? null : botPositionLine(botTrade, lastClose),
     });
     const fresh = liveMoves(botMoves, now);
     if (fresh.length === 0) return;
     const timer = setTimeout(() => setFadeTick((n) => n + 1), Math.min(500, MOVE_SHOWN_MS));
     return () => clearTimeout(timer);
-  }, [drawsBot, botOrders, botMoves, botTrade, lastClose, fadeTick, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
+  }, [drawsBot, botOrders, botMoves, botTrade, lastClose, fadeTick, manual, tf, panes, signals, drawsProfile, store, reviewFrom, reviewTo]);
   useEffect(
     () =>
       controller.current?.selectShadow(

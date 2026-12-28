@@ -34,6 +34,9 @@ const REVIEW: TradeReview = {
   days_read: ["2026-12-27"],
   as_of: "2026-12-27T12:00:00.000Z",
   flow_states: [],
+  taken_over_at: null,
+  taken_over_price: null,
+  taken_over_reason: null,
 };
 const WINDOW = { from: toTime("2026-12-27T08:10:00Z"), to: toTime("2026-12-27T10:00:01Z") };
 const T = toTime("2026-12-27T09:22:33Z"); // 06:22:33 BRT

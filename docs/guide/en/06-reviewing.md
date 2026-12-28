@@ -17,6 +17,7 @@ Where to see what the bot did, and why: the Performance page, a trade's playback
 ## Performance {#performance}
 
 The books, the P&L chart and the list of trades. Click a trade, in the list or on the chart, to play it back.
+A bot trade you took over reads "taken over at HH:MM BRT" in the list and in its playback banner. It stays in the bot's book.
 
 ## Playback {#playback}
 

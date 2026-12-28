@@ -37,6 +37,10 @@ and the same sub-account as its own trades, never at the same time:
 - **The state** (`write_state`): what the monitor shows and why the controls are disabled.
 - **A restart** takes the open manual trade back from its journal lines (`journaled`,
   `adoption`): the order client's `resume` treats its labels as the bot's own.
+- **Taking over a bot trade** (PRD E9, decision 2026-12-28, `bot/takeover.py`): with Auto off,
+  `takeover` makes the open bot trade the owner's; then `move`, `cancel` and `flatten` on its
+  orders go to `Takeover`, and the state shows it as the desk's position and orders
+  (`taken_over`). It stays in the bot's book: none of its lines is a `manual` line.
 """
 
 import contextlib
@@ -53,6 +57,7 @@ from agentic_daytrade_lab.bot.journal import MANUAL, RESUME_DAYS, BotJournal, pa
 from agentic_daytrade_lab.bot.manual_channel import COMMAND_TTL, STATE_EVERY, Channel, ManualCommand
 from agentic_daytrade_lab.bot.stop_keeper import keep_stop
 from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S
+from agentic_daytrade_lab.bot.takeover import Refusal, Takeover
 from agentic_daytrade_lab.data import atomic
 from agentic_daytrade_lab.data.indicators import indicator_set
 from agentic_daytrade_lab.execution.client import (
@@ -186,10 +191,6 @@ def _result(
     )
 
 
-class Refusal(Exception):
-    """A manual command a rule or the market refuses: the text is the reason shown."""
-
-
 class ManualDesk:
     """The owner's manual trade on the bot's order client (see the module)."""
 
@@ -215,6 +216,8 @@ class ManualDesk:
         self.dirty = True
         self.last_price: float | None = None
         """The last price read from the exchange for a command (else the last 30 s close)."""
+        self.takeover = Takeover(self)
+        """The open bot trade when the owner takes it over (PRD E9, `bot/takeover.py`)."""
 
     # --- what the bot reads ----------------------------------------------------------------
 
@@ -322,8 +325,18 @@ class ManualDesk:
         """One command, answered: done, refused (journaled with the reason) or error."""
         self.dirty = True
         label: str | None
+        taken = self.takeover
         try:
-            if command.kind == "order":
+            if command.kind == "takeover":
+                label = await taken.take_over(command, now)
+            elif command.kind == "reason":
+                label = taken.reason(command, now)
+            elif command.kind in ("move", "cancel") and taken.owns(command.order):
+                move = command.kind == "move"
+                label = await (taken.move if move else taken.cancel)(command, now)
+            elif command.kind == "flatten" and taken.trade() is not None:
+                label = await taken.flatten(command, now)
+            elif command.kind == "order":
                 label = await self._order(command, now)
             elif command.kind == "move":
                 label = await self._move(command, now)
@@ -702,10 +715,20 @@ class ManualDesk:
             bot_trade=trade.trade if trade else None,
             reason=(
                 "the bot's automatic trading is on: new bot entries allowed"
+                + (
+                    f"; trade {trade.trade} stays the owner's (taken over): no new bot entry "
+                    "until it closes"
+                    if trade is not None and trade.taken_over is not None
+                    else ""
+                )
                 if on
                 else "the bot's automatic trading is off (pause): no new bot entries, its resting "
                 "entries cancelled"
-                + (f"; its open trade {trade.trade} keeps its stops and exits" if trade else "")
+                + (
+                    f"; its open trade {trade.trade} keeps its stops and exits"
+                    if trade is not None and trade.taken_over is None
+                    else ""
+                )
             ),
         )
         await self.bot.apply_control(now)
@@ -1159,6 +1182,9 @@ class ManualDesk:
                 book_refusal = "C13: the manual weekly drawdown is reached: until Monday"
         last = self.last_price or bot.last_price
         auto = self.auto
+        taken = self.takeover
+        taken_trade = taken.trade()
+        take_over_refusal = None if bot.trade is None or taken_trade else taken.refusal()
         return ManualStateData(
             asset=bot.asset,
             as_of=now,
@@ -1170,8 +1196,20 @@ class ManualDesk:
             last_price=last,
             slice_usd=slice_usd or None,
             max_slices=config.slices_per_trade,
-            trade=None if trade is None else self._trade_data(trade, last),
-            orders=[] if trade is None else self._orders(trade),
+            trade=(
+                taken.position(last)
+                if taken_trade is not None
+                else None
+                if trade is None
+                else self._trade_data(trade, last)
+            ),
+            orders=(
+                taken.orders()
+                if taken_trade is not None
+                else []
+                if trade is None
+                else self._orders(trade)
+            ),
             book=ManualBookData(
                 day_pnl_btc=manual.manual_day_pnl_btc,
                 week_pnl_btc=manual.manual_week_pnl_btc,
@@ -1189,6 +1227,9 @@ class ManualDesk:
                 by=auto.by,
             ),
             bot_orders=self._bot_orders(),
+            taken_over=taken.data(),
+            take_over_ready=bot.trade is not None and taken_trade is None and not take_over_refusal,
+            take_over_refusal=take_over_refusal,
         )
 
     def _bot_orders(self) -> BotOrdersData | None:
