@@ -1,4 +1,4 @@
-// Each chart's zoom (#218), remembered on this device (localStorage) like the layout, so a
+// Each chart's zoom (#218), remembered on this device (localStorage) so a
 // reload or a deploy leaves the charts as the owner left them. Never sent to the server.
 //
 // What a chart keeps (a "view"):
@@ -7,7 +7,7 @@
 //     and how far the last bar sits from the right edge, in bars; or, parked on the past, the
 //     first and last times in sight;
 //   - the price scale: automatic, or the range the owner dragged it to.
-// "Reset layout" also forgets every chart's zoom (they go back to their opening span).
+// "Reset zoom" also forgets every chart's zoom (they go back to their opening span).
 
 export type PriceView = { auto: true } | { auto: false; from: number; to: number };
 
@@ -88,13 +88,13 @@ export function saveView(storage: Pick<Storage, "getItem" | "setItem"> | undefin
 
 const resetListeners = new Set<() => void>();
 
-/** A chart hears "Reset layout" here, to go back to its opening span. */
+/** A chart hears "Reset zoom" here, to go back to its opening span. */
 export function onZoomReset(listener: () => void): () => void {
   resetListeners.add(listener);
   return () => resetListeners.delete(listener);
 }
 
-/** "Reset layout": every saved zoom is removed and every chart goes back to its opening span. */
+/** "Reset zoom": every saved zoom is removed and every chart goes back to its opening span. */
 export function resetZoom(storage: Pick<Storage, "removeItem"> | undefined): void {
   try {
     storage?.removeItem(STORAGE_KEY);

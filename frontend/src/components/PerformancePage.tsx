@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { PerformanceChart } from "../chart/PerformanceChart";
 import {
   bucketWords,
@@ -86,7 +86,8 @@ function usePerformance(period: PerformancePeriod, unit: PerformanceUnit) {
 
 /** The Performance page (#155): the bot's accumulated P&L and its BTC balance over a period,
  * its closed trades, and the day and week against the books' limits. Read only. */
-export function PerformancePage({ search }: { search: string }) {
+/** `today`: today's books and the manual position (#347), moved here from the Overview. */
+export function PerformancePage({ search, today }: { search: string; today?: ReactNode }) {
   const { period, unit } = choiceFrom(search);
   const { load, previous, retry } = usePerformance(period, unit);
   const choose = (next: { period?: PerformancePeriod; unit?: PerformanceUnit }) =>
@@ -152,6 +153,8 @@ export function PerformancePage({ search }: { search: string }) {
           ))}
         </div>
       </header>
+
+      {today}
 
       {stale && (
         <div role="status" className={`${CARD} border-warn/60 bg-warn/10 px-3 py-2 text-warn`} data-testid="performance-stale">

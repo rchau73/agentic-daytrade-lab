@@ -77,6 +77,7 @@ test("Scenario: navigation", async ({ page }) => {
   await expect(page.getByTestId("close-5m")).not.toHaveText("–");
   await expect(page.getByTestId("nav-overview")).toHaveAttribute("aria-current", "page");
   // the owner's view of the 5 min chart: a switch turned off, and the chart object itself
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "Swings" }).click();
   await page.evaluate(() => Object.assign(window.__adlCharts!["5m"]!, { kept: true }));
   const before = candleRequests;
@@ -93,6 +94,7 @@ test("Scenario: navigation", async ({ page }) => {
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByTestId("overview")).toBeVisible();
   expect(await page.evaluate(() => (window.__adlCharts!["5m"] as unknown as { kept?: boolean }).kept)).toBe(true);
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await expect(page.getByRole("button", { name: "Swings" })).toHaveAttribute("aria-pressed", "false");
   expect(candleRequests).toBe(before);
 

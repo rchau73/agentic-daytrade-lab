@@ -3,7 +3,7 @@ import { formatPrice } from "../chart/chartData";
 import { manualOpenView, type ManualOpenView } from "../lib/manual";
 import { botOrdersView, type BotOrdersView } from "../lib/botOrders";
 import type { MarketStore } from "../lib/market";
-import type { OpenTradeData } from "../schema";
+import type { BotOrdersData, OpenTradeData } from "../schema";
 import { builtLabel, builtLine, exitParts, openLine, stopParts } from "../lib/openTrade";
 import { dayTime, utcExact } from "../lib/time";
 
@@ -20,7 +20,7 @@ export function OpenTradeCard({ store }: { store: MarketStore }) {
   const manual = manualOpenView(manualState, last ?? manualState?.last_price);
   const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
   const orders = trade && botOrders?.trade_id === trade.trade_id ? botOrdersView(botOrders) : null;
-  return <OpenTradeView trade={trade} manual={manual} orders={orders} />;
+  return <OpenTradeView trade={trade} manual={manual} orders={orders} botOrders={botOrders} />;
 }
 
 /** The box as drawn: the bot's trade (undefined while its journal loads), and the manual trade
@@ -31,12 +31,15 @@ export function OpenTradeView({
   trade,
   manual,
   orders = null,
+  botOrders = null,
 }: {
   trade: OpenTradeData | null | undefined;
   manual: ManualOpenView | null;
   orders?: BotOrdersView | null;
+  /** The bot's resting orders as sent: the level each exit rests at (#347). */
+  botOrders?: BotOrdersData | null;
 }) {
-  const exits = trade ? exitParts(trade) : [];
+  const exits = trade ? exitParts(trade, botOrders) : [];
   const stops = orders ? orders.stops : trade ? stopParts(trade) : [];
   return (
     <section

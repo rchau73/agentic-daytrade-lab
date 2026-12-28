@@ -222,7 +222,7 @@ export interface BotOrdersView {
   entries: string[];
 }
 
-/** The box's lines: "43,100 · E1+E2 · 400 USD · the trade's stop", "X1 · X2 SMA 20 · 200 USD ·
+/** The box's lines: "43,100 · E1+E2 · 400 USD · the trade's stop", "Exit 1 · X2 SMA 20 · 200 USD ·
  * 43,759", "re-entry buy-stop · 200 USD · trigger 48,215.5"; null with no bot trade. */
 export function botOrdersView(data: BotOrdersData | null | undefined): BotOrdersView | null {
   const orders = tradeOrders(data);
@@ -237,7 +237,9 @@ export function botOrdersView(data: BotOrdersData | null | undefined): BotOrders
     targets: orders
       .filter((o) => o.role === "target")
       .sort((a, b) => (a.step ?? 99) - (b.step ?? 99))
-      .map((o) => strip(targetText(o))),
+      // #347: "Exit 1 · X5-edge next range edge · …": the exit's number, then its level (the
+      // chart's label keeps the bot's own name)
+      .map((o) => strip(targetText(o.step !== null && o.kind !== "runner" ? { ...o, name: `Exit ${o.step}` } : o))),
     entries: orders.filter((o) => o.role === "entry").map((o) => strip(entryText(o))),
   };
 }

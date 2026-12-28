@@ -68,6 +68,7 @@ test("Scenario: the owner tags a candle and sees it saved, drawn and listed", as
   expect((await drawn("5m"))[0]?.tooltip).toContain("My case · ▲ Long · the 30 s candle of 18/12 10:55:00 BRT");
 
   // "My cases" off hides them on every chart
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "My cases" }).click();
   await expect.poll(async () => (await drawn("30s")).length).toBe(0);
   expect(await drawn("5m")).toEqual([]);

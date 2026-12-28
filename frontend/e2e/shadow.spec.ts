@@ -65,6 +65,8 @@ test("Scenario: defended levels and a shadow trade, the Shadow switch, never in 
   const tip = await page.evaluate(() => window.__adlCharts?.["5m"]?.tooltip("level-s-1") ?? null);
   expect(tip).toContain("absorption 41 BTC sold into it");
   // and so does focusing its chip (the keyboard's way to it)
+  // (#347: the defended levels are a layer of "Layers ▾", listed under it)
+  await page.getByTestId("layers").click();
   const chip = page.getByTestId("shadow-level-s-3");
   await expect(chip).toHaveText("S 98,580 · 61 · new");
   await chip.focus();
@@ -76,7 +78,7 @@ test("Scenario: defended levels and a shadow trade, the Shadow switch, never in 
   await expect(page.getByTestId("week-pnl-btc")).toHaveText("−0.00610 BTC");
 
   // When the owner turns "Shadow" off, the levels, the trade and the chips go
-  const toggle = page.getByRole("button", { name: "Shadow", exact: true });
+  const toggle = page.getByRole("button", { name: "Defended levels · shadow", exact: true });
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");

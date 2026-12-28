@@ -17,6 +17,9 @@ test("switching to test asks first, states the consequence, then shows the TEST 
     return route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } });
   });
   await page.goto("/");
+  // #347: the switch is in the strip's "Auto · mode" popover
+  await expect(page.getByTestId("chip-auto-text")).toContainText("Counted");
+  await page.getByTestId("chip-auto").click();
   await expect(page.getByTestId("trading-mode-label")).toHaveText("Counted mode");
   await expect(page.getByTestId("test-mode-banner")).toHaveCount(0);
   await expect(page.getByTestId("day-pnl")).toHaveAttribute("aria-label", "Day P&L · counted only");
@@ -29,5 +32,6 @@ test("switching to test asks first, states the consequence, then shows the TEST 
 
   await expect(page.getByTestId("trading-mode-label")).toHaveText("TEST mode");
   await expect(page.getByTestId("test-mode-banner")).toContainText("TEST MODE");
+  await expect(page.getByTestId("chip-auto-text")).toContainText("TEST");
   expect(posted).toEqual([{ mode: "test" }]);
 });

@@ -1,0 +1,56 @@
+# The monitor's page (frontend)
+
+React 19, Vite, TypeScript and lightweight-charts; built to static files that `adl-monitor`
+serves from `frontend/dist` (ADR 0008). The design is [docs/design/monitor-v1-handoff.md](../docs/design/monitor-v1-handoff.md);
+the Overview's layout since #347 is the "Cockpit" below.
+
+```sh
+npm ci
+npm run dev          # Vite with hot reload, talking to adl-monitor on :8000
+npm run build        # tsc -b, then the static files in dist/
+npm run typecheck && npm run lint && npm test    # vitest (add --maxWorkers=2 on the owner's machine)
+CI=1 npx playwright test --workers=2             # the browser tests (e2e/), against `vite preview`
+```
+
+`src/schema.ts` is generated from `src/agentic_daytrade_lab/monitor/schema.py`
+(`python -m agentic_daytrade_lab.monitor.schema_ts`): never edit it by hand.
+
+## The Overview: Cockpit (#347)
+
+Approved by the owner on 2026-12-28 (design option A). The charts start about 104 px from the top
+and the DOM and the tapes are above the fold. Screenshot (mock data, the e2e fixtures):
+[docs/design/cockpit-overview.png](../docs/design/cockpit-overview.png).
+
+**The status strip** (`components/StatusStrip.tsx`, words in `lib/strip.ts`): one row, about 56 px,
+of chips. Each chip is a real button (44 px tall, `aria-expanded`) that opens a popover
+(`components/Popover.tsx`: Escape closes it and gives the focus back, a click outside closes it,
+one open at a time).
+
+| Chip | Shows | Its popover |
+|---|---|---|
+| Stream | `BTC-PERPETUAL · Live` | – |
+| Auto · mode | "Auto on · Counted" | the Auto switch and the trading-mode switch, each saying what it does |
+| Day P&L | the BTC figure, a bar from the day's drawdown to its target, "21 % of target" or "⚠ 75 % of drawdown" | the day and the week against their target and drawdown, a link to Performance |
+| Balance | "22,700 USD · ½ size" | B and its band, a late book, the account's flags |
+| Gamma | "▼ Negative · flip 98,700" | the regime, the flip, the spot's distance, the 0DTE expiry |
+| Bot trade | "Short 2/5 · avg 46,455.5 · +12.0 bp" or "Flat" | the open trade, its exits named "Exit n · <level> <price>" |
+| Data · C10 | "All fresh · oldest 0.4 s", or the stale feed named in amber or red: "Walls 3 min" | one feed per row against its C10 limit, the server's clock, the flow's channels, the disk |
+| Layers ▾ | the preset, or "9 of 13" | the presets (Trading, Walls only, Review), every layer, the day's defended levels |
+
+The Gamma chip reads the regime and the flip of the walls the charts draw (the `walls` message)
+and the account stream's `regime` only when the charts have no walls: before #347 it said
+"Unknown · No walls yet" beside drawn walls whenever the account stream had not sent its regime.
+
+**The grid** (`App.tsx`, from 1280 px; under it the columns wrap two by two, under 768 px the phone's
+stacked page): col 1 the 5 min chart with 15 min and 1 h as tabs (the macro panes, #350, go under
+it); col 2 the 30 s chart with **Manual ▾** in its header (the manual toolbar; greyed out with its
+reason while the bot has a trade) and the Flow card (`components/FlowCard.tsx`: the flow state,
+which side leads the aggression and by how much, the big players' net, the day's range in one
+line, the aggression meter); col 3 the DOM (176 px); col 4 the two Times & Trades panels (212 px).
+While the stream is lost the grid is at 45 % opacity and the Data chip names the feed.
+
+**Moved to the Performance page** (`components/TodayBooks.tsx`): the day's realized and open split,
+the BTC to the target and to the drawdowns, the BTC balance and how B was sized, the books reset,
+and the manual position with its open orders.
+
+The panels are no longer moved or resized (#156's grid): "Reset layout" is now **Reset zoom**.

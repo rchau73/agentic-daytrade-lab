@@ -97,6 +97,9 @@ export interface MeterView {
   pct: string | null;
   /** The text state (handoff): "21 % of the daily target", "⚠ 75 % of the daily drawdown"… */
   text: string;
+  /** #347: the whole percent of the target (a gain) or of the drawdown (a loss) the text states,
+   * for the status strip's short form; null when unavailable. */
+  share: number | null;
   /** How far the target and the drawdown are, in BTC (#168): "0.02237 BTC to the target ·
    * 0.00203 BTC to the drawdown"; null without the day's book. */
   distance: string | null;
@@ -155,6 +158,7 @@ function meter(
       usd,
       pct: null,
       text: `Unavailable: no ${words.period.toLowerCase()} P&L in % of B yet`,
+      share: null,
       distance: null,
       min,
       max,
@@ -171,6 +175,7 @@ function meter(
   const gainShare = input.goalBtc !== null && input.goalBtc > 0 ? input.pnl / input.goalBtc : value / max;
   let state: MeterState;
   let text: string;
+  const share = percentOf(value < 0 ? lossShare : gainShare);
   if (value < 0) {
     if (input.limitReached === true || lossShare >= 1) {
       state = "limit";
@@ -197,6 +202,7 @@ function meter(
     usd,
     pct,
     text,
+    share,
     distance,
     min,
     max,
@@ -425,6 +431,10 @@ const LABEL: Record<Exclude<RegimeTone, "unknown">, string> = {
   neutral: "◆ NEUTRAL",
 };
 
+/** #347: no `regime` message has come yet (the account stream is connecting or lost). This is
+ * not "no walls": the walls may be on the charts already, from the market stream. */
+export const REGIME_WAITING = "Waiting for the account stream's gamma regime.";
+
 export function regimeView(regime: RegimeData | null): RegimeView {
   if (regime === null || regime.regime === null) {
     return {
@@ -432,7 +442,7 @@ export function regimeView(regime: RegimeData | null): RegimeView {
       label: "Unknown",
       flip: null,
       spot: null,
-      meaning: regime?.reason ?? "No walls yet.",
+      meaning: regime?.reason ?? REGIME_WAITING,
       expiry: null,
       computedAt: null,
     };

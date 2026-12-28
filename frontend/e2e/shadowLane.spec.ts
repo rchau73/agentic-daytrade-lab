@@ -181,7 +181,8 @@ test("Scenario: pause", async ({ page }) => {
   // And a new detection enters the strip marked "new while paused" and the banner counts it
   // (a new read: turning the Shadow switch back on reads at once, not at the next 30 s close)
   current = day([RESISTANCE, SUPPORT, shadowSignal({ id: "d3", time: at("14:00:00"), status: "new", level: 98_560, signs: [] })]);
-  const toggle = page.getByRole("button", { name: "Shadow", exact: true });
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
+  const toggle = page.getByRole("button", { name: "Defended levels · shadow", exact: true });
   await toggle.click();
   await toggle.click();
   const fresh = page.getByTestId("strip-d3:level");
@@ -205,7 +206,8 @@ test("Scenario: the Shadow switch, and quiet", async ({ page }) => {
   await expect(page.getByTestId("strip-empty")).toContainText("Nothing seen today.");
   await expect(page.getByTestId("strip-empty")).toContainText("Last read 11:00:00 BRT: nothing new.");
   // When the owner turns "Shadow" off
-  await page.getByRole("button", { name: "Shadow", exact: true }).click();
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
+  await page.getByRole("button", { name: "Defended levels · shadow", exact: true }).click();
   // Then the lane, the tapes' S column, the legend and the strip are gone
   await expect(page.getByTestId("lane-head")).toHaveCount(0);
   await expect(page.getByTestId("lane")).toHaveCount(0);

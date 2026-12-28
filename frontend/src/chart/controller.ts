@@ -16,7 +16,7 @@
 // switch), and a click on the chart picks a candle for "I'd take this".
 // #218: the zoom (bar spacing, live edge or parked times, price scale) is remembered per chart
 // (`lib/zoom`), saved 300 ms after the owner stops zooming or scrolling, and put back on load,
-// after a reconnect's history reload, and cleared by "Reset layout".
+// after a reconnect's history reload, and cleared by "Reset zoom".
 import {
   CandlestickSeries,
   createChart,
@@ -470,7 +470,7 @@ export class ChartController {
     this.chart.priceScale("right").setAutoScale(true);
   }
 
-  /** "Reset layout" (#218): back to the opening span; nothing saved until the owner zooms again. */
+  /** "Reset zoom" (#218): back to the opening span; nothing saved until the owner zooms again. */
   private resetView(): void {
     this.saver.cancel();
     this.touched = false;

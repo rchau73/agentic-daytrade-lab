@@ -62,7 +62,7 @@ describe("each chart's zoom, remembered on this device (#218)", () => {
     expect(() => resetZoom(refusing)).not.toThrow();
   });
 
-  it("is forgotten by Reset layout, which tells every chart", () => {
+  it("is forgotten by Reset zoom, which tells every chart", () => {
     const storage = memory();
     saveView(storage, "5m", following);
     const heard = vi.fn();

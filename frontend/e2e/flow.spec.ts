@@ -99,22 +99,20 @@ test("Scenario: phone layout", async ({ page }) => {
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
 });
 
-test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", async ({ page }) => {
+test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped by 1 to 1000", async ({ page }) => {
   await open(page, 1600);
   const dom = await box(page, "dom");
+  const thirty = await box(page, "chart-30s");
   const five = await box(page, "chart-5m");
-  const height = await page.evaluate(() => document.documentElement.scrollHeight);
-  // right of the charts and the flow column, from the top of the panels to the bottom (#156: the
-  // top bar spans the page above the panels)
-  expect(dom.x).toBeGreaterThan(five.x + five.width);
-  expect(dom.x + dom.width).toBeGreaterThan(1600 - 20);
-  expect(dom.y).toBeLessThanOrEqual(five.y);
-  expect(dom.y + dom.height).toBeGreaterThan(height - 20);
+  // right of the charts, as tall as the 5 min chart, from the top of the grid
+  expect(dom.x).toBeGreaterThan(thirty.x + thirty.width);
+  expect(Math.abs(dom.y - five.y)).toBeLessThan(2);
+  expect(dom.height).toBeGreaterThan(five.height - 20);
   await expect(page.getByTestId("ladder-row")).toHaveCount(40);
-  // the middle column sits between them
+  // the tapes on the right of it, at the page's edge
   const tape = await box(page, "tape-big");
-  expect(tape.x).toBeGreaterThan(five.x + five.width);
-  expect(tape.x + tape.width).toBeLessThanOrEqual(dom.x);
+  expect(tape.x).toBeGreaterThan(dom.x + dom.width - 1);
+  expect(tape.x + tape.width).toBeGreaterThan(1600 - 20);
 
   const one = page.getByRole("button", { name: "1", exact: true });
   await expect(one).toHaveAttribute("aria-pressed", "true");
@@ -214,7 +212,9 @@ test("Scenario: the flow's direction at a glance", async ({ page }) => {
 test("Scenario: no key", async ({ page }) => {
   // Given no read-only key (the server says the flow is on the 100 ms channels)
   await open(page, 1600);
-  // Then the data-age card says "flow: 100 ms"
+  // Then the Data chip's popover says "flow: 100 ms"
+  await page.getByTestId("chip-data").click();
+  await expect(page.getByTestId("flow-feed")).toBeVisible();
   await expect(page.getByTestId("flow-feed")).toHaveText("flow: 100 ms");
 });
 

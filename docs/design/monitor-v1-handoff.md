@@ -11,6 +11,13 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 ## Layout
 
+> **Since #347 (design "Cockpit", approved by the owner 2026-12-28)** the Overview's top bar, Show
+> switches, defended-levels row and manual toolbar are one status strip of chips with popovers and a
+> "Layers ▾" menu, and the panels sit on a fixed grid (5 min chart with 15 min / 1 h tabs · 30 s chart
+> and the Flow card · DOM · Times & Trades); the movable panels and "Reset layout" below are gone
+> ("Reset zoom" remains). See [frontend/README.md](../../frontend/README.md) and
+> [cockpit-overview.png](cockpit-overview.png) (mock data). The rest of this handoff still holds.
+
 | Width | Behaviour |
 |---|---|
 | ≥ 1600 px | Three columns. **Left:** top bar, then the indicator switches, then the **5 min and 30 s charts side by side**, then the 15 min and 1 h charts side by side. **Middle:** the day's range and the open trade, aggression, Big players ≥ 1 BTC, Times & Trades ≥ 0.1 BTC (#113's defaults). **Right:** the **DOM, full height**, from the top of the page to the bottom. |
