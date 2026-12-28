@@ -101,7 +101,7 @@ Every module: `log = logging.getLogger(__name__)`. The CLIs set the format once 
 
 ## 3. Health checks
 
-Each long-running container has a `healthcheck:` in `compose.yaml` that reads a file the process already writes. No server is needed.
+Each long-running recorder has a `healthcheck:` in `compose.yaml` that reads a file the process already writes; the two servers (`monitor`, `tvhook`) answer an HTTP health route. `retention`, `markets`, `analyst`, `books` and `tunnel` have none (they sleep, or are not ours).
 
 | Service | Check | Healthy when |
 |---|---|---|
@@ -109,6 +109,8 @@ Each long-running container has a `healthcheck:` in `compose.yaml` that reads a 
 | `walls` | `… health walls BTC` | last wall row < 180 s old |
 | `flow` | `… health flow BTC-PERPETUAL` | last flow row ≤ 1 s old (C10) |
 | `bot` | `… health bot BTC --root /app/bot` | the order client was connected < 300 s ago |
+| `xmarkets` | `… health xmarkets QQQUSDT` | QQQ's last live 1-minute bar < 120 s old (#328) |
+| `tvhook` (profile `tvhook`) | `GET /healthz` on port 8010 | the receiver answers (ADR 0010) |
 | `monitor` | `GET /api/health` | the server answers |
 
 The thresholds are `MAX_AGE_S` in `data/health.py`.

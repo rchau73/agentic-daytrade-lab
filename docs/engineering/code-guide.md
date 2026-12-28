@@ -142,7 +142,7 @@ def read(path: Path) -> list[FlowRow]:
 | Constant | `UPPER_CASE` with a comment or docstring | `TARGET_TRIES = 5` in `bot/manual.py` |
 | Private helper | leading `_` | `_require_aware`, `_drawdowns` |
 
-Use the PRD's words: B, slice, wall, range, C1–C13, tier. Do not invent synonyms.
+Use the PRD's words: B, slice, wall, range, C1–C13, tier, the exit levels X1–X4, `X5-edge`, `X5-wall`, `X5`, `X6-edge`, `X6-wall`, `X6` (`trading/exits.py`). Do not invent synonyms.
 
 ## 6. Errors
 
@@ -211,6 +211,7 @@ i += 1  # add one to i
 | **Never hand-edit `schema.ts`** | It is generated; CI fails on drift | `python -m agentic_daytrade_lab.monitor.schema_ts` |
 | The browser does no trading arithmetic | B, limits and P&L are computed by the server with the constitution | `frontend/src/lib/account.ts` header |
 | Show times in BRT and UTC through `lib/time.ts` | The owner reads BRT; the data is UTC | `bothZones`, `hhmm` in `frontend/src/lib/time.ts` |
+| A size threshold the owner picks is a parameter, not a constant | The owner's choice (2026-12-28, #349): a select with the owner's default, saved on the device, validated on load | `FLOW_MIN_CHOICES`, `FLOW_MAX_CHOICES` in `frontend/src/lib/cockpitTape.ts` |
 | A pure helper in `src/lib/` gets a `*.test.ts` beside it | Vitest, no browser needed | `frontend/src/lib/account.test.ts` |
 
 To change what the page receives:
