@@ -367,7 +367,6 @@ def events(
     out: list[Event] = []
     dropped: dict[str, int] = {}
     for ex in exchanges:
-        check_load(LOAD)
         for kind, day, at in anchors(ex, first, last):
             holiday = kind == "closed" and day.weekday() < 5
             e = event_at(g, ex.key, kind, day, at, holiday, ex.summer(day), ctx, stop_bp)
