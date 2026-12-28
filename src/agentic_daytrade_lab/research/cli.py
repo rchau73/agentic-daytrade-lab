@@ -60,6 +60,9 @@
                                  # the fast exit's runs one at a time (cached), then the report
     adl-research first-exit-target [--first 2026-10-07 --last 2026-12-19] [--variant BAND] \
         [--report-only]   # the first exit at the range's edge or a VWAP band (2026-12-28)
+    adl-research market-open [--first 2026-05-20 --last 2026-12-19] [--source perp] \
+        [--stop-bp 30] [--blackout 10] [--no-replay] [--report-only]
+                                 # #374: shake-outs around the Tokyo, Europe and US opens
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -107,6 +110,7 @@ from agentic_daytrade_lab.research import (
     flow_state_replay,
     htf_confluence,
     maker_orders,
+    market_open,
     node_retest,
     open_grid,
     open_ranges,
@@ -679,6 +683,52 @@ def _parser() -> argparse.ArgumentParser:
     fe.add_argument("--report", type=Path, default=Path("docs/research/first-exit-target.md"))
     fe.add_argument("--no-report", action="store_true", help="print only, write no report")
     fe.add_argument("--report-only", action="store_true", help="from the cache, no replay")
+    mo = sub.add_parser(
+        "market-open",
+        help="#374: shake-outs around the Tokyo, Europe and US opens, and an entry blackout",
+    )
+    mo.add_argument(
+        "--first",
+        type=date.fromisoformat,
+        default=None,
+        help="the event study's first UTC date (default: the bars' first)",
+    )
+    mo.add_argument(
+        "--last",
+        type=date.fromisoformat,
+        default=None,
+        help="the event study's last UTC date (default: the bars' last)",
+    )
+    mo.add_argument("--replay-first", type=date.fromisoformat, default=playbook_study.FIRST)
+    mo.add_argument("--replay-last", type=date.fromisoformat, default=playbook_study.LAST)
+    mo.add_argument(
+        "--source",
+        action="append",
+        choices=tuple(market_open.SOURCES),
+        help="the event study's bars, repeat for both (default: perp, then spot)",
+    )
+    mo.add_argument(
+        "--stop-bp",
+        type=float,
+        default=None,
+        help="the stop distance (default: the median of the base replay's trades)",
+    )
+    mo.add_argument(
+        "--blackout",
+        type=_at_least_one,
+        default=market_open.BLACKOUT,
+        help="the replay variant's minutes either side of each open",
+    )
+    mo.add_argument("--no-replay", action="store_true", help="the event study alone")
+    mo.add_argument(
+        "--cache",
+        type=Path,
+        default=None,
+        help="the cached replays (default: <root>/market-open-shakeout/)",
+    )
+    mo.add_argument("--report", type=Path, default=Path("docs/research/market-open-shakeout.md"))
+    mo.add_argument("--no-report", action="store_true", help="print only, write no report")
+    mo.add_argument("--report-only", action="store_true", help="the replays from the cache")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1073,6 +1123,25 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.variant or tuple(first_exit_target.BY_ID),
             args.report_only,
         )
+    if args.command == "market-open":
+        try:
+            return market_open.study(
+                store,
+                None if args.no_report else args.report,
+                args.cache or store.root / market_open.KEY,
+                first=args.first,
+                last=args.last,
+                replay_first=args.replay_first,
+                replay_last=args.replay_last,
+                sources=args.source or tuple(market_open.SOURCES),
+                stop_bp=args.stop_bp,
+                blackout=args.blackout,
+                replay=not args.no_replay,
+                report_only=args.report_only,
+            )
+        except stable_walls_study.TooBusy as e:
+            print(f"{e}: run it again later")
+            return 3
     if args.command == "pays-fees":
         # imported here: the models need the optional `ml` extra, the rest of the CLI does not
         from agentic_daytrade_lab.research import pays_fees_model
