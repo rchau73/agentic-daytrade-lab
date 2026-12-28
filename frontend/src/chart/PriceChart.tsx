@@ -198,7 +198,7 @@ export function PriceChart({
     if (!drawsBot) return;
     const now = performance.now();
     controller.current?.syncBot({
-      lines: botLines(botOrders, botMoves, now),
+      lines: botLines(botOrders, botMoves, now, botTrade && botTrade.trade_id === botOrders?.trade_id ? botTrade.slices : null),
       position: botPositionLine(botTrade, lastClose),
     });
     const fresh = liveMoves(botMoves, now);

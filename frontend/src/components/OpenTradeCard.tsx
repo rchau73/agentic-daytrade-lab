@@ -19,7 +19,7 @@ export function OpenTradeCard({ store }: { store: MarketStore }) {
   const last = useSyncExternalStore(store.subscribe, () => store.get("30s").bars.at(-1)?.candle?.close ?? null);
   const manual = manualOpenView(manualState, last ?? manualState?.last_price);
   const botOrders = useSyncExternalStore(store.subscribe, () => store.botOrders);
-  const orders = trade && botOrders?.trade_id === trade.trade_id ? botOrdersView(botOrders) : null;
+  const orders = trade && botOrders?.trade_id === trade.trade_id ? botOrdersView(botOrders, trade.slices) : null;
   return <OpenTradeView trade={trade} manual={manual} orders={orders} botOrders={botOrders} />;
 }
 
