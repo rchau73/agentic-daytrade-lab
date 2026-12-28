@@ -392,6 +392,13 @@ case "$*" in
       1) echo "busy: price 45,300.0 inside the call range 45,272.5-45,727.5" ;;
     esac
     exit "$code" ;;
+  *"adl-bot "*" start"*)
+    # The bot's own `start` (#373): with $FAKE_OWNER_PAUSE the owner paused Auto from the
+    # monitor, and only `start --owner` lifts it.
+    if [ -n "${FAKE_OWNER_PAUSE:-}" ] && [[ "$*" != *"--owner"* ]]; then
+      echo "bot BTC: Auto stays paused: the owner paused it at 09:12 BRT from the monitor" >&2
+      exit 1
+    fi ;;
   *" up -d "*)
     # Remember what was (re)created: "all" for the whole stack, else the service named last.
     last="${*: -1}"
@@ -749,6 +756,33 @@ def test_start_bot_allows_entries_then_starts_the_bot_service(tmp_path: Path) ->
     assert calls[0].endswith("adl-bot --root /app/data --journal-root /app/bot start")
     assert calls[1].endswith("docker compose -p adl-btc --profile bot up -d --no-build bot")
     assert "places orders" in out
+
+
+def test_start_bot_refuses_the_owners_pause_and_starts_nothing(tmp_path: Path) -> None:
+    """#373: a deploy after the owner paused Auto from the monitor. The PM's start-bot exits 1,
+    Auto stays paused (the bot's own `start` refused to clear it) and the bot is not started."""
+    code, out, calls = run_deploy(tmp_path, "start-bot", ADL_ASSET="BTC", FAKE_OWNER_PAUSE="1")
+    assert code == 1, out
+    assert "the owner paused it at 09:12 BRT" in out and "from the monitor" in out
+    assert "Auto stays paused" in out and "not started" in out
+    assert calls[0].endswith("adl-bot --root /app/data --journal-root /app/bot start")
+    assert restarts(calls) == [] and "places orders" not in out
+
+
+def test_start_bot_owner_is_the_owners_own_override(tmp_path: Path) -> None:
+    code, out, calls = run_deploy(
+        tmp_path, "start-bot", "--owner", ADL_ASSET="BTC", FAKE_OWNER_PAUSE="1"
+    )
+    assert code == 0, out
+    assert calls[0].endswith("adl-bot --root /app/data --journal-root /app/bot start --owner")
+    assert calls[1].endswith("docker compose -p adl-btc --profile bot up -d --no-build bot")
+    code, _, calls = run_deploy(tmp_path, "start-bot", "--now", ADL_ASSET="BTC")
+    assert code == 2 and calls == []
+
+
+def test_the_usage_names_the_owners_override(tmp_path: Path) -> None:
+    code, out, _ = run_deploy(tmp_path, "--help", ADL_ASSET="BTC")
+    assert code == 0 and "start-bot --owner" in out and "(no build, no pull" in out
 
 
 def test_logs_of_one_service(tmp_path: Path) -> None:

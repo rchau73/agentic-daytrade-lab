@@ -384,6 +384,9 @@ def create_app(
     macro panes' bars (#350); without it, no series."""
     if flow_labels is not None and service.manual is None:
         raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
+    if (cases is not None or settings_root is not None) and service.manual is None:
+        # #370: the cases' and the test-mode switch's writes go through the same guard
+        raise ValueError("the cases' and the trading mode's writes need the manual desk's guard")
     if journal is None and service.trades is not None:
         journal = JournalReader(service.trades.root, service.trades.asset)
     if shadow is None and service.trades is not None:
@@ -707,7 +710,8 @@ def create_app(
     if service.manual is not None:
         manual_routes(app, service.manual, service.clock)
     if flow_labels is not None:
-        flow_labels_routes(app, flow_labels, service.clock)  # #326, behind the manual guard
+        # #326, behind the manual guard; #371: an "I'd enter" stamp also saves a ★ case
+        flow_labels_routes(app, flow_labels, service.clock, cases)
     if flow is not None:
         _flow_route(app, flow)
     if account is not None:

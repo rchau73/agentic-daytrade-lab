@@ -19,6 +19,7 @@ import type {
   WallsData,
 } from "../schema";
 import { formatPrice } from "../chart/chartData";
+import { ManualApi, type GuardedAnswer } from "./manualDesk";
 import { dayTime, ZONE_LABEL } from "./time";
 import { tokens } from "./tokens";
 
@@ -262,36 +263,32 @@ export async function fetchCases(signal?: AbortSignal): Promise<CaseList> {
   return (await response.json()) as CaseList;
 }
 
-async function refused(response: Response, what: string): Promise<CaseSaveError> {
-  let detail: unknown = null;
-  try {
-    detail = ((await response.json()) as { detail?: unknown }).detail;
-  } catch {
-    // no JSON body
-  }
-  if (response.status === 422 && detail && typeof detail === "object" && "problems" in detail) {
+function refused(answer: GuardedAnswer, what: string): CaseSaveError {
+  const json = answer.json;
+  const detail: unknown = json && typeof json === "object" && "detail" in json ? json.detail : null;
+  if (answer.http === 422 && detail && typeof detail === "object" && "problems" in detail) {
     const refusal = detail as CaseRefusal;
     return new CaseSaveError(refusal.message, refusal.problems);
   }
   if (typeof detail === "string") return new CaseSaveError(`Not saved: ${detail}.`);
-  return new CaseSaveError(`${what}: ${response.status}. Nothing was written.`);
+  if (answer.http === 0) return new CaseSaveError(`${what}: no answer (${answer.detail ?? "network"}). Nothing was written.`);
+  return new CaseSaveError(`${what}: ${answer.http}. Nothing was written.`);
 }
 
-/** Save a new case (`id` null) or change one. */
-export async function saveCase(id: string | null, input: CaseInput): Promise<CaseData> {
+const ok = (answer: GuardedAnswer): boolean => answer.http >= 200 && answer.http < 300;
+
+/** Save a new case (`id` null) or change one. The writes carry the page's session token, behind
+ * the monitor's write guard (#370), as the manual desk's do. */
+export async function saveCase(id: string | null, input: CaseInput, api: ManualApi = new ManualApi()): Promise<CaseData> {
   const url = id === null ? "/api/cases" : `/api/cases/${encodeURIComponent(id)}`;
   const method = id === null ? "POST" : "PUT";
-  const response = await fetch(url, {
-    method,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) throw await refused(response, `${method} ${url}`);
-  return (await response.json()) as CaseData;
+  const answer = await api.request(method, url, input);
+  if (!ok(answer)) throw refused(answer, `${method} ${url}`);
+  return answer.json as CaseData;
 }
 
-export async function deleteCase(id: string): Promise<void> {
+export async function deleteCase(id: string, api: ManualApi = new ManualApi()): Promise<void> {
   const url = `/api/cases/${encodeURIComponent(id)}`;
-  const response = await fetch(url, { method: "DELETE" });
-  if (!response.ok && response.status !== 404) throw await refused(response, `DELETE ${url}`);
+  const answer = await api.request("DELETE", url);
+  if (!ok(answer) && answer.http !== 404) throw refused(answer, `DELETE ${url}`);
 }

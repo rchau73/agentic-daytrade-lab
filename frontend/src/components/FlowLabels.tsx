@@ -143,9 +143,10 @@ export function FlowLabelLog({ labels, player }: { labels: FlowLabels; player: R
               <button
                 type="button"
                 className={SMALL}
-                disabled={snap.busy || !snap.writable}
+                disabled={snap.busy || !snap.writable || label.source !== "review"}
                 onClick={() => labels.edit(label.id)}
                 aria-label={`Edit the label at ${clock(label.t)}`}
+                title={label.source !== "review" ? "Stamped live on the Cockpit (#371): delete it, or keep it" : undefined}
                 data-testid="flow-label-edit"
               >
                 Edit

@@ -6,7 +6,9 @@
 The switch lives in `settings/trading_mode.json` (`bot/trading_mode.py`), written atomically; the
 bot rereads it every minute and journals the change. A new mode applies to the next trade: the
 open one keeps the mode it opened with. A missing or bad file reads as `counted`. The body is
-the mode and nothing else (`TradingModeChange` refuses any other key), never a path.
+the mode and nothing else (`TradingModeChange` refuses any other key), never a path. The POST
+passes the manual desk's guard first (#370, `monitor/manual.py` `GUARDED`): the `X-ADL-Token`
+header and the monitor's own Origin, else 403.
 """
 
 from collections.abc import Callable

@@ -342,6 +342,9 @@ export function macroWaiting(): MacroData {
   };
 }
 
+/** The token `fakeServer` hands out on GET /api/manual/session (#370). */
+export const SESSION_TOKEN = "tok-e2e";
+
 export async function fakeServer(
   page: Page,
   flow: WebSocketRoute[] = [],
@@ -387,6 +390,15 @@ export async function fakeServer(
   await page.route("**/api/cases", (route) =>
     route.fulfill({ json: { asset: "BTC", cases: [], writable: true, problem: null } }),
   );
+  // #371: no flow label yet in the last 30 days unless a test routes its own (a later route wins)
+  await page.route("**/api/flow-labels/coverage", (route) =>
+    route.fulfill({
+      json: {
+        asset: "BTC", days: 30, first_day: "2026-11-19", last_day: "2026-12-18", total: 0, live: 0, writable: true, kinds: [],
+        sessions: [{ session: "asia", count: 0 }, { session: "europe", count: 0 }, { session: "us", count: 0 }, { session: "late_us", count: 0 }],
+      },
+    }),
+  );
   // #325: the flow state (shadow): a short would read against, a long neutral
   await page.route("**/api/flow-state", (route) =>
     route.fulfill({
@@ -412,6 +424,9 @@ export async function fakeServer(
   );
   // #350: the macro panes, every source waiting, unless a test routes its own (a later route wins)
   await page.route("**/api/macro?*", (route) => route.fulfill({ json: macroWaiting() }));
+  // #370: the page's session token for the guarded writes (the cases, the test-mode switch),
+  // unless a test routes its own (a later route wins)
+  await page.route("**/api/manual/session", (route) => route.fulfill({ json: { token: SESSION_TOKEN } }));
   // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
   await page.route("**/api/settings/trading-mode", (route) =>
     route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),
