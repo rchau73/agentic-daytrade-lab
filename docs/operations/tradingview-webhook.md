@@ -53,6 +53,8 @@ For IBIT and FBTC, keep the chart on the **regular session** (not extended hours
 
 The yields and the DXY trade almost 24 hours on weekdays. VIX, IBIT and FBTC trade in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
 
+**On the monitor** (#350, the macro panes under the 5 min chart): nothing to switch on. A pane reads `tv/<SYMBOL>/` at each poll (once a minute), so its bars appear by themselves once its alert sends the first one. Until then the yields and ETF panes say "waiting for TradingView alerts", VIX shows UVXY labelled "UVXY (VIX proxy)", and DXY shows the synthetic DXY labelled "synthetic". Once alerts arrive, the real DXY and VIX replace their fallbacks while they are fresh; after 15 minutes without a bar in open hours, the pane goes back to the fallback.
+
 ## When something is wrong
 
 | You see | Why | What to do |

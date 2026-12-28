@@ -67,7 +67,10 @@ describe("the Overview's default layouts: the Cockpit (#347)", () => {
       expect(five.w).toBeGreaterThan(thirty.w);
       expect(dom.w).toBe(3);
       // every column as tall as the 5 min chart
-      for (const bottom of [flow, dom, small]) expect(bottom.y + bottom.h).toBe(rowsOf(layout));
+      for (const bottom of [flow, dom, small]) expect(bottom.y + bottom.h).toBe(five.y + five.h);
+      // #350: the macro panes under the 5 min chart, as wide as it (their time axes line up)
+      expect(at(layout, "macro")).toMatchObject({ x: five.x, y: five.y + five.h, w: five.w });
+      expect(rowsOf(layout)).toBe(at(layout, "macro").y + at(layout, "macro").h);
     }
   });
 
@@ -219,6 +222,19 @@ describe("migrating a saved layout after a deploy (#218)", () => {
     save(defaultLayouts()["3xl"].filter((i) => i.id !== "flow"));
     expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
     expect(after.map((i) => i.id)).toEqual(PANELS.map((p) => p.id));
+  });
+
+  it("adds the macro panes (#350) under the 5 min chart to a Cockpit layout saved before them", () => {
+    // Given the owner's Cockpit layout from before #350 (the same version: no bump), the 5 min
+    // chart made taller
+    const before = defaultLayouts()["3xl"]
+      .filter((i) => i.id !== "macro")
+      .map((i) => (i.id === "chart5m" ? { ...i, h: 30 } : i));
+    save(before);
+    const after = loadLayouts(storage)["3xl"];
+    sound(after);
+    for (const i of before) expect(at(after, i.id)).toEqual(i);
+    expect(at(after, "macro")).toEqual({ id: "macro", x: 0, y: 30, w: 10, h: 22 });
   });
 
   it("drops a panel this deploy no longer has", () => {

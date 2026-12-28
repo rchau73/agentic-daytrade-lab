@@ -122,6 +122,12 @@ def main(argv: list[str] | None = None) -> int:
         level_memory_dir,
     )
     from agentic_daytrade_lab.monitor.levels import Levels
+    from agentic_daytrade_lab.monitor.macro import (
+        DvolFeed,
+        MacroReader,
+        MacroService,
+        deribit_dvol_minutes,
+    )
     from agentic_daytrade_lab.monitor.manual import ManualPage
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
     from agentic_daytrade_lab.monitor.performance import Performance
@@ -221,6 +227,10 @@ def main(argv: list[str] | None = None) -> int:
         replay=BookTapeReader(FlowStore(root), asset, instrument),  # the playback's DOM (#330)
         level_memory=LevelMemoryReader(  # the DOM's level memory (#348), read only
             Stores(root, asset, instrument), BotJournal(journal_root, asset), memory
+        ),
+        # the macro panes (#350): tv/ and xmarkets/ read only, DVOL from Deribit's public API
+        macro=MacroService(
+            MacroReader(root), DvolFeed(deribit_dvol_minutes(httpx.AsyncClient(timeout=10), asset))
         ),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
