@@ -103,6 +103,8 @@ export interface ChartProbe {
   /** Many pixels from one screenshot (a screenshot is the whole chart: one per pixel is slow). */
   pixels(points: readonly (readonly [number, number])[]): number[][];
   paneWidth(): number;
+  /** The last candle drawn and the visible time range's end (the playback follows them). */
+  drawn(): { last: number | null; visibleTo: number | null };
   /** The chart's drawn size in px (#156: it follows its panel). */
   size(): { width: number; height: number };
   levels(): LevelsModel;
@@ -287,6 +289,9 @@ export class ChartController {
         secondsVisible: setup.seconds,
         rightOffset: EDGE_OFFSET,
         tickMarkFormatter: tickMark,
+        // #322: a review's bars keep their places while it plays (they fill the window, as from
+        // the start); live, a new bar moves the chart on when the last bar is in sight.
+        shiftVisibleRangeOnNewBar: !setup.review,
       },
     });
 
@@ -527,6 +532,11 @@ export class ChartController {
       pixel: (x, y) => this.pixelsAt([[x, y]])[0] ?? [],
       pixels: (points) => this.pixelsAt(points),
       paneWidth: () => this.chart.paneSize(PRICE_PANE).width,
+      drawn: () => {
+        const last = this.candles.data().at(-1);
+        const range = this.chart.timeScale().getVisibleRange();
+        return { last: last ? (last.time as number) : null, visibleTo: range ? (range.to as number) : null };
+      },
       size: () => {
         const host = this.chart.chartElement();
         return { width: host.clientWidth, height: host.clientHeight };
@@ -669,7 +679,12 @@ export class ChartController {
     }
     // #218: a full redraw after the chart was framed (a reconnect reloads the history) keeps the
     // zoom the owner had.
-    const kept = full && this.framed ? this.currentView() : null;
+    // A review keeps its bars where they are (#322): its bars always start at the window's start,
+    // so the same logical range after a seek leaves the bars after `t` as empty space that the
+    // playback fills, as it does from the start. Following the last bar instead would pin it at
+    // the right edge, where each new 30 s bar moves the picture by under a pixel: it looks frozen.
+    const reviewRange = full && this.framed && this.setup.review ? this.chart.timeScale().getVisibleLogicalRange() : null;
+    const kept = full && this.framed && !this.setup.review ? this.currentView() : null;
     if (full) {
       const points = series.bars.map(toPoint);
       this.candles.setData(points.map((p) => p.candle));
@@ -699,6 +714,8 @@ export class ChartController {
       else this.frameDefault();
     } else if (kept) {
       this.applyView(kept);
+    } else if (reviewRange) {
+      this.chart.timeScale().setVisibleLogicalRange(reviewRange);
     }
   }
 

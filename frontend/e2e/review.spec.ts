@@ -185,3 +185,59 @@ test("Scenario: the DOM and the tape follow the playback (#330)", async ({ page 
   await expect(page.getByTestId("flow-replay-notice")).toHaveCount(0);
   await expect(page.getByTestId("flow-live-notice")).toHaveCount(0);
 });
+
+test("Scenario: play after a seek back moves the charts on, not only the tape", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/trade-review?*", (route) => route.fulfill({ json: REVIEW }));
+  await page.goto("/?trade=5992083&date=2026-12-18&test");
+  await expect(page.getByTestId("playback-time")).toHaveText("10:50:01 BRT");
+  const drawn = (tf: string) => page.evaluate((name) => window.__adlCharts?.[name]?.drawn() ?? null, tf);
+  // Given I drag the timeline back to 10:15 BRT
+  await page.getByTestId("playback-prev-event").click();
+  await page.getByTestId("playback-prev-event").click();
+  await expect(page.getByTestId("playback-time")).toHaveText("10:15:00 BRT");
+  const before = (await drawn("30s"))!;
+  // When I press play at 20×
+  await page.getByTestId("playback-speed-20").click();
+  await page.getByTestId("playback-play").click();
+  // Then the 30 s chart draws new candles as the time moves on
+  await expect.poll(async () => (await drawn("30s"))?.last ?? 0, { timeout: 10_000 }).toBeGreaterThan(before.last ?? 0);
+  const after = (await drawn("30s"))!;
+  expect(after.visibleTo ?? 0).toBeGreaterThanOrEqual(after.last ?? 0);
+});
+
+test("Scenario: drag the timeline back, then play: the chart moves on (not frozen)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/trade-review?*", (route) => route.fulfill({ json: REVIEW }));
+  await page.goto("/?trade=5992083&date=2026-12-18&test");
+  await expect(page.getByTestId("playback-time")).toHaveText("10:50:01 BRT");
+  const chart = (tf: string) => page.evaluate((name) => window.__adlCharts?.[name] ?? null, tf);
+  const lastX = (tf: string) =>
+    page.evaluate((name) => {
+      const probe = window.__adlCharts?.[name];
+      const last = probe?.drawn().last ?? null;
+      if (!probe || last === null) return null;
+      const view = probe.view();
+      return { last, x: probe.point(last, 98_600)?.x ?? null, spacing: view?.barSpacing ?? null };
+    }, tf);
+  expect(await chart("30s")).not.toBeNull();
+  // Given I drag the timeline back to about 10:06 BRT
+  const box = (await page.getByTestId("playback-scrubber").boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width - 2, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) await page.mouse.move(box.x + box.width - 2 - (i * box.width * 0.4) / 20, y);
+  await page.mouse.up();
+  const before = (await lastX("30s"))!;
+  expect(before.x).not.toBeNull();
+  // When I press play at 20×
+  await page.getByTestId("playback-speed-20").click();
+  await page.getByTestId("playback-play").click();
+  // Then new 30 s candles are drawn, and the last one moves to the right on the screen (the bars
+  // keep their places; the chart is not pinned to its right edge)
+  await expect.poll(async () => (await lastX("30s"))?.last ?? 0, { timeout: 10_000 }).toBeGreaterThan(before.last + 60);
+  const after = (await lastX("30s"))!;
+  expect(after.x! - before.x!).toBeGreaterThan(2 * (before.spacing ?? 1));
+});
