@@ -9,20 +9,30 @@ trades from Deribit (`add`) and asks it a few times a second what changed (`drai
 - The forming candle of each timeframe is sent with its indicators, so the chart moves with each
   trade. The bot never reads these: it decides on closed candles only.
 - The indicators are `data/indicators.py`'s, never recomputed here or in the browser.
+- A lost feed is drawn as missing (#369), by `data/candle_recorder.py`'s rule (#294): Deribit
+  numbers an instrument's trades (`trade_seq`) with no holes, so a trade more than one past the
+  last says trades were missed between the two. The buckets between them get no candle (never a
+  flat filler); a quiet market, whose sequence goes on with no hole, still gets its no-trade
+  candles at the previous close. At start the stored candles are taken as the recorder wrote
+  them, gaps included, and a no-trade candle after them only when the trades read say the
+  sequence went on.
 """
 
 import bisect
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 from agentic_daytrade_lab.data.candles import (
     Candle,
     Trade,
+    Window,
     aggregate,
     bucket_start,
     build_candles,
     flat_gap,
+    overlaps,
 )
 from agentic_daytrade_lab.data.indicators import (
     EMA_PERIOD,
@@ -69,10 +79,6 @@ WARM_UP = 10 * max(EMA_PERIOD, SMA_PERIOD, RSI_PERIOD)
 """Closed candles given to the forming candle's indicators besides its session (VWAP): enough
 for the EMA and RSI to forget where they started (a 1e-7 difference at most)."""
 
-MAX_FLAT_GAP = timedelta(minutes=5)
-"""At start, a gap between the stored candles and the trades read since is filled with no-trade
-candles only up to this long; a longer one (the history cap) is left as a gap."""
-
 MarketUpdate = CandleMessage | IndicatorMessage
 
 
@@ -95,6 +101,9 @@ class Market:
         self._forming: list[Trade] = []
         self._forming_start: datetime | None = None
         self._last_seq = last_seq
+        self._last_time: datetime | None = None
+        self._missing: list[Window] = []
+        """The times the feed was lost (#369): no no-trade candle is made there."""
         self._dirty = False
         self._pending: list[MarketUpdate] = []
         self._closed: dict[Timeframe, list[Candle]] = {}
@@ -109,10 +118,14 @@ class Market:
 
     def add(self, trade: Trade) -> None:
         """One trade from the stream. Repeats (by sequence) and trades for a closed candle are
-        dropped: a closed candle never changes."""
+        dropped: a closed candle never changes. A hole in the sequence (#369), or the first
+        sequence seen after stored candles with none known, opens a missing window."""
         if trade.seq and trade.seq <= self._last_seq:
             return
+        if trade.seq and (self._last_seq or self._closed30) and trade.seq != self._last_seq + 1:
+            self._lost(trade.time)
         self._last_seq = max(self._last_seq, trade.seq)
+        self._last_time = trade.time
         start = bucket_start(trade.time, THIRTY_S)
         if self._closed30 and start < self._closed30[-1].end:
             return
@@ -173,6 +186,13 @@ class Market:
 
     # --- inside ------------------------------------------------------------------------------
 
+    def _lost(self, until: datetime) -> None:
+        """Trades were missed from the last known trade (else the last closed candle's end)
+        until `until`: those buckets stay missing."""
+        start = self._last_time or (self._closed30[-1].end if self._closed30 else until)
+        if start < until:
+            self._missing.append((start, until))
+
     def _close(self) -> None:
         """Close the forming 30 s candle, and every bigger candle it was the last part of."""
         start, trades = self._forming_start, self._forming
@@ -182,10 +202,13 @@ class Market:
         built = build_candles(trades, THIRTY_S, now=start + THIRTY_S)
         if not built:  # only off-book trades: they set no price
             return
-        new = flat_gap(self._closed30[-1], built[0].start) if self._closed30 else []
+        quiet = flat_gap(self._closed30[-1], built[0].start) if self._closed30 else []
+        new = [c for c in quiet if not overlaps(c, self._missing)]  # #369: a lost feed is missing
         new.extend(built)
         self._closed30.extend(new)
         self._closed30 = _since(self._closed30, self._closed30[-1].end - KEEP)
+        first = self._closed30[0].start
+        self._missing = [w for w in self._missing if w[1] > first]  # bounded by KEEP
         self._dirty = True
         for tf, interval in TIMEFRAMES.items():
             if any(c.end == bucket_start(c.end, interval) for c in new):
@@ -308,14 +331,31 @@ def seed(
     """The history a `Market` starts from: stored 30 s candles, then the candles built from the
     trades read since the last of them (the gap until now), and the trades of the bucket still
     forming, which go through `Market.add`. Also the last trade sequence, so the live stream's
-    repeats are skipped."""
+    repeats are skipped.
+
+    #369: the stored candles are the recorder's, gaps included: none is filled here. After
+    them, a bucket with no trade becomes a no-trade candle only where the trades read say the
+    sequence went on (`_holes`); elsewhere it stays missing."""
     closed = sorted(stored, key=lambda c: c.start)
     forming_start = bucket_start(now, THIRTY_S)
     after = closed[-1].end if closed else None
     gap = [t for t in trades if after is None or t.time >= after]
-    built = build_candles(gap, THIRTY_S, now=forming_start)
-    if closed and built and built[0].start - closed[-1].end <= MAX_FLAT_GAP:
-        closed.extend(flat_gap(closed[-1], built[0].start))
+    missing = _holes(trades, after, gap)
+    built = build_candles(gap, THIRTY_S, now=forming_start, missing=missing)
+    if closed and built:
+        quiet = flat_gap(closed[-1], built[0].start)
+        closed.extend(c for c in quiet if not overlaps(c, missing))
     closed.extend(built)
     forming = [t for t in gap if t.time >= forming_start]
     return closed, forming, max((t.seq for t in trades), default=0)
+
+
+def _holes(trades: Sequence[Trade], after: datetime | None, gap: Sequence[Trade]) -> list[Window]:
+    """Where the trades read do not say the sequence went on: between two trades whose
+    `trade_seq` jumps, and from the stored candles' end (`after`) to the first trade after it
+    when no trade before it is known (the history read from that end, or capped)."""
+    known = sorted((t for t in trades if t.seq), key=lambda t: t.seq)
+    out: list[Window] = [(a.time, b.time) for a, b in pairwise(known) if b.seq != a.seq + 1]
+    if after is not None and gap and not any(t.time < after for t in known):
+        out.append((after, gap[0].time))
+    return out
