@@ -8,6 +8,8 @@ WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+# #372: the Help page bundles the guide's chapters (frontend/src/lib/guideFiles.ts: ../docs/guide)
+COPY docs/guide /docs/guide
 RUN npm run build
 
 FROM python:3.13-slim AS build

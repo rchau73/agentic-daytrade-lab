@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 import { fakeServer } from "./fixtures";
 
 // #227 (PRD C12): the owner switches the bot to test mode from the top bar; the page asks first,
-// saying what changes, and then shows TEST MODE in words on every page.
-test("switching to test asks first, states the consequence, then shows the TEST MODE banner", async ({ page }) => {
+// saying what changes, and then shows TEST · NOT COUNTED in words on every page (#372: the words).
+test("switching to test asks first, states the consequence, then shows the TEST · NOT COUNTED banner", async ({ page }) => {
   await fakeServer(page);
   const posted: unknown[] = [];
   await page.route("**/api/settings/trading-mode", async (route) => {
@@ -24,14 +24,17 @@ test("switching to test asks first, states the consequence, then shows the TEST 
   await expect(page.getByTestId("test-mode-banner")).toHaveCount(0);
   await expect(page.getByTestId("day-pnl")).toHaveAttribute("aria-label", "Day P&L · counted only");
 
+  await expect(page.getByTestId("trading-mode-toggle")).toHaveText("Switch to test (not counted)…");
   await page.getByTestId("trading-mode-toggle").click();
   const ask = page.getByRole("alertdialog");
   await expect(ask).toContainText("New trades will not count in your metrics; the open trade keeps its mode.");
   expect(posted).toEqual([]); // nothing written before the owner confirms
   await page.getByTestId("trading-mode-yes").click();
 
-  await expect(page.getByTestId("trading-mode-label")).toHaveText("TEST mode");
-  await expect(page.getByTestId("test-mode-banner")).toContainText("TEST MODE");
-  await expect(page.getByTestId("chip-auto-text")).toContainText("TEST");
+  await expect(page.getByTestId("trading-mode-label")).toHaveText("Test · not counted");
+  await expect(page.getByTestId("test-mode-banner")).toContainText("TEST · NOT COUNTED");
+  await expect(page.getByTestId("test-mode-banner")).toContainText("— real testnet orders that count in no book or limit");
+  await expect(page.getByTestId("chip-auto-text")).toContainText("Test · not counted");
+  await expect(page.getByTestId("trading-mode-toggle")).toHaveText("Switch to counted…");
   expect(posted).toEqual([{ mode: "test" }]);
 });

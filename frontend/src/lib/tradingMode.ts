@@ -2,6 +2,8 @@
 // monitor (`POST /api/settings/trading-mode`) and reread by the bot every minute. A trade's mode
 // is fixed when it opens: the open trade keeps its mode. Test trades count in no metric, book,
 // tile or analyst result, and have their own limits on the same B (-0.5 % a day, -1.5 % a week).
+// #372 (owner, 2026-12-28): the screen says "Test · not counted", so it never reads as paper
+// trading: test trades are real testnet orders. Words only: the stored value stays `test`.
 import type { PerformanceTest, TradingMode, TradingModeView } from "../schema";
 import { formatPnlBtc, formatPnlUsd } from "./account";
 
@@ -10,22 +12,22 @@ export const MODE_API = "/api/settings/trading-mode";
 export const MODE_REFRESH_MS = 30_000;
 const DASH = "–";
 
-export const MODE_LABEL: Record<TradingMode, string> = { counted: "Counted", test: "TEST" };
+export const MODE_LABEL: Record<TradingMode, string> = { counted: "Counted", test: "Test · not counted" };
 
 /** The confirmation before the switch changes: what it does, in the owner's words (#227). */
 export function consequence(to: TradingMode): { title: string; text: string; confirm: string } {
   if (to === "test") {
     return {
-      title: "Switch to TEST mode?",
+      title: "Switch to test (not counted)?",
       text:
         "New trades will not count in your metrics; the open trade keeps its mode. " +
         "Test trades still send real testnet orders, count in no book, tile, win rate, analyst result or C3–C5, " +
         "and stop at their own limits: −0.5 % of B a day, −1.5 % of B a week. The bot applies it within a minute.",
-      confirm: "Switch to test",
+      confirm: "Switch to test (not counted)",
     };
   }
   return {
-    title: "Switch back to COUNTED mode?",
+    title: "Switch back to counted?",
     text:
       "New trades will count in your metrics and in C3–C5 again; the open trade keeps its mode. " +
       "The bot applies it within a minute.",
@@ -34,8 +36,9 @@ export function consequence(to: TradingMode): { title: string; text: string; con
 }
 
 /** The banner while the switch says test: text and colour, never colour alone. */
+export const BANNER_TITLE = "TEST · NOT COUNTED";
 export const BANNER =
-  "TEST MODE · new trades are test trades: they count in no metric (books, tiles, win rate, analyst) and stop at their own limits, −0.5 % of B a day, −1.5 % a week.";
+  "real testnet orders that count in no book or limit: new trades are in no metric (books, tiles, win rate, analyst) or C3–C5, and stop at their own test limits, −0.5 % of B a day, −1.5 % a week.";
 
 /** The top bar's switch, in words: the mode and since when. */
 export function switchView(view: TradingModeView | null): { label: string; detail: string; next: TradingMode } {
@@ -47,7 +50,7 @@ export function switchView(view: TradingModeView | null): { label: string; detai
       : view.mode === "test"
         ? `new trades are test trades${since}`
         : `new trades count${since}`;
-  return { label: view.mode === "test" ? "TEST mode" : "Counted mode", detail, next: view.mode === "test" ? "counted" : "test" };
+  return { label: view.mode === "test" ? MODE_LABEL.test : "Counted mode", detail, next: view.mode === "test" ? "counted" : "test" };
 }
 
 /** The Test panel's figures (#227), in words. */

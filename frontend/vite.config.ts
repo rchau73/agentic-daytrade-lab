@@ -9,6 +9,8 @@ const server = process.env.ADL_MONITOR_URL ?? "http://127.0.0.1:8000";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    // #372: the Help page bundles ../docs/guide (lib/guideFiles.ts); the dev server may read it
+    fs: { allow: [".", "../docs/guide"] },
     proxy: {
       "/api": server,
       "/ws": { target: server.replace(/^http/, "ws"), ws: true },

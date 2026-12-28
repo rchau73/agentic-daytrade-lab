@@ -1,0 +1,74 @@
+---
+id: the-screen
+title: The screen
+covers:
+  - frontend/src/components/StatusStrip.tsx
+  - frontend/src/lib/strip.ts
+  - frontend/src/lib/status.ts
+  - frontend/src/lib/openTrade.ts
+  - frontend/src/components/MacroPanel.tsx
+  - frontend/src/lib/layers.ts
+checked: 2026-12-28
+---
+
+# 01 · The screen {#the-screen}
+
+The Overview is the live page. At the top is the status strip; under it are the charts, the Flow card, the DOM and the two tapes.
+
+## The status strip {#status-strip}
+
+One row of chips at the top of the Overview. Click a chip for the full story in a popover. Esc or a click outside closes it.
+
+### BTC-PERPETUAL · Live {#stream}
+
+The stream from Deribit through our server. "Stream lost" with an amber dot means the page is reconnecting.
+
+### Auto · mode {#auto-mode}
+
+For example "Auto on · Counted". Amber means paused. Red means the kill switch is set. A dashed pink border means the mode is "Test · not counted".
+Chapter 02 explains it: [The Auto chip](/help/auto-test-paused#auto-chip).
+
+### Day P&L {#day-pnl}
+
+Today's counted result in BTC (the UTC day). Beside it is the progress to the day target (+1 % of B) or to the daily drawdown limit (−0.5 % of B).
+"⚠" appears from 75 % of the drawdown. Losses are shown as large as gains.
+The popover adds the week. Test trades and manual trades are not in these figures.
+
+### Balance {#balance}
+
+The testnet margin balance in USD. The popover shows B and its DVOL band.
+"½ size" appears on quiet days: weekends, NYSE holidays and 24 Dec – 1 Jan. On those days a slice is half as big.
+
+### Gamma · 0DTE {#gamma}
+
+The dealers' gamma regime from today's options walls, with the flip price.
+▲ Positive: the ranges tend to hold. ▼ Negative: moves run, and ranges break more easily. ◆ Neutral: little dealer gamma near the price.
+
+### Bot trade {#bot-trade}
+
+"Flat", or for example "Long 3/5 · avg 94,180.0 · +7.1 bp": 3 of at most 5 slices open, the average entry, and the move in basis points.
+The chip's name becomes "Bot trade · manual open" while you hold a manual trade.
+
+### Data · C10 {#data}
+
+"✓ All fresh · oldest 0.4 s", or the stale feed named in red, for example "× Walls 3 min".
+The limits: 30 s candles 45 s, walls 2 min, flow 1 s. With a stale feed the bot takes no entry (C10).
+
+### Layers ▾ {#layers}
+
+What the charts draw: walls, averages, shadow marks, your cases and more. Three presets: "Trading", "Walls only" and "Review". Your choice is saved on this device.
+
+## Exit names {#exits}
+
+- X1 EMA 9 · X2 SMA 20 · X3 VWAP.
+- X4: the previous swing high (the swing low for a short).
+- X5: the next wall range. X5-edge is its near edge, X5-wall its middle, X5 its far edge.
+- X6: the same three levels of the range after it.
+
+An exit rests on the exchange and fills on touch. The levels are read again at each 5-minute close.
+On the trade card, "Exit 1 · X5-edge 48,144.0 · 20 % resting" means exit number 1, resting at the X5-edge level. The number is not the level.
+
+## Macro panes {#macro}
+
+Under the 5-minute chart: DVOL, VIX, DXY, the US yields and the ETF volume.
+Each shows its last value, its 30-minute change, its correlation ρ with BTC over 24 h, and its source. Context, not a signal.

@@ -1,0 +1,103 @@
+---
+id: reading-flow
+title: Reading flow on the T&T and the DOM
+covers:
+  - frontend/src/components/Tape.tsx
+  - frontend/src/lib/cockpitTape.ts
+  - frontend/src/components/FlowCard.tsx
+  - frontend/src/lib/flowCard.ts
+  - frontend/src/lib/flowState.ts
+  - frontend/src/components/BookColumn.tsx
+  - frontend/src/lib/averages.ts
+  - frontend/src/lib/levelMemory.ts
+checked: 2026-12-28
+---
+
+# 04 · Reading flow on the T&T and the DOM {#reading-flow}
+
+The bot enters only with the flow on its side. You should too.
+
+## Two tapes {#tapes}
+
+Each row is one aggressive order: the fills of one millisecond and one side make one row.
+▲ on green means a buyer paid the ask. ▼ on red means a seller hit the bid. Read the colours first.
+Your tape choices are remembered on this device only.
+
+### T&T · big players {#big-players}
+
+Orders of at least your minimum: 1, 2, 5, 10 or 20 BTC, chosen in the header.
+The size's colour: orange ≥ 10, purple ≥ 20, blue ≥ 50, yellow ≥ 100 BTC. Under 10 BTC it is white.
+Block trades show on this tape only, and they count in no aggression figure.
+
+### T&T · flow {#flow-tape}
+
+The noise out: orders in your band, by default from 0.1 to under 1 BTC.
+Both bounds are yours. A quiet Asia session suits 0.1–1; US hours may need 0.5–5.
+
+### The pulse {#pulse}
+
+Under the flow tape: 60 cells, one a second. Each is green or red by that second's net aggression in the band.
+
+## The Flow card {#flow-card}
+
+The card shows the flow state, the aggression, the bot's gate and the big players' net.
+
+### Aggression {#aggression}
+
+"Buy 1.52× sell": which side leads the decayed aggression, and by how much.
+
+### The gate {#gate}
+
+"Gate 1.2× met · buy" is the bot's entry gate: one side's decayed aggression is at least 1.2 × the other's.
+"Gate 1.2× not met" means no entry, and a working entry is cancelled.
+The card reads the gate's ratio from the bot. It does not check a net minimum (the bot's is 0 today).
+
+### Big players' net {#big-net}
+
+"Big players ≥ 1 BTC · 5 min: net +5.50 BTC": the big players' net over the last 5 minutes.
+
+### The flow state {#flow-state}
+
+Long or Short: For · Neutral · Turning · Against.
+It runs in shadow: it is journaled, but no order reads it. Your flow labels are what it will be judged against.
+
+## The DOM {#dom}
+
+The columns: Bid | Price | Ask | memory mark. ◀ marks the last price. Levels of 25 BTC or more are bold.
+"Group by" sets the row size in USD.
+
+### Averages on the ladder {#averages}
+
+EMA 9 (green), SMA 20 (yellow) and VWAP (white) sit on their rows. They come from the last closed 5-minute candle.
+An average outside the ladder is pinned above or below it, with its distance.
+
+### Level memory {#memory}
+
+What each level did before, kept for 5 days:
+⊠ absorbed · ↺ delta turned · S defended (R for a resistance) · ◇ iceberg? · ⇣ pulled.
+Click a mark for its line, for example "Revisited once since: held."
+
+## The method: DOM, then T&T, then decide {#method}
+
+The owner's method, in one line: **the DOM indicates the trend and suggests the flow. The T&T validates the suggestion: the aggression must confirm the reading. Then a decision must be made.**
+
+1. **DOM: the suggestion.** Read where the book is heavier, where liquidity is created or pulled (⇣), and where it absorbs (⊠). That suggests a direction.
+2. **T&T: the confirmation.** Check that the aggressive orders, market buys or sells on the big players' tape and on the flow tape, push in that same direction and grow: more and bigger rows of that colour, the pulse filling, the ratio rising. **No confirmation, no trade.**
+3. **Decide.** Enter, wait or stand aside, within the playbook's rules.
+
+Absorption reads both ways: one side hits hard and the price does not move while the passive side refills. At your level, in your favour, it is good. Against your trade, it is a warning.
+
+What the bot does today: its live entry gate reads the T&T's aggression (the Flow card's "Gate 1.2×"). The DOM side is read by the flow state, in shadow, and is recorded for the models. The rules are in the PRD, E4 §3 and the M3 study ([PRD](https://github.com/rchau73/agentic-daytrade-lab/blob/main/docs/product/PRD.md)); this guide only explains them.
+
+### The two tapes' jobs {#tape-jobs}
+
+A hypothesis the owner trades by (the authority is the PRD, E4 §3, and the decision "DOM suggests, T&T confirms" of 2026-12-28, [PR #377](https://github.com/rchau73/agentic-daytrade-lab/pull/377)):
+
+1. **T&T · big players**: the larger prints (the 1, 5 and 10 BTC tiers and up), the institutional or "smart money" aggression. It matters most for strong moves. It should turn quickly: red in a selling trend, green in a buying trend.
+2. **T&T · flow**: the smaller prints. It confirms the current trend while you are in a trade.
+3. **Both agree, and the DOM "runs like crazy"** (levels pulled or eaten fast): this usually marks a breakout, and its direction.
+4. **The same combination can mark a reversal.** When it is strong and against your open trade, it is a signal to get out, not to wait for the stop. The PRD's "Flow against" (E4 §4) says it for the playbook. The bot's own exit on reversal ([decision 2026-12-23](https://github.com/rchau73/agentic-daytrade-lab/blob/main/docs/product/decisions/2026-12-23-exits-beyond-the-range.md)) runs in shadow today: it is journaled, but it does not close a live trade.
+
+## Stale data {#stale}
+
+If the Data chip is red for the flow (older than 1 s), do not read the tape. The bot does not.

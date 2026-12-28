@@ -99,7 +99,7 @@ def test_navigation_serves_the_page_on_its_routes(root: Path, tmp_path: Path) ->
     (static / "index.html").write_text("<!doctype html><title>monitor</title>")
     (static / "app.js").write_text("console.log(1)")
     with client_for(root, static) as client:
-        for path in ("/", "/detail", "/performance"):
+        for path in ("/", "/detail", "/performance", "/help", "/help/auto-test-paused"):
             response = client.get(path)
             assert response.status_code == 200 and "monitor" in response.text, path
         assert client.get("/app.js").text == "console.log(1)"

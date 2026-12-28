@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { BANNER, consequence, switchView } from "../lib/tradingMode";
+import { BANNER, BANNER_TITLE, consequence, switchView } from "../lib/tradingMode";
 import type { TradingModeState } from "../lib/useTradingMode";
 import type { TradingMode } from "../schema";
 
-/** The TEST MODE banner (#227): on every page while the switch says test. Text and colour, and a
- * striped border, so it never rests on colour alone. */
+/** The "TEST · NOT COUNTED" banner (#227; #372 its words): on every page while the switch says
+ * test. Text and colour, and a striped border, so it never rests on colour alone. */
 export function TestModeBanner({ mode }: { mode: TradingModeState }) {
   if (mode.view?.mode !== "test") return null;
   return (
@@ -13,8 +13,8 @@ export function TestModeBanner({ mode }: { mode: TradingModeState }) {
       className="flex flex-wrap items-center gap-x-2 rounded-[var(--radius-card)] border-2 border-dashed border-test bg-test/15 px-3 py-1.5 text-[13px]"
       data-testid="test-mode-banner"
     >
-      <strong className="rounded-sm bg-test px-1.5 text-[12px] tracking-wide text-bg">TEST MODE</strong>
-      <span>{BANNER.replace(/^TEST MODE · /, "")}</span>
+      <strong className="rounded-sm bg-test px-1.5 text-[12px] tracking-wide text-bg">{BANNER_TITLE}</strong>
+      <span>— {BANNER}</span>
     </div>
   );
 }
@@ -47,7 +47,7 @@ export function TradingModeSwitch({ mode }: { mode: TradingModeState }) {
           className="mt-1 min-h-[28px] rounded-full border border-line px-3 text-[12px] text-muted hover:text-text disabled:opacity-40"
           data-testid="trading-mode-toggle"
         >
-          {view.next === "test" ? "Switch to test…" : "Switch to counted…"}
+          {view.next === "test" ? "Switch to test (not counted)…" : "Switch to counted…"}
         </button>
       ) : (
         <div role="alertdialog" aria-labelledby="mode-ask-title" aria-describedby="mode-ask-text" className="mt-1 flex flex-col gap-1" data-testid="trading-mode-confirm">

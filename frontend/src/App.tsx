@@ -3,6 +3,7 @@ import { PriceChart } from "./chart/PriceChart";
 import { FlowCard } from "./components/FlowCard";
 import { MacroPanel } from "./components/MacroPanel";
 import { DetailPage } from "./components/DetailPage";
+import { HelpPage } from "./components/HelpPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
 import { ResearchPage } from "./components/ResearchPage";
@@ -29,7 +30,7 @@ import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flo
 import { useMediaQuery, useNow } from "./lib/hooks";
 import { applyPreset, type PresetId } from "./lib/layers";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
-import { navigate, useLocation } from "./lib/route";
+import { HELP_PATH, navigate, useLocation } from "./lib/route";
 import { useReview, type ReviewState } from "./lib/useReview";
 import { REVIEW_TIMEFRAMES, reviewDetail, reviewTitle } from "./lib/tradeReview";
 import type { ChartReview } from "./chart/PriceChart";
@@ -218,12 +219,29 @@ function ManualPosition({ desk, store }: { desk: ManualDesk; store: MarketStore 
   return <ManualPanels desk={desk} store={store} streamLive={streamLive} />;
 }
 
-/** The page (#154): the menu bar, then Overview, Detail, Performance, Research (#180) or Settings (#166) by the URL. The Overview
+/** #372: the `?` key opens Help from any page, except while typing in a field or in a dialog. */
+function useHelpKey() {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "?" || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      if (target?.closest("dialog, [role='dialog'], [role='alertdialog']")) return;
+      event.preventDefault();
+      navigate(HELP_PATH);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+/** The page (#154): the menu bar, then Overview, Detail, Performance, Research (#180), Settings (#166) or Help (#372) by the URL. The Overview
  * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches) and its
  * streams are as the owner left them on return. The market and account streams and the manual
  * desk are the page's (#347): the Performance page shows today's books and the manual position. */
 export function App() {
-  const { route, search } = useLocation();
+  const { route, search, path, hash } = useLocation();
+  useHelpKey();
   const breakpoint = useBreakpoint();
   const { layouts, onLayout, reset } = useLayouts();
   const cases = useCases(); // #203: the ★ on the charts and the list on the Research page
@@ -258,6 +276,7 @@ export function App() {
       )}
       {route === "research" && <ResearchPage search={search} cases={cases} />}
       {route === "settings" && <SettingsPage />}
+      {route === "help" && <HelpPage path={path} hash={hash} />}
     </div>
   );
 }

@@ -12,6 +12,13 @@ describe("the routes (#154)", () => {
     expect(routeOf("")).toBe("overview");
   });
 
+  it("#372: /help and /help/<chapter> are the Help page", () => {
+    expect(routeOf("/help")).toBe("help");
+    expect(routeOf("/help/")).toBe("help");
+    expect(routeOf("/help/auto-test-paused")).toBe("help");
+    expect(routeOf("/helpful")).toBe("overview");
+  });
+
   it("names the menu in its order", () => {
     expect(ROUTES.map((r) => r.label)).toEqual(["Overview", "Detail", "Performance", "Research", "Settings"]);
   });

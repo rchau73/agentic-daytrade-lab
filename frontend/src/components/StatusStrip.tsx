@@ -3,7 +3,8 @@
 // with the full story. The chips: the stream, Auto · mode, Day P&L, Balance, Gamma, the bot's
 // trade and the data's age (C10), then "Layers ▾". What moved to the Performance page (the
 // realized/open split, the BTC to the target and the drawdown, the BTC balance and B's sizing,
-// the books reset, the manual position) is in `TodayBooks.tsx`.
+// the books reset, the manual position) is in `TodayBooks.tsx`. #372: a "?" beside each chip opens
+// its help (on a phone, a "? Help" line inside the chip's popover instead).
 import { useCallback, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import {
   balanceView,
@@ -16,6 +17,7 @@ import {
   type MeterView,
   type RegimeTone,
 } from "../lib/account";
+import { useMediaQuery } from "../lib/hooks";
 import { autoView } from "../lib/manual";
 import type { ManualDesk } from "../lib/manualDesk";
 import type { MarketStore } from "../lib/market";
@@ -24,6 +26,8 @@ import { formatAge, type ChipState, type StreamView } from "../lib/status";
 import { balanceChip, dataChip, gammaChip, pnlChip, tradeChip } from "../lib/strip";
 import { switchView } from "../lib/tradingMode";
 import type { TradingModeState } from "../lib/useTradingMode";
+import { helpLink } from "../lib/guide";
+import { HelpLink, HelpText } from "./HelpLink";
 import { AutoSwitch } from "./Manual";
 import { OpenTradeCard } from "./OpenTradeCard";
 import { Popover } from "./Popover";
@@ -358,6 +362,7 @@ export function StatusStrip({
   const last = useSyncExternalStore(market.subscribe, () => market.get("30s").bars.at(-1)?.candle?.close ?? null);
   const latestWalls = useSyncExternalStore(market.subscribe, () => market.levels.walls.at(-1) ?? null);
   const [open, setOpen] = useState<ChipId | null>(null);
+  const wide = useMediaQuery("(min-width: 768px)"); // #372: on a phone the help is inside each popover
   const close = useCallback(() => setOpen(null), []);
   const opener = (id: ChipId) => () => setOpen(id);
 
@@ -387,6 +392,7 @@ export function StatusStrip({
           {stream.word}
         </span>
       </div>
+      {wide && <HelpLink to={helpLink("the-screen#stream")} name="the stream" className="-ml-1.5 inline-flex" />}
 
       <Popover
         open={open === "auto"}
@@ -407,8 +413,10 @@ export function StatusStrip({
         <div className="flex flex-col gap-2">
           <AutoSwitch desk={desk} store={market} />
           <TradingModeSwitch mode={mode} />
+          <HelpText to={helpLink("auto-test-paused#auto-chip")} name="Auto, Test and paused" />
         </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("auto-test-paused#auto-chip")} name="Auto · mode" className="-ml-1.5 inline-flex" />}
 
       <Popover
         open={open === "pnl"}
@@ -440,8 +448,12 @@ export function StatusStrip({
           <PnlMeter title="Day P&L · counted only" view={day} testId="day-pnl" />
           <PnlMeter title="Week P&L · counted only" view={weekMeter(account.account)} testId="week-pnl" />
           <PerformanceLink text="Realized and open, the BTC to the target and to the drawdown: Performance" />
+          <div className="md:hidden">
+            <HelpText to={helpLink("the-screen#day-pnl")} name="Day P&L" />
+          </div>
         </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("the-screen#day-pnl")} name="Day P&L" className="-ml-1.5 inline-flex" />}
 
       <Popover
         open={open === "balance"}
@@ -460,7 +472,11 @@ export function StatusStrip({
         }
       >
         <Balance store={account} />
+        <div className="md:hidden">
+          <HelpText to={helpLink("the-screen#balance")} name="Balance" />
+        </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("the-screen#balance")} name="Balance" className="-ml-1.5 inline-flex" />}
 
       <Popover
         open={open === "gamma"}
@@ -480,7 +496,11 @@ export function StatusStrip({
         }
       >
         <GammaDetails store={account} market={market} />
+        <div className="md:hidden">
+          <HelpText to={helpLink("the-screen#gamma")} name="Gamma · 0DTE" />
+        </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("the-screen#gamma")} name="Gamma · 0DTE" className="-ml-1.5 inline-flex" />}
 
       <Popover
         open={open === "trade"}
@@ -506,7 +526,11 @@ export function StatusStrip({
         }
       >
         <OpenTradeCard store={market} />
+        <div className="md:hidden">
+          <HelpText to={helpLink("the-screen#bot-trade")} name="Bot trade" />
+        </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("the-screen#bot-trade")} name="Bot trade" className="-ml-1.5 inline-flex" align="right" />}
 
       <Popover
         open={open === "data"}
@@ -528,7 +552,11 @@ export function StatusStrip({
         }
       >
         <DataAge view={view} />
+        <div className="md:hidden">
+          <HelpText to={helpLink("the-screen#data")} name="Data · C10" />
+        </div>
       </Popover>
+      {wide && <HelpLink to={helpLink("the-screen#data")} name="Data · C10" className="-ml-1.5 inline-flex" align="right" />}
 
       {view.disk && (
         <span
@@ -541,7 +569,10 @@ export function StatusStrip({
         </span>
       )}
 
-      <div className="ml-auto">{layers(open === "layers", opener("layers"), close)}</div>
+      <div className="ml-auto flex items-center">
+        {layers(open === "layers", opener("layers"), close)}
+        <HelpLink to={helpLink("the-screen#layers")} name="Layers" align="right" />
+      </div>
     </header>
   );
 }

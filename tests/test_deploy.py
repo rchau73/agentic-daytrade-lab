@@ -122,12 +122,22 @@ def test_the_build_context_excludes_secrets_and_local_state() -> None:
         "!src/",
         "!frontend/",
         "!docs/research/",  # the studies the analyst reads (#180): text, no secrets
+        "!docs/guide/",  # the Help guide's markdown, bundled into the page (#372): text, no secrets
     }
     for name in (".env", ".env.*", ".venv", "data/", ".git", ".claude/", ".adl/"):
         assert name in patterns
     # the page's sources only: a local build or node_modules never reaches the image
     for name in ("frontend/node_modules/", "frontend/dist/"):
         assert name in patterns
+
+
+def test_the_page_stage_gets_the_help_guide_before_the_build() -> None:
+    """#372: the page bundles `docs/guide/` (`frontend/src/lib/guideFiles.ts`, `../docs/guide` from
+    `/frontend`), so the page stage copies it to `/docs/guide` before `npm run build`."""
+    text = (ROOT / "Dockerfile").read_text()
+    page = text.split("FROM python:3.13-slim")[0]
+    assert "COPY docs/guide /docs/guide" in page
+    assert page.index("COPY docs/guide /docs/guide") < page.index("RUN npm run build")
 
 
 def test_the_dockerfile_installs_the_package_as_a_non_root_user() -> None:
