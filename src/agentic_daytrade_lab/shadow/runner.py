@@ -3,6 +3,7 @@
 `ShadowRunner(stores, journal, settings)` holds the stores (read only) and the journal: no order
 client, and nothing in this package imports one (`tests/test_shadow.py` checks both). The bot's
 loop calls `tick(now)` after its own work; a failure here is logged and never reaches the bot.
+A tick reads at most a few closes (`budget.py`, #290): a backlog goes on at the next ticks.
 
 Each **30-second close** the candle recorder wrote (once the flow recorder wrote its last second,
 or 2 s later, as the bot waits), in this order:
@@ -56,6 +57,7 @@ from agentic_daytrade_lab.data.indicators import Swing, known_swings, swings
 from agentic_daytrade_lab.data.store import SigmaStore
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.shadow import defended, ladder, simulator, sweep
+from agentic_daytrade_lab.shadow.budget import CloseBudget
 from agentic_daytrade_lab.shadow.defended import Level, Signal
 from agentic_daytrade_lab.shadow.ladder import LadderTrade
 from agentic_daytrade_lab.shadow.settings import DefendedSettings
@@ -118,6 +120,8 @@ class ShadowRunner:
         self._swings: list[Swing] = []
         self._candles_5m: list[Candle] = []
         self._day: DayContext | None = None
+        self.budget = CloseBudget()
+        """The closes one tick reads (#290): the oldest first, the rest at the next ticks."""
 
     # --- the clock --------------------------------------------------------------------------
 
@@ -134,15 +138,14 @@ class ShadowRunner:
         assert self.last_30s is not None
         if now < self.last_30s + THIRTY_S:
             return
-        found = self.stores.closed(THIRTY_S, self.last_30s, now)
+        found = self.stores.closed(THIRTY_S, self.last_30s, now)[: self.budget.max_closes]
         if not found:
             return
         flow_end = self.stores.flow_end()
         newest = found[-1].end
         if (flow_end is None or flow_end < newest) and now < newest + FLOW_WAIT:
             return  # its last second's flow is not written yet
-        for candle in found:
-            self.on_close(candle)
+        self.budget.run(found, self.on_close)
 
     def _start(self, now: datetime) -> None:
         resume = self._restore(now)
