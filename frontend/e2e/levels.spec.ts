@@ -70,16 +70,19 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
   expect(bars.length).toBeGreaterThan(3);
   // Then the candles are drawn over them: where a candle's body crosses the σ line and the band,
   // the pixel is the candle's own colour, not a blend
-  // (read in one call per list: a pixel read takes the chart's whole canvas, too slow one by one)
+  // (every pixel of a list from one screenshot: one screenshot a pixel timed out at #347's size)
   const SIDES = [[0, 0], [2, 0], [-2, 0], [2, -1], [2, 1], [-2, -1], [-2, 1]] as const;
   const samples = (times: number[]) =>
     page.evaluate(
-      ([times, price, sides]) =>
-        times.map((t) => {
-          const chart = window.__adlCharts?.["5m"];
-          const p = chart?.point(t, price) ?? null;
-          return p && chart ? sides.map(([dx, dy]) => chart.pixel(p.x + dx, p.y + dy)) : null;
-        }),
+      ([times, price, sides]) => {
+        const chart = window.__adlCharts?.["5m"];
+        if (!chart) return times.map(() => null);
+        const at = times.map((t) => chart.point(t, price));
+        const wanted = at.flatMap((p) => (p ? sides.map(([dx, dy]) => [p.x + dx, p.y + dy] as const) : []));
+        const read = chart.pixels(wanted);
+        let next = 0;
+        return at.map((p) => (p ? sides.map(() => read[next++]!) : null));
+      },
       [times, level, SIDES] as const,
     );
   const onBars = await samples(bars.map((c) => Date.parse(c.start) / 1000));

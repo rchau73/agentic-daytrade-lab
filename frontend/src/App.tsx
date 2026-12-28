@@ -16,7 +16,7 @@ import { ShadowLegend } from "./components/ShadowLegend";
 import { ShadowStrip } from "./components/ShadowStrip";
 import { StatusStrip } from "./components/StatusStrip";
 import { AggressionMeter, FlowTape, TapeTable } from "./components/Tape";
-import { bigChoice, FLOW_MAX, FLOW_MIN } from "./lib/cockpitTape";
+import { bandLabel, bigChoice, loadFlowBand, saveFlowBand, type FlowBand } from "./lib/cockpitTape";
 import { useEntryGate } from "./lib/entryGate";
 import { StreamBanner } from "./components/StreamStatus";
 import { TestModeBanner } from "./components/TestMode";
@@ -351,6 +351,12 @@ function Overview({
       return next;
     });
   }, []);
+  // #358: the flow tape's size band, held here so the phone's tab names it (#347)
+  const [flowBand, setFlowBand] = useState(() => loadFlowBand(window.localStorage));
+  const onFlowBand = useCallback((band: FlowBand) => {
+    saveFlowBand(window.localStorage, band);
+    setFlowBand(band);
+  }, []);
   const [flowSettings, setFlowSettings] = useState(() => loadFlowSettings(window.localStorage));
   const onFlowSetting = useCallback((change: Partial<FlowSettings>) => {
     setFlowSettings((current) => {
@@ -527,6 +533,8 @@ function Overview({
   const oneTape = (grip?: ReactNode) => (
     <FlowTape
       grip={grip}
+      band={flowBand}
+      onBand={onFlowBand}
       store={panelStore}
       testId="tape-small"
       rows={SMALL_ROWS}
@@ -682,7 +690,7 @@ function Overview({
             {chart("30s", true, "h-[420px]", manualMenu)}
             {flowCard()}
             <PhoneSwitch
-              labels={{ big: `≥ ${formatThreshold(bigChoice(filters.big))} BTC`, one: `${formatThreshold(FLOW_MIN)}–${formatThreshold(FLOW_MAX)} BTC` }}
+              labels={{ big: `≥ ${formatThreshold(bigChoice(filters.big))} BTC`, one: bandLabel(flowBand) }}
               panels={{
                 big: bigTape(),
                 one: oneTape(),

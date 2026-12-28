@@ -99,6 +99,8 @@ export interface ChartSetup {
 export interface ChartProbe {
   point(time: number, price: number): { x: number; y: number } | null;
   pixel(x: number, y: number): number[];
+  /** Many pixels from one screenshot (a screenshot is the whole chart: one per pixel is slow). */
+  pixels(points: readonly (readonly [number, number])[]): number[][];
   paneWidth(): number;
   /** The chart's drawn size in px (#156: it follows its panel). */
   size(): { width: number; height: number };
@@ -477,6 +479,16 @@ export class ChartController {
     if (this.framed) this.frameDefault();
   }
 
+  private pixelsAt(points: readonly (readonly [number, number])[]): number[][] {
+    const shot = this.chart.takeScreenshot();
+    const scale = shot.width / this.chart.chartElement().clientWidth;
+    const context = shot.getContext("2d");
+    return points.map(([x, y]) => {
+      const data = context?.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1);
+      return data ? [...data.data] : [];
+    });
+  }
+
   private probe(): ChartProbe {
     return {
       point: (time, price) => {
@@ -484,12 +496,8 @@ export class ChartController {
         const y = this.candles.priceToCoordinate(price);
         return x === null || y === null ? null : { x, y };
       },
-      pixel: (x, y) => {
-        const shot = this.chart.takeScreenshot();
-        const scale = shot.width / this.chart.chartElement().clientWidth;
-        const data = shot.getContext("2d")?.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1);
-        return data ? [...data.data] : [];
-      },
+      pixel: (x, y) => this.pixelsAt([[x, y]])[0] ?? [],
+      pixels: (points) => this.pixelsAt(points),
       paneWidth: () => this.chart.paneSize(PRICE_PANE).width,
       size: () => {
         const host = this.chart.chartElement();

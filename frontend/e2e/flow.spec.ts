@@ -94,6 +94,26 @@ test("Scenario: phone layout", async ({ page }) => {
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
 });
 
+test("phone: the flow tape's tab names the saved band (#358), and follows a change", async ({ page }) => {
+  await page.addInitScript(() => {
+    // once: a reload keeps what the owner chose
+    if (!window.localStorage.getItem("adl.monitor.flowBand.v1")) {
+      window.localStorage.setItem("adl.monitor.flowBand.v1", JSON.stringify({ min: 0.2, max: 2 }));
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fakeServer(page);
+  await page.goto("/");
+  await expect(page.getByRole("tab", { name: "0.1–1 BTC" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "0.2–2 BTC" }).click();
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.2–2 BTC");
+  // the owner widens the band in the tape's header: the tab follows, and it is remembered
+  await page.getByTestId("tape-small-max").selectOption("5");
+  await expect(page.getByRole("tab", { name: "0.2–5 BTC" })).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "0.2–5 BTC" })).toBeVisible();
+});
+
 test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped by 1 to 1000, 5 by default", async ({ page }) => {
   await open(page, 1600);
   const dom = await box(page, "dom");
