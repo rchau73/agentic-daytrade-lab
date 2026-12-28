@@ -68,8 +68,8 @@ flowchart TB
 **Known exceptions. Do not copy them.**
 - `trading/journal.py` appends lines to a file. The lines themselves are pure (`playbook.journal_line`, `entries.journal_line`); only the two `append` functions write.
 - `trading/entry_orders.py` imports `execution.client` and `execution.state`: it is an adapter that lives in `trading/` for history. New adapters go in `bot/`.
-- `bot/` imports a few readers from `monitor/` (`monitor/books.py`, `monitor/account.py`, `monitor/schema.py`). New shared readers go in `data/`.
-- `monitor/app.py` reads one summary file of `research/cross_asset.py` (`GET /api/research/markets`). Read only.
+- `bot/` imports a few readers from `monitor/` (`monitor/books.py`, `monitor/account.py`, `monitor/mode_ledger.py`, `monitor/schema.py`). New shared readers go in `data/`.
+- `monitor/app.py` and `monitor/cli.py` import `research/cross_asset.py` to read its summary (`GET /api/research/markets`). Read only.
 
 ## 3. Functional core, imperative shell
 
@@ -212,7 +212,7 @@ Do not over-apply SOLID. A pure function is already the simplest unit. Add a `Pr
 | A new indicator or data maths | `data/indicators.py` or a new `data/` module, pure | `bot/` |
 | A new recorder or store | `data/` (+ a health check in `data/health.py`, a service in `compose.yaml`) | `monitor/` |
 | Bot loop wiring, orders | `bot/`, `execution/` | `trading/` |
-| A hypothetical strategy | `shadow/` (journal only, `shadow: true`) | `bot/` order paths |
+| A hypothetical strategy | `shadow/` (journal only, `shadow: true`, follows the live trade: [for-ai-agents.md](for-ai-agents.md) §4) | `bot/` order paths |
 | A study or replay | `research/` + `docs/research/` | `bot/` |
 | A page or chart | `monitor/schema.py` + `monitor/app.py` + `frontend/` | the bot |
 | An SDLC agent step | `orchestrator/`, with a test that drives it with fake models | `bot/` |

@@ -9,8 +9,14 @@ npm ci
 npm run dev          # Vite with hot reload, talking to adl-monitor on :8000
 npm run build        # tsc -b, then the static files in dist/
 npm run typecheck && npm run lint && npm test    # vitest (add --maxWorkers=2 on the owner's machine)
-CI=1 npx playwright test --workers=2             # the browser tests (e2e/), against `vite preview`
+CI=1 npx playwright test --workers=2             # the browser tests (e2e/), against `vite preview` of dist/: build first
 ```
+
+The browser tests serve `dist/` on 127.0.0.1:4173 (`playwright.config.ts`). Without `CI=1` they reuse a server
+already on that port, which may be another worktree's build. If the port is taken, run with a temporary copy of
+the config on another port (`--config`) and delete it after; never stop a process you did not start.
+In a git worktree, symlink the main checkout's `node_modules` rather than installing again; `.gitignore` keeps
+the link out of commits.
 
 `src/schema.ts` is generated from `src/agentic_daytrade_lab/monitor/schema.py`
 (`python -m agentic_daytrade_lab.monitor.schema_ts`): never edit it by hand.

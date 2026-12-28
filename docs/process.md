@@ -9,8 +9,8 @@ Everything else (the UI, improvements, tests, backtests, studies, analyses, merg
 | Agent | Does on its own |
 |---|---|
 | **Product manager** | Writes stories from the epics and the PRD, links each one as a sub-issue of its epic, sets Priority (P0–P2) and Size, moves stories from Backlog to Ready, keeps a story with open dependencies in Backlog. |
-| **Developer** | Takes the top card in Ready, branches, builds with tests, opens the pull request. The free developer agents (`adl-develop`) do this with free models: at most 2 cards at once, each labelled `agent:free`; a card labelled `no-free-agent` (design work) is left to the others. |
-| **Reviewer** | Reviews the pull request. When CI is green and the review is clean, the agents merge it. |
+| **Developer** | Takes the top card in Ready, branches, builds with tests, opens the pull request. The free developer agents (`adl-develop`) do this with free models: at most 2 cards at once, each labelled `agent:free`; they take only cards labelled `story`, and a card labelled `no-free-agent` (design work) is left to the others (`orchestrator/board.py`, `next_cards`). A developer agent, free or a session's sub-agent, never merges, deploys or starts the bot. |
+| **Reviewer** | Reviews the pull request. When CI is green and the review is clean, the product manager (the main Claude session) merges it. |
 | **UX designer** | Designs and prototypes the monitor (E9) and publishes the prototype on the epic. |
 
 ## What waits for the owner
@@ -30,6 +30,8 @@ Everything else (the UI, improvements, tests, backtests, studies, analyses, merg
   The agent writes the question on the issue: what to decide, the options and its recommendation.
   The owner answers on the issue and moves the card back to Ready, and the agents pick it up again.
 - A story waiting for another story stays in Backlog with "Depends on #N" in its body. It is not Blocked, because no person is needed.
+
+**Labels** (`gh label list`): `epic` and `story`; `E1`–`E9` (the epic); `parked` (an epic not started: no stories); `agent:free` (a card a free agent holds) and `no-free-agent` (left to the others); `needs-human` (waits for the owner; `adl-poll` resumes the paused run when the owner replies and removes it); `rules-decided` (the story's body holds the owner's decided rule values: the plan review passes a step that uses exactly those numbers, `orchestrator/review.py`).
 
 ## The free developer agents (`adl-develop`)
 
@@ -84,7 +86,7 @@ Each result of a run moves the card:
 | CI failed or merge conflict (entry at `Gate`) | stays In review until the fix |
 | Pull request merged | Done |
 
-Story #14 connects the orchestrator to GitHub events, so these moves happen without a person.
+`adl-poll` (#14) connects the orchestrator to GitHub events, so these moves happen without a person.
 
 ## Deploying
 
@@ -93,12 +95,12 @@ CI builds the image on every pull request and pushes `ghcr.io/rchau73/agentic-da
 
 | What | Who may deploy it |
 |---|---|
-| The recorders (`recorder`, `walls`, `flow`, `retention`): public market data, no keys | Any agent: `scripts/deploy.sh up`, or `up --tag <sha>` to roll back |
-| The monitor (E9), read-only | Any agent, once it exists |
+| The recorders (`recorder`, `walls`, `flow`, `xmarkets`, `retention`, `markets`) and the nightly `books` and `analyst`: public market data, no trading key | The product manager: `scripts/deploy.sh up`, `up --tag <sha>` or `rollback`. Coding agents and sub-agents never deploy |
+| The monitor (E9): reads the stores; writes only the owner's settings, cases and manual command files | The product manager, with `up` |
 | The bot on **testnet** (it places orders) | The product manager (the main Claude session): deploys it, pauses it (`stop-bot`) before a deploy and starts it again (`start-bot`) afterwards, restoring the state it had. A bot the owner paused stays paused. Developer agents never deploy or start it (the owner, 2026-12-23) |
 | Anything that would trade on **mainnet** | **The owner only.** No mainnet trading key is configured |
 | Exchange API keys and other secrets | The owner, in `.env` on the host; never in the image, `compose.yaml`, a log or the repository |
 
-No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of any ranked wall range (ranks 1-3, #164), the bot has a trade open or the data is stale. An agent waits (`up --wait`) or reports. The product manager may use `--force` only with the account flat (read with the read-only key) and the bot paused, or to restore a bot that is down; the owner may always. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
-An agent that deploys checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
+No deploy while it matters (#124): `scripts/deploy.sh up` asks `adl-guard` before it restarts anything and refuses while the price is within one range width of any ranked wall range (ranks 1-3, #164), the bot has a trade open or the data is stale. The deployer waits (`up --wait`) or reports. The product manager may use `--force` only with the account flat (read with the read-only key) and the bot paused, or to restore a bot that is down; the owner may always. Building the image (`deploy.sh build`) is allowed at any time. Load-heavy work on the owner's machine (the coding benchmark, Ollama) runs only at night through `scripts/bench-night.sh`.
+The deployer checks `scripts/deploy.sh status` afterwards: every recorder healthy, or the reason written on the issue.
 Rollback is `scripts/deploy.sh rollback` (the image before the last deploy, kept as `:rollback-1`; `:rollback-2` is the one before) or `scripts/deploy.sh up --tag <an older sha>`; the data volume is never removed by the script, and it removes only this project's older images (#240), never another project's.
