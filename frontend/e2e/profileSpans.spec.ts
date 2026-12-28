@@ -1,5 +1,5 @@
 // #396: the volume profile's two spans. On the DOM's VP column, Swing | Day (saved per DOM), the
-// delta scaled to the biggest |delta| on screen, and the POC (red), VAH (purple) and VAL (orange)
+// delta scaled to the biggest |delta| on screen, and the POC (red), VAH (pink) and VAL (orange)
 // lines in that column only; on the 5 min and 30 s charts, Swing, Day or Both (saved per chart),
 // each profile with its own lines, the day's dashed. Against the mocked API (e2e/fixtures.ts); the
 // ladder starts at 5 USD rows centred on 98,620, so the issue's 48,5xx prices are 98,6xx here.
@@ -60,12 +60,12 @@ test("Scenario: delta bars readable", async ({ page }) => {
 test("Scenario: day profile on the DOM; the lines in the VP column only, the choice saved", async ({ page }) => {
   await open(page);
   await page.goto("/");
-  // Swing first: its POC, VAH and VAL lines, red, purple and orange, on their rows' middle, top, bottom
+  // Swing first: its POC, VAH and VAL lines, red, pink and orange, on their rows' middle, top, bottom
   await expect(vp(page, 98_600).getByTestId("vp-line")).toHaveAttribute("data-mark", "POC");
   const colour = (price: number) => vp(page, price).getByTestId("vp-line");
   await expect(colour(98_600)).toHaveCSS("background-color", "rgb(229, 54, 79)");
   await expect(colour(98_610)).toHaveAttribute("data-mark", "VAH");
-  await expect(colour(98_610)).toHaveCSS("background-color", "rgb(166, 110, 250)");
+  await expect(colour(98_610)).toHaveCSS("background-color", "rgb(212, 32, 180)");
   await expect(colour(98_590)).toHaveAttribute("data-mark", "VAL");
   await expect(colour(98_590)).toHaveCSS("background-color", "rgb(217, 122, 11)");
   const row = (await vp(page, 98_610).boundingBox())!;
@@ -88,7 +88,7 @@ test("Scenario: day profile on the DOM; the lines in the VP column only, the cho
   await expect(page.getByTestId("vp-span-day")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("vp-span-swing")).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("head-vp")).toHaveAttribute("title", /^VP · Δ Day: .*since 00:00 UTC/);
-  // Then the gray bars, POC (red), VAH (purple), VAL (orange) and the delta all cover 00:00 UTC to now
+  // Then the gray bars, POC (red), VAH (pink), VAL (orange) and the delta all cover 00:00 UTC to now
   await expect(vp(page, 98_635)).toHaveAttribute("data-vp", "100");
   await expect(vp(page, 98_635)).toHaveAttribute("data-marks", "POC");
   await expect(colour(98_635)).toHaveCSS("background-color", "rgb(229, 54, 79)");
@@ -155,7 +155,7 @@ test("Scenario: both on the chart", async ({ page }) => {
   const drawn = (await lines(page, "5m"))!;
   expect(drawn.swing.map((l) => [l.mark, l.price, l.dashed])).toEqual([["VAH", 98_615, false], ["POC", 98_602.5, false], ["VAL", 98_590, false]]);
   expect(drawn.day.map((l) => [l.mark, l.price, l.dashed])).toEqual([["VAH", 98_645, true], ["POC", 98_637.5, true], ["VAL", 98_630, true]]);
-  expect(drawn.day.map((l) => l.color)).toEqual(["#A66EFA", "#E5364F", "#D97A0B"]);
+  expect(drawn.day.map((l) => l.color)).toEqual(["#D420B4", "#E5364F", "#D97A0B"]);
   expect(drawn.swing.map((l) => l.color)).toEqual(drawn.day.map((l) => l.color));
   const day = await page.evaluate(() => window.__adlCharts?.["5m"]?.dayVolumeProfile() ?? null);
   expect(day?.bars.length).toBe(3);

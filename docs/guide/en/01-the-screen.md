@@ -11,6 +11,8 @@ covers:
   - frontend/src/chart/volumeProfilePrimitive.ts
   - frontend/src/components/CandleCountdown.tsx
   - frontend/src/lib/countdown.ts
+  - frontend/src/chart/PriceChart.tsx
+  - frontend/src/chart/setup.ts
 checked: 2026-12-28
 ---
 
@@ -69,7 +71,7 @@ The 5 min and 30 s charts draw the volume profile at their right edge ("Volume p
 - Swing: the anchored profile (VPVR), from the swing where the move started, in blue, with its node band.
 - Day: from 00:00 UTC (21:00 BRT), in gray.
 - Both: the two side by side, Swing at the edge and Day just left of it.
-- Each profile has its lines across the chart: POC red, VAH purple, VAL orange, each with a tag ("POC 48,500.0"). The day's lines are dashed and tagged "Day POC".
+- Each profile has its lines across the chart: POC red, VAH pink, VAL orange, each with a tag ("POC 48,500.0"). The day's lines are dashed and tagged "Day POC".
 - In a trade playback, both profiles are as they stood at the playback time.
 - Drawn only: no rule reads them.
 
@@ -81,6 +83,15 @@ Every price chart (5 min, 30 s, 15 min, 1 h, and a trade's review) shows a badge
 - It counts on the server's clock, not this device's, to the candle's UTC boundary. In a trade's review it counts the playback time, at the playback speed.
 - "— —", dimmed, when the stream is stale or the server's clock has not arrived yet; hover it to see why.
 - The chart keeps room right of the last candle for it, so it never covers a candle or the price axis.
+
+## The charts {#charts}
+
+Four charts: 5 min, 30 s, 15 min and 1 h. Each draws its candles with EMA 9 (green), SMA 20 (yellow), VWAP (white) and SMA200 (purple), all from its own candles.
+- SMA200: the average of the last 200 closed candles of that chart. It starts at the 200th candle. With less history it is not drawn, and the header says how many bars it still needs, for example "SMA200 · needs 50 more bars". A missing candle is skipped, never filled. On 1 h it needs about 8.3 days of history; the monitor keeps 9 days of candles.
+- Purple is only the SMA200. VAH is pink.
+- Under every chart: volume (BTC) and RSI 14 with guides at 70, 50 and 30. The 5 min and 30 s charts also show the delta (BTC). Drag the line between two panes to change their heights.
+- In a trade playback, the averages are as they stood at the playback time.
+- The SMA200 is drawn only: no rule reads it.
 
 ## Exit names {#exits}
 

@@ -7,7 +7,7 @@
 // chart's crosshair handler shows the profile's tooltip.
 // #396: one primitive per profile, the anchored ("swing", `PROFILE_ID`) and the day's ("day",
 // `DAY_PROFILE_ID`, its own tint, its lines dashed and its tags "Day POC …"); each draws its POC
-// (red), VAH (purple) and VAL (orange) lines across the pane with a tag in the text colour, and
+// (red), VAH (pink, #416) and VAL (orange) lines across the pane with a tag in the text colour, and
 // its histogram in the slot the chart's span gives it (`profileSlots`).
 import type {
   IPrimitivePaneRenderer,

@@ -76,6 +76,9 @@ class IndicatorData(_Model):
     """The indicators of the candle that starts at `start`, from `data/indicators.py`.
 
     None during an indicator's warm-up. `delta` is buy minus sell volume in the coin (BTC).
+    #416: `sma200` is the SMA of the timeframe's last 200 closed candles (display only: no rule
+    reads it), None before the 200th; `sma200_needs` the closed candles it still waits for (0
+    once it is drawn), for the chart's legend.
     `swing` is set once the swing is known (5 candles after it on 5 minutes, 2 on the other
     timeframes), so a candle's indicator can be sent again with its swing.
     """
@@ -84,6 +87,8 @@ class IndicatorData(_Model):
     start: UtcTime
     ema9: float | None
     sma20: float | None
+    sma200: float | None
+    sma200_needs: int
     vwap: float
     vwap_p1: float
     vwap_m1: float

@@ -75,7 +75,7 @@ function candle(tf: "5m" | "30s", start: number, close: number): CandleData {
 }
 
 function indicator(tf: "5m" | "30s", start: number, swing: IndicatorData["swing"] = null): IndicatorData {
-  return { tf, start: iso(start), ema9: 1, sma20: 1, vwap: 1, vwap_p1: 1, vwap_m1: 1, vwap_p2: 1, vwap_m2: 1, rsi14: 50, delta: 0.01, swing };
+  return { tf, start: iso(start), ema9: 1, sma20: 1, sma200: null, sma200_needs: 200, vwap: 1, vwap_p1: 1, vwap_m1: 1, vwap_p2: 1, vwap_m2: 1, rsi14: 50, delta: 0.01, swing };
 }
 
 const T0 = s("2026-12-27T06:00:00Z");
