@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { HALF_LIVES, meter, type HalfLife } from "../lib/aggression";
 import {
   bandLabel,
@@ -40,6 +40,21 @@ import {
 import { clock, sinceLabel, utcExact, ZONE_LABEL } from "../lib/time";
 import { isAbsorbed, isIceberg, withTurns, type TapeShadow } from "../lib/shadowMarks";
 import { formatThreshold } from "../lib/tapeFilters";
+import {
+  DEFAULT_MINS,
+  drawnRows,
+  TAPE_FONT_PX,
+  tapeColumns,
+  tapeMins,
+  cutTime,
+  fitTape,
+  timeHeader,
+  toPercents,
+  visibleRows,
+  type MeasureText,
+  type TapeMins,
+  type TimeText,
+} from "../lib/tapeFit";
 import { helpLink } from "../lib/guide";
 import { HelpLink } from "./HelpLink";
 
@@ -246,6 +261,7 @@ const TapeRow = memo(function TapeRow({
   absorbed,
   iceberg = false,
   tiers,
+  time,
 }: {
   print: Print;
   /** The flash class when the row is new (#113), "" otherwise or under reduced motion. */
@@ -258,6 +274,8 @@ const TapeRow = memo(function TapeRow({
   iceberg?: boolean;
   /** The size's colour by the owner's tiers (the big players). */
   tiers: boolean;
+  /** #397: how much of the time its column shows. */
+  time: TimeText;
 }) {
   // Kept from the row's first render: a row flashes once, when it arrives.
   const [arrived] = useState(flash);
@@ -275,7 +293,7 @@ const TapeRow = memo(function TapeRow({
     >
       {lane && (
         <td
-          className="text-center"
+          className="overflow-hidden text-center"
           data-testid="tape-s"
           data-absorbed={absorbed || undefined}
           data-iceberg={iceberg || undefined}
@@ -293,13 +311,13 @@ const TapeRow = memo(function TapeRow({
           )}
         </td>
       )}
-      <td className="pl-1 text-center" aria-hidden data-testid="tape-arrow">
+      <td className="overflow-hidden text-center" aria-hidden data-testid="tape-arrow">
         {print.side === "buy" ? "▲" : "▼"}
       </td>
-      <td className="pl-1" data-testid="tape-time">{shortTime(print.time)}</td>
-      <td className="text-right" data-testid="tape-price">{formatPrice(print.last, 1)}</td>
+      <td className="overflow-hidden pl-1 text-clip" data-testid="tape-time">{cutTime(shortTime(print.time), time)}</td>
+      <td className="overflow-hidden pl-1 text-right" data-testid="tape-price">{formatPrice(print.last, 1)}</td>
       <td
-        className={`pr-1 text-right ${tier ? "font-bold" : ""}`}
+        className={`overflow-hidden px-1 text-right ${tier ? "font-bold" : ""}`}
         data-testid="tape-btc"
         style={tier ? { color: tier.color } : undefined}
       >
@@ -318,6 +336,7 @@ function TapeBody({
   reduced,
   now,
   tiers,
+  fit,
 }: {
   rows: Print[];
   title: string;
@@ -326,27 +345,41 @@ function TapeBody({
   reduced: boolean;
   now: number;
   tiers: boolean;
+  /** #397: the columns' widths (CSS, left to right) and their measured minimums. */
+  fit: TapeFit;
 }) {
   const items = useMemo(() => (marks ? withTurns(rows, marks) : null), [rows, marks]);
   const flash = (p: Print) => (paused ? "" : flashClass(reduced, isFresh(p.at, now)));
   return (
-    <table className="w-full text-[12px]">
+    <table
+      className="w-full table-fixed tabular-nums"
+      style={{ fontSize: fit.fontPx }}
+      data-testid="tape-table"
+      data-mins={fit.mins.join(",")}
+      data-time={fit.time}
+      data-font={fit.fontPx}
+    >
       <caption className="sr-only">{title}, newest first: green ▲ buyers, red ▼ sellers</caption>
+      <colgroup>
+        {fit.widths.map((width, i) => (
+          <col key={fit.columns[i]} style={{ width }} data-col={fit.columns[i]} />
+        ))}
+      </colgroup>
       <thead className="sticky top-0 bg-surface text-muted">
         <tr style={{ height: ROW_PX }}>
           {marks && (
-            <th scope="col" className="w-5 text-center font-normal text-shadow" title="Shadow marks">
+            <th scope="col" className="overflow-hidden text-center font-normal text-shadow" title="Shadow marks">
               S
             </th>
           )}
-          <th scope="col" className="w-4 font-normal">
+          <th scope="col" className="overflow-hidden font-normal">
             <span className="sr-only">Side</span>
           </th>
-          <th scope="col" className="pl-1 text-left font-normal" title="Minutes and seconds, BRT">
-            mm:ss
+          <th scope="col" className="overflow-hidden pl-1 text-left font-normal text-clip" title="Minutes and seconds, BRT">
+            {timeHeader(fit.time)}
           </th>
-          <th scope="col" className="text-right font-normal">Price</th>
-          <th scope="col" className="pr-1 text-right font-normal">BTC</th>
+          <th scope="col" className="overflow-hidden pl-1 text-right font-normal">Price</th>
+          <th scope="col" className="overflow-hidden px-1 text-right font-normal">BTC</th>
         </tr>
       </thead>
       <tbody>
@@ -367,13 +400,95 @@ function TapeBody({
                   absorbed={marks !== null && isAbsorbed(item.print, marks)}
                   iceberg={marks !== null && isIceberg(item.print, marks)}
                   tiers={tiers}
+                  time={fit.time}
                 />
               ),
             )
-          : rows.map((p) => <TapeRow key={p.id} print={p} flash={flash(p)} lane={false} absorbed={false} tiers={tiers} />)}
+          : rows.map((p) => <TapeRow key={p.id} print={p} flash={flash(p)} lane={false} absorbed={false} tiers={tiers} time={fit.time} />)}
       </tbody>
     </table>
   );
+}
+
+/** #397: what the rows' box needs to follow its panel: the columns, their CSS widths and
+ * minimums, the rows it shows whole and the rows to draw. */
+interface TapeFit {
+  columns: string[];
+  widths: string[];
+  mins: number[];
+  /** The text's size (px): 12, or down to 10 on a narrow tape. */
+  fontPx: number;
+  /** How much of the time its column shows. */
+  time: TimeText;
+  /** The rows the box shows whole (its `data-rows`). */
+  visible: number;
+  /** The newest rows drawn: enough to fill the box, and more to scroll. */
+  drawn: number;
+  /** The box's style: the panel's height in the Cockpit (`fill`), else `rows` tall. */
+  style: CSSProperties;
+}
+
+/** The fewest rows a box in a panel keeps before the panel itself scrolls. */
+const MIN_FILL_ROWS = 3;
+
+/** Measures text in the box's own font (the browser's: it differs by OS), off screen. */
+function textMeasure(box: HTMLElement): MeasureText {
+  return (text, weight) => {
+    const span = document.createElement("span");
+    span.textContent = text;
+    span.style.cssText = `position:absolute;visibility:hidden;white-space:nowrap;font-size:${TAPE_FONT_PX}px;font-weight:${weight}`;
+    box.appendChild(span);
+    const width = span.getBoundingClientRect().width;
+    span.remove();
+    return width;
+  };
+}
+
+const sameMins = (a: TapeMins, b: TapeMins) =>
+  a.timeSeconds === b.timeSeconds &&
+  a.laneGlyph === b.laneGlyph &&
+  a.sideGlyph === b.sideGlyph &&
+  a.timeMinutes === b.timeMinutes &&
+  (Object.keys(a.min) as (keyof TapeMins["min"])[]).every((k) => a.min[k] === b.min[k]);
+
+/** #397: the rows' box follows its panel. A ResizeObserver on the box sees every change of its
+ * size: the window's, and the Cockpit grid's (a drag or the arrow keys on the panel's corner,
+ * PanelGrid's `onChange`, re-lays the grid, and so the box). The box stays mounted: its scroll,
+ * the rows' flash and the pause are kept; only the column widths and the rows drawn change. */
+function useTapeFit(box: HTMLDivElement | null, lane: boolean, fill: boolean, rows: number): TapeFit {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [mins, setMins] = useState<TapeMins>(DEFAULT_MINS);
+  useEffect(() => {
+    // the first observation comes at once: the box's size, then each change of it
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setSize((s) => (s.width === width && s.height === height ? s : { width, height }));
+      setMins((current) => {
+        const next = tapeMins(textMeasure(box));
+        return sameMins(next, current) ? current : next;
+      });
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [box]);
+  const columns = tapeColumns(lane);
+  // before the first measure (one frame), a 200 px tape's layout
+  const layout = fitTape(columns, size.width > 0 ? size.width : 200, mins);
+  const visible = fill ? visibleRows(size.height, ROW_PX) : rows;
+  return {
+    columns,
+    widths: toPercents(layout.px),
+    fontPx: layout.fontPx,
+    time: layout.time,
+    mins: columns.map((c) => layout.mins.min[c]),
+    visible,
+    drawn: drawnRows(visible, DRAWN_ROWS),
+    style: fill
+      ? { flex: "1 1 0px", minHeight: (MIN_FILL_ROWS + 1) * ROW_PX + 2 }
+      : { height: (rows + 1) * ROW_PX + 2 },
+  };
 }
 
 /** The pause (#182) for a view: what was shown when it was pressed, until Resume. */
@@ -417,7 +532,7 @@ function TierLegend() {
 
 /** "T&T · big players" (#349): the aggressive orders of 1, 5 or 10 BTC or more, newest on top, on
  * the strong green and red, the size coloured by the owner's tiers, in a box `rows` tall
- * whatever the number of prints (#113). */
+ * whatever the number of prints (#113), or, in a Cockpit panel, as tall as the panel (#397). */
 export function TapeTable({
   store,
   minBtc,
@@ -430,12 +545,16 @@ export function TapeTable({
   paused = false,
   notice,
   idle,
+  fill = false,
 }: {
   store: FlowStore;
   /** 1, 5 or 10 BTC (`bigChoice`). */
   minBtc: number;
   testId: string;
+  /** The rows the box is tall where no panel sizes it (the phone). */
   rows: number;
+  /** #397: in a Cockpit panel the box takes the panel's height, rows of the same height. */
+  fill?: boolean;
   aggregate: boolean;
   onChange: (btc: number) => void;
   grip?: ReactNode;
@@ -449,17 +568,19 @@ export function TapeTable({
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const marks = usePausedShadow(shadow, paused);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const fit = useTapeFit(box, marks !== null, fill, rows);
   // Once per frame at most (the store's schedule), and only when something came.
   const live = useMemo(
     () => ({
-      rows: tapeRows(store.prints, minBtc, aggregate, DRAWN_ROWS),
+      rows: tapeRows(store.prints, minBtc, aggregate, fit.drawn),
       summary: summarize(store.prints, minBtc, store.serverNow, aggregate),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
-    [store, revision, minBtc, aggregate],
+    [store, revision, minBtc, aggregate, fit.drawn],
   );
   const shown = usePaused(live, paused);
-  const marks = usePausedShadow(shadow, paused);
   const title = `T&T · big players ≥ ${formatThreshold(minBtc)} BTC`;
   return (
     <Card
@@ -474,10 +595,11 @@ export function TapeTable({
         {summaryLine(shown.summary, minBtc)}
       </p>
       <div
+        ref={setBox}
         className="overflow-y-auto"
-        style={{ height: (rows + 1) * ROW_PX + 2 }}
+        style={fit.style}
         data-testid={`${testId}-box`}
-        data-rows={rows}
+        data-rows={fit.visible}
       >
         <TapeBody
           rows={shown.rows}
@@ -487,6 +609,7 @@ export function TapeTable({
           reduced={reduced}
           now={store.serverNow}
           tiers
+          fit={fit}
         />
         {shown.rows.length === 0 && (
           <p className="py-2 text-muted">
@@ -594,7 +717,8 @@ function BandPicker({ band, onChange, testId }: { band: FlowBand; onChange: (b: 
 /** "T&T · flow" (#349): the noise out. Whole aggressive orders in the owner's band (default 0.1
  * to under 1 BTC, chosen in the header and remembered on this device; the fills of one
  * millisecond and side are one row, always), on the strong green and red, newest on top, in a box
- * `rows` tall; under it the 60-second pulse of the band's orders. */
+ * `rows` tall (in a Cockpit panel, as tall as the panel: #397); under it the 60-second pulse of
+ * the band's orders. */
 export function FlowTape({
   store,
   testId,
@@ -606,10 +730,14 @@ export function FlowTape({
   idle,
   band: givenBand,
   onBand: givenOnBand,
+  fill = false,
 }: {
   store: FlowStore;
   testId: string;
+  /** The rows the box is tall where no panel sizes it (the phone). */
   rows: number;
+  /** #397: in a Cockpit panel the box takes the panel's height, rows of the same height. */
+  fill?: boolean;
   grip?: ReactNode;
   shadow?: TapeShadow | null;
   paused?: boolean;
@@ -628,13 +756,15 @@ export function FlowTape({
     setBand(next);
     saveFlowBand(window.localStorage, next);
   };
+  const marks = usePausedShadow(shadow, paused);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const fit = useTapeFit(box, marks !== null, fill, rows);
   const live = useMemo(
-    () => ({ rows: flowRows(store.prints, DRAWN_ROWS, band), pulse: pulse(store.prints, store.serverNow, band) }),
+    () => ({ rows: flowRows(store.prints, fit.drawn, band), pulse: pulse(store.prints, store.serverNow, band) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
-    [store, revision, band],
+    [store, revision, band, fit.drawn],
   );
   const shown = usePaused(live, paused);
-  const marks = usePausedShadow(shadow, paused);
   const title = `T&T · flow ${bandLabel(band)}`;
   return (
     <Card
@@ -649,10 +779,11 @@ export function FlowTape({
         Under {formatThreshold(band.min)} BTC dropped; one order, one row
       </p>
       <div
+        ref={setBox}
         className="overflow-y-auto"
-        style={{ height: (rows + 1) * ROW_PX + 2 }}
+        style={fit.style}
         data-testid={`${testId}-box`}
-        data-rows={rows}
+        data-rows={fit.visible}
       >
         <TapeBody
           rows={shown.rows}
@@ -662,6 +793,7 @@ export function FlowTape({
           reduced={reduced}
           now={store.serverNow}
           tiers={false}
+          fit={fit}
         />
         {shown.rows.length === 0 && (
           <p className="py-2 text-muted">
