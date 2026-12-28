@@ -147,6 +147,12 @@ the live one; after it, today's exits. It reads the trade, its position and `exi
 journals `shadow entry`/`update`/`exit` lines (`setup` "edge first exit"). Never an order, and
 no rule reads it (`ADL_EDGE_EXIT_SHADOW`, on by default).
 
+**The shadows' share of a tick (#290, `shadow/budget.py`).** The shadows run last, after the
+order client, the stops, C10 and the health stamp, and each reads at most 10 closes or 50 ms of
+work per tick, the oldest first: a backlog (a long pause) is caught up over the next ticks, in
+order, never in one tick that freezes the loop. A tick that spends more than 200 ms in them logs
+a warning with each shadow's share (`shadow_s` keeps the last tick's seconds).
+
 **Manual trading (#269, PRD E9, C13, `bot/manual.py`).** The owner's orders from the monitor come
 through the command channel (`bot/manual_channel.py`) and the bot executes them each tick, right
 after the close-all, on the same order client: one writer. While a manual trade is open or a
@@ -172,6 +178,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from time import perf_counter
 from typing import Any
 
 from agentic_daytrade_lab.bot import evidence
@@ -216,6 +223,7 @@ from agentic_daytrade_lab.execution.state import (
 from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
+from agentic_daytrade_lab.shadow.budget import SLOW_S as SHADOW_SLOW_S
 from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
@@ -480,6 +488,8 @@ class Bot:
         self.health_at: datetime | None = None
         """When the bot last stamped its order client connected (#242)."""
         self.shadow = shadow
+        self.shadow_s = 0.0
+        """The seconds the last tick spent in the shadows (#290)."""
         self.flow_exits = flow_exits
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
         self.edge_exit = edge_exit
@@ -695,14 +705,38 @@ class Bot:
         await self.manual.sync(now)
         await self._lift_stop_halt(now)
         self.manual.write_state(now)
+        self._shadows(now)
+
+    def _shadows(self, now: datetime) -> None:
+        """The shadows, last in the tick (#290): each reads a few closes per tick (`shadow/
+        budget.py`) and never raises; a tick that spent more than `SHADOW_SLOW_S` in them logs
+        a warning with each one's share, so a slow shadow shows in the bot's log."""
+        spent: dict[str, float] = {}
+        start = perf_counter()
         if self.shadow is not None:
             self.shadow.tick(now)
+            spent["runner"] = perf_counter() - start
         if self.flow_exits is not None:
+            began = perf_counter()
             self.flow_exits.tick(now, self.trade, self.position)
+            spent["flow exits"] = perf_counter() - began
         if self.edge_exit is not None:
+            began = perf_counter()
             self.edge_exit.tick(now, self.trade, self.position, self.exit_rules)
+            spent["edge first exit"] = perf_counter() - began
         if self.flow_state is not None:
+            began = perf_counter()
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
+            spent["flow state"] = perf_counter() - began
+        total_s = perf_counter() - start
+        self.shadow_s = total_s
+        if total_s > SHADOW_SLOW_S:
+            log.warning(
+                "shadows: %.0f ms in one tick (over %.0f ms): %s",
+                total_s * 1000,
+                SHADOW_SLOW_S * 1000,
+                ", ".join(f"{name} {s * 1000:.0f} ms" for name, s in spent.items()),
+            )
 
     def _flow_rows(self, now: datetime) -> list[FlowRow]:
         """The recent flow rows (`Stores.flow_rows`), kept as this tick's `read_rows` so the

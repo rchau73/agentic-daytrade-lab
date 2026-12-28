@@ -340,6 +340,10 @@ def test_a_replay_of_the_owner_s_day_equals_live_and_has_no_look_ahead(tmp_path:
     assert any(r["event"] == "shadow entry" for r in upto)
 
 
+MISSED_TICKS = 5
+"""Enough bot ticks for a restart's catch-up of the closes since the open trade's last line."""
+
+
 def test_a_restart_takes_the_open_sweep_trade_back_and_journals_nothing_twice(
     tmp_path: Path,
 ) -> None:
@@ -349,7 +353,10 @@ def test_a_restart_takes_the_open_sweep_trade_back_and_journals_nothing_twice(
     assert first.sweep_trade is not None
     lines = case.lines(setup=None)
     second = ShadowRunner(case.stores(), case.journal, FixedDefended(), flow=none)
-    second.tick(cut + timedelta(seconds=3))
+    # the restart steps the closes it missed a few per tick (#290): the bot ticks on
+    for _ in range(MISSED_TICKS):
+        second.tick(cut + timedelta(seconds=3))
+    assert second.last_30s == first.last_30s
     assert second.sweep_trade == first.sweep_trade
     assert case.lines(setup=None) == lines
 

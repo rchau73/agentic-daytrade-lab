@@ -17,11 +17,12 @@ file keeps the shadow position and writes the lines.
 - The **reversal** closes every slice still open in shadow, the runner included, at the 5-minute
   close (a tick worse, the taker fee), and the shadow trade ends.
 
-Each **30 s close** (as the bot reads them): the trail reads the bar (its high for a long), the
-decayed aggression share from the 30 s candles' buy and sell volume, the last 5-minute close's
-EMA 9 and ATR; a step writes a `shadow update`, a hit a `shadow exit` (`trailed target`). Each
-**5-minute close**: the ladder is read again from the walls known then, and the reversal from the
-5-minute candles, EMA 9, SMA 20, the ATR and the day's sigma row (`sigma` store: open and sd).
+Each **30 s close** (as the bot reads them, a few per tick: `budget.py`, #290): the trail reads
+the bar (its high for a long), the decayed aggression share from the 30 s candles' buy and sell
+volume, the last 5-minute close's EMA 9 and ATR; a step writes a `shadow update`, a hit a
+`shadow exit` (`trailed target`). Each **5-minute close**: the ladder is read again from the
+walls known then, and the reversal from the 5-minute candles, EMA 9, SMA 20, the ATR and the
+day's sigma row (`sigma` store: open and sd).
 
 **Journal lines** (`shadow: true`, `setup` "flow exit", `trade` the string id, never the live
 trade's int, so the books never count them; `live_trade` names the live trade):
@@ -49,6 +50,7 @@ from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import SWING_FRACTAL, indicator_set
 from agentic_daytrade_lab.data.store import SigmaStore
 from agentic_daytrade_lab.shadow import flow_exits as fx
+from agentic_daytrade_lab.shadow.budget import CloseBudget
 from agentic_daytrade_lab.shadow.flow_exits import (
     DEFAULT_FLOW_EXITS,
     FlowExitSettings,
@@ -132,6 +134,8 @@ class FlowExitShadow:
         self.swing_fractal = swing_fractal
         self.sigma = SigmaStore(stores.root)
         self.last_30s: datetime | None = None
+        self.budget = CloseBudget()
+        """The closes one tick reads (#290): the oldest first, the rest at the next ticks."""
         self.followed: _Followed | None = None
         self._market: _Market | None = None
 
@@ -153,10 +157,9 @@ class FlowExitShadow:
             self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if now < self.last_30s + THIRTY_S:
             return
-        found = self.stores.closed(THIRTY_S, self.last_30s, now)
+        found = self.stores.closed(THIRTY_S, self.last_30s, now)[: self.budget.max_closes]
         held = position() if found and trade is not None else None
-        for candle in found:
-            self.on_close(candle, trade, held)
+        self.budget.run(found, lambda candle: self.on_close(candle, trade, held))
 
     def on_close(
         self, candle: Candle, trade: LiveTrade | None, position: exits.Position | None

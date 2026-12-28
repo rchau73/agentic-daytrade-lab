@@ -8,12 +8,12 @@ fee included); a failure here is logged and never reaches the bot. The rules are
 `first_exit_edge.py` (the live exits' pure functions with `first_exit_target="edge"`); this file
 reads the market, follows the live trades and writes the lines, as `flow_exits_live.py` does.
 
-Each **30 s close**: every shadow followed takes the bar (its stops, its resting exits, X5, and
-at a 5-minute close `on_close_5m`), the live trade's new fills and close-alls, and its first exit
-is planned again (a line when it moved). A shadow whose live trade ended goes on alone until its
-own exits and stops close it. The work per close is the open shadows' slices: one or two shadows
-at most, a handful of slices; the 5-minute levels are read once per 5-minute close, the walls
-once per 30 s close, while a shadow is open.
+Each **30 s close** (a few per tick: `budget.py`, #290): every shadow followed takes the bar
+(its stops, its resting exits, X5, and at a 5-minute close `on_close_5m`), the live trade's new
+fills and close-alls, and its first exit is planned again (a line when it moved). A shadow whose
+live trade ended goes on alone until its own exits and stops close it. The work per close is the
+open shadows' slices: one or two shadows at most, a handful of slices; the 5-minute levels are
+read once per 5-minute close, the walls once per 30 s close, while a shadow is open.
 
 **Journal lines** (`shadow: true`, `setup` "edge first exit", `trade` the string id `E-<live>`,
 never the live trade's int, so the books never count them; `live_trade` names the live trade;
@@ -46,6 +46,7 @@ from agentic_daytrade_lab.bot.stores import FIVE_MIN, THIRTY_S, Stores
 from agentic_daytrade_lab.data.candles import Candle, bucket_start
 from agentic_daytrade_lab.data.indicators import SWING_FRACTAL, indicator_set
 from agentic_daytrade_lab.shadow import first_exit_edge as fe
+from agentic_daytrade_lab.shadow.budget import CloseBudget
 from agentic_daytrade_lab.shadow.first_exit_edge import (
     DEFAULT_EDGE_SHADOW,
     EdgeShadow,
@@ -95,6 +96,8 @@ class EdgeExitShadow:
         self.settings = settings
         self.swing_fractal = swing_fractal
         self.last_30s: datetime | None = None
+        self.budget = CloseBudget()
+        """The closes one tick reads (#290): the oldest first, the rest at the next ticks."""
         self.followed: dict[int, EdgeShadow] = {}
         self.live: dict[int, LiveTrade] = {}
         """Each followed shadow's live trade, kept after the bot drops it: its close-alls."""
@@ -132,10 +135,9 @@ class EdgeExitShadow:
             self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if now < self.last_30s + THIRTY_S:
             return
-        found = self.stores.closed(THIRTY_S, self.last_30s, now)
+        found = self.stores.closed(THIRTY_S, self.last_30s, now)[: self.budget.max_closes]
         held = position() if found and trade is not None else None
-        for candle in found:
-            self.on_close(candle, trade, held, rules)
+        self.budget.run(found, lambda candle: self.on_close(candle, trade, held, rules))
 
     def on_close(
         self,
