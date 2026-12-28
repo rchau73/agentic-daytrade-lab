@@ -117,6 +117,10 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
     from agentic_daytrade_lab.monitor.level_memory import LevelMemory, LevelMemoryReader
+    from agentic_daytrade_lab.monitor.level_memory_files import (
+        LevelMemoryFiles,
+        level_memory_dir,
+    )
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.manual import ManualPage
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
@@ -157,8 +161,10 @@ def main(argv: list[str] | None = None) -> int:
     shadow_live = ShadowLive(
         Stores(root, asset, instrument), BotJournal(journal_root, asset), RuntimeDefended(root)
     )
-    # #348: the DOM's level memory, fed the live marks and the pulled levels, kept from now
-    memory = LevelMemory(datetime.now(UTC))
+    # #348: the DOM's level memory, fed the live marks and the pulled levels; its live events
+    # kept 5 days in the cases volume (owner, 2026-12-28), read back once here
+    memory = LevelMemory(datetime.now(UTC), LevelMemoryFiles(level_memory_dir(root), asset))
+    memory.load(datetime.now(UTC))
     flow = FlowService(
         Flow(asset), flow_feed, kind=lambda: source.kind, shadow=shadow_live, memory=memory
     )

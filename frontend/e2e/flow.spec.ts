@@ -128,14 +128,14 @@ test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped
 
 // --- #102: owner-set size filters, the feed's kind, green and red rows ------------------------
 
-test("Scenario: the owner raises the big-player filter (1, 5 or 10 BTC)", async ({ page }) => {
+test("Scenario: the owner raises the big-player filter (1, 2, 5, 10 or 20 BTC)", async ({ page }) => {
   // Given the big-player tape at its default, 1 BTC
   await open(page, 1600);
   const big = page.getByTestId("tape-big");
   await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
   await expect(big.locator("tbody tr")).toHaveCount(2);
-  // the select offers the three sizes only
-  await expect(page.getByTestId("tape-big-filter").locator("option")).toHaveText(["1 BTC", "5 BTC", "10 BTC"]);
+  // the select offers the five sizes only (owner, 2026-12-28)
+  await expect(page.getByTestId("tape-big-filter").locator("option")).toHaveText(["1 BTC", "2 BTC", "5 BTC", "10 BTC", "20 BTC"]);
   // When the owner picks 5 BTC
   await page.getByTestId("tape-big-filter").selectOption("5");
   // Then only the 7.5 BTC trade shows, the title reads "≥ 5 BTC"
@@ -150,8 +150,8 @@ test("Scenario: the owner raises the big-player filter (1, 5 or 10 BTC)", async 
   await expect(page.getByTestId("tape-big-filter")).toHaveValue("5");
 });
 
-test("a big-player filter saved before #349 (2 BTC) reads as 1 BTC", async ({ page }) => {
-  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 2, small: 0.1 })));
+test("a big-player filter saved that is not a choice (0.5 BTC) reads as 1 BTC", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 0.5, small: 0.1 })));
   await open(page, 1600);
   await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
   await expect(page.getByTestId("tape-big-filter")).toHaveValue("1");
@@ -240,11 +240,15 @@ test("Scenario: noise is merged", async ({ page }) => {
 
 test("Scenario: the pulse", async ({ page }) => {
   const flow = await open(page, 1600);
-  // Given net sellers in each of the last 20 seconds
+  // Given net sellers in each of the last 20 seconds (orders in the band, 0.1 to under 1 BTC)
+  // and a 3 BTC sell 25 s ago, a big player's: not in the pulse (owner, 2026-12-28)
   const now = NOW * 1000 + 60_500;
   flow.at(-1)!.send(
     envelope("trade", {
-      trades: Array.from({ length: 20 }, (_, i) => print(`p${i}`, i < 10 ? 0.3 : 3, "sell", MID, now - i * 1000)),
+      trades: [
+        ...Array.from({ length: 20 }, (_, i) => print(`p${i}`, i < 10 ? 0.3 : 0.8, "sell", MID, now - i * 1000)),
+        print("big", 3, "sell", MID, now - 25_000),
+      ],
     }),
   );
   flow.at(-1)!.send(JSON.stringify({ ...JSON.parse(envelope("book", { ...book(0), snapshot: false })), ts: new Date(now).toISOString() }));
@@ -258,11 +262,50 @@ test("Scenario: the pulse", async ({ page }) => {
   expect(sides.every((s) => s === "none")).toBe(true);
   const levels = await cells.evaluateAll((els) => els.slice(-20).map((el) => Number(el.getAttribute("data-level"))));
   expect(levels.slice(-10)).toEqual(Array(10).fill(1)); // 0.3 BTC a second
-  expect(levels.slice(0, 10)).toEqual(Array(10).fill(3)); // 3 BTC a second
+  expect(levels.slice(0, 10)).toEqual(Array(10).fill(2)); // 0.8 BTC a second
   expect(await cells.last().evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(140, 38, 38, 0.35)");
-  // and "net 60 s" under it
-  await expect(page.getByTestId("tape-small-net")).toHaveText("net 60 s ▼ −33.00 BTC");
-  await expect(page.getByTestId("tape-small-pulse")).toHaveAttribute("aria-label", /20 s net sellers, 0 s net buyers/);
+  // and "net 60 s" under it, the legend saying which orders it counts
+  await expect(page.getByTestId("tape-small-net")).toHaveText("net 60 s, 0.1–1 BTC ▼ −11.00 BTC");
+  await expect(page.getByTestId("tape-small-pulse")).toHaveAttribute(
+    "aria-label",
+    /^Last 60 s of orders from 0\.1 to under 1 BTC, .*20 s net sellers, 0 s net buyers/,
+  );
+});
+
+test("Scenario: in US hours the owner widens the flow T&T band", async ({ page }) => {
+  // Given trades of 0.4, 2.0 and 7.5 BTC (the fake server's welcome) and the default band
+  await open(page, 1600);
+  const small = page.getByTestId("tape-small");
+  const lower = page.getByRole("combobox", { name: /^Flow T&T lower bound, BTC/ });
+  const upper = page.getByRole("combobox", { name: /^Flow T&T upper bound, BTC/ });
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.1–1 BTC");
+  await expect(lower).toHaveValue("0.1");
+  await expect(upper).toHaveValue("1");
+  await expect(lower.locator("option")).toHaveText(["0.05", "0.1", "0.2", "0.5"]);
+  await expect(upper.locator("option")).toHaveText(["0.5 BTC", "1 BTC", "2 BTC", "5 BTC", "10 BTC"]);
+  await expect(small.getByTestId("tape-btc")).toHaveText(["0.40"]);
+  // When the owner sets the upper bound to 5 BTC: the 2.0 BTC order joins, the 7.5 stays out
+  await upper.selectOption("5");
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.1–5 BTC");
+  await expect(small.getByTestId("tape-btc")).toHaveText(["2.00", "0.40"]);
+  await expect(page.getByTestId("tape-small-net")).toContainText("net 60 s, 0.1–5 BTC");
+  // and the lower bound to 0.5 BTC: the 0.4 goes
+  await lower.selectOption("0.5");
+  await expect(small.getByTestId("tape-btc")).toHaveText(["2.00"]);
+  await expect(page.getByTestId("tape-small-summary")).toHaveText("Under 0.5 BTC dropped; one order, one row");
+  // the lower must stay below the upper: 0.5 BTC is not offered as the upper bound now
+  await expect(upper.locator('option[value="0.5"]')).toBeDisabled();
+  // and the band survives a reload
+  await page.reload();
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.5–5 BTC");
+  await expect(lower).toHaveValue("0.5");
+  await expect(upper).toHaveValue("5");
+});
+
+test("a flow band saved that is not valid reads as 0.1 to under 1 BTC", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.flowBand.v1", JSON.stringify({ min: 0.5, max: 0.5 })));
+  await open(page, 1600);
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.1–1 BTC");
 });
 
 test("Scenario: no key", async ({ page }) => {

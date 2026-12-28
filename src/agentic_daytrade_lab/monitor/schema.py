@@ -2636,11 +2636,13 @@ class LevelMemoryLevel(_Model):
 
 
 class LevelMemoryData(_Model):
-    """`GET /api/level-memory` (#348): the flow events of the UTC day and the day before, by level.
+    """`GET /api/level-memory` (#348): the flow events of the last 5 UTC days, by level.
 
     Computed from the events the monitor already has (`monitor/level_memory.py`), never invented:
-    the live marks are kept from `live_since` (when this monitor started; null: none kept), the
-    journal's from 00:00 UTC yesterday (`since`). Revisits are read from the 30 s candles up to
+    the live marks and pulls are kept on disk for 5 days (owner, 2026-12-28) and known from
+    `live_since` (this monitor's start, or the earliest one kept from before a restart; null:
+    none kept; while the monitor was down nothing was seen), the journal's from 00:00 UTC four
+    days back (`since`). Revisits are read from the 30 s candles up to
     `candles_until` (null: no candle recorded), with the display's bands in basis points of the
     level: `near_bp` touches it, `away_bp` has left it, `break_bp` through it broke it. Levels
     highest price first."""

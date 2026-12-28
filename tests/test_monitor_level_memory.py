@@ -173,7 +173,7 @@ def test_pulls_near_the_price_add_up_and_far_ones_are_not_kept() -> None:
     assert levels[0].events[0].side == "resistance"
 
 
-def test_bounded_per_level_and_in_levels_and_kept_for_today_and_yesterday() -> None:
+def test_bounded_per_level_and_in_levels_and_kept_for_5_utc_days() -> None:
     memory = LevelMemory(ABSORBED_AT)
     for i in range(MAX_PER_LEVEL + 3):
         memory.on_live([absorption(ABSORBED_AT + timedelta(seconds=i), mark_id=f"a{i}")])
@@ -187,8 +187,10 @@ def test_bounded_per_level_and_in_levels_and_kept_for_today_and_yesterday() -> N
     levels = memory.read(ABSORBED_AT + timedelta(minutes=20), [])
     assert len(levels) == MAX_LEVELS
     assert level_of(48_700.0) not in {lv.price for lv in levels}  # the oldest level went first
-    # two days later only what is in today or yesterday (UTC) stays
-    assert memory.read(ABSORBED_AT + timedelta(days=2), []) == []
+    # four days later (UTC) they are still kept; five days later they are gone (owner,
+    # 2026-12-28: 5 days)
+    assert len(memory.read(ABSORBED_AT + timedelta(days=4), [])) == MAX_LEVELS
+    assert memory.read(ABSORBED_AT + timedelta(days=5), []) == []
 
 
 def signal(sid: str, **over: Any) -> dict[str, Any]:
@@ -250,7 +252,7 @@ def test_the_reader_reads_the_journal_and_the_candles_once_and_then_only_what_is
     reader = LevelMemoryReader(stores, journal, LevelMemory(start))
     now = first[-1].end + timedelta(seconds=1)
     data = reader.read(now)
-    assert data.since == datetime(2026, 12, 28, tzinfo=UTC)
+    assert data.since == datetime(2026, 12, 25, tzinfo=UTC)  # 5 UTC days
     assert data.live_since == start and data.candles_until == first[-1].end
     [level] = data.levels
     assert [e.kind for e in level.events] == ["defended", "absorbed", "delta turned"]
@@ -280,7 +282,7 @@ def test_the_endpoint_serves_the_memory_and_none_without_a_reader(tmp_path: Path
     with TestClient(create_app(service(tmp_path))) as client:
         body = client.get("/api/level-memory").json()
         assert body["levels"] == [] and body["live_since"] is None
-        assert body["since"] == "2026-12-19T00:00:00.000Z"
+        assert body["since"] == "2026-12-16T00:00:00.000Z"
     memory = LevelMemory(NOW)
     memory.on_live([absorption(NOW - timedelta(minutes=5), 98_600.0)])
     reader = LevelMemoryReader(

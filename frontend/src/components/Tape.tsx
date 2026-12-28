@@ -1,10 +1,13 @@
 import { memo, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { HALF_LIVES, meter, type HalfLife } from "../lib/aggression";
 import {
+  bandLabel,
+  bandWords,
   BIG_CHOICES,
-  FLOW_MAX,
-  FLOW_MIN,
+  FLOW_MAX_CHOICES,
+  FLOW_MIN_CHOICES,
   flowRows,
+  loadFlowBand,
   pulse,
   pulseColor,
   pulseLabel,
@@ -15,6 +18,9 @@ import {
   sizeTier,
   TAPE_BG,
   TAPE_TEXT,
+  saveFlowBand,
+  withBound,
+  type FlowBand,
   type Pulse,
 } from "../lib/cockpitTape";
 import type { FlowStore } from "../lib/flow";
@@ -196,7 +202,7 @@ export function AggressionMeter({
   );
 }
 
-/** The big players' size select (#349): 1, 5 or 10 BTC. */
+/** The big players' size select (#349; owner 2026-12-28): 1, 2, 5, 10 or 20 BTC. */
 function BigPicker({ value, onChange, testId }: { value: number; onChange: (btc: number) => void; testId: string }) {
   const id = useId();
   return (
@@ -488,14 +494,14 @@ export function TapeTable({
 
 /** The flow's pulse (#349): 60 cells, one a second, the newest on the right, green or red by the
  * second's net aggression and more opaque for a stronger one; "net 60 s" under it. */
-function PulseStrip({ value, testId }: { value: Pulse; testId: string }) {
+function PulseStrip({ value, band, testId }: { value: Pulse; band: FlowBand; testId: string }) {
   const tone = value.net > 0 ? "text-up-text" : value.net < 0 ? "text-down-text" : "text-muted";
   return (
     <div className="mt-1.5">
       <div
         className="flex h-3 gap-px overflow-hidden rounded-sm bg-bg"
         role="img"
-        aria-label={pulseLabel(value)}
+        aria-label={pulseLabel(value, band)}
         data-testid={`${testId}-pulse`}
       >
         {value.cells.map((c) => {
@@ -514,7 +520,9 @@ function PulseStrip({ value, testId }: { value: Pulse; testId: string }) {
         })}
       </div>
       <p className="mt-0.5 text-[12px]" data-testid={`${testId}-net`}>
-        <span className="text-muted">net 60 s </span>
+        <span className="text-muted" title={`The pulse counts only the ${bandWords(band)}`}>
+          net 60 s, {bandLabel(band)}{" "}
+        </span>
         <span className={tone}>
           {value.net > 0 ? "▲ " : value.net < 0 ? "▼ " : ""}
           {formatSigned(value.net)} BTC
@@ -524,9 +532,60 @@ function PulseStrip({ value, testId }: { value: Pulse; testId: string }) {
   );
 }
 
-/** "T&T · flow" (#349): the noise out. Whole aggressive orders of 0.1 to 1 BTC (the fills of one
+/** The flow band's two selects (owner, 2026-12-28): a bound that would not keep the lower under
+ * the upper is disabled. */
+function BandPicker({ band, onChange, testId }: { band: FlowBand; onChange: (b: FlowBand) => void; testId: string }) {
+  const id = useId();
+  const select =
+    "rounded-md border border-line bg-bg px-1.5 py-0.5 text-text focus-visible:outline-2 focus-visible:outline-info";
+  const pick = (bound: keyof FlowBand, value: string) => {
+    const next = withBound(band, bound, Number(value));
+    if (next !== null) onChange(next);
+  };
+  return (
+    <div className="flex items-center gap-1.5 text-[12px]" role="group" aria-label="Flow T&T size band">
+      <label htmlFor={`${id}-min`} className="text-muted">
+        From
+      </label>
+      <select
+        id={`${id}-min`}
+        aria-label="Flow T&T lower bound, BTC (orders of this size or more)"
+        data-testid={`${testId}-min`}
+        className={select}
+        value={String(band.min)}
+        onChange={(e) => pick("min", e.target.value)}
+      >
+        {FLOW_MIN_CHOICES.map((b) => (
+          <option key={b} value={String(b)} disabled={b >= band.max}>
+            {formatThreshold(b)}
+          </option>
+        ))}
+      </select>
+      <label htmlFor={`${id}-max`} className="text-muted">
+        to under
+      </label>
+      <select
+        id={`${id}-max`}
+        aria-label="Flow T&T upper bound, BTC (orders under this size)"
+        data-testid={`${testId}-max`}
+        className={select}
+        value={String(band.max)}
+        onChange={(e) => pick("max", e.target.value)}
+      >
+        {FLOW_MAX_CHOICES.map((b) => (
+          <option key={b} value={String(b)} disabled={b <= band.min}>
+            {formatThreshold(b)} BTC
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** "T&T · flow" (#349): the noise out. Whole aggressive orders in the owner's band (default 0.1
+ * to under 1 BTC, chosen in the header and remembered on this device; the fills of one
  * millisecond and side are one row, always), on the strong green and red, newest on top, in a box
- * `rows` tall; under it the 60-second pulse. */
+ * `rows` tall; under it the 60-second pulse of the band's orders. */
 export function FlowTape({
   store,
   testId,
@@ -548,19 +607,29 @@ export function FlowTape({
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [band, setBand] = useState(() => loadFlowBand(window.localStorage));
+  const onBand = (next: FlowBand) => {
+    setBand(next);
+    saveFlowBand(window.localStorage, next);
+  };
   const live = useMemo(
-    () => ({ rows: flowRows(store.prints, DRAWN_ROWS), pulse: pulse(store.prints, store.serverNow) }),
+    () => ({ rows: flowRows(store.prints, DRAWN_ROWS, band), pulse: pulse(store.prints, store.serverNow, band) }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
-    [store, revision],
+    [store, revision, band],
   );
   const shown = usePaused(live, paused);
   const marks = usePausedShadow(shadow, paused);
-  const band = `${formatThreshold(FLOW_MIN)}–${formatThreshold(FLOW_MAX)} BTC`;
-  const title = `T&T · flow ${band}`;
+  const title = `T&T · flow ${bandLabel(band)}`;
   return (
-    <Card title={title} testId={testId} grip={grip} notice={notice}>
+    <Card
+      title={title}
+      testId={testId}
+      grip={grip}
+      notice={notice}
+      control={<BandPicker band={band} onChange={onBand} testId={testId} />}
+    >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
-        Under {formatThreshold(FLOW_MIN)} BTC dropped; one order, one row
+        Under {formatThreshold(band.min)} BTC dropped; one order, one row
       </p>
       <div
         className="overflow-y-auto"
@@ -579,11 +648,11 @@ export function FlowTape({
         />
         {shown.rows.length === 0 && (
           <p className="py-2 text-muted">
-            {store.connected ? `No orders of ${band} yet.` : (idle ?? "Waiting for the flow stream…")}
+            {store.connected ? `No orders of ${bandLabel(band)} yet.` : (idle ?? "Waiting for the flow stream…")}
           </p>
         )}
       </div>
-      <PulseStrip value={shown.pulse} testId={testId} />
+      <PulseStrip value={shown.pulse} band={band} testId={testId} />
     </Card>
   );
 }
