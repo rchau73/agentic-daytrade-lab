@@ -12,6 +12,8 @@
 #   scripts/deploy.sh status             containers, health, image ids (an old one flagged), data age
 #   scripts/deploy.sh logs [service] [--follow]
 #   scripts/deploy.sh start-bot          allow entries and start the bot (testnet; the owner or the PM, docs/process.md)
+#   scripts/deploy.sh start-tvhook       start the TradingView receiver and its tunnel (ADR 0010)
+#   scripts/deploy.sh stop-tvhook        stop them
 #   scripts/deploy.sh stop-bot           no new entries; resting entries cancelled, stops kept
 #   scripts/deploy.sh stop-bot --flatten the kill switch (C11): cancel, flatten, stay idle
 #   scripts/deploy.sh ranges show|reset [--side call|put]  the wall ranges' widths, their source
@@ -47,7 +49,7 @@ PROJECT_SOURCE="https://github.com/rchau73/agentic-daytrade-lab"
 SOURCE_LABEL="org.opencontainers.image.source"
 
 usage() {
-    sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -392,6 +394,11 @@ case "$cmd" in
             echo "recreating the running bot on the new image"
             compose --profile bot up -d --no-build --no-deps bot
         fi
+        # The TradingView receiver follows too (ADR 0010), when it runs.
+        if [ -n "$(compose --profile tvhook ps -q --status running tvhook 2>/dev/null)" ]; then
+            echo "recreating the TradingView receiver on the new image"
+            compose --profile tvhook up -d --no-build --no-deps tvhook
+        fi
         # The images (#240), this project's only: a rollback changes no tag and removes nothing.
         current="$(image_id "$IMAGE:$ADL_IMAGE_TAG")"
         manage_images=0
@@ -425,6 +432,17 @@ case "$cmd" in
         [ $# -eq 0 ] || die "down takes no arguments" 2
         compose --profile bot down
         echo "stack $project stopped; its data volume is kept"
+        ;;
+    start-tvhook)
+        # The TradingView receiver and its tunnel (ADR 0010): .env needs ADL_TV_WEBHOOK_TOKEN and
+        # ADL_CLOUDFLARE_TUNNEL_TOKEN (docs/operations/tradingview-webhook.md). Places no order.
+        [ $# -eq 0 ] || die "start-tvhook takes no arguments" 2
+        export ADL_IMAGE_TAG="${ADL_IMAGE_TAG:-local}"
+        compose --profile tvhook up -d --no-build tvhook tunnel
+        ;;
+    stop-tvhook)
+        [ $# -eq 0 ] || die "stop-tvhook takes no arguments" 2
+        compose --profile tvhook stop tunnel tvhook
         ;;
     start-bot)
         # Placing orders on testnet: the owner, or the PM restoring the bot after a deploy (docs/process.md).

@@ -112,6 +112,44 @@ services:
       start_period: 180s        # the first bar closes after the first full minute
       start_interval: 5s
 
+  # TradingView's 5-minute bar alerts (ADR 0010): US 2/5/10-year yields, VIX, the real DXY. Off
+  # until the owner sets it up (docs/operations/tradingview-webhook.md): `scripts/deploy.sh
+  # start-tvhook` starts it with the tunnel. No port is published: only the tunnel reaches it.
+  tvhook:
+    <<: *recorder
+    profiles: ["tvhook"]
+    command: ["adl-tvhook", "--root", "/app/data", "--host", "0.0.0.0", "--port", "8010"]
+    environment:
+      - ADL_ASSET=${ADL_ASSET:-BTC}
+      - ADL_TV_WEBHOOK_TOKEN    # the alerts' shared secret, from .env (at least 32 characters)
+    cpus: 0.25
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # The HTTPS address TradingView sends to (it accepts ports 80 and 443 only): a Cloudflare
+  # tunnel, outbound only, no port opened on this machine. Its token comes from .env; the
+  # public hostname and its one route (/tv -> http://tvhook:8010) are set in Cloudflare.
+  tunnel:
+    image: ${ADL_CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}
+    profiles: ["tvhook"]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      - TUNNEL_TOKEN=${ADL_CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [tvhook]
+    cpus: 0.25
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
   # Retention, once a day: roll old candles and walls up, delete raw flow past 90 days
   # (ADL_RAW_FLOW_DAYS, #240), the account's equity snapshots (#155) past 2 years and the cross-asset
   # bars (#328: 30 s past 90 days, 1 min past 2 years), then guard
