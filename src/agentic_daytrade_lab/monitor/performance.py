@@ -412,6 +412,7 @@ class Performance:
                     fees_usd=trade.fees_usd,
                     fees_btc=trade.fees_btc,
                     fees_source=trade.fees_source,
+                    taken_over_at=trade.taken_over_at,  # PRD E9: still the bot's trade
                 )
             )
         return sorted(out, key=lambda t: t.closed_at), sorted(test, key=lambda t: t.closed_at)

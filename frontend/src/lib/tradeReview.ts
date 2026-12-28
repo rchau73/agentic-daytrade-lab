@@ -30,6 +30,7 @@ import type {
 import { MarketStore } from "./market";
 import { toTime } from "./messages";
 import { dayTime, ZONE_LABEL } from "./time";
+import { takenOverAt } from "./takeover";
 
 /** The charts a review freezes (the ones that draw the bot's trade, #136). */
 export const REVIEW_TIMEFRAMES = ["5m", "30s"] as const;
@@ -263,6 +264,8 @@ export function reviewDetail(data: ReviewData): string {
     r.mode === "test" ? "Test trade" : null,
     side,
     span,
+    // PRD E9: the owner took it over; it stays in the bot's book
+    r.taken_over_at ? `${takenOverAt(r.taken_over_at)}${r.taken_over_reason ? ` (${r.taken_over_reason})` : ""}` : null,
     "the 5 min and 30 s charts, the DOM and the tapes replay it; the rest of the page is live",
     missing.length ? `no ${missing.join(" or ")} candles kept for this window (the monitor keeps 7 days)` : null,
     "the day σ lines are not drawn (no history)",

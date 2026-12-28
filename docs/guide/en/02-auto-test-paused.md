@@ -30,6 +30,7 @@ Click the "Auto · mode" chip, then "Turn auto off". It acts at once, with no co
 - Paused means no new bot entries. The bot's resting entries are cancelled.
 - A bot trade already open stops building (no new slices). It finishes with its stops and exits. Its stops stay on the exchange.
 - The chip shows "Auto paused since 14:05 BRT", or "Auto paused, finishing trade 5990001…" while that trade runs.
+- While Auto is paused you can take the open bot trade over: see "Take over a bot trade" in 03 · Manual trades. A taken-over trade stays yours when Auto is back on: the chip shows "Auto paused · trade 5990001 taken over".
 - Your manual orders still work while Auto is paused.
 - "Turn auto on" allows new bot entries again.
 - The button is grey when the bot is not running ("its state is older than 5 s"). Auto does not start the bot.

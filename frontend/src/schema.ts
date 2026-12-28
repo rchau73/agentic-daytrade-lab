@@ -15,7 +15,7 @@ export type FlowFeed = "raw" | "100ms";
 export type DiskState = "ok" | "low" | "critical";
 export type TradeEventKind = "signal" | "entry" | "exit" | "stop";
 export type OpenTradeStatus = "watching" | "building" | "open";
-export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed";
+export type JournalRowKind = "signal" | "entry" | "exit" | "stop" | "build" | "refused" | "continuation" | "close" | "closed" | "takeover";
 export type TradeStatus = "open" | "closed";
 export type FeeSource = "exchange" | "estimated" | "mixed";
 export type PerformancePeriod = "1h" | "4h" | "8h" | "12h" | "1d" | "2d" | "3d" | "1w" | "1M" | "all";
@@ -46,6 +46,8 @@ export type ManualOrderType = "stop_limit" | "limit" | "market" | "stop_market";
 export type ManualOrderStatus = "planned" | "sending" | "resting";
 export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
 export type BotSwitch = "trading" | "pause" | "flatten";
+export type TakeoverReason = "stop too far" | "target too far" | "flow turned against" | "news" | "other";
+export type TakeoverChange = "move" | "cancel" | "flatten";
 export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
 export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other" | "turn_up" | "turn_down" | "noise" | "would_enter_long" | "would_enter_short" | "would_exit" | "shakeout_trap";
 export type FlowLabelSource = "review" | "live" | "ask";
@@ -588,6 +590,9 @@ export interface JournalTradeData {
   fees_btc: number | null;
   fees_source: FeeSource | null;
   mode: TradingMode;
+  taken_over_at: string | null;
+  taken_over_price: number | null;
+  taken_over_reason: string | null;
 }
 
 /** `GET /api/journal?date=YYYY-MM-DD`: the bot's journal of one UTC day, read only (#154). */
@@ -626,6 +631,7 @@ export interface PerformanceTrade {
   fees_usd: number | null;
   fees_btc: number | null;
   fees_source: FeeSource | null;
+  taken_over_at: string | null;
 }
 
 /** The day's or the week's P&L against the books' target and drawdown (C3-C5), as the top */
@@ -882,6 +888,7 @@ export interface AnalystTrade {
   exit: string;
   lines: string[];
   fees_btc: number;
+  taken_over_at: string | null;
 }
 
 /** One result a study reports in its JSON summary (`docs/research/<name>.json`). */
@@ -1404,6 +1411,16 @@ export interface BotAutoData {
   by: string | null;
 }
 
+/** The open bot trade the owner took over (PRD E9 "Taking over a bot trade", decision */
+export interface TakenOverData {
+  trade_id: string;
+  at: string;
+  price: number | null;
+  reason: TakeoverReason;
+  note: string | null;
+  by: string;
+}
+
 /** `GET /api/manual/state` and the `manual_state` message (#269): the manual desk as the bot */
 export interface ManualStateData {
   asset: string;
@@ -1421,6 +1438,9 @@ export interface ManualStateData {
   book: ManualBookData;
   auto: BotAutoData;
   bot_orders: BotOrdersData | null;
+  taken_over: TakenOverData | null;
+  take_over_ready: boolean;
+  take_over_refusal: string | null;
 }
 
 /** One order of the bot's own run as the bot holds it (the bot's trade lines): read only on the */
@@ -1485,6 +1505,20 @@ export interface BotAutoRequest {
   on: boolean;
 }
 
+/** `POST /api/bot/take-over` (PRD E9 "Taking over a bot trade"): the open bot trade becomes */
+export interface BotTakeOverRequest {
+  reason: TakeoverReason;
+  note: string | null;
+}
+
+/** `POST /api/bot/take-over/reason`: the optional reason for a change the owner just made to */
+export interface TakeoverReasonRequest {
+  change: TakeoverChange;
+  order: string | null;
+  reason: TakeoverReason;
+  note: string | null;
+}
+
 /** `GET /api/manual/session`: the page's token for the manual POSTs (`X-ADL-Token`). */
 export interface ManualSession {
   token: string;
@@ -1536,6 +1570,9 @@ export interface TradeReview {
   days_read: string[];
   as_of: string;
   flow_states: FlowStateChange[];
+  taken_over_at: string | null;
+  taken_over_price: number | null;
+  taken_over_reason: string | null;
 }
 
 /** The Times & Trades print a stamp was retargeted to (#371): its time, price, size, side. */

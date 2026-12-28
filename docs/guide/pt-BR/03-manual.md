@@ -8,6 +8,9 @@ covers:
   - frontend/src/lib/manualDesk.ts
   - frontend/src/chart/manualGestures.ts
   - src/agentic_daytrade_lab/bot/manual.py
+  - frontend/src/components/TakeOver.tsx
+  - frontend/src/lib/takeover.ts
+  - src/agentic_daytrade_lab/bot/takeover.py
 checked: 2026-12-28
 ---
 
@@ -46,6 +49,20 @@ O alvo é +50 pontos só quando não existe nível de saída. Quando um executa,
 
 O Flatten fecha toda a operação manual a mercado e cancela suas ordens.
 **Não pede confirmação.** O que ele vai fazer aparece ao lado, por exemplo "Flatten: close 3 slices, cancel 4 orders".
+
+## Assumir uma operação do bot {#take-over}
+
+Com o Auto desligado e uma operação do bot aberta, o chip Bot trade mostra "Take over…" abaixo da operação. As regras estão no PRD E9.
+
+- A confirmação diz o que muda: "The bot stops managing trade #N: no stop moves, exits, slices or re-entries. You manage it as a manual trade. It stays in the bot's book, marked taken over."
+- Ela pergunta o porquê: escolha um motivo ("stop too far", "target too far", "flow turned against", "news", "other") e, se quiser, uma nota (até 200 caracteres). "Take over" fica cinza até um motivo ser escolhido.
+- Depois o stop e os alvos da operação são suas linhas nos gráficos, marcadas "Taken over". Arraste o stop ou um alvo; "✕" cancela um alvo. O stop nunca é cancelado (C7): o Flatten fecha a operação.
+- Os stops do bot para as fatias ficam num mesmo preço e se movem juntos.
+- Depois de cada mudança aparece, ao lado de "Manual ▾", uma linha "why? (optional)". Escolha um motivo e clique Send, ou Skip. Ela nunca segura a mudança.
+- "Turn auto on" não devolve a operação. O bot não abre entrada nova até ela fechar.
+- A operação fica no livro do bot (o P&L conta para C3–C5, não para os limites manuais). O kill switch e C9–C11 continuam fechando-a.
+- A página Performance e a revisão da operação mostram "taken over at HH:MM BRT".
+- Take over fica cinza, com o motivo ao lado, enquanto o bot não puder entregar a operação: por exemplo, o kill switch a está fechando, ou o bot não está rodando.
 
 ## Limites {#limits}
 

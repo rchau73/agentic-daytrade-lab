@@ -27,7 +27,14 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | `action`: `retry` (placed again at once), `stop` (it rests again),       |
 |                | `flatten` (it could not be placed: the slice closed at market, `label`   |
 |                | the close) or `error` (that close not sent); the manual desk's fields    |
-| `trade closed` | the trade is flat: its last line                                         |
+| `trade closed` | the trade is flat: its last line (a taken-over trade's also carries      |
+|                | `taken_over_at` and `taken_over_price`)                                  |
+| `takeover`     | the owner took the open bot trade over (PRD E9, `bot/takeover.py`):      |
+|                | `action` `taken over` (the time, `price`, `reason`, `note`, the trade's  |
+|                | `orders` and the market as the bot reads it, `context`); then each change |
+|                | the owner made to it (`move`, `cancel`, `flatten`) and the optional      |
+|                | `reason` given after a change. Its P&L stays the bot's: the manual book  |
+|                | reads only `manual` lines                                                |
 | `volume profile` | each 5-minute decision (#247, `data/volume_profile.py`): its `decision_time` |
 |                | and close, the anchor (time, price, kind, ranges crossed), the POC, the  |
 |                | value area, the node and the close's `vp_position` (inside, above, below |
@@ -118,6 +125,10 @@ PROTECTIVE_STOP = "protective stop"
 """C7 (#281): a bot slice's refused or dropped stop: `action` retry, stop, flatten or error."""
 MANUAL = "manual"
 """The owner's manual actions from the monitor (#269, `bot/manual.py`)."""
+TAKEOVER = "takeover"
+"""The owner took the open bot trade over, and changed it after (PRD E9, `bot/takeover.py`)."""
+TAKEN_OVER = "taken over"
+"""The `takeover` line's `action` at the takeover itself: what a restart reads back."""
 ERROR = "error"
 FLOW_STATE: Final = flow_state.EVENT
 """The open trade's flow state changed (#325, `shadow/flow_state.py`): recorded only."""
@@ -306,6 +317,8 @@ class JournaledTrade:
     closed: bool = False
     test: bool = False
     """A test trade (#227): its `trade` line says `mode: "test"`."""
+    taken_over: dict[str, Any] | None = None
+    """Its `takeover` line `taken over` (PRD E9): the owner manages it, the bot no longer does."""
 
     def label(self, number: int) -> str:
         return f"adl-{self.run}-{self.trade}-{number}"
@@ -391,6 +404,11 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.last_stops = list(record.get("stops") or [])
     elif event == OPEN_TRADE:
         trade.card = record
+    elif event == TAKEOVER and record.get("action") == TAKEN_OVER:
+        trade.taken_over = record
+    elif event == TAKEOVER and record.get("action") == "move" and record.get("role") == "stop":
+        for label in record.get("labels") or ():  # the owner moved its stops (PRD E9)
+            trade.stops[str(label).removesuffix(STOP_SUFFIX)] = float(record["price"])
 
 
 @dataclass(frozen=True)

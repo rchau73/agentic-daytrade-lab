@@ -334,6 +334,13 @@ resting: on the exchange."""
 ManualResultStatus = Literal["done", "refused", "expired", "error", "pending"]
 BotSwitch = Literal["trading", "pause", "flatten"]
 """The bot's control switch (`bot/control.py`): trading, paused (auto off), or the kill switch."""
+TakeoverReason = Literal["stop too far", "target too far", "flow turned against", "news", "other"]
+"""Why the owner took a bot trade over, or changed it after (PRD E9 "Taking over a bot trade",
+decision 2026-12-28 item 6): the pick list; free text goes in `note`."""
+TakeoverChange = Literal["move", "cancel", "flatten"]
+"""A change the owner made to a taken-over trade, that an optional reason may follow."""
+TAKEOVER_NOTE_MAX = 200
+"""The free text beside a takeover's reason, at most this many characters."""
 
 
 class ManualOrderData(_Model):
@@ -452,6 +459,20 @@ class BotOrdersData(_Model):
     stale: bool = False
 
 
+class TakenOverData(_Model):
+    """The open bot trade the owner took over (PRD E9 "Taking over a bot trade", decision
+    2026-12-28): when (`at`, UTC), at what price (`price`, the last price the bot read; null when
+    it read none), why (`reason`, `note`) and by whom. The bot no longer manages it; it stays in
+    the bot's book."""
+
+    trade_id: str
+    at: UtcTime
+    price: float | None
+    reason: TakeoverReason
+    note: str | None
+    by: str
+
+
 class ManualStateData(_Model):
     """`GET /api/manual/state` and the `manual_state` message (#269): the manual desk as the bot
     sees it.
@@ -478,6 +499,15 @@ class ManualStateData(_Model):
     book: ManualBookData
     auto: BotAutoData
     bot_orders: BotOrdersData | None = None
+    taken_over: TakenOverData | None = None
+    """The open bot trade the owner took over (PRD E9): then `trade` and `orders` are that
+    trade's position and resting orders (its stops one per price, its exit targets), managed
+    with the desk's actions; null otherwise."""
+    take_over_ready: bool = False
+    """Take over is possible now: a bot trade is open, not taken over, and Auto is off."""
+    take_over_refusal: str | None = None
+    """Why Take over is not possible while a bot trade is open (Auto on, the kill switch, the
+    order client down); null with no bot trade or when it is possible."""
 
 
 class ManualResult(_Model):
@@ -522,6 +552,25 @@ class BotAutoRequest(_Model):
     """`POST /api/bot/auto`: the bot's automatic trading on or off."""
 
     on: bool
+
+
+class BotTakeOverRequest(_Model):
+    """`POST /api/bot/take-over` (PRD E9 "Taking over a bot trade"): the open bot trade becomes
+    the owner's; `reason` from the pick list, `note` free text (at most 200 characters)."""
+
+    reason: TakeoverReason
+    note: str | None = Field(default=None, max_length=TAKEOVER_NOTE_MAX)
+
+
+class TakeoverReasonRequest(_Model):
+    """`POST /api/bot/take-over/reason`: the optional reason for a change the owner just made to
+    a taken-over trade (`change`, and the order's `order` label for a move or a cancel). Sent
+    after the change, never before it: a reason never holds an action back."""
+
+    change: TakeoverChange
+    order: str | None = None
+    reason: TakeoverReason
+    note: str | None = Field(default=None, max_length=TAKEOVER_NOTE_MAX)
 
 
 class ManualSession(_Model):
@@ -959,12 +1008,22 @@ ACCOUNT_EXPORTED: tuple[type[BaseModel], ...] = (
 # --- GET /api/journal (#154): the Detail page ---------------------------------------------------
 
 JournalRowKind = Literal[
-    "signal", "entry", "exit", "stop", "build", "refused", "continuation", "close", "closed"
+    "signal",
+    "entry",
+    "exit",
+    "stop",
+    "build",
+    "refused",
+    "continuation",
+    "close",
+    "closed",
+    "takeover",
 ]
 """signal: a look-to decision; entry: E1-E5; exit: X1-X5, "Close" or "Stop" (stops filled);
 stop: a stop placed or moved; build: the build ended; refused: a slice refused or capped by the
 drawdown left; continuation: a trend continuation confirmed, its pullback or its end; close: a
-close-all or a playbook close ordered; closed: the trade is flat."""
+close-all or a playbook close ordered; closed: the trade is flat; takeover: the owner took the
+trade over (PRD E9), or changed it after, with the reason given."""
 TradeStatus = Literal["open", "closed"]
 VpAnchorKind = Literal["swing high", "swing low", "day open"]
 """Where the anchored volume profile starts (#247): the swing where the move started, or the UTC
@@ -1100,6 +1159,11 @@ class JournalTradeData(_Model):
     fees_btc: float | None = None
     fees_source: FeeSource | None = None
     mode: TradingMode = "counted"
+    taken_over_at: UtcTime | None = None
+    """PRD E9: when the owner took the trade over (null: the bot managed it to its end). It
+    stays a bot trade, in the bot's book and its metrics; studies may split on it."""
+    taken_over_price: float | None = None
+    taken_over_reason: str | None = None
 
 
 class JournalDay(_Model):
@@ -1171,6 +1235,8 @@ class PerformanceTrade(_Model):
     fees_usd: float | None = None
     fees_btc: float | None = None
     fees_source: FeeSource | None = None
+    taken_over_at: UtcTime | None = None
+    """PRD E9: when the owner took it over (null: the bot finished it); still the bot's trade."""
 
 
 class LimitProgress(_Model):
@@ -1571,6 +1637,9 @@ class AnalystTrade(_Model):
     exit: str
     lines: list[str]
     fees_btc: float = 0.0
+    taken_over_at: UtcTime | None = None
+    """PRD E9: when the owner took this bot trade over (null: the bot finished it). The
+    statistics count it as a bot trade; the column lets a study split the two."""
 
 
 class AnalystFinding(_Model):
@@ -2316,6 +2385,7 @@ MANUAL_EXPORTED: tuple[type[BaseModel], ...] = (
     ManualTradeData,
     ManualBookData,
     BotAutoData,
+    TakenOverData,
     ManualStateData,
     BotOrderData,
     BotOrdersData,
@@ -2324,6 +2394,8 @@ MANUAL_EXPORTED: tuple[type[BaseModel], ...] = (
     ManualMoveRequest,
     ManualCancelRequest,
     BotAutoRequest,
+    BotTakeOverRequest,
+    TakeoverReasonRequest,
     ManualSession,
 )
 """Manual trading from the monitor (#269), declared after `VOLUME_PROFILE_EXPORTED`. Its message
@@ -2405,6 +2477,10 @@ class TradeReview(_Model):
     as_of: UtcTime
     flow_states: list[FlowStateChange] = []
     """Its journaled flow state changes (#325), oldest first: the playback's event log."""
+    taken_over_at: UtcTime | None = None
+    """PRD E9: when the owner took the trade over (null: the bot managed it to its end)."""
+    taken_over_price: float | None = None
+    taken_over_reason: str | None = None
 
 
 REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, FlowStateChange, TradeReview)

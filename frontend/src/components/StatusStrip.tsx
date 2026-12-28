@@ -371,12 +371,19 @@ export function StatusStrip({
   const gamma = gammaChip(account.regime, latestWalls);
   const bot = tradeChip(trade, last);
   const data = dataChip(view);
-  const auto = autoView(manual?.auto, manual?.bot_trade_open ?? false, trade?.trade_id ?? null, manual?.stale ?? false);
+  const auto = autoView(
+    manual?.auto,
+    manual?.bot_trade_open ?? false,
+    trade?.trade_id ?? null,
+    manual?.stale ?? false,
+    !!manual?.taken_over,
+  );
   const modeView = switchView(mode.view);
   const test = mode.view?.mode === "test";
   const autoTone = auto.tone === "kill" ? "border-down-text/80 text-down-text" : auto.tone === "paused" ? "border-warn/70 text-warn" : "border-line text-text";
   const stream = STREAM[view.state];
-  const manualOpen = !!manual?.trade && manual.trade.open > 0;
+  const manualOpen = !!manual?.trade && manual.trade.open > 0 && !manual.taken_over;
+  const takenOver = !!manual?.taken_over;
 
   return (
     <header
@@ -501,7 +508,7 @@ export function StatusStrip({
         buttonClass={`${CHIP} border-line`}
         button={
           <>
-            <span className={NAME}>Bot trade{manualOpen ? " · manual open" : ""}</span>
+            <span className={NAME}>Bot trade{takenOver ? " · taken over" : manualOpen ? " · manual open" : ""}</span>
             <span
               className={`whitespace-nowrap text-[13px] font-semibold ${
                 bot.tone === "long" ? "text-up-text" : bot.tone === "short" ? "text-down-text" : "text-muted"
@@ -513,7 +520,7 @@ export function StatusStrip({
           </>
         }
       >
-        <OpenTradeCard store={market} />
+        <OpenTradeCard store={market} desk={desk} />
         <HelpText to={helpLink("the-screen#bot-trade")} name="Bot trade" />
       </Popover>
 
