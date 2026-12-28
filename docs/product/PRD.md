@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.42 (draft) · 2026-12-27 · owner: PM · status: approved on merge
+Version 3.43 (draft) · 2026-12-28 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -248,6 +248,11 @@ Win rate is reported for context only.
 - **The runner** (step 5 above) exists only when all 5 slices were entered.
 - **One slice targets X4.** ~~If its price leaves the wall range in the trade's favour, on a 30-second close outside it the bot adds a second slice …~~ **No breakout add** (decided 2026-12-27, `decisions/2026-12-27-first-exit-at-the-averages-and-no-breakout-add.md`). A price leaving the wall range in the trade's favour adds no slice and does not end the build; the DCA rule (§3) is unchanged. The replay kept the old add as an option.
 - Example: 2 slices → the first fee-paying level, then X5.
+
+**The range edge as the first target for pullback entries** (decided 2026-12-28, `decisions/2026-12-28-first-exit-edge-shadow.md`; **shadow** until the owner promotes it, tier 2):
+- For a trade entered on a **continuation pullback**, the shadow takes the **entry range's far edge** on the target side as the first exit, when it pays the slice's fees and is nearer than the live first exit. Everything after it is today's rule.
+- The goal is the first slice's: less risk, with the stop at break-even sooner. In the replay (`docs/research/first-exit-target.md`) it filled the pullbacks' first exit more often (15 % → 25 %) without proving a better net (−14.2 → −12.2 bp, about 99 trades).
+- **Recorded next to each live pullback trade; no order.** The owner reviews it after 40 pullback trades or 4 weeks.
 
 **The last target follows the flow; exit on reversal** (decided 2026-12-23, `decisions/2026-12-23-exits-beyond-the-range.md`; **shadow** until the owner promotes it):
 - **Flow-trailed target** (not the runner, which keeps its own rule and goes even further): while the aggression is on the trade's side and the price does not return to EMA 9, the last target's resting exit steps outward as the price nears it. For a long: range low → the wall → range top → the next wall's range low, and on. A short mirrors it.
