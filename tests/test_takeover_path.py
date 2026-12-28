@@ -212,15 +212,54 @@ def test_a_restart_takes_the_bot_path_back(tmp_path: Path) -> None:
     run(scenario)
 
 
-def test_no_bot_path_when_the_bot_restarted_before_its_first_line(
+def test_a_restart_before_the_first_line_starts_the_bot_path_from_the_takeover(
+    tmp_path: Path,
+) -> None:
+    """#393: the takeover line written, the bot path not started yet, the bot dies. Nothing
+    filled since: the restart rebuilds the position the bot held at the takeover (the stops of
+    the `takeover` line's orders) and the bot path starts from the takeover."""
+
+    async def scenario() -> None:
+        world = PathWorld.at_noon(tmp_path)
+        world.shadow_on = False
+        before = await taken_over(world)
+        assert before.trade is not None and before.trade.taken_over is not None
+        held = before.trade.taken_over.position
+        assert held is not None and world.client is not None
+        await world.client.close()
+        world.shadow_on = True
+        again = await world.start(later(world, 5))
+        assert again.trade is not None and again.trade.taken_over is not None
+        rebuilt = again.trade.taken_over.position
+        assert rebuilt is not None
+        assert [(s.label, s.size, s.stop) for s in rebuilt.slices] == [
+            (s.label, s.size, s.stop) for s in held.slices
+        ]
+        await world.close(43_520.0, low=43_515.0)
+        [entry] = [x for x in path_lines(world) if x["event"] == "shadow entry"]
+        assert entry["live_trade"] == again.trade.trade
+        await world.client.close()
+
+    run(scenario)
+
+
+def test_no_bot_path_when_it_filled_before_the_restart_s_first_line(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A target filled while the bot was down, before the bot path's first line: the position
+    at the takeover is not known any more (#393 rebuilds it only when nothing filled since)."""
+
     async def scenario() -> None:
         world = PathWorld.at_noon(tmp_path)
         world.shadow_on = False
         await taken_over(world)
         assert world.client is not None
         await world.client.close()
+        [target] = sorted(
+            (o for o in world.fake.open.values() if o["order_type"] == "limit"),
+            key=lambda o: o["price"],
+        )[:1]
+        world.fake.fill(target["order_id"], target["amount"], target["price"])
         world.shadow_on = True
         await world.start(later(world, 5))
         with caplog.at_level(logging.WARNING):

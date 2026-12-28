@@ -10,6 +10,7 @@ covers:
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
   - frontend/src/lib/profileSpan.ts
+  - frontend/src/lib/ladderScroll.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -73,6 +74,15 @@ The columns: VP · Δ | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Rig
 ◀ marks the last price. Levels of 25 BTC or more are bold.
 Behind each Bid and Ask number, a depth bar: green from the right for bids, red from the left for asks, against the largest size on screen. The big resting orders stand out at a glance; the number stays on top.
 "Group by" sets the row size in USD.
+
+### Scrolling the ladder {#dom-scroll}
+
+To look at other levels, scroll the ladder: the mouse wheel or the trackpad, a drag on the ladder (a touch drag on the phone), or ↑ ↓ and Page Up / Page Down once you click the ladder.
+- The sizes, the VP column, the delta, the flags and the marks follow their rows. A level with no data stays empty.
+- Right 1 and Right 2 keep their 10 rows on each side of the price, even with the price off the screen.
+- While scrolled, the chip "↕ scrolled · back in 3s" counts down. Each new movement starts the count again.
+- With Auto-center on, the ladder comes back to the price after the "Back after" delay (3 s by default, 1 to 10 s, saved on this device). With Auto-center off it stays until you press ⟳ Center.
+- ⟳ Center always brings it back at once.
 
 ### VP · Δ (Swing or Day) {#dom-profile}
 

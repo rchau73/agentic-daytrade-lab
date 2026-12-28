@@ -597,13 +597,16 @@ def test_the_kill_switch(tmp_path: Path) -> None:
 # --- the others the issue asks for --------------------------------------------------------------
 
 
-def test_a_foreign_position_refuses_to_trade(tmp_path: Path) -> None:
-    """Given a position the journal does not name, the bot refuses to start and sends nothing."""
+def test_a_foreign_position_with_no_average_price_refuses_to_trade(tmp_path: Path) -> None:
+    """Given a position the journal does not name and no average price from the exchange, the
+    bot refuses to start and sends nothing. Since #393 (decision 2026-12-28) such a position is
+    the bot's (`tests/test_exchange_is_the_truth.py`), but it is managed from the exchange's
+    average price, which is never guessed: without it the start is still refused."""
 
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
         world.fake.position = 500.0
-        with pytest.raises(StartupRefused, match="did not open"):
+        with pytest.raises(StartupRefused, match="gave no average price"):
             await world.start(NOON - timedelta(seconds=10))
         assert world.fake.order_calls() == []
         assert world.events("bot")[-1]["status"] == "refused"
@@ -611,7 +614,11 @@ def test_a_foreign_position_refuses_to_trade(tmp_path: Path) -> None:
     run(scenario)
 
 
-def test_a_foreign_order_beside_the_journaled_trade_refuses_to_resume(tmp_path: Path) -> None:
+def test_a_foreign_order_beside_the_journaled_trade_is_cancelled(tmp_path: Path) -> None:
+    """Since #393 (decision 2026-12-28: orders the journal does not name are adopted when they
+    fit the position, cancelled otherwise): a foreign limit beside the journaled trade, which
+    has its own stops and exits, is cancelled; the trade resumes, nothing is placed."""
+
     async def scenario() -> None:
         world = World.at_noon(tmp_path)
         await open_trade(world)
@@ -629,10 +636,15 @@ def test_a_foreign_order_beside_the_journaled_trade_refuses_to_resume(tmp_path: 
             "label": "manual",
         }
         sent = len(world.fake.requests)
-        with pytest.raises(StartupRefused, match="not what the bot's journal holds"):
-            await world.start(world.candles[-1].end + timedelta(seconds=5))
+        after = await world.start(world.candles[-1].end + timedelta(seconds=5))
         later = world.fake.requests[sent:]
         assert not [r for r in later if r.method in ("private/buy", "private/sell")]
+        assert [r.params for r in later if r.method == "private/cancel"] == [{"order_id": "999"}]
+        assert "999" not in world.fake.open
+        assert after.trade is not None and after.client.halted is None
+        [start] = [x for x in world.events("bot") if x["status"] == "resumed"]
+        assert "cancel manual" in start["reconciled"]["sent"]
+        await world.client.close()
 
     run(scenario)
 
