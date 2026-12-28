@@ -1668,7 +1668,7 @@ export interface LevelMemoryLevel {
   events: LevelMemoryEvent[];
 }
 
-/** `GET /api/level-memory` (#348): the flow events of the UTC day and the day before, by level. */
+/** `GET /api/level-memory` (#348): the flow events of the last 5 UTC days, by level. */
 export interface LevelMemoryData {
   asset: string;
   as_of: string;

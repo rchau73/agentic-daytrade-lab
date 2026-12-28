@@ -308,7 +308,7 @@ function MemoryLegend({ live, asOf }: { live: string | null; asOf: string }) {
         <span style={{ color: tokens.vwap }}>VWAP</span>
       </p>
       {live !== null && (
-        <p data-testid="memory-since">Kept: today and yesterday (UTC); live marks since {whenText(live, asOf)}</p>
+        <p data-testid="memory-since">Kept: the last 5 days (UTC); live marks since {whenText(live, asOf)}</p>
       )}
     </div>
   );

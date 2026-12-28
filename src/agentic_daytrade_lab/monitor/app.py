@@ -121,6 +121,8 @@ DiskReader = Callable[[], DiskData | None]
 """The data volume's free space now (#240); None: it cannot be read."""
 RAW_PUBLISH_EVERY = 0.05
 """On the raw channels the flow goes out as it comes, at most every 50 ms (#102)."""
+MEMORY_FLUSH_EVERY = 5.0
+"""The level memory's changes go to its day files about this often (s), from the shadow loop."""
 
 DEFAULT_WINDOW: dict[Timeframe, timedelta] = {
     # What each chart loads (the owner, 2026-12-19): 30 s 2 days, 5 min 3 days, 15 min and
@@ -369,6 +371,8 @@ def create_app(
         for task in tasks:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        if flow is not None:
+            await flow.flush_memory()  # the level memory's last changes (#348), in a thread
 
     app = FastAPI(title="Agentic Day-Trade Lab: monitor", version="1", lifespan=lifespan)
     app.add_middleware(GZipMiddleware, minimum_size=1000)  # a day of walls is ~1 MB of JSON
@@ -523,7 +527,7 @@ def create_app(
 
     @app.get("/api/level-memory")
     def level_memory_now() -> LevelMemoryData:
-        """The flow events of today and yesterday by level, with their revisits (#348): the
+        """The flow events of the last 5 UTC days by level, with their revisits (#348): the
         DOM's memory marks. A plain `def` (a thread): the journal and candle reads never stall
         the streams."""
         now = service.clock()
@@ -684,6 +688,8 @@ class FlowService:
         """The shadow's marks every second (#197): a `shadow` message, or None (not sent)."""
         self.shadow_every = shadow_every
         self._shadow_latest: str | None = None
+        self.memory_flush_every = MEMORY_FLUSH_EVERY
+        self._memory_flushed: datetime | None = None
         self._feed = feed
         self.kind = kind
         self.clock = clock
@@ -751,7 +757,21 @@ class FlowService:
                 message = ShadowLiveMessage(asset=self.flow.asset, ts=now, data=data)
                 self._shadow_latest = message.model_dump_json()
                 self._broadcast(self._shadow_latest)
+            flushed = self._memory_flushed
+            if flushed is None or (now - flushed).total_seconds() >= self.memory_flush_every:
+                self._memory_flushed = now
+                await self.flush_memory()
             await asyncio.sleep(self.shadow_every)
+
+    async def flush_memory(self) -> None:
+        """The level memory's changed events to its day files (owner, 2026-12-28), in a thread:
+        the event loop only marked them. A failure is logged; the next flush writes them."""
+        if self.memory is None or self.memory.files is None:
+            return
+        try:
+            await asyncio.to_thread(self.memory.flush, self.clock())
+        except Exception:
+            log.exception("level memory: a flush failed; the next one writes the changes")
 
     def _broadcast(self, text: str) -> None:
         for queue in list(self._pages):

@@ -5,14 +5,15 @@ The owner: "so when and if it is revisited we know what to expect from it". The 
 ones the monitor already has; nothing is detected here (ADR 0008):
 
 - **absorbed** and **iceberg?**: the shadow detector's live marks (#197, `shadow_live.py`), as
-  the flow stream sends them about once a second. Not journaled, so they are kept from when this
-  monitor started (`live_since`); a restart forgets them.
+  the flow stream sends them about once a second. Not journaled: the memory keeps them in its own
+  day files (`level_memory_files.py`, owner 2026-12-28), so a restart keeps them; while the
+  monitor was down nothing was seen, and those gaps stay gaps.
 - **pulled**: the book's own "pulled" flag (`flow.py`: at least 5 BTC left a level without
   trading there), near the price only (`PULL_NEAR_BP`); pulls at one level within `PULL_MERGE`
-  are one event, with the sum.
+  are one event, with the sum. Kept in the day files too.
 - **defended**, **absorbed** and **delta turned**: the defended-level signals the bot's shadow
-  runner journals (`shadow signal`, #178), with their flow signs. Read from the journal of today
-  and yesterday when one of the two files changed.
+  runner journals (`shadow signal`, #178), with their flow signs. Read from the journal's 5
+  UTC days, each day file again only when it changed (a change to today's re-reads only today).
 
 **Revisits.** Read from the 30 s candles the recorder writes (`Stores`), never from a guess. For
 an event at price P on the support side (the bids: a long would bounce; a resistance is
@@ -23,11 +24,19 @@ mirrored), after the price first left P by `AWAY_BP`:
   `AWAY_BP` on the event's side; until one of the two, it is *testing*.
 These bands are the display's, not a trading rule: the bot reads none of this.
 
-**Bounds** (no growth per tick): the UTC day and the day before; at most `MAX_PER_LEVEL` events
-per `LEVEL_USD` level (the newest) and `MAX_LEVELS` levels (the ones whose newest event is the
-oldest go first); `MAX_REVISITS` revisits per event, with their count. Each read steps every
-event only through the candles it has not seen; the candles are cached (two days of 30 s at most)
-and read only from the last one on.
+**Bounds** (no growth per tick): 5 UTC days (`KEEP_DAYS`: today and the four before, owner
+2026-12-28); at most `MAX_PER_LEVEL` events per `LEVEL_USD` level (the newest) and `MAX_LEVELS`
+levels (the ones whose newest event is the oldest go first); `MAX_REVISITS` revisits per event,
+with their count. Each read steps every event only through the candles it has not seen; the
+candles are cached (5 days of 30 s at most, about 14,400) and read only from the last one on.
+
+**Persistence.** The event loop's calls (`on_live`, `on_pulled`) only mark an event changed; the
+flow service calls `flush` from a thread every few seconds, which appends one line per changed
+event (with its revisit tracker, so after a restart only the candles after `checked` are read)
+and, once per UTC day, deletes the day files older than 5 days. `load` reads the 5 day files
+once, at start. A tracker is written when it changes (phase, role, a revisit), not on every
+candle it reads: after a restart an event reads again from its last written `checked`, the same
+candles giving the same outcome.
 """
 
 import logging
@@ -38,11 +47,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from agentic_daytrade_lab.bot.journal import BotJournal, parse_time
 from agentic_daytrade_lab.bot.stores import THIRTY_S, Stores
 from agentic_daytrade_lab.data.candles import Candle
+from agentic_daytrade_lab.monitor.level_memory_files import (
+    LevelMemoryFiles,
+    Stored,
+    StoredEvent,
+    StoredGone,
+)
 from agentic_daytrade_lab.monitor.schema import (
     Level,
     LevelKind,
@@ -59,11 +74,15 @@ from agentic_daytrade_lab.shadow.runner import SIGNAL, SWEEP, setup_of, shadow_l
 
 log = logging.getLogger(__name__)
 
+Phase = Literal["at", "away", "revisit"]
+
 LEVEL_USD = 5.0
 """Events are grouped in levels this wide (the DOM's default group): the bound per level."""
 MAX_PER_LEVEL = 4
-MAX_LEVELS = 300
+MAX_LEVELS = 600
 MAX_REVISITS = 10
+KEEP_DAYS = 5
+"""The UTC days the memory keeps (owner, 2026-12-28): today and the four before."""
 NEAR_BP = 3.0
 """A candle within this many basis points of the level touches it (about 15 USD at 48,700)."""
 AWAY_BP = 12.0
@@ -75,6 +94,8 @@ PULL_NEAR_BP = 20.0
 PULL_MERGE = timedelta(seconds=60)
 ENDED = ("expired", "invalidated")
 SIGNS: dict[str, LevelMemoryKind] = {"absorption": "absorbed", "delta turning": "delta turned"}
+KEPT: tuple[LevelMemorySource, ...] = ("live", "book")
+"""The sources only the memory has, so it keeps them on disk; the journal's are read again."""
 
 
 def _bp(price: float, bp: float) -> float:
@@ -112,7 +133,7 @@ class _Event:
     pulls: int = 0
     role: LevelKind = "support"
     """The side it is read as now: a broken level turns (support to resistance)."""
-    phase: str = "at"
+    phase: Phase = "at"
     """"at" (the price has not left yet), "away", or "revisit" (testing it)."""
     revisits: list[tuple[datetime, LevelOutcome]] = field(default_factory=list)
     count: int = 0
@@ -122,8 +143,9 @@ class _Event:
     def __post_init__(self) -> None:
         self.role = self.side
 
-    def step(self, c: Candle) -> None:
-        """One closed 30 s candle after the event."""
+    def step(self, c: Candle) -> bool:
+        """One closed 30 s candle after the event; True when the tracker changed (its phase,
+        role or revisits), not only its `checked`."""
         self.checked = c.end
         p = self.price
         near, away, brk = _bp(p, NEAR_BP), _bp(p, AWAY_BP), _bp(p, BREAK_BP)
@@ -131,10 +153,13 @@ class _Event:
         if self.phase == "at":
             if c.low > p + away or c.high < p - away:
                 self.phase = "away"
-            return
+                return True
+            return False
+        changed = False
         if self.phase == "away":
             if c.low > p + near or c.high < p - near:
-                return
+                return False
+            changed = True
             self.phase = "revisit"
             self.count += 1
             self.revisits.append((c.start, "testing"))
@@ -148,6 +173,7 @@ class _Event:
         elif held:
             self._outcome("held")
             self.phase = "away"
+        return changed or broke or held
 
     def _outcome(self, outcome: LevelOutcome) -> None:
         at, _ = self.revisits[-1]
@@ -174,19 +200,68 @@ def _day_start(now: datetime) -> datetime:
 
 
 def memory_since(now: datetime) -> datetime:
-    """00:00 UTC of the day before `now`'s: what the memory keeps."""
-    return _day_start(now) - timedelta(days=1)
+    """00:00 UTC four days before `now`'s: the 5 UTC days the memory keeps."""
+    return _day_start(now) - timedelta(days=KEEP_DAYS - 1)
+
+
+def memory_days(now: datetime) -> list[date]:
+    """The memory's UTC days, oldest first: the day files it reads."""
+    first = memory_since(now).date()
+    return [first + timedelta(days=i) for i in range(KEEP_DAYS)]
+
+
+def stored(e: _Event) -> StoredEvent:
+    """An event as its day file keeps it (`level_memory_files.py`)."""
+    return StoredEvent(
+        id=e.id,
+        kind=e.kind,
+        source=e.source,
+        time=e.time,
+        last=e.last,
+        price=e.price,
+        side=e.side,
+        text=e.text,
+        btc=e.btc,
+        pulls=e.pulls,
+        role=e.role,
+        phase=e.phase,
+        revisits=list(e.revisits),
+        count=e.count,
+        checked=e.checked,
+    )
+
+
+def from_stored(r: StoredEvent) -> _Event:
+    """An event back from its latest line, its tracker where it was written."""
+    time, last = r.time.astimezone(UTC), r.last.astimezone(UTC)
+    e = _Event(r.id, r.kind, r.source, time, last, r.price, r.side, r.text)
+    e.btc, e.pulls, e.role, e.phase, e.count = r.btc, r.pulls, r.role, r.phase, r.count
+    e.revisits = [(at.astimezone(UTC), o) for at, o in r.revisits][-MAX_REVISITS:]
+    e.checked = None if r.checked is None else r.checked.astimezone(UTC)
+    return e
 
 
 class LevelMemory:
     """The events by id, bounded. Fed by the flow service (the event loop: cheap calls only) and
-    read by the endpoint (a thread), so every method takes the lock."""
+    read by the endpoint (a thread), so every method takes the lock.
 
-    def __init__(self, started: datetime) -> None:
+    With `files`, the live and book events are kept on disk (owner, 2026-12-28): `load` once at
+    start, `flush` from a thread every few seconds. Two locks: `_lock` for the events and what
+    changed, held only briefly, so the event loop never waits long; `_step_lock`, held while one
+    event's tracker is stepped, so a flush never writes a tracker halfway through a step."""
+
+    def __init__(self, started: datetime, files: LevelMemoryFiles | None = None) -> None:
         self.started = started
+        self.files = files
         self._events: dict[str, _Event] = {}
         self._journal_ids: set[str] = set()
+        self._dirty: set[str] = set()
+        """Kept events changed since the last flush."""
+        self._gone: set[str] = set()
+        """Kept events the bounds dropped since the last flush: a `gone` line each."""
+        self._swept: date | None = None
         self._lock = threading.Lock()
+        self._step_lock = threading.Lock()
 
     # --- input ---------------------------------------------------------------------------
 
@@ -227,6 +302,7 @@ class LevelMemory:
                     merged.pulls += 1
                     merged.last = max(merged.last, now)
                     merged.text = _pulled_text(merged.btc, merged.pulls, side)
+                    self._dirty.add(merged.id)
                     continue
                 key = f"pull:{side[0]}:{price}:{now.timestamp():.3f}"
                 event = _Event(key, "pulled", "book", now, now, price, side, "")
@@ -246,6 +322,61 @@ class LevelMemory:
                     self._add(e)
             self._journal_ids = {i for i in wanted if i in self._events}
 
+    # --- the day files ---------------------------------------------------------------------
+
+    def load(self, now: datetime) -> int:
+        """The kept events of the 5 day files (read once, at start; the latest line of an id
+        wins), within the window and the bounds. Returns how many were kept."""
+        if self.files is None:
+            return 0
+        since = memory_since(now)
+        latest: dict[str, StoredEvent] = {}
+        for record in self.files.read(memory_days(now)):
+            if isinstance(record, StoredGone):
+                latest.pop(record.id, None)
+            else:
+                latest[record.id] = record
+        events = [from_stored(r) for r in latest.values() if r.source in KEPT]
+        with self._lock:
+            for e in sorted(events, key=lambda e: e.last):
+                if e.last >= since:
+                    self._events[e.id] = e
+            self._bound({level_of(e.price) for e in self._events.values()})
+            kept = len(self._events)
+        log.info("level memory: %d kept event(s) read from the last %d days", kept, KEEP_DAYS)
+        return kept
+
+    def flush(self, now: datetime) -> int:
+        """Append a line for each kept event changed since the last flush (from a thread, never
+        the event loop) and, once per UTC day, delete the day files older than 5 days. Returns
+        the lines written. A failed write marks them changed again and raises."""
+        if self.files is None:
+            return 0
+        with self._step_lock, self._lock:
+            dirty, gone = self._dirty, self._gone
+            self._dirty, self._gone = set(), set()
+            records: list[Stored] = [stored(self._events[i]) for i in dirty if i in self._events]
+        records += [StoredGone(id=i, gone=True) for i in sorted(gone)]
+        try:
+            self.files.append(now.astimezone(UTC).date(), records)
+        except Exception:
+            with self._lock:
+                self._dirty |= dirty
+                self._gone |= gone
+            raise
+        today = now.astimezone(UTC).date()
+        if self._swept != today:
+            self.files.sweep(memory_since(now).date())
+            self._swept = today
+        return len(records)
+
+    def live_since(self) -> datetime:
+        """Since when the live events are known: this monitor's start, or the earliest kept
+        event read back from the day files when it is earlier (owner, 2026-12-28)."""
+        with self._lock:
+            kept = [e.time for e in self._events.values() if e.source in KEPT]
+        return min([self.started, *kept])
+
     # --- output --------------------------------------------------------------------------
 
     def read(self, now: datetime, candles: Sequence[Candle]) -> list[LevelMemoryLevel]:
@@ -253,17 +384,24 @@ class LevelMemory:
         then the levels, highest price first, each with its events newest first.
 
         Only the prune and the copy of the events hold the lock: the stepping (the first read
-        after a start goes through up to two days of candles) runs outside it, so the flow
+        after a start goes through up to 5 days of candles) runs outside it, so the flow
         service's calls on the event loop never wait for it. The two sides touch different
-        fields: the feed `last`, `text` and the pulls' sums; the stepping the tracker's."""
+        fields: the feed `last`, `text` and the pulls' sums; the stepping the tracker's. Each
+        event's stepping holds `_step_lock`, so a flush waits at most for one event."""
         starts = [c.start for c in candles]
         with self._lock:
             self._prune(memory_since(now))
             events = list(self._events.values())
         for e in events:
-            after = e.last if e.checked is None else max(e.last, e.checked - THIRTY_S)
-            for c in candles[bisect_right(starts, after) :]:
-                e.step(c)
+            with self._step_lock:
+                after = e.last if e.checked is None else max(e.last, e.checked - THIRTY_S)
+                changed = False
+                for c in candles[bisect_right(starts, after) :]:
+                    changed = e.step(c) or changed
+                if changed and e.source in KEPT:
+                    with self._lock:
+                        if e.id in self._events:
+                            self._dirty.add(e.id)
         levels: dict[float, list[_Event]] = {}
         for e in events:
             levels.setdefault(level_of(e.price), []).append(e)
@@ -280,31 +418,48 @@ class LevelMemory:
     def _upsert(self, key: str, kind: LevelMemoryKind, m: ShadowLiveMark, text: str) -> None:
         found = self._events.get(key)
         if found is not None:
-            found.last = max(found.last, m.time)
-            found.text = text
+            if m.time > found.last or text != found.text:
+                found.last = max(found.last, m.time)
+                found.text = text
+                self._dirty.add(key)
             return
         self._add(_Event(key, kind, "live", m.since, m.time, m.price, m.kind, text))
 
     def _add(self, event: _Event) -> None:
         self._events[event.id] = event
-        level = level_of(event.price)
-        same = sorted((e for e in self._events.values() if level_of(e.price) == level), key=_newest)
-        for old in same[:-MAX_PER_LEVEL]:
-            self._events.pop(old.id, None)
-        newest: dict[float, datetime] = {}
+        if event.source in KEPT:
+            self._dirty.add(event.id)
+            self._gone.discard(event.id)
+        self._bound({level_of(event.price)})
+
+    def _bound(self, levels: set[float]) -> None:
+        """At most `MAX_PER_LEVEL` events in each of `levels` (the newest), and `MAX_LEVELS`
+        levels in all (the ones whose newest event is the oldest go)."""
+        by_level: dict[float, list[_Event]] = {}
         for e in self._events.values():
-            key = level_of(e.price)
-            newest[key] = max(newest.get(key, e.last), e.last)
-        if len(newest) > MAX_LEVELS:
-            drop = set(sorted(newest, key=lambda k: newest[k])[: len(newest) - MAX_LEVELS])
-            for e in list(self._events.values()):
-                if level_of(e.price) in drop:
-                    self._events.pop(e.id, None)
+            by_level.setdefault(level_of(e.price), []).append(e)
+        for level in levels:
+            same = sorted(by_level.get(level, []), key=_newest)
+            for old in same[:-MAX_PER_LEVEL]:
+                self._drop(old)
+            by_level[level] = same[-MAX_PER_LEVEL:]
+        if len(by_level) > MAX_LEVELS:
+            newest = {k: max(e.last for e in found) for k, found in by_level.items() if found}
+            for k in sorted(newest, key=lambda k: newest[k])[: len(newest) - MAX_LEVELS]:
+                for e in by_level[k]:
+                    self._drop(e)
+
+    def _drop(self, e: _Event) -> None:
+        self._events.pop(e.id, None)
+        if e.source in KEPT:
+            self._dirty.discard(e.id)
+            self._gone.add(e.id)
 
     def _prune(self, since: datetime) -> None:
         for e in list(self._events.values()):
             if e.last < since:
                 self._events.pop(e.id, None)
+                self._dirty.discard(e.id)
 
 
 PRIORITY: dict[LevelMemoryKind, int] = {
@@ -385,15 +540,15 @@ def _signature(path: Path) -> tuple[int, int] | None:
 
 
 class LevelMemoryReader:
-    """The endpoint's side: the journal's events (read again when today's or yesterday's file
-    changed), the 30 s candles since 00:00 UTC yesterday (cached, read from the last one on),
-    and the memory."""
+    """The endpoint's side: the journal's events (each of its 5 day files read again only when
+    it changed), the 30 s candles since `memory_since` (cached, read from the last one on), and
+    the memory."""
 
     def __init__(self, stores: Stores, journal: BotJournal, memory: LevelMemory) -> None:
         self.stores = stores
         self.journal = journal
         self.memory = memory
-        self._journal_key: tuple[object, ...] | None = None
+        self._journal_days: dict[date, tuple[tuple[int, int] | None, list[dict[str, Any]]]] = {}
         self._candles: list[Candle] = []
         self._lock = threading.Lock()
 
@@ -407,7 +562,7 @@ class LevelMemoryReader:
             asset=self.stores.asset,
             as_of=now,
             since=since,
-            live_since=self.memory.started,
+            live_since=self.memory.live_since(),
             candles_until=candles[-1].end if candles else None,
             level_usd=LEVEL_USD,
             near_bp=NEAR_BP,
@@ -417,13 +572,21 @@ class LevelMemoryReader:
         )
 
     def _read_journal(self, now: datetime) -> None:
-        days: list[date] = [(now - timedelta(days=1)).astimezone(UTC).date(), now.date()]
-        key = tuple((d, _signature(self.journal.path(d))) for d in days)
-        if key == self._journal_key:
-            return
-        self._journal_key = key
-        records = [r for d in days for r in shadow_lines(self.journal, d)]
-        self.memory.set_journal(journal_events(records))
+        days = memory_days(now)
+        changed = set(self._journal_days) != set(days)
+        kept: dict[date, tuple[tuple[int, int] | None, list[dict[str, Any]]]] = {}
+        for d in days:
+            signature = _signature(self.journal.path(d))
+            cached = self._journal_days.get(d)
+            if cached is not None and cached[0] == signature:
+                kept[d] = cached
+                continue
+            kept[d] = (signature, shadow_lines(self.journal, d) if signature else [])
+            changed = True
+        self._journal_days = kept
+        if changed:
+            records = [r for d in days for r in kept[d][1]]
+            self.memory.set_journal(journal_events(records))
 
     def _read_candles(self, since: datetime, now: datetime) -> list[Candle]:
         kept = [c for c in self._candles if c.start >= since]
