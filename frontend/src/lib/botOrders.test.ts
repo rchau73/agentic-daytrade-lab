@@ -13,6 +13,7 @@ import {
   botPositionLine,
   levelText,
   MOVE_SHOWN_MS,
+  sliceCount,
   trackBotMoves,
 } from "./botOrders";
 import { openTrade } from "./fixtures";
@@ -86,7 +87,7 @@ describe("the bot's trade lines", () => {
 
   it("draws one stop line for the slices whose stops share a price, with the slices and the reason", () => {
     const lines = botLines(data([STOP1, STOP2]));
-    expect(lines.map((l) => l.text)).toEqual(["BOT · Stop E1+E2 · 400 USD · 43,100 · the trade's stop"]);
+    expect(lines.map((l) => l.text)).toEqual(["BOT · Stop 2 slices · 400 USD · 43,100 · the trade's stop"]);
     expect(lines[0]).toMatchObject({ role: "stop", price: 43_100, note: null, from: null });
   });
 
@@ -94,8 +95,8 @@ describe("the bot's trade lines", () => {
     const be = order({ ...STOP2, price: 43_530, trigger_price: 43_530, reason: "after the first exit: break-even" });
     const texts = botLines(data([STOP1, be])).map((l) => l.text);
     expect(texts).toEqual([
-      "BOT · Stop E1 · 200 USD · 43,100 · the trade's stop",
-      "BOT · Stop E2 · 200 USD · 43,530 · after the first exit: break-even",
+      "BOT · Stop 1 slice · 200 USD · 43,100 · the trade's stop",
+      "BOT · Stop 1 slice · 200 USD · 43,530 · after the first exit: break-even",
     ]);
   });
 
@@ -149,13 +150,13 @@ describe("the bot's trade lines", () => {
   });
 
   it("says when the bot's state is stale", () => {
-    expect(botLines(data([STOP1], { stale: true }))[0]?.text).toMatch(/^BOT \(stale\) · Stop E1/);
+    expect(botLines(data([STOP1], { stale: true }))[0]?.text).toMatch(/^BOT \(stale\) · Stop 1 slice/);
   });
 
   it("only draws the open trade's orders", () => {
     const old = order({ label: "adl-r1-1-1-stop", trade_id: "1" });
     expect(botLines(data([STOP1, old])).map((l) => l.text)).toEqual([
-      "BOT · Stop E1 · 200 USD · 43,100 · the trade's stop",
+      "BOT · Stop 1 slice · 200 USD · 43,100 · the trade's stop",
     ]);
   });
 });
@@ -212,6 +213,26 @@ describe("a line the bot moves", () => {
   });
 });
 
+describe("the stop's slice count (the owner, 2026-12-28: open of entered, not the entries' names)", () => {
+  it("counts the slices a stop covers against the slices entered", () => {
+    expect(sliceCount(3, 5)).toBe("3/5 slices");
+    expect(sliceCount(2, 4)).toBe("2/4 slices");
+    expect(sliceCount(1, 1)).toBe("1/1 slices");
+    expect(sliceCount(2)).toBe("2 slices");
+    expect(sliceCount(1)).toBe("1 slice");
+  });
+
+  it("labels a break-even stop over 3 of 5 slices as 3/5 on the chart", () => {
+    const be = { price: 43_530, trigger_price: 43_530, reason: "after the first exit: break-even" };
+    const stops = [order({ ...STOP2, ...be }), order({ ...STOP2, ...be, label: `${P}3-stop`, name: "E3", slice: 3 })];
+    const lines = botLines(data([STOP1, ...stops]), new Map(), 0, 5);
+    expect(lines.filter((l) => l.role === "stop").map((l) => l.text)).toEqual([
+      "BOT · Stop 1/5 slices · 200 USD · 43,100 · the trade's stop",
+      "BOT · Stop 2/5 slices · 400 USD · 43,530 · after the first exit: break-even",
+    ]);
+  });
+});
+
 describe("the bot's position and the Open trade box", () => {
   it("draws the position at the average entry with the bot's prefix and the live P&L", () => {
     const trade = openTrade({ side: "buy", slices: 2, max_slices: 5, open: 400, average_entry: 43_500 });
@@ -220,9 +241,9 @@ describe("the bot's position and the Open trade box", () => {
   });
 
   it("lists the bot trade's stops, targets and resting entries", () => {
-    const view = botOrdersView(data([STOP1, STOP2, X1, REENTRY]));
+    const view = botOrdersView(data([STOP1, STOP2, X1, REENTRY]), 5);
     expect(view).toEqual({
-      stops: ["Stop E1+E2 · 400 USD · 43,100 · the trade's stop"],
+      stops: ["Stop 2/5 slices · 400 USD · 43,100 · the trade's stop"],
       targets: ["Exit 1 · X2 SMA 20 · 200 USD · 43,759"],
       entries: ["re-entry buy-stop · 200 USD · trigger 48,215.5"],
     });
@@ -232,7 +253,7 @@ describe("the bot's position and the Open trade box", () => {
     expect(html).toContain('data-testid="open-trade-targets"');
     expect(html).toContain("Exit 1 · X2 SMA 20 · 200 USD · 43,759");
     expect(html).toContain("re-entry buy-stop · 200 USD · trigger 48,215.5");
-    expect(html).toContain("Stop E1+E2 · 400 USD · 43,100 · the trade&#x27;s stop");
+    expect(html).toContain("Stop 2/5 slices · 400 USD · 43,100 · the trade&#x27;s stop");
   });
 
   it("keeps the journal's stops when the bot's orders are not there", () => {

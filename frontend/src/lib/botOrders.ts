@@ -9,8 +9,9 @@
 //
 //   - the position: solid at the average entry in the side's colour, "Bot · Long 2/5 · …" (the
 //     open-trade card's figures, its P&L at the last price), as the manual one;
-//   - a stop per slice, or one line for the slices whose stops share a price: "BOT · Stop E1+E2 ·
-//     400 USD · 43,100 · the trade's stop";
+//   - a stop per slice, or one line for the slices whose stops share a price, counted against the
+//     slices the trade entered (the owner, 2026-12-28: "3/5", not the entries' names, which never
+//     matched the exits' numbers): "BOT · Stop 2/5 slices · 400 USD · 43,100 · the trade's stop";
 //   - a target per exit step: "BOT · X1 · X2 SMA 20 · 200 USD · 43,759" (the step, then the level
 //     its order rests at), and the runner's once X5 is taken (planned: no order rests);
 //   - each resting entry, dashed at its trigger: "BOT · re-entry buy-stop · 200 USD · trigger
@@ -102,7 +103,7 @@ export interface BotLine {
   key: string;
   role: LineRole;
   price: number;
-  /** "BOT · Stop E1+E2 · 400 USD · 43,100 · the trade's stop". */
+  /** "BOT · Stop 2/5 slices · 400 USD · 43,100 · the trade's stop". */
   text: string;
   /** "moved from 43,100" for `MOVE_SHOWN_MS` after the bot moved it; null otherwise. */
   note: string | null;
@@ -118,10 +119,6 @@ export interface BotLine {
 /** "re-entry buy-stop", "entry buy limit": an entry in the owner's words, with its kind. */
 export function botEntryWord(order: Pick<BotOrderData, "kind" | "side" | "type">): string {
   return `${order.kind} ${entryType(order)}`;
-}
-
-function sliceName(order: BotOrderData): string {
-  return order.name ?? (order.slice !== null ? `E${order.slice}` : "?");
 }
 
 function prefixOf(data: BotOrdersData): string {
@@ -148,15 +145,21 @@ export function entryText(order: BotOrderData, prefix = BOT_PREFIX): string {
   return [prefix, botEntryWord(order), usd(order.amount), at, sending].filter(Boolean).join(" · ");
 }
 
-/** The stops of the slices at one price, as one line: "BOT · Stop E1+E2 · 400 USD · 43,100 ·
- * the trade's stop" (each reason once, in slice order). */
-export function stopText(stops: readonly BotOrderData[], prefix = BOT_PREFIX): string {
+/** How many slices a stop covers, against the slices the trade entered: "2/5 slices", "1/4
+ * slices"; with `entered` unknown, "2 slices" ("1 slice"). */
+export function sliceCount(open: number, entered: number | null = null): string {
+  if (entered !== null && entered >= open) return `${open}/${entered} slices`;
+  return `${open} ${open === 1 ? "slice" : "slices"}`;
+}
+
+/** The stops of the slices at one price, as one line: "BOT · Stop 2/5 slices · 400 USD · 43,100 ·
+ * the trade's stop" (each reason once, in slice order); `entered` the slices the trade entered. */
+export function stopText(stops: readonly BotOrderData[], prefix = BOT_PREFIX, entered: number | null = null): string {
   const sorted = [...stops].sort((a, b) => (a.slice ?? 0) - (b.slice ?? 0));
-  const names = sorted.map(sliceName).join("+");
   const amount = sorted.reduce((sum, s) => sum + s.amount, 0);
   const reasons = [...new Set(sorted.map((s) => s.reason).filter((r): r is string => !!r))];
   const price = sorted[0]?.price ?? 0;
-  return [prefix, `Stop ${names}`, usd(amount), priceText(price), ...reasons].join(" · ");
+  return [prefix, `Stop ${sliceCount(sorted.length, entered)}`, usd(amount), priceText(price), ...reasons].join(" · ");
 }
 
 /** The orders the charts draw: the open bot trade's only (none with no trade). */
@@ -166,8 +169,14 @@ function tradeOrders(data: BotOrdersData | null | undefined): BotOrderData[] {
 }
 
 /** The bot's lines at `now`: its stops (one per price), its targets and its resting entries, each
- * with its "moved from" tag while a move is fresh. None with no bot trade. */
-export function botLines(data: BotOrdersData | null | undefined, moves: BotMoves = new Map(), now = 0): BotLine[] {
+ * with its "moved from" tag while a move is fresh. None with no bot trade. `entered`: the slices
+ * the open trade entered (its card's `slices`), for the stops' "2/5". */
+export function botLines(
+  data: BotOrdersData | null | undefined,
+  moves: BotMoves = new Map(),
+  now = 0,
+  entered: number | null = null,
+): BotLine[] {
   const orders = tradeOrders(data);
   if (!data || orders.length === 0) return [];
   const prefix = prefixOf(data);
@@ -199,7 +208,7 @@ export function botLines(data: BotOrdersData | null | undefined, moves: BotMoves
   }
   for (const [price, group] of stops) {
     const labels = group.map((s) => s.label);
-    out.push(line(`stop@${price}`, "stop", price, stopText(group, prefix), labels));
+    out.push(line(`stop@${price}`, "stop", price, stopText(group, prefix, entered), labels));
   }
   for (const order of orders) {
     if (order.role === "target") out.push(line(order.label, "target", order.price, targetText(order, prefix), [order.label]));
@@ -222,9 +231,10 @@ export interface BotOrdersView {
   entries: string[];
 }
 
-/** The box's lines: "43,100 · E1+E2 · 400 USD · the trade's stop", "Exit 1 · X2 SMA 20 · 200 USD ·
- * 43,759", "re-entry buy-stop · 200 USD · trigger 48,215.5"; null with no bot trade. */
-export function botOrdersView(data: BotOrdersData | null | undefined): BotOrdersView | null {
+/** The box's lines: "Stop 2/5 slices · 400 USD · 43,100 · the trade's stop", "Exit 1 · X2 SMA
+ * 20 · 200 USD · 43,759", "re-entry buy-stop · 200 USD · trigger 48,215.5"; null with no bot
+ * trade. `entered`: the slices the trade entered. */
+export function botOrdersView(data: BotOrdersData | null | undefined, entered: number | null = null): BotOrdersView | null {
   const orders = tradeOrders(data);
   if (!data || data.trade_id === null) return null;
   const strip = (text: string) => text.replace(/^BOT · /, "");
@@ -233,7 +243,7 @@ export function botOrdersView(data: BotOrdersData | null | undefined): BotOrders
   return {
     stops: [...stops.entries()]
       .sort(([a], [b]) => b - a)
-      .map(([, group]) => strip(stopText(group))),
+      .map(([, group]) => strip(stopText(group, BOT_PREFIX, entered))),
     targets: orders
       .filter((o) => o.role === "target")
       .sort((a, b) => (a.step ?? 99) - (b.step ?? 99))
