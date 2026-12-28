@@ -9,6 +9,8 @@ covers:
   - frontend/src/components/MacroPanel.tsx
   - frontend/src/lib/layers.ts
   - frontend/src/chart/volumeProfilePrimitive.ts
+  - frontend/src/components/CandleCountdown.tsx
+  - frontend/src/lib/countdown.ts
 checked: 2026-12-28
 ---
 
@@ -70,6 +72,15 @@ The 5 min and 30 s charts draw the volume profile at their right edge ("Volume p
 - Each profile has its lines across the chart: POC red, VAH purple, VAL orange, each with a tag ("POC 48,500.0"). The day's lines are dashed and tagged "Day POC".
 - In a trade playback, both profiles are as they stood at the playback time.
 - Drawn only: no rule reads them.
+
+### Candle countdown {#candle-countdown}
+
+Every price chart (5 min, 30 s, 15 min, 1 h, and a trade's review) shows a badge at its bottom-right, above the time axis: "⏱ 5m 02:41", the time left until the forming candle closes and the next one starts.
+- Format: "02:41" on the 5 min and 15 min charts, "0:27" on the 30 s chart, "0:57:41" on the 1 h chart.
+- White; bold amber in the last 5 s. It flashes once as the new candle starts (not with reduced motion on).
+- It counts on the server's clock, not this device's, to the candle's UTC boundary. In a trade's review it counts the playback time, at the playback speed.
+- "— —", dimmed, when the stream is stale or the server's clock has not arrived yet; hover it to see why.
+- The chart keeps room right of the last candle for it, so it never covers a candle or the price axis.
 
 ## Exit names {#exits}
 
