@@ -715,7 +715,8 @@ function Overview({
       case "chart5m":
         // the 5 min chart with 15 min and 1 h as its tabs, each kept mounted (its own zoom)
         return HIGHER_TABS.map((tf) =>
-          filled(tf, tf === "5m", "min-h-0 flex-1", higher === tf ? <>{tabs}{grip}</> : undefined, higher !== tf),
+          // #416: the 15 min and 1 h charts have the volume and RSI 14 panes too
+          filled(tf, true, "min-h-0 flex-1", higher === tf ? <>{tabs}{grip}</> : undefined, higher !== tf),
         );
       case "chart30s":
         return chart("30s", true, "min-h-0 flex-1", <>{manualMenu}{grip}</>);
@@ -800,8 +801,8 @@ function Overview({
                 book: ladder(14, undefined, undefined, false, "phone"),
                 higher: (
                   <>
-                    {chart("15m", false, "h-[260px]")}
-                    {chart("1h", false, "h-[260px]")}
+                    {chart("15m", true, "h-[360px]")}
+                    {chart("1h", true, "h-[360px]")}
                   </>
                 ),
               }}

@@ -225,7 +225,7 @@ function LaneHead({ live, compact }: { live: LiveState; compact: boolean }) {
   );
 }
 
-/** #396: each mark's line: its colour (the theme's POC red, VAH purple, VAL orange) and where
+/** #396: each mark's line: its colour (the theme's POC red, VAH pink (#416), VAL orange) and where
  * it sits in the row (`LINE_EDGE`). */
 const LINE_CLASS: Record<ProfileMark, string> = {
   POC: "top-1/2 -translate-y-1/2 bg-poc",
@@ -236,7 +236,7 @@ const LINE_CLASS: Record<ProfileMark, string> = {
 /** #390: the left cell. The profile as a gray bar from the left, its delta as a thin green
  * (buyers) or red (sellers) bar over it, and the POC, VAH or VAL at the right. A row no bin
  * covers is empty: no bar, not a zero one. #396: each mark also draws its line across this
- * cell only (POC red through the middle, VAH purple at the row's top, VAL orange at its bottom);
+ * cell only (POC red through the middle, VAH pink at the row's top, VAL orange at its bottom);
  * its name stays as text in the text colour, so colour is never the only signal. */
 function VpCell({ row }: { row: LadderRowData }) {
   const marks = row.vpMarks ? (row.vpMarks.split(" ") as ProfileMark[]) : [];
@@ -445,7 +445,7 @@ interface LadderView {
 /** #390: the headers' one-line readings. #396: the VP column's follows its span. */
 function vpTitle(span: DomSpan): string {
   return (
-    `VP · Δ ${SPAN_LABEL[span]}: gray, the volume profile ${SPAN_WORDS[span]}, its POC (red line), VAH (purple) and VAL (orange); ` +
+    `VP · Δ ${SPAN_LABEL[span]}: gray, the volume profile ${SPAN_WORDS[span]}, its POC (red line), VAH (pink) and VAL (orange); ` +
     `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did, scaled to the biggest on screen. ` +
     `Switch to ${SPAN_LABEL[otherSpan(span)]} (${SPAN_WORDS[otherSpan(span)]}) above the ladder`
   );
@@ -735,6 +735,7 @@ function MemoryLegend({ live, asOf }: { live: string | null; asOf: string }) {
         <span>5 min:</span>
         <span style={{ color: tokens.ema9 }}>EMA 9</span>
         <span style={{ color: tokens.sma20 }}>SMA 20</span>
+        <span style={{ color: tokens.sma200 }}>SMA200</span>
         <span style={{ color: tokens.vwap }}>VWAP</span>
       </p>
       {live !== null && (

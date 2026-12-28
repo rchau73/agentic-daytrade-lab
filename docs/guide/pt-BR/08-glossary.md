@@ -43,6 +43,10 @@ O preço médio da sessão ponderado pelo volume, desde 00:00 UTC.
 
 As médias móveis de 9 e 20 períodos. O bot as lê em candles de 5 minutos.
 
+## SMA200 {#sma200}
+
+A média móvel simples de 200 períodos, roxa em todos os gráficos e no DOM (a de 5 minutos). Só desenhada: nenhuma regra a lê.
+
 ## Agressão (aggression) {#aggression}
 
 Ordens a mercado: quem está com pressa.

@@ -24,7 +24,12 @@ function iso(seconds: number): string {
   return new Date(seconds * 1000).toISOString();
 }
 
-export function bar(tf: Timeframe, start: number, close: number, closed = true) {
+/** #416: the SMA200 starts at the 200th bar; `index` is the bar's place in its history (from 0).
+ * Before it, none and how many more bars it needs. */
+export const SMA200_BARS = 200;
+
+export function bar(tf: Timeframe, start: number, close: number, closed = true, index = SMA200_BARS - 1) {
+  const needs = Math.max(0, SMA200_BARS - (index + 1));
   const candle: CandleData = {
     tf,
     start: iso(start),
@@ -43,6 +48,8 @@ export function bar(tf: Timeframe, start: number, close: number, closed = true) 
     start: iso(start),
     ema9: close - 5,
     sma20: close - 8,
+    sma200: needs === 0 ? close - 25 : null,
+    sma200_needs: needs,
     vwap: close - 3,
     vwap_p1: close + 40,
     vwap_m1: close - 40,
@@ -62,7 +69,7 @@ export function history(tf: Timeframe, count = 120, last?: number): CandleHistor
   const wave = (i: number) => Math.round(40 * Math.sin(i / 5));
   const base = last === undefined ? 98_600 : last - wave(count - 1);
   const bars = Array.from({ length: count }, (_, i) =>
-    bar(tf, first + i * step, base + wave(i), i < count - 1),
+    bar(tf, first + i * step, base + wave(i), i < count - 1, i),
   );
   return {
     asset: "BTC",

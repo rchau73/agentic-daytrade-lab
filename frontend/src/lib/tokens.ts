@@ -12,6 +12,12 @@ export const tokens = {
   down: "#EF5350",
   ema9: "#3FB950",
   sma20: "#E3B341",
+  // #416: the SMA200 on every chart and the DOM (owner: purple, and no other line purple). Checked
+  // with the dataviz validator (dark, on the chart, surface and page backgrounds): ≥ 3.8:1 on each
+  // background and 4.7:1 against white, and apart from every line drawn with it (OKLab ΔE ≥ 8
+  // under protan and deutan, ≥ 15 for normal vision): EMA 9, SMA 20, VWAP, POC, VAL, VAH, the σ
+  // lines and swings (#B48CFF, ΔE 14.5), the volume profile (ΔE 9.7), shadow and test marks.
+  sma200: "#9C40F8",
   vwap: "#F0F3F6",
   vwapBand1: "rgba(240, 243, 246, 0.40)",
   vwapBand2: "rgba(240, 243, 246, 0.25)",
@@ -39,12 +45,16 @@ export const tokens = {
   profile: "#818CF8",
   // #396: the day's volume profile beside the anchored one (the charts' "Day" and "Both")
   profileDay: "#9AA4B2",
-  // #396: the profile's lines (owner: POC red, VAH purple, VAL orange). Each line is at least
-  // 3:1 against the surface, chart and page backgrounds and against white (WCAG 1.4.11), and the
-  // three stay apart for colour-blind readers (OKLab ΔE ≥ 8, deutan); a text tag names each, so
-  // colour is never the only signal. Their tags' words wear the text colour.
+  // #396: the profile's lines (owner: POC red, VAH pink since #416, VAL orange). Each line is at
+  // least 3:1 against the surface, chart and page backgrounds and against white (WCAG 1.4.11), and
+  // the three stay apart for colour-blind readers (OKLab ΔE ≥ 8, deutan); a text tag names each,
+  // so colour is never the only signal. Their tags' words wear the text colour.
+  // #416: VAH's pink is a deep one: a light pink (#F472B6-like) is too near the POC red and the
+  // shadow pink for normal vision (ΔE 8–11 < 15). #D420B4 is ΔE 16.3 from the POC under deutan
+  // (16.6 normal), 15.1 from the shadow pink, 15.5 from the SMA200, 4.0:1 on the surface and
+  // 4.5:1 against white (the dataviz validator).
   poc: "#E5364F",
-  vah: "#A66EFA",
+  vah: "#D420B4",
   val: "#D97A0B",
   // #410: the candle countdown badge: the surface at COUNTDOWN_ALPHA, its digits in `text`, the
   // last 5 s in `warn`. At 92 % the badge keeps 7:1 for both over anything drawn under it, white

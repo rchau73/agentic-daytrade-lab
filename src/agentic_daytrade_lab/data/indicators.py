@@ -20,6 +20,9 @@ from agentic_daytrade_lab.data.candles import Candle, aggregate
 
 EMA_PERIOD = 9
 SMA_PERIOD = 20
+SMA200_PERIOD = 200
+"""#416: the SMA200 the charts and the DOM draw (display only: no rule reads it, and the bot's
+`IndicatorSet` does not carry it). The monitor computes it with `sma` on each timeframe's closes."""
 RSI_PERIOD = 14
 ATR_PERIOD = 14
 SWING_FRACTAL = 5

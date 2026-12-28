@@ -29,6 +29,8 @@ function bar(time: number, closed: boolean, over: Partial<IndicatorData> = {}): 
       start,
       ema9: 48_687.5,
       sma20: 48_813.4,
+      sma200: null,
+      sma200_needs: 200,
       vwap: 49_013.1,
       vwap_p1: 0,
       vwap_m1: 0,

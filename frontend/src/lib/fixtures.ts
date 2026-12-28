@@ -39,6 +39,8 @@ export function indicator(over: Partial<IndicatorData> = {}): IndicatorData {
     start: T0,
     ema9: 100_010,
     sma20: 99_990,
+    sma200: 99_900,
+    sma200_needs: 0,
     vwap: 100_000,
     vwap_p1: 100_100,
     vwap_m1: 99_900,

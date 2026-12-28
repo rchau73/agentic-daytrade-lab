@@ -15,6 +15,8 @@
   --color-down-text: #ff7a76;
   --color-ema9: #3fb950;
   --color-sma20: #e3b341;
+  /* #416: the SMA200 on every chart and the DOM: purple, and only the SMA200 is */
+  --color-sma200: #9c40f8;
   --color-vwap: #f0f3f6;
   --color-sigma: #b48cff;
   --color-open: #ffe14d;
@@ -34,11 +36,11 @@
   --color-test: #e879f9;
   /* #247: the anchored volume profile */
   --color-profile: #818cf8;
-  /* #396: the day's profile, and the profile's lines (POC red, VAH purple, VAL orange): each 3:1
-     or more on every background here and on white; a text tag names each */
+  /* #396: the day's profile, and the profile's lines (POC red, VAH pink since #416, VAL orange):
+     each 3:1 or more on every background here and on white; a text tag names each */
   --color-profile-day: #9aa4b2;
   --color-poc: #e5364f;
-  --color-vah: #a66efa;
+  --color-vah: #d420b4;
   --color-val: #d97a0b;
   /* #410: the candle countdown badge: the surface at 92 % (tokens.ts COUNTDOWN_ALPHA), so its
      white and amber digits keep 7:1 over anything under it */

@@ -92,7 +92,7 @@ Escolha o período em "VP · Δ Swing | Day", acima da escada. Cada DOM guarda a
 - Day: de 00:00 UTC (21:00 BRT) até agora.
 - Barra cinza: o volume naquele preço, contra o preço mais negociado do período.
 - Sobre ela, uma barra fina: o delta de agressão (compra − venda) do mesmo período. Verde: os compradores dominaram. Vermelha: os vendedores. O maior desequilíbrio de compra ou venda na tela preenche a coluna; os outros ficam em proporção.
-- Linhas só nesta coluna: POC vermelha (no meio da sua linha), VAH roxa (no topo da sua linha), VAL laranja (na base da sua linha). Os nomes POC, VAH e VAL também aparecem escritos.
+- Linhas só nesta coluna: POC vermelha (no meio da sua linha), VAH rosa (no topo da sua linha), VAL laranja (na base da sua linha). Os nomes POC, VAH e VAL também aparecem escritos.
 - Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números.
 
 ### +/− 5m {#dom-net}
@@ -114,7 +114,7 @@ O DOM do Cockpit tem 4 colunas da grade a partir de 1600 px e 5 a partir de 1280
 
 ### Médias na escada {#averages}
 
-EMA 9 (verde), SMA 20 (amarela) e VWAP (branca) aparecem nas suas linhas. Vêm do último candle de 5 minutos fechado.
+EMA 9 (verde), SMA 20 (amarela), SMA200 (roxa) e VWAP (branca) aparecem nas suas linhas, marcadas com o nome. Vêm do último candle de 5 minutos fechado. A SMA200 aparece quando o gráfico de 5 minutos tem 200 candles fechados.
 Uma média fora da escada fica presa acima ou abaixo dela, com a distância.
 
 ### Memória dos níveis {#memory}

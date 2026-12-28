@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
-// One Lightweight Charts chart: candles, indicators, swing markers, and on the 5 min and 30 s
-// charts the volume, RSI 14 and delta panes (handoff "Charts").
+// One Lightweight Charts chart: candles, indicators, swing markers, the volume and RSI 14 panes
+// (#416: on every chart), and on the 5 min and 30 s charts the delta pane (handoff "Charts").
 //
 // Drawing order, back to front, is the order series are added to a pane:
 //   1. wall ranges, walls, gamma flip, day σ (#28: the `LevelsPrimitive`, attached to the candles
 //      in the "bottom" layer, under every series), the VWAP σ bands
 //   2. the candles
-//   3. VWAP, SMA 20, EMA 9
+//   3. VWAP, SMA200 (#416, purple), SMA 20, EMA 9
 //   4. markers (swings; #30: signals, trades and the stop; #136: only on the 5 min and 30 s charts)
 //   5. #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), the
 //      `ShadowPrimitive` in the "top" layer
@@ -74,8 +74,10 @@ import {
 } from "../lib/zoom";
 
 export interface ChartSetup {
-  /** The volume, RSI and delta panes (the 5 min and 30 s charts). */
+  /** The volume and RSI 14 panes (#416: every chart). */
   panes: boolean;
+  /** The delta pane under them (the 5 min and 30 s charts, `setup.ts`). */
+  delta: boolean;
   /** Seconds on the time axis (the 30 s chart). */
   seconds: boolean;
   /** The bot's signals, entries, exits and stop lines (#136: the 5 min and 30 s charts only;
@@ -170,6 +172,11 @@ export interface ChartProbe {
   /** #410: the price scale's width and the time axis' height, px (the countdown badge keeps clear
    * of both), and the room kept right of the last bar for it. */
   axes(): { scaleWidth: number; axisHeight: number; room: number };
+  /** #416: each indicator line as drawn: its colour, width, pane, whether shown, how many points
+   * have a value and the last value (null: none). */
+  lines(): Record<LineKey, { color: string; width: number; pane: number; visible: boolean; points: number; last: number | null }>;
+  /** #416: each pane's series titles, top to bottom ("" for an untitled series), and its height. */
+  panes(): { titles: string[]; height: number }[];
 }
 
 /** The test hook is there in a dev build, or with `?test` in the URL (the browser tests). */
@@ -189,6 +196,7 @@ const LINE_STYLE: Record<LineKey, { color: string; width: LineWidth; style: Line
   vwap_m1: { color: tokens.vwapBand1, width: 1, style: LineStyle.Dashed },
   vwap: { color: tokens.vwap, width: 1, style: LineStyle.Solid },
   sma20: { color: tokens.sma20, width: 2, style: LineStyle.Solid },
+  sma200: { color: tokens.sma200, width: 2, style: LineStyle.Solid },
   ema9: { color: tokens.ema9, width: 2, style: LineStyle.Solid },
   rsi14: { color: tokens.info, width: 1, style: LineStyle.Solid },
 };
@@ -201,6 +209,7 @@ const LINE_SWITCH: Record<LineKey, keyof Switches | null> = {
   vwap_m1: "vwapBands",
   vwap: null, // always on (owner, 2026-12-18)
   sma20: null,
+  sma200: null,
   ema9: null,
   rsi14: null,
 };
@@ -347,7 +356,7 @@ export class ChartController {
       this.candles.attachPrimitive(this.dayProfile);
     }
     // 3. the lines over them
-    for (const key of ["vwap", "sma20", "ema9"] as const) this.addLine(key);
+    for (const key of ["vwap", "sma200", "sma20", "ema9"] as const) this.addLine(key);
     // 4. the markers
     this.markers = createSeriesMarkers(this.candles, []);
     // 5. the defended levels and shadow trades (#179), placed on x as the levels are
@@ -402,11 +411,13 @@ export class ChartController {
           title: String(level),
         });
       }
-      this.delta = this.chart.addSeries(
-        HistogramSeries,
-        { lastValueVisible: false, priceLineVisible: false, title: "Delta BTC" },
-        DELTA_PANE,
-      );
+      if (setup.delta) {
+        this.delta = this.chart.addSeries(
+          HistogramSeries,
+          { lastValueVisible: false, priceLineVisible: false, title: "Delta BTC" },
+          DELTA_PANE,
+        );
+      }
       const panes = this.chart.panes();
       panes[PRICE_PANE]?.setStretchFactor(5);
       for (const i of [VOLUME_PANE, RSI_PANE, DELTA_PANE]) panes[i]?.setStretchFactor(1);
@@ -643,6 +654,27 @@ export class ChartController {
       volumeProfileLines: () => ({ swing: this.profile?.drawnLines() ?? [], day: this.dayProfile?.drawnLines() ?? [] }),
       bot: () => this.botLines?.drawn() ?? null,
       flowFlags: () => (this.flowLabels?.drawn() ?? []).map((flag) => ({ ...flag, x: this.levels.xOf(flag.time) })),
+      lines: () => {
+        const out: Partial<ReturnType<ChartProbe["lines"]>> = {};
+        for (const [key, series] of this.lines) {
+          const options = series.options();
+          const valued = series.data().flatMap((p) => ("value" in p ? [p.value] : []));
+          out[key] = {
+            color: options.color,
+            width: options.lineWidth,
+            pane: series.getPane().paneIndex(),
+            visible: options.visible,
+            points: valued.length,
+            last: valued.at(-1) ?? null,
+          };
+        }
+        return out as ReturnType<ChartProbe["lines"]>;
+      },
+      panes: () =>
+        this.chart.panes().map((pane) => ({
+          titles: pane.getSeries().map((s) => s.options().title),
+          height: pane.getHeight(),
+        })),
       manual: () => {
         if (!this.manualLines || !this.gestures) return null;
         const state = this.gestures.state();

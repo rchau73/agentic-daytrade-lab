@@ -9,6 +9,10 @@ trades from Deribit (`add`) and asks it a few times a second what changed (`drai
 - The forming candle of each timeframe is sent with its indicators, so the chart moves with each
   trade. The bot never reads these: it decides on closed candles only.
 - The indicators are `data/indicators.py`'s, never recomputed here or in the browser.
+- #416: each timeframe's SMA200 (display only: no rule reads it) is `indicators.sma` on that
+  timeframe's own closed candles, so it starts at the 200th real closed candle. Missing candles
+  are not filled, so a gap is skipped, never averaged in as a made-up bar; `sma200_needs` says
+  how many more closed candles it waits for. The history kept (`KEEP`) holds 200 hours.
 - A lost feed is drawn as missing (#369), by `data/candle_recorder.py`'s rule (#294): Deribit
   numbers an instrument's trades (`trade_seq`) with no holes, so a trade more than one past the
   last says trades were missed between the two. The buckets between them get no candle (never a
@@ -37,10 +41,12 @@ from agentic_daytrade_lab.data.candles import (
 from agentic_daytrade_lab.data.indicators import (
     EMA_PERIOD,
     RSI_PERIOD,
+    SMA200_PERIOD,
     SMA_PERIOD,
     SWING_FRACTAL,
     IndicatorSet,
     indicator_set,
+    sma,
     typical_price,
 )
 from agentic_daytrade_lab.data.indicators import SwingKind as SwingKindEnum
@@ -70,14 +76,25 @@ SWING_SIDES: dict[Timeframe, int] = {
 """Each timeframe's swing fractal (#153): 5 candles on each side on every chart, as the 5-minute
 swing the bot trades by (#149, 2026-12-18), so the markers follow one rule. Only the monitor's
 map: the trading code's 15-minute and 1-hour swings (`HIGHER_SWING_FRACTAL`) are unchanged."""
-KEEP = timedelta(days=7)
-"""How much 30 s history is kept: the 15 min and 1 h charts load the last 7 days (2026-12-19)."""
+KEEP = timedelta(days=9)
+"""How much 30 s history is kept: the 15 min and 1 h charts load the last 7 days (2026-12-19),
+and #416's 1 h SMA200 needs 200 closed hours (8.3 days) before it. The 30 s store keeps 90 days
+(`data/retention.py`). The cut is on a whole hour (`keep_since`), so the oldest 1 h candle is
+never built from part of its hour."""
+ONE_HOUR = timedelta(hours=1)
 CLOSE_GRACE = timedelta(seconds=1)
 """A 30 s candle is closed by the clock this long after its end, if no later trade closed it
 first: Deribit's 100 ms batches can carry a trade a little after its time."""
-WARM_UP = 10 * max(EMA_PERIOD, SMA_PERIOD, RSI_PERIOD)
+WARM_UP = max(10 * max(EMA_PERIOD, SMA_PERIOD, RSI_PERIOD), SMA200_PERIOD)
 """Closed candles given to the forming candle's indicators besides its session (VWAP): enough
-for the EMA and RSI to forget where they started (a 1e-7 difference at most)."""
+for the EMA and RSI to forget where they started (a 1e-7 difference at most), and for the
+SMA200's window (#416)."""
+
+
+def keep_since(end: datetime) -> datetime:
+    """The oldest 30 s candle kept when the newest ends at `end`: `KEEP` back, on a whole hour."""
+    return bucket_start(end - KEEP, ONE_HOUR)
+
 
 MarketUpdate = CandleMessage | IndicatorMessage
 
@@ -108,6 +125,8 @@ class Market:
         self._pending: list[MarketUpdate] = []
         self._closed: dict[Timeframe, list[Candle]] = {}
         self._indicators: dict[Timeframe, IndicatorSet] = {}
+        self._sma200: dict[Timeframe, list[float | None]] = {}
+        """#416: each timeframe's SMA200, aligned with `_closed` (display only)."""
         self._swings: dict[Timeframe, dict[datetime, SwingKind]] = {}
         self._latest: dict[Timeframe, tuple[CandleData, IndicatorData]] = {}
         self.stream = Stream("reconnecting", started)
@@ -171,9 +190,8 @@ class Market:
         closed = self._closed[tf]
         first = bisect.bisect_left(closed, start, key=lambda c: c.start)
         last = bisect.bisect_left(closed, end, key=lambda c: c.start)
-        ind = self._indicators[tf]
         candles = [_candle(tf, closed[i], closed=True) for i in range(first, last)]
-        indicators = [_indicator(tf, ind, i, self._swings[tf]) for i in range(first, last)]
+        indicators = [self._closed_indicator(tf, i) for i in range(first, last)]
         latest = self._latest.get(tf)
         if latest and start <= latest[0].start < end:
             candles.append(latest[0])
@@ -206,7 +224,7 @@ class Market:
         new = [c for c in quiet if not overlaps(c, self._missing)]  # #369: a lost feed is missing
         new.extend(built)
         self._closed30.extend(new)
-        self._closed30 = _since(self._closed30, self._closed30[-1].end - KEEP)
+        self._closed30 = _since(self._closed30, keep_since(self._closed30[-1].end))
         first = self._closed30[0].start
         self._missing = [w for w in self._missing if w[1] > first]  # bounded by KEEP
         self._dirty = True
@@ -227,21 +245,27 @@ class Market:
             candles = candles[:-1]  # its bucket is still forming
         self._closed[tf] = candles
         self._indicators[tf] = indicator_set(candles, SWING_SIDES[tf])
+        self._sma200[tf] = sma([c.close for c in candles], SMA200_PERIOD)
         self._swings[tf] = _swings(self._indicators[tf])
+
+    def _closed_indicator(self, tf: Timeframe, i: int) -> IndicatorData:
+        """The indicators of the `i`-th closed candle of `tf`, its SMA200 included (#416)."""
+        sma200 = Sma200(self._sma200[tf][i], _needs(i + 1))
+        return _indicator(tf, self._indicators[tf], i, self._swings[tf], sma200)
 
     def _closed_messages(self, tf: Timeframe, since: datetime, now: datetime) -> list[MarketUpdate]:
         """The candles that closed (from `since`: a quiet gap closes several), and their
         indicators from the timeframe's swing side (`SWING_SIDES`) candles before: a swing is
         known only that many candles after it, so its candle's indicator is sent again with
         it."""
-        closed, ind = self._closed[tf], self._indicators[tf]
+        closed = self._closed[tf]
         first = bisect.bisect_left(closed, since, key=lambda c: c.start)
         out: list[MarketUpdate] = [
             self._envelope(_candle(tf, closed[i], closed=True), now)
             for i in range(first, len(closed))
         ]
         for i in range(max(0, min(first, len(closed) - 1) - SWING_SIDES[tf]), len(closed)):
-            out.append(self._envelope(_indicator(tf, ind, i, self._swings[tf]), now))
+            out.append(self._envelope(self._closed_indicator(tf, i), now))
         self._latest.pop(tf, None)
         return out
 
@@ -263,7 +287,11 @@ class Market:
             max(0, len(closed) - WARM_UP),
         )
         ind = indicator_set([*closed[first:], candle], SWING_SIDES[tf])
-        last = _indicator(tf, ind, len(ind.candles) - 1, {})  # no swing is known while forming
+        # #416: the forming candle's SMA200 moves with its close, as the SMA 20 does, once the
+        # line has started (200 closed candles); before that, nothing is drawn
+        needs = _needs(len(closed))
+        average = sma([c.close for c in ind.candles], SMA200_PERIOD)[-1] if needs == 0 else None
+        last = _indicator(tf, ind, len(ind.candles) - 1, {}, Sma200(average, needs))
         return _candle(tf, candle, closed=False), last
 
     def _messages(
@@ -305,8 +333,26 @@ def _swings(ind: IndicatorSet) -> dict[datetime, SwingKind]:
     return out
 
 
+@dataclass(frozen=True)
+class Sma200:
+    """#416: a candle's SMA200 (None before the 200th closed candle) and how many more closed
+    candles it waits for (0 once it is drawn)."""
+
+    value: float | None
+    needs: int
+
+
+def _needs(closed: int) -> int:
+    """The closed candles still missing before the SMA200 draws, with `closed` of them."""
+    return max(0, SMA200_PERIOD - closed)
+
+
 def _indicator(
-    tf: Timeframe, ind: IndicatorSet, i: int, swings: Mapping[datetime, SwingKind]
+    tf: Timeframe,
+    ind: IndicatorSet,
+    i: int,
+    swings: Mapping[datetime, SwingKind],
+    sma200: Sma200,
 ) -> IndicatorData:
     c = ind.candles[i]
     return IndicatorData(
@@ -314,6 +360,8 @@ def _indicator(
         start=c.start,
         ema9=ind.ema9[i],
         sma20=ind.sma20[i],
+        sma200=sma200.value,
+        sma200_needs=sma200.needs,
         vwap=ind.vwap[i],
         vwap_p1=ind.vwap_p1[i],
         vwap_m1=ind.vwap_m1[i],
