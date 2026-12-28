@@ -14,3 +14,4 @@ A decision is never edited away: a later ADR supersedes it and both stay.
 | [0007](0007-nautilustrader-as-engine.md) | NautilusTrader for backtests; live orders through our own Deribit client | Accepted (amended 2026-12-18) |
 | [0008](0008-monitor-frontend-and-stream-schema.md) | Monitor frontend (React, Vite, TypeScript, Tailwind, Lightweight Charts) and one WebSocket schema | Accepted |
 | [0009](0009-rag-stack-local-embeddings-qdrant.md) | RAG stack: local embeddings, Qdrant local mode behind an interface, a fake embedder in CI | Accepted |
+| [0010](0010-tradingview-webhook-for-macro-bars.md) | Macro bars from TradingView webhook alerts, through a Cloudflare tunnel | Accepted |

@@ -125,7 +125,7 @@ A line covered by a test with no assertion on the behaviour is not covered.
 - Never use the network, a real key or the owner's data in a test.
 - Never `time.sleep` or `asyncio.sleep` to wait for logic.
 - Never delete, skip, `xfail` or loosen an assertion to make CI green. If a test is wrong, say why in the pull request and let the reviewer agree.
-- Never change a test's expected trading value (a slice, a limit, a stop) without the owner's decision: that is a rule change.
+- Never change a test's expected trading value (a slice, a limit, a stop) without the owner's decision: that is a rule change. When a merged decision changes a rule, pin the old scenarios with an autouse fixture and add a new test file ([for-ai-agents.md](for-ai-agents.md) §4).
 - Never write to the repository's `data/`, `.adl/` or the home folder from a test.
 - Never depend on test order or on another test's files.
 
@@ -152,4 +152,8 @@ nice -n 19 .venv/bin/ruff check . && nice -n 19 .venv/bin/ruff format --check . 
   && nice -n 19 .venv/bin/mypy src && nice -n 19 .venv/bin/pytest -q
 ```
 
+In a git worktree add `PYTHONPATH=src`, or the tests import the main checkout's code ([for-ai-agents.md](for-ai-agents.md) §5).
+CI's `check` job installs `.[dev,rag,monitor]`; the free agents' own check (`CHECKS` in `orchestrator/coding.py`) runs ruff, mypy and pytest only, so run the schema check and the frontend's yourself when they apply.
+
 Known: under an outer `nice -n 19`, `tests/test_bench_night.py`'s nice-level assertion fails (it reads 20). It passes without the outer nice; CI runs without it.
+A research study stopped by `TooBusy` (load above its limit) is the machine being busy, not a failure of your change: run it again later.
