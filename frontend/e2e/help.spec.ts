@@ -63,18 +63,25 @@ test.describe("in Portuguese", () => {
     await fakeServer(page);
     const writes = acting(page);
     await page.goto("/");
-    await page.getByTestId("help-auto-test-paused-auto-chip").click();
-    await expect(page.getByTestId("help-auto-test-paused-auto-chip-panel")).toContainText("O chip Auto");
-    await page.getByTestId("help-auto-test-paused-auto-chip-panel").getByTestId("help-link-go").click();
+    // the strip's help is the last line of each chip's popover (nothing beside the chips)
+    await page.getByTestId("chip-auto").click();
+    await page.getByTestId("chip-auto-panel").getByTestId("help-text-go").click();
     await expect(page).toHaveURL(/\/help\/auto-test-paused#auto-chip$/);
     await expect(page.getByTestId("help-content")).toHaveAttribute("lang", "pt-BR");
     await expect(page.locator("#help-auto-chip")).toHaveText("O chip Auto");
     await expect(page.locator("#help-auto-test-paused")).toContainText("Auto, Teste e pausado");
+
+    // a panel's "?" opens two lines in Portuguese and its deep link
+    await page.getByTestId("nav-overview").click();
+    await page.getByTestId("help-reading-flow-dom").click();
+    await expect(page.getByTestId("help-reading-flow-dom-panel")).toContainText("O DOM");
+    await page.getByTestId("help-reading-flow-dom-panel").getByTestId("help-link-go").click();
+    await expect(page).toHaveURL(/\/help\/reading-flow#dom$/);
     await expect(page.getByTestId("help-lang-pt-BR")).toHaveAttribute("aria-pressed", "true");
 
     await page.getByTestId("help-lang-en").click();
     await page.reload();
-    await expect(page.locator("#help-auto-chip")).toHaveText("The Auto chip");
+    await expect(page.locator("#help-dom")).toHaveText("The DOM");
     expect(writes).toEqual([]);
   });
 

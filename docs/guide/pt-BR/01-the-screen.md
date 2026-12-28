@@ -17,7 +17,7 @@ O Overview é a página ao vivo. No topo fica a faixa de status; abaixo, os grá
 
 ## A faixa de status {#status-strip}
 
-Uma linha de chips no topo do Overview. Clique num chip para ver tudo num popover. Esc ou um clique fora fecha.
+Uma linha de chips no topo do Overview. Clique num chip para ver tudo num popover; a última linha leva a este guia. Esc ou um clique fora fecha.
 
 ### BTC-PERPETUAL · Live {#stream}
 

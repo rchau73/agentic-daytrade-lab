@@ -38,6 +38,7 @@ Quando a tela e este guia discordam, vale a tela: avise o PM.
 ## Como usar este guia {#how}
 
 - "? Help", à direita da barra de menu, abre este guia. A tecla `?` também abre.
-- Um pequeno ? ao lado de um chip de status ou do título de um painel abre duas linhas de ajuda e um link para a seção certa.
+- O popover de cada chip de status termina com um link "? Help" para a seção certa.
+- Um pequeno ? ao lado do título de um painel principal abre duas linhas de ajuda e um link para a seção certa.
 - A troca de idioma no topo desta página fica guardada neste aparelho.
 - As palavras da tela ficam em inglês nos dois idiomas. O guia as cita exatamente.

@@ -41,7 +41,7 @@ export function HelpLink({ to, name, className = "inline-flex", align = "left" }
         buttonTitle={`Help: ${name}`}
         align={align}
         width="w-[300px]"
-        buttonClass="group -my-2 inline-flex size-[44px] items-center justify-center rounded-full focus-visible:outline-none"
+        buttonClass="group -my-[12px] inline-flex size-[44px] items-center justify-center rounded-full focus-visible:outline-none"
         button={
           <span
             aria-hidden
@@ -71,10 +71,11 @@ export function HelpLink({ to, name, className = "inline-flex", align = "left" }
   );
 }
 
-/** A plain "? Help: …" link (in a popover on a phone, where a "?" beside the chip would crowd). */
+/** A plain "? Help: …" link: the last line of each status chip's popover (a "?" beside the chips
+ * would widen the strip, wrap it and push the charts down). */
 export function HelpText({ to, name }: { to: string; name: string }) {
   return (
-    <a href={helpUrl(to)} onClick={go(to)} className="inline-flex min-h-[44px] items-center text-[12px] text-info underline">
+    <a href={helpUrl(to)} onClick={go(to)} className="inline-flex min-h-[44px] items-center text-[12px] text-info underline" data-testid="help-text-go">
       ? Help: {name} →
     </a>
   );

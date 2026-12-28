@@ -17,7 +17,7 @@ The Overview is the live page. At the top is the status strip; under it are the 
 
 ## The status strip {#status-strip}
 
-One row of chips at the top of the Overview. Click a chip for the full story in a popover. Esc or a click outside closes it.
+One row of chips at the top of the Overview. Click a chip for the full story in a popover; its last line links to this guide. Esc or a click outside closes it.
 
 ### BTC-PERPETUAL · Live {#stream}
 

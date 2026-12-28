@@ -38,6 +38,7 @@ When the screen and this guide disagree, the screen is right: tell the PM.
 ## How to use this guide {#how}
 
 - "? Help" at the right of the menu bar opens this guide. The `?` key opens it too.
-- A small ? beside a status chip or a panel title opens two lines of help and a link to the right section.
+- Each status chip's popover ends with a "? Help" link to the right section.
+- A small ? beside a main panel's title opens two lines of help and a link to the right section.
 - The language switch at the top of this page is remembered on this device.
 - The screen's words stay in English in both languages. The guide quotes them exactly.
