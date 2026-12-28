@@ -42,8 +42,10 @@ MAX_AGE_S = {
     # A wall row is stamped with the minute it was fetched at: under two minutes when healthy,
     # three allows the one failed fetch the recorder skips on purpose.
     "walls": 180.0,
-    # The flow's own limit, C10.
-    "flow": 1.0,
+    # The flow's own limit, C10: `ConstitutionConfig.max_data_age["flow"]` (1.5 s since
+    # 2026-12-28), repeated here because this module must not load pydantic; a test keeps them
+    # equal.
+    "flow": 1.5,
     # The bot's order client (#242): not connected for five minutes is a failure to look at.
     "bot": 300.0,
     # The cross-asset recorder (#328): a live 1-minute bar is written ~3 s after its minute

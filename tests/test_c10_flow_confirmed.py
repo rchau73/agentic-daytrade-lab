@@ -23,6 +23,7 @@ from agentic_daytrade_lab.data.cli import record_flow
 from agentic_daytrade_lab.data.deribit import book_channel, to_ms
 from agentic_daytrade_lab.data.flow import SECOND, confirmation
 from agentic_daytrade_lab.data.store import FlowStore
+from agentic_daytrade_lab.trading.constitution import ConstitutionConfig
 from tests.test_bot import (  # noqa: F401  (the autouse fixture: no real key in the environment)
     World,
     no_real_trading_key,
@@ -30,7 +31,8 @@ from tests.test_bot import (  # noqa: F401  (the autouse fixture: no real key in
 
 T0 = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 INSTRUMENT = "BTC-PERPETUAL"
-LIMIT = timedelta(seconds=1)  # C10's flow limit, unchanged
+LIMIT = ConstitutionConfig().max_data_age["flow"]  # C10's flow limit (1.5 s, 2026-12-28)
+BEHIND = LIMIT + timedelta(milliseconds=200)  # a recorder this far behind the exchange
 LAG = timedelta(milliseconds=150)  # the exchange's timestamp to our receipt: network + batching
 
 
@@ -152,16 +154,17 @@ def test_a_quiet_market_stays_fresh_and_the_sawtooth_no_longer_crosses_1_s(
     assert max(end_ages) >= timedelta(milliseconds=850)  # the old sawtooth, for contrast
 
 
-def test_a_stalled_stream_goes_stale_within_1_s_of_its_last_message(tmp_path: Path) -> None:
+def test_a_stalled_stream_goes_stale_within_the_limit_of_its_last_message(tmp_path: Path) -> None:
     run = Run(tmp_path)
     ages: dict[str, timedelta | None] = {}
 
     async def stalls() -> AsyncGenerator[tuple[str, Any], None]:
         async for message in run.deliver(quiet_book(0.05, 2.05)):
             yield message
-        await run.wait_until(2.05 + 0.99)  # the connection is lost: nothing more arrives
+        last = 2.05  # the connection is lost: nothing more arrives
+        await run.wait_until(last + (LIMIT - timedelta(milliseconds=10)).total_seconds())
         ages["just under"] = run.age()
-        await run.wait_until(2.05 + 1.02)
+        await run.wait_until(last + (LIMIT + timedelta(milliseconds=20)).total_seconds())
         ages["past"] = run.age()
 
     run.record(stalls)
@@ -173,19 +176,19 @@ def test_a_stalled_stream_goes_stale_within_1_s_of_its_last_message(tmp_path: Pa
 
 
 def test_a_recorder_behind_the_exchange_is_stale(tmp_path: Path) -> None:
-    """From 1.65 s the messages keep coming, but 1.2 s after the exchange stamped them."""
+    """From 1.65 s the messages keep coming, but `BEHIND` after the exchange stamped them."""
     run = Run(tmp_path)
-    messages = quiet_book(0.05, 3.05)
+    messages = quiet_book(0.05, 4.05)
     on_time, late = messages[:16], messages[16:]
 
     async def behind() -> AsyncGenerator[tuple[str, Any], None]:
         async for message in run.deliver(on_time):
             yield message
-        async for message in run.deliver(late, lag=timedelta(seconds=1.2)):
+        async for message in run.deliver(late, lag=BEHIND):
             yield message
 
     run.record(behind)
-    after = [age for now, age, _ in run.ages if now >= at(1.55) + timedelta(seconds=1.2)]
+    after = [age for now, age, _ in run.ages if now >= at(1.55) + BEHIND]
     assert after and all(age > LIMIT for age in after)
     assert all(age <= LIMIT for now, age, _ in run.ages if now < at(1.55) + LIMIT)
 
@@ -202,10 +205,10 @@ def test_a_book_gap_is_stale_until_a_new_snapshot(tmp_path: Path) -> None:
 
     async def second() -> AsyncGenerator[tuple[str, Any], None]:
         # The new subscription: changes still flow, but the book is unknown until a snapshot.
-        async for message in run.deliver(quiet_book(1.75, 2.75, change_id=200)[1:]):
+        async for message in run.deliver(quiet_book(1.75, 3.45, change_id=200)[1:]):
             yield message
         ages["gap"] = run.age()
-        async for message in run.deliver([book(2.85, 300, None)]):
+        async for message in run.deliver([book(3.55, 300, None)]):
             yield message
         ages["snapshot"] = run.age()
 
@@ -227,14 +230,19 @@ def test_the_readers_count_from_the_confirmation_and_fall_back_to_the_end(
     tmp_path: Path,
 ) -> None:
     store = FlowStore(tmp_path)
-    store.write_latest(INSTRUMENT, at(10), at(9.2))
-    assert store.age(INSTRUMENT, at(10.5)) == timedelta(seconds=1.3)
+    store.write_latest(INSTRUMENT, at(10), at(8.9))
+    assert store.age(INSTRUMENT, at(10.5)) == timedelta(seconds=1.6)  # over the limit
+    assert health.check("flow", tmp_path, INSTRUMENT, at(10.3)) == 0
     assert health.check("flow", tmp_path, INSTRUMENT, at(10.5)) == 1  # the container's check
     store.write_latest(INSTRUMENT, at(10), None)  # not confirmed yet: no age, not the end's
     assert store.age(INSTRUMENT, at(10.5)) is None
     latest(tmp_path, {"end": at(10).isoformat()})  # a file from before v3.47
     assert store.age(INSTRUMENT, at(10.5)) == timedelta(seconds=0.5)
     assert health.flow_confirmed(tmp_path, INSTRUMENT) == at(10)
+
+
+def test_the_container_check_uses_c10s_flow_limit() -> None:
+    assert timedelta(seconds=health.MAX_AGE_S["flow"]) == LIMIT
 
 
 def test_the_bot_reads_c10_from_the_confirmation(tmp_path: Path) -> None:
