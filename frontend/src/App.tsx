@@ -56,6 +56,8 @@ import {
   type PanelId,
 } from "./lib/layout";
 import { streamView } from "./lib/status";
+import { serverNowMs } from "./lib/countdown";
+import type { CountdownClock } from "./components/CandleCountdown";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
 import {
   loadSwitches,
@@ -410,6 +412,29 @@ function Overview({
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
   const streamLive = !stale && store.link.state === "open";
+  // #410: the charts' candle countdown: live on the server's clock (its last freshness, aged on
+  // this page's monotonic clock), dimmed while the stream is stale; in a review, the playback time
+  const hasServerClock = store.freshness !== null;
+  const liveClock = useMemo<CountdownClock>(
+    () => ({
+      now: () => serverNowMs(store.freshness, performance.now()),
+      stale: stale
+        ? `the stream is ${view.state === "closed" ? "closed" : "lost"} (stale data)`
+        : hasServerClock
+          ? null
+          : "waiting for the server's clock",
+      kind: "server",
+    }),
+    [store, stale, view.state, hasServerClock],
+  );
+  const playbackClock = useMemo<CountdownClock>(
+    () => ({
+      now: () => (player ? player.state.t * 1000 : null),
+      stale: player ? null : "loading the trade's review",
+      kind: "playback",
+    }),
+    [player],
+  );
 
   // #182: what the shadow sees on the DOM and the tapes, the event strip, its selection, the pause
   const seen = useSeen(shadow);
@@ -485,6 +510,7 @@ function Overview({
         onWallSet={tf === "5m" ? onWallSet : undefined}
         streamLive={false}
         review={chartReview}
+        clock={playbackClock}
         footer={
           player ? (
             tf === "5m" ? (
@@ -521,6 +547,7 @@ function Overview({
       onWallSet={tf === "5m" ? onWallSet : undefined}
       desk={desk}
       streamLive={streamLive}
+      clock={liveClock}
     />
     );
   };

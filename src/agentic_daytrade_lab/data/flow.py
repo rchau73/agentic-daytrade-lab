@@ -1,6 +1,6 @@
 """Flow features every second: Times & Trades aggression read together with the DOM (#20).
 
-Every entry tranche needs a flow confirmation no older than 1 s (C10). This module measures the
+Every entry tranche needs a flow confirmation no older than 1.5 s (C10). This module measures the
 flow; the confirmation rule itself is calibrated later (E5 M3).
 
 - **Times & Trades:** buy and sell aggressor volume, their delta, CVD since 00:00 UTC, the slope
@@ -103,20 +103,25 @@ class FlowRow:
     and combo legs are off the book: they are in no aggression or DOM figure, as in the candles.
     When `book_ok` is False the book was not known for the whole second (not yet snapshotted, or
     a sequence gap): the DOM fields are then empty or zero and must not be read as a signal.
+
+    Just after a restart the recorder closes live seconds at once while the day's history is
+    still read in the background (#412). Until it is in, the fields that need it are None: the
+    CVD (since 00:00 UTC), the large-print threshold, and the large prints and their volume.
+    Everything else in the row is the live second's own and is complete.
     """
 
     time: datetime
     buy_volume: float
     sell_volume: float
     delta: float  # buy minus sell aggression
-    cvd: float  # cumulative delta since 00:00 UTC
+    cvd: float | None  # cumulative delta since 00:00 UTC; None while the history warms (#412)
     trades: int
     slope_5s: float  # least-squares slope of the delta over the last 5 s, per second
     slope_15s: float
     slope_30s: float
     large_threshold: float | None  # 99th percentile of the last hour's trade sizes
-    large_prints: int
-    large_volume: float
+    large_prints: int | None  # None while the history warms (#412): unknown, not zero
+    large_volume: float | None
     book_ok: bool
     best_bid: float | None
     best_ask: float | None
@@ -174,7 +179,7 @@ LIST_FIELDS = ("bid_prices", "bid_sizes", "ask_prices", "ask_sizes")
 def flow_age(last_end: datetime | None, now: datetime) -> timedelta | None:
     """How old the flow reading is at `now`: the time since the last row was computed.
 
-    This is the value for `AccountState.data_age["flow"]` (C10, at most 1 s). None means no
+    This is the value for `AccountState.data_age["flow"]` (C10, at most 1.5 s). None means no
     reading at all, which C10 also refuses. It is measured from the row's end, not from the last
     trade: a quiet second is still a fresh reading.
     """
@@ -229,7 +234,11 @@ class FlowEngine:
     second and in `late_events`, so no volume is lost from the CVD.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, warming: bool = False) -> None:
+        """`warming`: the day's history comes later through `apply_history` (#412); until then
+        the rows' history fields are None."""
+        self._warming = warming
+        self._first_live_seq: int | None = None  # the first trade the stream gave (#412)
         self._second: datetime | None = None
         self._ready: list[FlowRow] = []
         # Times & Trades
@@ -253,6 +262,11 @@ class FlowEngine:
         self._ask = _SideSecond()
 
     @property
+    def warming(self) -> bool:
+        """True until `apply_history`: the rows' CVD and large prints are then None."""
+        return self._warming
+
+    @property
     def book_ok(self) -> bool:
         """False until a snapshot, and after a sequence gap until the next snapshot."""
         return self._book_ok
@@ -271,9 +285,31 @@ class FlowEngine:
         self._cvd += trade.amount if trade.side is Side.BUY else -trade.amount
         self._remember_size(trade)
 
+    def apply_history(self, history: "FlowHistory") -> None:
+        """The day's trades before the live stream, read in the background (#412).
+
+        The stream started first, so the two overlap: a history trade the stream also gave (its
+        sequence at or after the stream's first trade) is not counted twice. The CVD is added
+        only when the history is of the day the rows are on: if 00:00 UTC passed while it was
+        read, the live stream saw the whole new day and its CVD is already complete. From the
+        next row on, the CVD and the large prints are filled.
+        """
+        cut = self._first_live_seq
+        same_day = self._cvd_day is None or history.day == self._cvd_day
+        if history.day is not None and same_day:
+            self._cvd += history.cvd_before(cut)
+            self._cvd_day = history.day
+        older = [(t, size) for t, seq, size in history.sizes if cut is None or seq < cut]
+        self._window = deque(sorted([*older, *self._window], key=lambda item: item[0]))
+        self._sorted = sorted(size for _, size in self._window)
+        self._last_seq = max(self._last_seq, history.last_seq)
+        self._warming = False
+
     def add_trade(self, trade: Trade) -> None:
         if trade.off_book or self._seen(trade):
             return
+        if self._first_live_seq is None and trade.seq:
+            self._first_live_seq = trade.seq
         self._enter(trade.time)
         if trade.side is Side.BUY:
             self._buy += trade.amount
@@ -387,10 +423,11 @@ class FlowEngine:
             del self._sorted[bisect.bisect_left(self._sorted, size)]
         threshold = (
             quantile(self._sorted, LARGE_QUANTILE)
-            if len(self._sorted) >= LARGE_MIN_TRADES
+            if len(self._sorted) >= LARGE_MIN_TRADES and not self._warming
             else None
         )
         large = [s for s in self._sizes_now if threshold is not None and s >= threshold]
+        warming = self._warming
         ok = self._book_ok and not self._gap
         bids = heapq.nlargest(DEPTH, self._bids.items()) if ok else []
         asks = heapq.nsmallest(DEPTH, self._asks.items()) if ok else []
@@ -405,14 +442,14 @@ class FlowEngine:
             buy_volume=self._buy,
             sell_volume=self._sell,
             delta=delta,
-            cvd=self._cvd,
+            cvd=None if warming else self._cvd,
             trades=self._trades,
             slope_5s=aggression_slope(deltas[-5:]),
             slope_15s=aggression_slope(deltas[-15:]),
             slope_30s=aggression_slope(deltas[-30:]),
             large_threshold=threshold,
-            large_prints=len(large),
-            large_volume=sum(large),
+            large_prints=None if warming else len(large),
+            large_volume=None if warming else sum(large),
             book_ok=ok,
             best_bid=bids[0][0] if bids else None,
             best_ask=asks[0][0] if asks else None,
@@ -460,6 +497,65 @@ def _side_flow(side: _SideSecond, book: Mapping[float, float]) -> tuple[float, f
         if start > 0 or end > 0:
             absorbed += max(0.0, traded - max(0.0, start - end))
     return added, pulled, absorbed
+
+
+@dataclass
+class FlowHistory:
+    """The day's trades before the live stream, folded as they are read (#412).
+
+    The recorder reads them in a thread while the live seconds are already being closed, then
+    hands this to `FlowEngine.apply_history`. Memory stays bounded however long the day: the CVD
+    is a running sum, the sizes are only the last hour's, and only the trades from `keep_from`
+    (when the stream started, less a margin) are kept by sequence, to take out the overlap with
+    the stream.
+    """
+
+    keep_from: datetime
+    day: date | None = None
+    cvd: float = 0.0  # signed aggressor volume since 00:00 UTC of `day`
+    last_seq: int = 0
+    trades: int = 0
+    sizes: deque[tuple[datetime, int, float]] = field(default_factory=deque)  # time, seq, amount
+    tail: list[tuple[int, float]] = field(default_factory=list)  # seq, signed amount
+    seq_before_tail: int = 0  # the highest sequence of the day's trades not kept in the tail
+
+    def add(self, trade: Trade) -> None:
+        if trade.off_book or (trade.seq and trade.seq <= self.last_seq):
+            return
+        self.last_seq = max(self.last_seq, trade.seq)
+        self.trades += 1
+        day = trade.time.date()
+        if self.day != day:
+            self.day, self.cvd, self.tail, self.seq_before_tail = day, 0.0, [], 0
+        signed = trade.amount if trade.side is Side.BUY else -trade.amount
+        self.cvd += signed
+        if trade.time >= self.keep_from:
+            self.tail.append((trade.seq, signed))
+        else:
+            self.seq_before_tail = max(self.seq_before_tail, trade.seq)
+        self.sizes.append((trade.time, trade.seq, trade.amount))
+        while self.sizes[0][0] < trade.time - LARGE_WINDOW:
+            self.sizes.popleft()
+
+    def cvd_before(self, seq: int | None) -> float:
+        """The CVD of the trades before sequence `seq` (all of them when None).
+
+        Raises when the stream's first trade is older than the kept tail: the overlap cannot be
+        told apart then, and a guessed CVD would be an invented one.
+        """
+        if seq is None:
+            return self.cvd
+        if self.seq_before_tail >= seq:
+            raise ValueError(f"the stream's first trade {seq} is older than the kept history")
+        return self.cvd - sum(signed for s, signed in self.tail if s >= seq)
+
+
+def build_history(trades: Iterable[Trade], keep_from: datetime) -> FlowHistory:
+    """Fold the history into a `FlowHistory` (blocking: the recorder runs it in a thread)."""
+    history = FlowHistory(keep_from)
+    for trade in trades:
+        history.add(trade)
+    return history
 
 
 def flow_features(

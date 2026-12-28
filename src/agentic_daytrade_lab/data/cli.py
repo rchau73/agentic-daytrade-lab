@@ -17,7 +17,7 @@ adl-walls ranges set --normal 0.15   # change them at runtime: the recorder's ne
 adl-walls ranges set --side put --quiet 0.15   # only the put ranges' (#166); both when omitted
 adl-walls ranges reset           # back to the env widths (ADL_WALL_HALF_WIDTH_PCT_*)
 adl-flow record                  # the bot's asset: flow features every second
-adl-flow age                     # how old the last flow row is (C10: at most 1 s)
+adl-flow age                     # how old the last flow row is (C10: at most 1.5 s)
 """
 
 import argparse
@@ -58,7 +58,7 @@ from agentic_daytrade_lab.data.deribit import (
     trades_channel,
 )
 from agentic_daytrade_lab.data.disk import free_bytes, guard_disk
-from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, parse_message
+from agentic_daytrade_lab.data.flow import FlowEngine, FlowRow, build_history, parse_message
 from agentic_daytrade_lab.data.range_widths import (
     SIDES,
     RuntimeRanges,
@@ -549,6 +549,11 @@ RECENT_ROWS = 120
 """The last 2 minutes of rows, rewritten every second for the bot (#109): the flow
 confirmation reads the 30 s before a close the moment it closes."""
 Stream = Callable[[], AsyncGenerator[tuple[str, Any], None]]
+TradeHistory = Callable[[], Iterable[Trade]]
+"""The day's trades before the stream (blocking: REST pages), read in a thread (#412)."""
+OVERLAP_MARGIN = timedelta(minutes=1)
+"""History trades this long before the stream started are kept by sequence to take out the
+overlap with the stream: far more than the stream's 100 ms batches can lag."""
 
 
 def flow_main(argv: list[str] | None = None) -> int:
@@ -570,13 +575,16 @@ def flow_main(argv: list[str] | None = None) -> int:
         age = store.age(instrument, datetime.now(UTC))
         print(f"{instrument} flow: " + ("never recorded" if age is None else f"{age} old"))
         return 0 if age is not None and age <= timedelta(seconds=1) else 1
-    warm: Iterable[Trade] = ()
+    history: TradeHistory | None = None
     if not args.no_warm_up:
         midnight = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-        warm = history_until_now(DeribitPublic(), instrument, midnight)
+
+        def history() -> Iterable[Trade]:
+            return history_until_now(DeribitPublic(), instrument, midnight)
+
     channels = [trades_channel(instrument), book_channel(instrument)]
     with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C: the last rows are flushed first
-        asyncio.run(record_flow(store, instrument, lambda: live_messages(channels), warm_up=warm))
+        asyncio.run(record_flow(store, instrument, lambda: live_messages(channels), history))
     return 0
 
 
@@ -607,8 +615,8 @@ async def record_flow(
     store: FlowStore,
     instrument: str,
     stream: Stream,
+    history: TradeHistory | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-    warm_up: Iterable[Trade] = (),
     flush_every: timedelta = FLUSH_EVERY,
 ) -> FlowEngine:
     """Live: raw messages and a feature row every second, for one instrument.
@@ -620,13 +628,14 @@ async def record_flow(
       The last 2 minutes of rows are also rewritten every second (`recent.parquet`, #109).
     - A book sequence gap (a missed change) drops the connection and subscribes again, since
       only a new snapshot can repair the book; the seconds in between are marked `book_ok` False.
+    - Live at once (#412): the day's `history` (the CVD since 00:00 UTC, the last hour's trade
+      sizes) is read in a thread while the live seconds are already closed. Until it is in, the
+      rows' CVD and large prints are None. Replaying it first held the first live second back
+      about 6.5 minutes after every restart. Both durations are logged.
     Returns the engine when the stream ends (tests; live, it never does).
     """
-    engine = FlowEngine()
-    for count, trade in enumerate(warm_up, 1):
-        engine.warm_up(trade)
-        if count % 100_000 == 0:
-            logging.info("%s warm-up: %d trades", instrument, count)
+    started = clock()
+    engine = FlowEngine(warming=history is not None)
     raw: list[RawMessage] = []
     rows: list[FlowRow] = []
     recent: deque[FlowRow] = deque(maxlen=RECENT_ROWS)
@@ -640,10 +649,17 @@ async def record_flow(
             store.write_features(instrument, rows)
             rows.clear()
 
+    first_live = True
+
     def tick() -> None:
-        nonlocal last_flush
+        nonlocal last_flush, first_live
         now = clock()
         closed = engine.close(now)
+        if closed and first_live:
+            first_live = False
+            logging.info(
+                "%s: first live second after %.1f s", instrument, (now - started).total_seconds()
+            )
         if closed:
             rows.extend(closed)
             recent.extend(closed)
@@ -659,14 +675,45 @@ async def record_flow(
             tick()
 
     ticker = asyncio.create_task(every_second())
+    warming: asyncio.Task[None] | None = None
+    if history is not None:
+        warming = asyncio.create_task(_warm_up(engine, instrument, history, started, clock))
     try:
         while await _consume(stream, engine, raw, clock):
             logging.warning("%s: book sequence gap; subscribing again for a snapshot", instrument)
     finally:
         ticker.cancel()
+        if warming is not None:
+            warming.cancel()
         tick()
         flush()
     return engine
+
+
+async def _warm_up(
+    engine: FlowEngine,
+    instrument: str,
+    history: TradeHistory,
+    started: datetime,
+    clock: Callable[[], datetime],
+) -> None:
+    """Read the day's history in a thread, then hand it to the engine on the loop (#412).
+
+    The engine is only touched here, on the event loop, never from the thread. A failure is
+    logged and the history fields stay None (never guessed): the live fields are unaffected.
+    """
+    try:
+        built = await asyncio.to_thread(lambda: build_history(history(), started - OVERLAP_MARGIN))
+        engine.apply_history(built)
+    except Exception:
+        logging.exception("%s warm-up failed: the CVD and large prints stay empty", instrument)
+        return
+    logging.info(
+        "%s warm-up done: %d trades in %.1f s; the CVD and large prints are live",
+        instrument,
+        built.trades,
+        (clock() - started).total_seconds(),
+    )
 
 
 async def _consume(

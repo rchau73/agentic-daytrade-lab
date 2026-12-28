@@ -40,6 +40,9 @@
   --color-poc: #e5364f;
   --color-vah: #a66efa;
   --color-val: #d97a0b;
+  /* #410: the candle countdown badge: the surface at 92 % (tokens.ts COUNTDOWN_ALPHA), so its
+     white and amber digits keep 7:1 over anything under it */
+  --color-countdown-bg: rgb(18 23 34 / 0.92);
   --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-card: 10px;
   --radius-chart: 6px;
@@ -110,6 +113,25 @@ body {
 }
 @media (prefers-reduced-motion: reduce) {
   .strip-flash {
+    animation: none;
+  }
+}
+
+/* #410: the candle countdown badge flashes once (200 ms) as a new candle starts; not under
+   reduced motion (the component does not set the class then either). */
+@keyframes countdown-flash {
+  from {
+    background-color: rgb(255 159 67 / 0.55);
+  }
+  to {
+    background-color: var(--color-countdown-bg);
+  }
+}
+.countdown-flash {
+  animation: countdown-flash 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .countdown-flash {
     animation: none;
   }
 }

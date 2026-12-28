@@ -327,7 +327,7 @@ function DataAge({ view }: { view: StreamView }) {
   );
 }
 
-const LIMIT_TEXT = { candles_30s: "45 s", walls: "2 min", flow: "1 s" } as const;
+const LIMIT_TEXT = { candles_30s: "45 s", walls: "2 min", flow: "1.5 s" } as const;
 
 function PerformanceLink({ text }: { text: string }) {
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {

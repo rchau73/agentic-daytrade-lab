@@ -9,6 +9,8 @@ covers:
   - frontend/src/components/MacroPanel.tsx
   - frontend/src/lib/layers.ts
   - frontend/src/chart/volumeProfilePrimitive.ts
+  - frontend/src/components/CandleCountdown.tsx
+  - frontend/src/lib/countdown.ts
 checked: 2026-12-28
 ---
 
@@ -70,6 +72,15 @@ Os gráficos de 5 min e 30 s desenham o perfil de volume na borda direita ("Volu
 - Cada perfil tem as suas linhas no gráfico: POC vermelha, VAH roxa, VAL laranja, cada uma com uma etiqueta ("POC 48,500.0"). As linhas do Day são tracejadas e marcadas "Day POC".
 - Num replay (playback) de trade, os dois perfis aparecem como estavam no momento do replay.
 - Só desenhados: nenhuma regra os lê.
+
+### Contagem do candle {#candle-countdown}
+
+Todo gráfico de preço (5 min, 30 s, 15 min, 1 h e a revisão de um trade) mostra um selo no canto inferior direito, acima do eixo do tempo: "⏱ 5m 02:41", o tempo que falta para o candle em formação fechar e o próximo começar.
+- Formato: "02:41" nos gráficos de 5 min e 15 min, "0:27" no de 30 s, "0:57:41" no de 1 h.
+- Branco; âmbar em negrito nos últimos 5 s. Pisca uma vez quando o novo candle começa (não com "reduzir movimento" ligado).
+- Conta pelo relógio do servidor, não o deste aparelho, até a fronteira UTC do candle. Na revisão de um trade conta o tempo do replay (playback), na velocidade do replay.
+- "— —", apagado, quando o stream está atrasado (stale) ou o relógio do servidor ainda não chegou; passe o mouse para ver o motivo.
+- O gráfico deixa espaço à direita do último candle para ele, então ele nunca cobre um candle nem o eixo de preço.
 
 ## Nomes das saídas {#exits}
 

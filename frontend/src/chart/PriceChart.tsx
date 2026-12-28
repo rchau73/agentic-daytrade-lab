@@ -19,6 +19,7 @@ import { CaseDialog } from "../components/CaseForm";
 import { dayLegend, profileLegend, profileTooltip } from "../lib/volumeProfile";
 import { CHART_SPANS, chartDraws, SPAN_LABEL, SPAN_WORDS, type ChartSpan } from "../lib/profileSpan";
 import type { FlowFlag } from "../lib/flowLabels";
+import { CandleCountdown, type CountdownClock } from "../components/CandleCountdown";
 
 const NAMES: Record<Timeframe, string> = { "30s": "30 s", "5m": "5 min", "15m": "15 min", "1h": "1 h" };
 
@@ -65,6 +66,8 @@ interface Props {
   review?: ChartReview | null;
   /** #322: under the chart (the review's event log and 30 s flow); absent: nothing. */
   footer?: ReactNode;
+  /** #410: the candle countdown badge's clock (the server's, or the playback's); absent: none. */
+  clock?: CountdownClock;
 }
 
 export interface ChartReview {
@@ -106,6 +109,7 @@ export function PriceChart({
   streamLive = true,
   review = null,
   footer,
+  clock,
 }: Props) {
   const desk = drawsManual(tf) ? deskProp : undefined;
   const drawsProfile = profileOn(tf);
@@ -464,6 +468,7 @@ export function PriceChart({
       )}
       <div className={`relative overflow-hidden rounded-[var(--radius-chart)] ${className}`}>
         <div ref={box} className="absolute inset-0" role="img" aria-label={label} />
+        {clock && <CandleCountdown tf={tf} clock={clock} controller={controller} />}
         {!series.loaded && (
           <div className="absolute inset-0 grid place-items-center bg-chart/80 text-muted">
             Loading the {name} history…
