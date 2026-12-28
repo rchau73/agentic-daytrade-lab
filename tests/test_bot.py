@@ -244,7 +244,7 @@ class World:
         WallStore(self.root).append(wall_row(now.replace(second=0, microsecond=0)))
         flow = FlowStore(self.root)
         flow.write_recent(INSTRUMENT, flow_rows(now))
-        flow.write_latest(INSTRUMENT, now)
+        flow.write_latest(INSTRUMENT, now, now)
 
     def new_client(self, run: str = RUN) -> DeribitOrderClient:
         return DeribitOrderClient(
@@ -774,7 +774,7 @@ def test_the_gate_is_read_every_flow_second(tmp_path: Path) -> None:
         flow = FlowStore(tmp_path)
         later = NOON + timedelta(seconds=7)
         flow.write_recent(INSTRUMENT, flow_rows(later, buy=1.0, sell=3.0))
-        flow.write_latest(INSTRUMENT, later)
+        flow.write_latest(INSTRUMENT, later, later)
         await world.tick(later + timedelta(milliseconds=200))
         assert bot.trade.build.pending is None and bot.trade.build.gate is False
         assert not [o for o in world.fake.open.values() if o["label"] == first["label"]]
@@ -782,7 +782,7 @@ def test_the_gate_is_read_every_flow_second(tmp_path: Path) -> None:
         assert len(cancelled) == 1 and "flow gate no-go" in cancelled[0]["reason"]
         again = later + timedelta(seconds=1)
         flow.write_recent(INSTRUMENT, flow_rows(again))
-        flow.write_latest(INSTRUMENT, again)
+        flow.write_latest(INSTRUMENT, again, again)
         await world.tick(again + timedelta(milliseconds=200))
         calls = world.entry_calls()
         assert len(calls) == 2 and calls[-1]["trigger_price"] == first["trigger_price"]

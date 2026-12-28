@@ -43,13 +43,13 @@ async def cancel_then_replace(world: World, bot: Bot) -> tuple[str, str]:
     flow = FlowStore(world.root)
     at = world.candles[-1].end + timedelta(seconds=7)
     flow.write_recent(INSTRUMENT, flow_rows(at, buy=1.0, sell=3.0))
-    flow.write_latest(INSTRUMENT, at)
+    flow.write_latest(INSTRUMENT, at, at)
     await world.tick(at + timedelta(milliseconds=200))
     cancelled = [x for x in world.events("cancelled") if x["slice"] == 3]
     assert len(cancelled) == 1 and "flow gate no-go" in cancelled[0]["reason"]
     again = at + timedelta(seconds=1)
     flow.write_recent(INSTRUMENT, flow_rows(again))
-    flow.write_latest(INSTRUMENT, again)
+    flow.write_latest(INSTRUMENT, again, again)
     await world.tick(again + timedelta(milliseconds=200))
     third, fourth = f"adl-{RUN}-{number}-3", f"adl-{RUN}-{number}-4"
     assert [o["label"] for o in world.fake.open.values() if o["order_type"] == "stop_limit"] == [

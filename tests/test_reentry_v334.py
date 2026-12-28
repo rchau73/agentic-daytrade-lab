@@ -148,7 +148,7 @@ class Seconds:
         self.rows.append(row(t, price))
         store = FlowStore(self.world.root)
         store.write_recent(INSTRUMENT, [*flow_rows(self.start), *self.rows])
-        store.write_latest(INSTRUMENT, t + SECOND)
+        store.write_latest(INSTRUMENT, t + SECOND, t + SECOND)
         return t + SECOND
 
     async def at(self, k: int, price: float) -> datetime:

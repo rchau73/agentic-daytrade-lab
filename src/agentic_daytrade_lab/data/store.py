@@ -31,6 +31,7 @@ from agentic_daytrade_lab.data.flow import (
     row_from_dict,
     row_to_dict,
 )
+from agentic_daytrade_lab.data.health import latest_confirmed
 from agentic_daytrade_lab.data.sigma import SIGMA_SCHEMA, SigmaRow
 from agentic_daytrade_lab.data.touches import TOUCH_SCHEMA, WallTouch
 from agentic_daytrade_lab.data.walls import WALL_SCHEMA, WallRow
@@ -377,8 +378,9 @@ class FlowStore:
     Layout:
     - `<root>/flow/raw/instrument=BTC-PERPETUAL/date=2026-12-18/part-<HHMMSSffffff>.parquet`
     - `<root>/flow/features/instrument=BTC-PERPETUAL/date=2026-12-18/part-<...>.parquet`
-    - `<root>/flow/features/instrument=BTC-PERPETUAL/latest.json`: the last row's end, rewritten
-      every second, so another process can read the flow's age for C10.
+    - `<root>/flow/features/instrument=BTC-PERPETUAL/latest.json`: the last row's `end` and
+      `confirmed`, when the recorder last confirmed it was up to date with the exchange (PRD
+      v3.47), rewritten every 250 ms: another process reads the flow's age for C10 from it.
     - `<root>/flow/features/instrument=BTC-PERPETUAL/recent.parquet`: the last `RECENT` rows,
       rewritten every second with `latest.json`, so the bot (#109) reads the flow of the 30 s
       before a close as soon as it closed; the day's parts arrive only once a minute.
@@ -584,16 +586,23 @@ class FlowStore:
             out.append(row_from_dict(raw))
         return out
 
-    def write_latest(self, instrument: str, last_end: datetime) -> None:
+    def write_latest(self, instrument: str, last_end: datetime, confirmed: datetime | None) -> None:
+        """`confirmed` None: not confirmed yet (written as null, so no reader falls back to the
+        end). Written whole, then renamed."""
         path = self._dir(instrument, "features", None) / "latest.json"
-        atomic.write_text(path, json.dumps({"end": last_end.isoformat()}))
+        payload = {
+            "end": last_end.isoformat(),
+            "confirmed": None if confirmed is None else confirmed.isoformat(),
+        }
+        atomic.write_text(path, json.dumps(payload))
 
     def age(self, instrument: str, now: datetime) -> timedelta | None:
-        """The flow's age at `now` (C10), from `latest.json`; None when nothing was recorded."""
+        """The flow's age at `now` (C10, PRD v3.47: since the last confirmation), from
+        `latest.json`; None when nothing was recorded or confirmed."""
         path = self._dir(instrument, "features", None) / "latest.json"
         if not path.exists():
             return None
-        return flow_age(datetime.fromisoformat(json.loads(path.read_text())["end"]), now)
+        return flow_age(latest_confirmed(json.loads(path.read_text())), now)
 
     def instruments(self, kind: str) -> list[str]:
         found = (self.root / "flow" / kind).glob("instrument=*")

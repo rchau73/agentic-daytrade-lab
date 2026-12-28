@@ -151,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def ages(now: datetime) -> tuple[float | None, float | None]:
         walls = health.walls_last_time(root, asset, now)
-        flow = health.flow_last_end(root, instrument)
+        flow = health.flow_confirmed(root, instrument)  # C10's age (PRD v3.47)
         return (
             None if walls is None else (now - walls).total_seconds(),
             None if flow is None else (now - flow).total_seconds(),

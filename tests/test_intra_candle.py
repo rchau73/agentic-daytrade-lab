@@ -281,7 +281,7 @@ async def second(world: World, t: datetime, price: float, rows: list[FlowRow]) -
     rows.append(replace(base, time=t, best_bid=price - 0.25, best_ask=price + 0.25))
     store = FlowStore(world.root)
     store.write_recent(INSTRUMENT, [*priced_rows(t), *rows])
-    store.write_latest(INSTRUMENT, t + SECOND)
+    store.write_latest(INSTRUMENT, t + SECOND, t + SECOND)
     await world.tick(t + SECOND + timedelta(milliseconds=100))
 
 

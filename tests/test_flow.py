@@ -356,7 +356,9 @@ def test_the_recorder_writes_raw_and_features_and_the_age(tmp_path: Path) -> Non
         end,
     )
     assert recorded == expected  # the live path and the batch path agree
-    assert store.age(INSTRUMENT, end) == end - expected[-1].end
+    # C10's age counts from the recorder's last confirmation (PRD v3.47): the exchange time of
+    # the newest message, not the last row's end.
+    assert store.age(INSTRUMENT, end) == end - last
     # the bot's view (#109): the last rows, rewritten every second, not once a minute
     assert store.read_recent(INSTRUMENT) == expected[-120:]
     with store.connect(INSTRUMENT) as db:
