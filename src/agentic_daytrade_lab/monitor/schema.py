@@ -2425,7 +2425,9 @@ class VolumeProfileData(_Model):
 
     #390: `GET /api/volume-profile/day` sends the same shape for the UTC day (anchor "day
     open", 00:00 UTC), with no node (`node_low`, `node_high` and `position` null): the DOM's left
-    column draws its buy minus sell per price.
+    column draws its buy minus sell per price. #396: its POC and value area follow the anchored
+    profile's rule; the DOM and the 5 min and 30 s charts draw either profile or both, and both
+    routes take `at` (the trade playback's time).
     """
 
     asset: str

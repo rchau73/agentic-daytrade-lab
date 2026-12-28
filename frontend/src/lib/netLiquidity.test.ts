@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { BookData, FlowMessage } from "../schema";
 import { FlowStore } from "./flow";
-import { formatNet, MAX_AMOUNTS, NET_ROWS, netByRow, NetLiquidity, placeNet, WINDOW_MS } from "./netLiquidity";
+import { formatNet, MAX_AMOUNTS, NET_ROWS, netByRow, NetLiquidity, placeNet, rowsAbove, WINDOW_MS } from "./netLiquidity";
 
 // 10:00:00 BRT is 13:00:00 UTC
 const TEN_BRT = Date.parse("2026-12-18T13:00:00.000Z");
@@ -79,26 +79,26 @@ describe("where the numbers go", () => {
     const net = new NetLiquidity();
     net.add("bid", 48_500, 30, TEN_BRT);
     net.add("bid", 48_500, -4, TEN_BRT + 1000);
-    const placed = placeNet(netByRow(net, 5, 0.5), ROWS, 48_520, "sell");
+    const placed = placeNet(netByRow(net, 5, 0.5), ROWS, 48_520, "sell", 5);
     expect(placed.get(48_500)).toEqual({ btc: 26, column: "r1" });
     expect(formatNet(26)).toBe("+26.0");
   });
 
   it("puts prices above the price in Right 2 and below it in Right 1", () => {
-    const placed = placeNet(sums([[48_530, 5], [48_510, -8.1]]), ROWS, 48_520, "buy");
+    const placed = placeNet(sums([[48_530, 5], [48_510, -8.1]]), ROWS, 48_520, "buy", 5);
     expect(placed.get(48_530)?.column).toBe("r2");
     expect(placed.get(48_510)?.column).toBe("r1");
   });
 
   it("puts the price's own row on the side the last trade hit", () => {
-    expect(placeNet(sums([[48_520, 6]]), ROWS, 48_520, "buy").get(48_520)?.column).toBe("r2");
-    expect(placeNet(sums([[48_520, 6]]), ROWS, 48_520, "sell").get(48_520)?.column).toBe("r1");
+    expect(placeNet(sums([[48_520, 6]]), ROWS, 48_520, "buy", 5).get(48_520)?.column).toBe("r2");
+    expect(placeNet(sums([[48_520, 6]]), ROWS, 48_520, "sell", 5).get(48_520)?.column).toBe("r1");
   });
 
   it("fills only the 10 rows above and the 10 below the price", () => {
     const at = ROWS.indexOf(48_520);
     const all = sums(ROWS.map((p) => [p, 1]));
-    const placed = placeNet(all, ROWS, 48_520, "buy");
+    const placed = placeNet(all, ROWS, 48_520, "buy", 5);
     expect(placed.size).toBe(2 * NET_ROWS + 1);
     expect(placed.has(ROWS[at - NET_ROWS]!)).toBe(true);
     expect(placed.has(ROWS[at - NET_ROWS - 1]!)).toBe(false);
@@ -106,9 +106,21 @@ describe("where the numbers go", () => {
     expect(placed.has(ROWS[at + NET_ROWS + 1]!)).toBe(false);
   });
 
-  it("shows nothing without a current price, or with the price off the ladder", () => {
-    expect(placeNet(sums([[48_500, 3]]), ROWS, null, null).size).toBe(0);
-    expect(placeNet(sums([[48_500, 3]]), ROWS, 50_000, "buy").size).toBe(0);
+  it("#399: counts the 10 rows from the price, not from the screen, when the ladder is scrolled", () => {
+    // the ladder scrolled 15 rows up: the price 48,520 is off its bottom (rows 48,695 to 48,545)
+    const scrolled = Array.from({ length: 31 }, (_, i) => 48_695 - 5 * i);
+    const all = sums(scrolled.map((p) => [p, 1]));
+    const placed = placeNet(all, scrolled, 48_520, "buy", 5);
+    // only the rows still within 10 of the price: 48,545 to 48,570 (5 to 10 rows above it)
+    expect([...placed.keys()].sort()).toEqual([48_545, 48_550, 48_555, 48_560, 48_565, 48_570]);
+    expect([...placed.values()].every((c) => c.column === "r2")).toBe(true);
+    expect(rowsAbove(48_570, 48_520, 5)).toBe(10);
+    expect(rowsAbove(48_500, 48_520, 5)).toBe(-4);
+  });
+
+  it("shows nothing without a current price, or with the price far off the ladder", () => {
+    expect(placeNet(sums([[48_500, 3]]), ROWS, null, null, 5).size).toBe(0);
+    expect(placeNet(sums([[48_500, 3]]), ROWS, 50_000, "buy", 5).size).toBe(0);
   });
 
   it("sums each side's prices into their rows: bids round down, asks up", () => {

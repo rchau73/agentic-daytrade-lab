@@ -427,6 +427,28 @@ def test_reconnect_resubscribes_and_reconciles() -> None:
     run(scenario)
 
 
+def test_a_fill_during_the_gap_gets_one_stop_not_two() -> None:
+    """#406: the replayed fill asked for its stop, and the retry of stops with no order asked
+    for it again: two stops for one fill. One now."""
+
+    async def scenario() -> None:
+        fake = FakeDeribit()
+        bot = make_client(fake)
+        await bot.start()
+        entry = await bot.place_entry(buy_stop())
+        fake.drop()
+        await until(lambda: not bot.ready.is_set())
+        new = fake.trigger(entry.order_ids[0])
+        fake.connections[-1].inbox = asyncio.Queue()
+        fake.fill(new["order_id"], 10.0, push_order=False, push_trade=False)
+        await until(lambda: bot.reconnects == 1 and entry.protected)
+        await asyncio.sleep(0.05)
+        assert [s["amount"] for s in fake.stops()] == [10.0]
+        await bot.close()
+
+    run(scenario)
+
+
 def test_an_order_gone_during_the_gap_is_not_open_after_the_reconnect() -> None:
     """An entry the exchange cancelled while the connection was down sent its update to no
     one: the reconnect, which no longer finds it among the open orders, marks it gone (#175),
