@@ -131,6 +131,24 @@ export class FlowStore {
     this.changed();
   }
 
+  /** #399: the owner's scroll, `rows` up (negative: down). */
+  scrollLadder(rows: number): void {
+    this.ladder.scroll(rows);
+    this.changed();
+  }
+
+  /** #399: the price the ladder returns to (the last traded, the mid before any trade). */
+  ladderPrice(): number | null {
+    return this.lastFill?.price ?? this.mid();
+  }
+
+  /** #399: back on the price after a scroll, the traded counts kept. */
+  backLadder(): void {
+    const price = this.ladderPrice();
+    if (price !== null) this.ladder.back(price);
+    this.changed();
+  }
+
   private anchorLadder(): void {
     if (this.ladder.centred()) return;
     const price = this.lastFill?.price ?? this.mid();

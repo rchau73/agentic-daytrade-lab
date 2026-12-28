@@ -114,25 +114,32 @@ export function columnAt(index: number, at: number, lastSide: "buy" | "sell" | n
   return index < at ? "r2" : index > at ? "r1" : lastSide === "buy" ? "r2" : "r1";
 }
 
+/** #399: how many rows `price` is above the current price's row `last` (negative: below), on
+ * rows `step` USD apart; counted from the price, not from the screen, so it holds while the owner
+ * has scrolled the price off the ladder. */
+export function rowsAbove(price: number, last: number, step: number): number {
+  return Math.round((Math.round(price * 100) - Math.round(last * 100)) / Math.round(step * 100));
+}
+
 /** Each shown row's number and column: the 10 rows above the current price in Right 2, the 10
  * below in Right 1, the current price's row on the last trade's side. `prices` top (highest)
- * first; `last` the current price's row, null when there is none (no number then). */
+ * first, `step` USD apart; `last` the current price's row, null when there is none (no number
+ * then). #399: the 10 rows are counted from the price, on the screen or not. */
 export function placeNet(
   byRow: ReadonlyMap<number, number>,
   prices: readonly number[],
   last: number | null,
   lastSide: "buy" | "sell" | null,
+  step: number,
 ): Map<number, NetCell> {
   const out = new Map<number, NetCell>();
-  if (last === null) return out;
-  const at = prices.indexOf(last);
-  if (at < 0) return out;
-  for (let i = Math.max(0, at - NET_ROWS); i <= Math.min(prices.length - 1, at + NET_ROWS); i += 1) {
-    const price = prices[i];
-    if (price === undefined) continue;
+  if (last === null || !(step > 0)) return out;
+  for (const price of prices) {
+    const above = rowsAbove(price, last, step);
+    if (Math.abs(above) > NET_ROWS) continue;
     const btc = byRow.get(price);
     if (btc === undefined) continue;
-    out.set(price, { btc, column: columnAt(i, at, lastSide) });
+    out.set(price, { btc, column: columnAt(-above, 0, lastSide) });
   }
   return out;
 }
