@@ -13,6 +13,23 @@ that is not a label is skipped and logged, never guessed at.
 (`anchor_*`) and what the screen showed (`snapshot_*`, null when the page did not have it, never
 0). `session` is derived from `t` (Asia, Europe, US, late US), not stored. A trade's review keeps
 its trade and direction; a flat stamp has neither (null).
+
+The snapshot's columns, for the owner's breakout hypothesis ("the big players' T&T and the flow
+tape agreeing, with the DOM running like crazy, sign a breakout and its direction"):
+
+    snapshot_price                     the last traded price
+    snapshot_flow_age_s                the flow feed's age (C10: <= 1 s; `stale` above)
+    snapshot_aggression_{buy,sell}_btc the Flow card's decayed meter, both tapes together
+    snapshot_gate_min_ratio, _gate_side the entries' gate (read only) and the side that met it
+    snapshot_big_{min,buy,sell,net}_btc   the big players' tape, last 5 min, orders >= min
+    snapshot_flow_tape_{min,max}_btc   the flow tape's band (min <= size < max)
+    snapshot_flow_tape_{buy,sell,net}_btc the flow tape, last 5 min, orders in the band
+    snapshot_dom_{bid,ask}_btc, _dom_imbalance  the top 10 levels each side
+    snapshot_dom_{added,pulled}_per_s  levels added / pulled in the top 10, per s, last 5 s
+    snapshot_spread                    best ask - best bid
+
+The tapes are not decayed and count each aggressive order once (fills of one millisecond and
+side joined), block trades left out, as the page shows them.
 """
 
 import logging

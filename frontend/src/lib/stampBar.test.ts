@@ -38,20 +38,29 @@ function print(id: string, btc: number, side: "buy" | "sell", at = T, price = 98
 
 function flowWith(): FlowStore {
   const flow = new FlowStore();
-  const trades: FlowMessage = { v: 1, type: "trade", asset: "BTC", ts: iso(T), data: { trades: [print("a", 3, "buy"), print("b", 1, "sell", T - 1000)] } };
+  const trades: FlowMessage = { v: 1, type: "trade", asset: "BTC", ts: iso(T), data: { trades: [print("a", 3, "buy"), print("b", 1, "sell", T - 1000), print("c", 0.5, "sell", T - 2000), print("d", 0.2, "buy", T - 3000)] } };
   const book: FlowMessage = {
     v: 1,
     type: "book",
     asset: "BTC",
     ts: iso(T),
-    data: { snapshot: true, tick_size: 0.5, bids: [[98_619.5, 30], [98_619, 10]], asks: [[98_620, 10], [98_620.5, 10]], added: [], pulled: [] },
+    data: { snapshot: true, tick_size: 0.5, bids: [[98_619.5, 30], [98_619, 10]], asks: [[98_620, 10], [98_620.5, 10], [98_621, 5]], added: [], pulled: [] },
+  };
+  // a second later: a bid level added, an ask level pulled, both inside the top 10
+  const moved: FlowMessage = {
+    v: 1,
+    type: "book",
+    asset: "BTC",
+    ts: iso(T),
+    data: { snapshot: false, tick_size: 0.5, bids: [[98_618.5, 5]], asks: [[98_620.5, 0]], added: [[98_618.5, 5]], pulled: [[98_620.5, 0]] },
   };
   flow.apply(trades);
   flow.apply(book);
+  flow.apply(moved);
   return flow;
 }
 
-const SNAP = snapshotOf({ flow: flowWith(), minBtc: 0, halfLife: 15, bigMin: 1, aggregate: true, gate: { version: "v", min_ratio: 1.2, min_net_usd: 0, half_life_s: 15 }, flowAgeS: 0.4 });
+const SNAP = snapshotOf({ flow: flowWith(), minBtc: 0, halfLife: 15, bigMin: 1, band: { min: 0.1, max: 1 }, gate: { version: "v", min_ratio: 1.2, min_net_usd: 0, half_life_s: 15 }, flowAgeS: 0.4 });
 const CTX: StampContext = { serverMs: T, condition: "live", snapshot: SNAP, trade: null };
 
 function key(k: string, over: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; target: unknown }> = {}) {
@@ -188,12 +197,16 @@ describe("the flow's condition and the body", () => {
     expect(SNAP.flow_age_s).toBe(0.4);
     expect(SNAP.aggression_buy_btc).toBeGreaterThan(SNAP.aggression_sell_btc ?? 0);
     expect(SNAP.gate_side).toBe("buy");
-    expect(SNAP.big_net_btc).toBe(2);
-    expect([SNAP.dom_bid_btc, SNAP.dom_ask_btc, SNAP.spread]).toEqual([40, 20, 0.5]);
-    expect(SNAP.dom_imbalance).toBeCloseTo(20 / 60);
-    const empty = snapshotOf({ flow: new FlowStore(), minBtc: 0, halfLife: 15, bigMin: 1, aggregate: true, gate: null, flowAgeS: null });
+    // #371's breakout hypothesis: the big players and the flow tape apart, and the DOM's activity
+    expect([SNAP.big_min_btc, SNAP.big_buy_btc, SNAP.big_sell_btc, SNAP.big_net_btc]).toEqual([1, 3, 1, 2]);
+    expect([SNAP.flow_tape_min_btc, SNAP.flow_tape_max_btc, SNAP.flow_tape_buy_btc, SNAP.flow_tape_sell_btc]).toEqual([0.1, 1, 0.2, 0.5]);
+    expect(SNAP.flow_tape_net_btc).toBeCloseTo(-0.3);
+    expect([SNAP.dom_bid_btc, SNAP.dom_ask_btc, SNAP.spread]).toEqual([45, 15, 0.5]);
+    expect(SNAP.dom_imbalance).toBeCloseTo(0.5);
+    expect([SNAP.dom_added_per_s, SNAP.dom_pulled_per_s]).toEqual([0.2, 0.2]);
+    const empty = snapshotOf({ flow: new FlowStore(), minBtc: 0, halfLife: 15, bigMin: 1, band: { min: 0.1, max: 1 }, gate: null, flowAgeS: null });
     expect(Object.values(empty).every((v) => v === null)).toBe(true);
-    const noGate = snapshotOf({ flow: flowWith(), minBtc: 0, halfLife: 15, bigMin: 1, aggregate: true, gate: null, flowAgeS: 0.4 });
+    const noGate = snapshotOf({ flow: flowWith(), minBtc: 0, halfLife: 15, bigMin: 1, band: { min: 0.1, max: 1 }, gate: null, flowAgeS: 0.4 });
     expect([noGate.gate_min_ratio, noGate.gate_side]).toEqual([null, null]);
   });
 

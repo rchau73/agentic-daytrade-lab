@@ -4,6 +4,7 @@
 // store are `lib/stampBar.ts`; nothing here sends, moves or cancels an order.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EntryGateData } from "../schema";
+import type { FlowBand } from "../lib/cockpitTape";
 import type { FlowStore } from "../lib/flow";
 import { useNow } from "../lib/hooks";
 import type { MarketStore } from "../lib/market";
@@ -39,7 +40,8 @@ export interface StampInputs {
   minBtc: number;
   halfLife: number;
   bigMin: number;
-  aggregate: boolean;
+  /** The flow tape's band (the owner's choice), apart from the big players. */
+  band: FlowBand;
   gate: EntryGateData | null;
 }
 

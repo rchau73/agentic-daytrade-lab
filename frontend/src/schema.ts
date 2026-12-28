@@ -1555,10 +1555,19 @@ export interface FlowLabelSnapshot {
   gate_min_ratio: number | null;
   gate_side: TradeSide | null;
   big_min_btc: number | null;
+  big_buy_btc: number | null;
+  big_sell_btc: number | null;
   big_net_btc: number | null;
+  flow_tape_min_btc: number | null;
+  flow_tape_max_btc: number | null;
+  flow_tape_buy_btc: number | null;
+  flow_tape_sell_btc: number | null;
+  flow_tape_net_btc: number | null;
   dom_bid_btc: number | null;
   dom_ask_btc: number | null;
   dom_imbalance: number | null;
+  dom_added_per_s: number | null;
+  dom_pulled_per_s: number | null;
   spread: number | null;
 }
 

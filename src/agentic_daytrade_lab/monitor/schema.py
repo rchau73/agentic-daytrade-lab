@@ -2495,17 +2495,34 @@ class FlowLabelSnapshot(_Model):
     """The flow feed's age (C10 wants at most 1 s)."""
     aggression_buy_btc: FiniteFloat | None = None
     aggression_sell_btc: FiniteFloat | None = None
-    """The Flow card's decayed aggression, each side, BTC."""
+    """The Flow card's aggression meter, each side, BTC: decayed (the page's half-life), every
+    print of the meter's lower filter or more (big players and the flow tape together)."""
     gate_min_ratio: FiniteFloat | None = None
     gate_side: TradeSide | None = None
     """The entries' gate (read only): the side that met it, null when none did or no gate."""
     big_min_btc: FiniteFloat | None = None
+    big_buy_btc: FiniteFloat | None = None
+    big_sell_btc: FiniteFloat | None = None
     big_net_btc: FiniteFloat | None = None
-    """The big players' 5 min net, BTC, at the page's big-players filter."""
+    """The big players' tape over the last 5 min: orders of `big_min_btc` or more, bought,
+    sold and net, BTC (not decayed; block trades left out)."""
+    flow_tape_min_btc: FiniteFloat | None = None
+    flow_tape_max_btc: FiniteFloat | None = None
+    flow_tape_buy_btc: FiniteFloat | None = None
+    flow_tape_sell_btc: FiniteFloat | None = None
+    flow_tape_net_btc: FiniteFloat | None = None
+    """The flow tape over the last 5 min, apart from the big players: orders in the owner's band
+    (min <= size < max BTC), bought, sold and net, BTC (#371: the breakout hypothesis tests the
+    two tapes agreeing)."""
     dom_bid_btc: FiniteFloat | None = None
     dom_ask_btc: FiniteFloat | None = None
     dom_imbalance: FiniteFloat | None = None
     """The DOM's top 10 levels each side, BTC, and (bid - ask) / (bid + ask)."""
+    dom_added_per_s: FiniteFloat | None = None
+    dom_pulled_per_s: FiniteFloat | None = None
+    """The DOM's activity: liquidity added and pulled within the top 10 levels each side, as
+    levels flagged per second over the last 5 s of the flow stream (the DOM's added / pulled
+    flags). Null without a book, never 0 for unknown."""
     spread: FiniteFloat | None = None
 
 

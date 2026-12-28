@@ -33,7 +33,16 @@ SNAPSHOT = {
     "gate_min_ratio": 1.2,
     "gate_side": "buy",
     "big_min_btc": 1.0,
+    "big_buy_btc": 7.5,
+    "big_sell_btc": 2.0,
     "big_net_btc": 5.5,
+    "flow_tape_min_btc": 0.1,
+    "flow_tape_max_btc": 1.0,
+    "flow_tape_buy_btc": 3.2,
+    "flow_tape_sell_btc": 1.1,
+    "flow_tape_net_btc": 2.1,
+    "dom_pulled_per_s": 1.4,
+    # dom_added_per_s not sent: null
     "dom_bid_btc": 41.2,
     "dom_ask_btc": 18.7,
     "dom_imbalance": 0.38,
@@ -284,6 +293,11 @@ def test_the_research_columns(monitor: Monitor) -> None:
     assert table.column("snapshot_price").to_pylist() == [None, 98620.0, 98620.0]
     assert table.column("snapshot_spread").to_pylist() == [None, None, None]  # never 0
     assert table.column("snapshot_gate_side").to_pylist() == [None, "buy", "buy"]
+    # the owner's breakout hypothesis: the two tapes apart, and the DOM's activity
+    assert table.column("snapshot_big_net_btc").to_pylist() == [None, 5.5, 5.5]
+    assert table.column("snapshot_flow_tape_net_btc").to_pylist() == [None, 2.1, 2.1]
+    assert table.column("snapshot_dom_pulled_per_s").to_pylist() == [None, 1.4, 1.4]
+    assert table.column("snapshot_dom_added_per_s").to_pylist() == [None, None, None]
     assert table.column("case").to_pylist()[2] is not None
     out = research.text(labels)
     assert "live" in out and "stale" in out and "trade 1" in out

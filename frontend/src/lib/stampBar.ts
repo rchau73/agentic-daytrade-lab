@@ -25,11 +25,12 @@ import type {
   TradeSide,
 } from "../schema";
 import { meter } from "./aggression";
+import { inBand, type FlowBand } from "./cockpitTape";
 import type { FlowStore } from "./flow";
 import { gateSide } from "./flowCard";
 import { FLOW_LABELS_API, NOTE_MAX } from "./flowLabels";
 import { ManualApi, type Fetcher } from "./manualDesk";
-import { summarize } from "./tape";
+import { summarize, WINDOW_MS } from "./tape";
 import { clock, ZONE_LABEL } from "./time";
 
 export const COVERAGE_API = `${FLOW_LABELS_API}/coverage`;
@@ -49,6 +50,8 @@ export const ASK_OPEN_MS = 60_000;
 export const SESSION_TARGET = 30;
 /** The DOM levels each side the snapshot sums. */
 export const DOM_LEVELS = 10;
+/** The DOM's activity is counted over this many seconds of the flow stream. */
+export const DOM_ACTIVITY_S = 5;
 /** The labels of this page the bar lists. */
 export const RECENT_MAX = 20;
 
@@ -157,18 +160,31 @@ export interface SnapshotInputs {
   minBtc: number;
   halfLife: number;
   bigMin: number;
-  aggregate: boolean;
+  /** The flow tape's band (min <= size < max BTC). */
+  band: FlowBand;
   gate: EntryGateData | null;
   flowAgeS: number | null;
 }
 
 const finite = (v: number | null | undefined): number | null => (v !== null && v !== undefined && Number.isFinite(v) ? v : null);
 
-function topSum(levels: readonly [number, number][], bids: boolean): number {
-  return [...levels]
-    .sort((a, b) => (bids ? b[0] - a[0] : a[0] - b[0]))
-    .slice(0, DOM_LEVELS)
-    .reduce((sum, [, btc]) => sum + btc, 0);
+function top(levels: readonly [number, number][], bids: boolean): [number, number][] {
+  return [...levels].sort((a, b) => (bids ? b[0] - a[0] : a[0] - b[0])).slice(0, DOM_LEVELS);
+}
+
+const sum = (levels: readonly [number, number][]) => levels.reduce((total, [, btc]) => total + btc, 0);
+
+/** The flow tape over the last 5 min: the orders in the band (aggregated, blocks left out). */
+function bandSummary(f: FlowStore, band: FlowBand): { buy: number; sell: number } {
+  let buy = 0;
+  let sell = 0;
+  for (const p of f.prints) {
+    if (p.at < f.serverNow - WINDOW_MS) break;
+    if (p.block || !inBand(p.btc, band)) continue;
+    if (p.side === "buy") buy += p.btc;
+    else sell += p.btc;
+  }
+  return { buy, sell };
 }
 
 /** What the Flow card and the DOM show now. Anything the page does not have is null, never 0:
@@ -183,16 +199,26 @@ export function snapshotOf(s: SnapshotInputs): FlowLabelSnapshot {
     gate_min_ratio: null,
     gate_side: null,
     big_min_btc: null,
+    big_buy_btc: null,
+    big_sell_btc: null,
     big_net_btc: null,
+    flow_tape_min_btc: null,
+    flow_tape_max_btc: null,
+    flow_tape_buy_btc: null,
+    flow_tape_sell_btc: null,
+    flow_tape_net_btc: null,
     dom_bid_btc: null,
     dom_ask_btc: null,
     dom_imbalance: null,
+    dom_added_per_s: null,
+    dom_pulled_per_s: null,
     spread: null,
   };
   if (!f.connected) return none;
   const m = meter(f.prints, s.minBtc, s.halfLife, f.serverNow);
   const gm = s.gate ? meter(f.prints, 0, s.gate.half_life_s, f.serverNow) : null;
-  const big = summarize(f.prints, s.bigMin, f.serverNow, s.aggregate);
+  const big = summarize(f.prints, s.bigMin, f.serverNow, true);
+  const tape = bandSummary(f, s.band);
   const out: FlowLabelSnapshot = {
     ...none,
     price: finite(f.lastFill?.price),
@@ -201,16 +227,31 @@ export function snapshotOf(s: SnapshotInputs): FlowLabelSnapshot {
     gate_min_ratio: s.gate ? finite(s.gate.min_ratio) : null,
     gate_side: s.gate && gm ? gateSide(gm, s.gate.min_ratio) : null,
     big_min_btc: finite(s.bigMin),
+    big_buy_btc: finite(big.buy),
+    big_sell_btc: finite(big.sell),
     big_net_btc: finite(big.net),
+    flow_tape_min_btc: finite(s.band.min),
+    flow_tape_max_btc: finite(s.band.max),
+    flow_tape_buy_btc: finite(tape.buy),
+    flow_tape_sell_btc: finite(tape.sell),
+    flow_tape_net_btc: finite(tape.buy - tape.sell),
   };
   if (f.hasBook && f.bids.size > 0 && f.asks.size > 0) {
-    const bid = topSum(f.levels("bid"), true);
-    const ask = topSum(f.levels("ask"), false);
+    const bids = top(f.levels("bid"), true);
+    const asks = top(f.levels("ask"), false);
+    const bid = sum(bids);
+    const ask = sum(asks);
     const best = { bid: f.bestBid(), ask: f.bestAsk() };
     out.dom_bid_btc = bid;
     out.dom_ask_btc = ask;
     out.dom_imbalance = bid + ask > 0 ? (bid - ask) / (bid + ask) : null;
     out.spread = best.bid !== null && best.ask !== null ? best.ask - best.bid : null;
+    // the DOM's activity: levels added / pulled within the top 10 each side, per second, last 5 s
+    const low = bids.at(-1)?.[0] ?? -Infinity;
+    const high = asks.at(-1)?.[0] ?? Infinity;
+    const recent = f.flags.filter((x) => f.serverNow - x.at < DOM_ACTIVITY_S * 1000 && x.price >= low && x.price <= high);
+    out.dom_added_per_s = recent.filter((x) => x.kind === "added").length / DOM_ACTIVITY_S;
+    out.dom_pulled_per_s = recent.filter((x) => x.kind === "pulled").length / DOM_ACTIVITY_S;
   }
   return out;
 }

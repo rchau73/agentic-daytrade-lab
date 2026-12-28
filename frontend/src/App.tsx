@@ -524,7 +524,7 @@ function Overview({
     minBtc: aggressionMin(filters),
     halfLife: flowSettings.halfLife,
     bigMin: filters.big,
-    aggregate: flowSettings.aggregate,
+    band: flowBand,
     gate,
   };
   const flowCard = (grip?: ReactNode) => (
