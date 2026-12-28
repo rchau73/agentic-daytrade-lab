@@ -374,7 +374,7 @@ def create_app(
     `cases` reads and writes the owner's cases journal (#203), none without it. `markets` reads
     BTC and the traditional markets' summary (#217), none without it. `settings_root`: the root
     whose settings folder holds the test-mode switch (#227), none without it. `profile` computes
-    the anchored volume profile from the stores (#247); without it, an empty one. `flow_labels`
+    the anchored and the day's volume profiles (#247, #390); without it, empty ones. `flow_labels`
     stores the owner's flow labels (#326, `/api/flow-labels`); its writes need the manual desk's
     guard, so it is refused without `service.manual`. `xmarkets` reads the cross-asset bars
     (#328); without it, none and no health line. `flow_state` reads the live flow state from
@@ -650,6 +650,19 @@ def create_app(
         if profile is None:
             return no_profile(service.market.asset, when)
         return profile.read(when)
+
+    @app.get("/api/volume-profile/day")
+    def volume_profile_day() -> VolumeProfileData:
+        """The day's volume profile now (#390): the same bins and 30 s computation as the
+        anchored one, from 00:00 UTC; the DOM draws its buy minus sell per price. Cached for its
+        30 s step (`VolumeProfileReader.read_day`). Drawn only.
+
+        A plain `def`: FastAPI runs it in a thread, so reading the files never stalls the
+        stream."""
+        now = service.clock()
+        if profile is None:
+            return no_profile(service.market.asset, now)
+        return profile.read_day(now)
 
     @app.get("/api/performance")
     def performance_period(

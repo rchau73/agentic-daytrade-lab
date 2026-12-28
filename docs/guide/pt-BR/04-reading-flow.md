@@ -10,6 +10,9 @@ covers:
   - frontend/src/components/BookColumn.tsx
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
+  - frontend/src/lib/domProfile.ts
+  - frontend/src/lib/netLiquidity.ts
+  - frontend/src/lib/domColumns.ts
 checked: 2026-12-28
 ---
 
@@ -63,8 +66,33 @@ Roda em sombra (shadow): é registrado, mas nenhuma ordem o lê. Seus rótulos d
 
 ## O DOM {#dom}
 
-As colunas: Bid | Price | Ask | marca de memória. ◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito.
+As colunas: VP · Δ day | Bid | Price | Ask | marca de memória | +/− 5m (Right 1, Right 2).
+◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito; as células Bid e Ask mostram só o número, sem barra.
 "Group by" define o tamanho da linha em USD.
+
+### VP · Δ day {#dom-profile}
+
+A coluna da esquerda responde: onde o volume negociou, e quem venceu cada preço hoje?
+- Barra cinza: o perfil de volume ancorado do gráfico (VPVR), o mesmo que o gráfico de 5 min desenha. POC, VAH e VAL ficam marcados nas suas linhas.
+- Sobre ela, uma barra fina: o delta de agressão do dia (compra − venda) naquele preço desde 00:00 UTC (21:00 BRT). Verde: os compradores dominaram. Vermelha: os vendedores.
+- Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números.
+
+### +/− 5m {#dom-net}
+
+BTC adicionado menos retirado em cada preço nos últimos 5 minutos, um número por preço: +12.4 verde (adicionado), −8.1 vermelho (retirado).
+- Preços abaixo do preço atual vão na Right 1, preços acima dele na Right 2. Só as 10 linhas de cada lado são preenchidas.
+- A linha do próprio preço atual vai no lado que o último negócio atingiu: Right 2 depois de uma compra, Right 1 depois de uma venda.
+- Cada quantidade sai da soma quando faz 5 minutos. A página conta desde que abriu: depois de recarregar, as colunas ficam vazias e se enchem em 5 minutos.
+- Só contam mudanças de 5 BTC ou mais. Tamanho negociado no preço é consumido, não retirado.
+- A bandeira amarela ⚑ (5 BTC ou mais adicionados ou retirados no último segundo) também aparece aqui, antes do número da linha: ⚑ +26.0. Com a chave "Shadow" ligada, as bandeiras aparecem na faixa do Shadow.
+- Como ler: um + grande num preço que a agressão continua atingindo é um iceberg ou uma recarga segurando o preço.
+
+### Largura das colunas {#dom-widths}
+
+Arraste a borda de uma coluna no cabeçalho para mudar a largura; a coluna ao lado cede ou toma a largura, e a escada mantém o tamanho.
+Ou foque a borda e use ← ou → (4 px por toque). Clique duas vezes numa borda para voltar aquela coluna; "Reset widths" volta todas.
+Nenhuma coluna fica mais estreita que os seus números. As larguras ficam guardadas neste aparelho, separadas para o DOM do Cockpit e o do celular.
+O DOM do Cockpit tem 4 colunas da grade a partir de 1600 px e 5 a partir de 1280 px. Cada coluna de números é pelo menos tão larga quanto o seu maior número na fonte que o navegador usa (as fontes mudam de um sistema para outro). Quando não cabem todas, o perfil e a faixa do Shadow estreitam primeiro e depois o texto da escada fica um pouco menor (até 10 px), para que nenhum número seja cortado. Alargue o painel para ter texto de 12 px com a chave "Shadow" ligada.
 
 ### Médias na escada {#averages}
 

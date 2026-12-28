@@ -65,7 +65,8 @@ describe("the Overview's default layouts: the Cockpit (#347)", () => {
       expect(small.x + small.w).toBe(COLS);
       // the col 1 chart is wider than col 2 (the design's 1.3 : 1); the DOM and tapes narrow
       expect(five.w).toBeGreaterThan(thirty.w);
-      expect(dom.w).toBe(3);
+      // #390 (owner, 2026-12-28): 4 columns from 1600 px, 5 at 1280–1599 px
+      expect(dom.w).toBe(bp === "3xl" ? 4 : 5);
       // every column as tall as the 5 min chart
       for (const bottom of [flow, dom, small]) expect(bottom.y + bottom.h).toBe(five.y + five.h);
       // #350: the macro panes under the 5 min chart, as wide as it (their time axes line up)
@@ -96,8 +97,8 @@ describe("the Overview's default layouts: the Cockpit (#347)", () => {
 describe("moving and resizing a panel", () => {
   it("moves by one column or row, gaps allowed, nothing else moving", () => {
     const layout = defaultLayouts().xl;
-    const down = moveItem(layout, "dom", 17, 1);
-    expect(at(down, "dom")).toMatchObject({ x: 17, y: 1 });
+    const down = moveItem(layout, "dom", 15, 1);
+    expect(at(down, "dom")).toMatchObject({ x: 15, y: 1 });
     for (const i of down) if (i.id !== "dom") expect(i).toEqual(at(layout, i.id));
   });
 
@@ -118,7 +119,7 @@ describe("moving and resizing a panel", () => {
 
   it("keeps a moved panel on the grid", () => {
     const layout = defaultLayouts()["3xl"];
-    expect(at(moveItem(layout, "dom", 30, -4), "dom")).toMatchObject({ x: COLS - 3, y: 0 });
+    expect(at(moveItem(layout, "dom", 30, -4), "dom")).toMatchObject({ x: COLS - 4, y: 0 });
     expect(at(moveItem(layout, "chart5m", -3, 2.4), "chart5m")).toMatchObject({ x: 0, y: 2 });
   });
 
@@ -129,7 +130,7 @@ describe("moving and resizing a panel", () => {
     expect(at(taller, "flow").y).toBe(20);
     sound(taller);
     expect(at(resizeItem(layout, "chart5m", 1, 1), "chart5m")).toMatchObject({ w: 4, h: 8 });
-    expect(at(resizeItem(layout, "dom", 40, 27), "dom").w).toBe(6); // at the grid's right edge
+    expect(at(resizeItem(layout, "dom", 40, 27), "dom").w).toBe(7); // at the grid's right edge
     // the DOM and the tapes are default sizes, not fixed ones: wider, and narrower to 2 columns
     expect(at(resizeItem(layout, "dom", 5, 27), "dom").w).toBe(5);
     expect(at(resizeItem(layout, "small", 1, 15), "small").w).toBe(2);
@@ -217,7 +218,7 @@ describe("migrating a saved layout after a deploy (#218)", () => {
       expect(at(after, id)).toEqual(at(before, id));
     }
     // the new panel in its default columns, under the panel that now holds its default place
-    expect(at(after, "flow")).toEqual({ id: "flow", x: 10, y: 27, w: 8, h: 10 });
+    expect(at(after, "flow")).toEqual({ id: "flow", x: 10, y: 27, w: 7, h: 10 });
     // and at its default place when that is free
     save(defaultLayouts()["3xl"].filter((i) => i.id !== "flow"));
     expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);

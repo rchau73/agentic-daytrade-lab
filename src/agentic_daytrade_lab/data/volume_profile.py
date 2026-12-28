@@ -149,6 +149,12 @@ def _day_open(candles_5m: Sequence[Candle], now: datetime) -> Anchor:
     return Anchor(midnight, price, "day open", 0)
 
 
+def day_open(candles_5m: Sequence[Candle], now: datetime) -> Anchor:
+    """The UTC day's open (00:00 UTC) as the anchor, whatever the swings: the DOM's day profile
+    (#390, the day's aggression delta per price, the same day as the books and VWAP)."""
+    return _day_open(candles_5m, now)
+
+
 def anchor(
     candles_5m: Sequence[Candle], swings: Sequence[Swing], walls: WallRow | None, now: datetime
 ) -> Anchor:

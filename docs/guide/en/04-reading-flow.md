@@ -10,6 +10,9 @@ covers:
   - frontend/src/components/BookColumn.tsx
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
+  - frontend/src/lib/domProfile.ts
+  - frontend/src/lib/netLiquidity.ts
+  - frontend/src/lib/domColumns.ts
 checked: 2026-12-28
 ---
 
@@ -63,8 +66,33 @@ It runs in shadow: it is journaled, but no order reads it. Your flow labels are 
 
 ## The DOM {#dom}
 
-The columns: Bid | Price | Ask | memory mark. ◀ marks the last price. Levels of 25 BTC or more are bold.
+The columns: VP · Δ day | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Right 2).
+◀ marks the last price. Levels of 25 BTC or more are bold; the Bid and Ask cells show the number only, no bar.
 "Group by" sets the row size in USD.
+
+### VP · Δ day {#dom-profile}
+
+The left column answers: where did the volume trade, and who won each price today?
+- Gray bar: the chart's anchored volume profile (VPVR), the same one the 5 min chart draws. POC, VAH and VAL are marked on their rows.
+- Over it, a thin bar: the day's aggression delta (buy − sell) at that price since 00:00 UTC (21:00 BRT). Green: buyers dominated. Red: sellers did.
+- A price with no data has no bar. Hover a cell for its figures.
+
+### +/− 5m {#dom-net}
+
+BTC added minus pulled at each price in the last 5 minutes, one number per price: +12.4 green (added), −8.1 red (pulled).
+- Prices below the current price go in Right 1, prices above it in Right 2. Only the 10 rows on each side fill.
+- The current price's own row goes on the side the last trade hit: Right 2 after a buy, Right 1 after a sell.
+- Each amount leaves the sum when it is 5 minutes old. The page counts from when it opened: after a reload the columns are empty and fill over 5 minutes.
+- Only changes of 5 BTC or more count. Size that traded at the price is consumed, not pulled.
+- The yellow ⚑ flag (5 BTC or more added or pulled in the last second) shows here too, before the row's number: ⚑ +26.0. With the "Shadow" switch on, the flags show in the Shadow lane instead.
+- How to read it: a large + at a price that aggression keeps hitting is an iceberg or a refill holding the price.
+
+### Column widths {#dom-widths}
+
+Drag a column's edge in the header to resize it; the column next to it gives or takes the width, so the ladder keeps its size.
+Or focus the edge and press ← or → (4 px a press). Double-click an edge to put that column back; "Reset widths" puts back all of them.
+No column goes narrower than its numbers. The widths are kept on this device, apart for the Cockpit's DOM and the phone's.
+The Cockpit's DOM is 4 grid columns wide from 1600 px and 5 from 1280 px. Each number column is at least as wide as its widest number in the font your browser uses (fonts differ by system). When they do not all fit, the profile and the Shadow lane narrow first, then the ladder's text gets a little smaller (down to 10 px), so a number is never cut. Widen the panel for 12 px text with the "Shadow" switch on.
 
 ### Averages on the ladder {#averages}
 
