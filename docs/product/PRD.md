@@ -397,6 +397,10 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 - **Its resting orders become the owner's:** the owner drags its stop and targets, cancels a target, or closes the trade with Flatten, exactly as with a manual trade (§ above). The stop can be moved, never removed: every open position keeps a stop on the exchange (C7).
 - **Turning Auto back on does not hand the trade back.** It stays the owner's until it closes; the bot takes no new entry while it is open, as for a manual trade.
 - **The book:** the trade stays in the **bot's book**, marked **taken over at HH:MM** (the time, the price and the orders at the takeover are kept). Its P&L counts in the bot's book, C3–C5 included. The studies, the analyst and the shadows can split "finished by the bot" from "taken over", and must say which they use.
+- **Every takeover is a lesson for the models** (the owner: "this change has a meaning, something was wrong or could be better"):
+  - **The reason:** the takeover asks for a short reason (a pick list, for example "stop too far", "target too far", "flow turned against", "news", "other", plus free text); each later change to the trade (a stop or target moved, a target cancelled, Flatten) asks for an optional one too. All are journaled with the market as the bot reads it.
+  - **The bot's path, in shadow:** from the takeover on, a shadow keeps managing the trade exactly as the bot would have (stops, exits, slices, re-entries), placing no order. When both end, the journal holds both outcomes: the owner's and the bot's.
+  - **The study:** the nightly analyst (E5) compares the two for each takeover (P&L in B, the risk carried, the time) and, over takeovers sharing a reason and a setup, proposes a hypothesis to test (for example "the first target is too far on continuation pullbacks"). It becomes a rule only through a study and the owner's decision, like any other.
 - Without a takeover nothing changes: pausing Auto still lets the bot finish its open trade with its own stops and exits.
 
 ## 10. Design
