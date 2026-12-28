@@ -9,9 +9,9 @@
 
 export type ColumnId = "vp" | "bid" | "price" | "ask" | "mark" | "r1" | "r2" | "lane";
 
-/** Each column's name, for its edge's label: "Resize VP · Δ day". */
+/** Each column's name, for its edge's label: "Resize VP · Δ" (#396: Swing or Day, its header says). */
 export const COLUMN_NAME: Record<ColumnId, string> = {
-  vp: "VP · Δ day",
+  vp: "VP · Δ",
   bid: "Bid",
   price: "Price",
   ask: "Ask",
@@ -91,7 +91,7 @@ export const KEY_STEP_PX = 4;
 
 export type Variant = "none" | "lane" | "compact";
 
-/** The columns of a variant, left to right: VP · Δ day | Bid | Price | Ask | the memory mark |
+/** The columns of a variant, left to right: VP · Δ | Bid | Price | Ask | the memory mark |
  * Right 1 | Right 2, then the Shadow lane when it is on. */
 export function columnsOf(variant: Variant): ColumnId[] {
   const base: ColumnId[] = ["vp", "bid", "price", "ask", "mark", "r1", "r2"];

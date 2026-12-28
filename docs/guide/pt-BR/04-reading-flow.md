@@ -4,10 +4,13 @@ title: Lendo o fluxo no T&T e no DOM
 covers:
   - frontend/src/components/Tape.tsx
   - frontend/src/lib/cockpitTape.ts
+  - frontend/src/lib/tapeFit.ts
   - frontend/src/components/FlowCard.tsx
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
+  - frontend/src/lib/profileSpan.ts
+  - frontend/src/lib/ladderScroll.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -25,6 +28,7 @@ O bot só entra com o fluxo a favor. Você também deveria.
 Cada linha é uma ordem agressora: as execuções de um milissegundo e de um lado formam uma linha.
 ▲ no verde quer dizer que um comprador pagou o ask. ▼ no vermelho, que um vendedor bateu no bid. Leia as cores primeiro.
 Suas escolhas nos T&T ficam guardadas só neste aparelho.
+No Cockpit cada T&T ocupa o seu painel: arraste o painel para baixo para ver mais linhas, para o lado para colunas mais largas. Cada coluna tem pelo menos a largura do seu texto na fonte que o seu navegador usa. Num T&T estreito o texto fica um pouco menor (até 10 px); mais estreito ainda, a hora perde os décimos, depois os segundos, antes que o preço ou o tamanho sejam cortados (o tooltip da linha tem a hora exata).
 
 ### T&T · big players {#big-players}
 
@@ -66,15 +70,29 @@ Roda em sombra (shadow): é registrado, mas nenhuma ordem o lê. Seus rótulos d
 
 ## O DOM {#dom}
 
-As colunas: VP · Δ day | Bid | Price | Ask | marca de memória | +/− 5m (Right 1, Right 2).
-◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito; as células Bid e Ask mostram só o número, sem barra.
+As colunas: VP · Δ | Bid | Price | Ask | marca de memória | +/− 5m (Right 1, Right 2).
+◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito.
+Atrás de cada número de Bid e Ask, uma barra de profundidade: verde a partir da direita nas compras (bids), vermelha a partir da esquerda nas vendas (asks), contra o maior tamanho na tela. As grandes ordens paradas aparecem num relance; o número fica por cima.
 "Group by" define o tamanho da linha em USD.
 
-### VP · Δ day {#dom-profile}
+### Rolar a escada {#dom-scroll}
 
-A coluna da esquerda responde: onde o volume negociou, e quem venceu cada preço hoje?
-- Barra cinza: o perfil de volume ancorado do gráfico (VPVR), o mesmo que o gráfico de 5 min desenha. POC, VAH e VAL ficam marcados nas suas linhas.
-- Sobre ela, uma barra fina: o delta de agressão do dia (compra − venda) naquele preço desde 00:00 UTC (21:00 BRT). Verde: os compradores dominaram. Vermelha: os vendedores.
+Para ver outros níveis, role a escada: a roda do mouse ou o trackpad, um arrasto na escada (com o dedo no celular), ou ↑ ↓ e Page Up / Page Down depois de clicar na escada.
+- Os tamanhos, a coluna VP, o delta, as bandeiras e as marcas acompanham as suas linhas. Um nível sem dados fica vazio.
+- Right 1 e Right 2 mantêm as suas 10 linhas de cada lado do preço, mesmo com o preço fora da tela.
+- Enquanto a escada está rolada, o chip "↕ scrolled · back in 3s" faz a contagem. Cada novo movimento recomeça a contagem.
+- Com Auto-center ligado, a escada volta ao preço depois do tempo de "Back after" (3 s por padrão, de 1 a 10 s, guardado neste aparelho). Com Auto-center desligado ela fica onde está até você apertar ⟳ Center.
+- ⟳ Center sempre traz de volta na hora.
+
+### VP · Δ (Swing ou Day) {#dom-profile}
+
+A coluna da esquerda responde: onde o volume negociou, e quem venceu cada preço?
+Escolha o período em "VP · Δ Swing | Day", acima da escada. Cada DOM guarda a sua escolha neste aparelho.
+- Swing: o perfil de volume ancorado (VPVR), desde o swing onde o movimento começou. É o mesmo que o gráfico de 5 min desenha.
+- Day: de 00:00 UTC (21:00 BRT) até agora.
+- Barra cinza: o volume naquele preço, contra o preço mais negociado do período.
+- Sobre ela, uma barra fina: o delta de agressão (compra − venda) do mesmo período. Verde: os compradores dominaram. Vermelha: os vendedores. O maior desequilíbrio de compra ou venda na tela preenche a coluna; os outros ficam em proporção.
+- Linhas só nesta coluna: POC vermelha (no meio da sua linha), VAH roxa (no topo da sua linha), VAL laranja (na base da sua linha). Os nomes POC, VAH e VAL também aparecem escritos.
 - Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números.
 
 ### +/− 5m {#dom-net}

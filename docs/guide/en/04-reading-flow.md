@@ -4,10 +4,13 @@ title: Reading flow on the T&T and the DOM
 covers:
   - frontend/src/components/Tape.tsx
   - frontend/src/lib/cockpitTape.ts
+  - frontend/src/lib/tapeFit.ts
   - frontend/src/components/FlowCard.tsx
   - frontend/src/lib/flowCard.ts
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
+  - frontend/src/lib/profileSpan.ts
+  - frontend/src/lib/ladderScroll.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -25,6 +28,7 @@ The bot enters only with the flow on its side. You should too.
 Each row is one aggressive order: the fills of one millisecond and one side make one row.
 ▲ on green means a buyer paid the ask. ▼ on red means a seller hit the bid. Read the colours first.
 Your tape choices are remembered on this device only.
+In the Cockpit each tape fills its panel: drag the panel taller for more rows, wider for wider columns. Each column is at least as wide as its text in the font your browser uses. On a narrow tape the text gets a little smaller (down to 10 px); narrower still, the time loses its tenths, then its seconds, before the price or the size is cut (the row's tooltip has the exact time).
 
 ### T&T · big players {#big-players}
 
@@ -66,15 +70,29 @@ It runs in shadow: it is journaled, but no order reads it. Your flow labels are 
 
 ## The DOM {#dom}
 
-The columns: VP · Δ day | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Right 2).
-◀ marks the last price. Levels of 25 BTC or more are bold; the Bid and Ask cells show the number only, no bar.
+The columns: VP · Δ | Bid | Price | Ask | memory mark | +/− 5m (Right 1, Right 2).
+◀ marks the last price. Levels of 25 BTC or more are bold.
+Behind each Bid and Ask number, a depth bar: green from the right for bids, red from the left for asks, against the largest size on screen. The big resting orders stand out at a glance; the number stays on top.
 "Group by" sets the row size in USD.
 
-### VP · Δ day {#dom-profile}
+### Scrolling the ladder {#dom-scroll}
 
-The left column answers: where did the volume trade, and who won each price today?
-- Gray bar: the chart's anchored volume profile (VPVR), the same one the 5 min chart draws. POC, VAH and VAL are marked on their rows.
-- Over it, a thin bar: the day's aggression delta (buy − sell) at that price since 00:00 UTC (21:00 BRT). Green: buyers dominated. Red: sellers did.
+To look at other levels, scroll the ladder: the mouse wheel or the trackpad, a drag on the ladder (a touch drag on the phone), or ↑ ↓ and Page Up / Page Down once you click the ladder.
+- The sizes, the VP column, the delta, the flags and the marks follow their rows. A level with no data stays empty.
+- Right 1 and Right 2 keep their 10 rows on each side of the price, even with the price off the screen.
+- While scrolled, the chip "↕ scrolled · back in 3s" counts down. Each new movement starts the count again.
+- With Auto-center on, the ladder comes back to the price after the "Back after" delay (3 s by default, 1 to 10 s, saved on this device). With Auto-center off it stays until you press ⟳ Center.
+- ⟳ Center always brings it back at once.
+
+### VP · Δ (Swing or Day) {#dom-profile}
+
+The left column answers: where did the volume trade, and who won each price?
+Pick the span with "VP · Δ Swing | Day" above the ladder. Each DOM keeps its own choice on this device.
+- Swing: the anchored volume profile (VPVR), from the swing where the move started. It is the same one the 5 min chart draws.
+- Day: from 00:00 UTC (21:00 BRT) to now.
+- Gray bar: the volume at that price, against the span's busiest price.
+- Over it, a thin bar: the aggression delta (buy − sell) of the same span. Green: buyers dominated. Red: sellers did. The biggest buy or sell imbalance on screen fills the column; the others are in proportion.
+- Lines in this column only: POC red (through the middle of its row), VAH purple (at the top of its row), VAL orange (at the bottom of its row). The names POC, VAH and VAL are written too.
 - A price with no data has no bar. Hover a cell for its figures.
 
 ### +/− 5m {#dom-net}

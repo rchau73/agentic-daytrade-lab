@@ -660,7 +660,10 @@ class DeribitOrderClient:
         # An order cancelled or filled while the connection was down sent its update to no one:
         # what is no longer listed is gone (#175), or the bot waits on it forever.
         self.state.mark_gone({str(o["order_id"]) for o in open_orders})
-        actions += self.state.retry_unplaced_stops()
+        # a stop the replayed fill just asked for has no order yet: not asked again (#406: a
+        # fill while disconnected got two protective stops)
+        asked = {a.label for a in actions}
+        actions += [a for a in self.state.retry_unplaced_stops() if a.label not in asked]
         await self._run(actions)
         mismatch = self.state.check_position(await self.exchange_position())
         if mismatch is not None:

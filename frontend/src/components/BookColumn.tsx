@@ -23,8 +23,11 @@ import { heartbeat, liveLaneMarks, type LiveState } from "../lib/shadowLive";
 import { levelPrice } from "../lib/shadow";
 import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEntry } from "../lib/shadowMarks";
 import type { ShadowDay, VolumeProfileData } from "../schema";
-import { barPct, binsToRows, largest, profileCellLabel, profileMarks } from "../lib/domProfile";
-import { columnAt, formatNet, netByRow, placeNet, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
+import { barPct, binsToRows, largestOn, LINE_EDGE, profileCellLabel, profileMarks, spanHead, SPAN_HEADS, type ProfileMark } from "../lib/domProfile";
+import { DOM_SPANS, loadDomSpan, otherSpan, saveDomSpan, SPAN_LABEL, SPAN_WORDS, type DomSpan } from "../lib/profileSpan";
+import { columnAt, formatNet, netByRow, placeNet, rowsAbove, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
+import { backStep, dragRows, keyRows, pxToRows, scrollChip, secondsLeft, wheelPx } from "../lib/ladderScroll";
+import { RETURN_SECONDS } from "../lib/flowSettings";
 import {
   COLUMN_NAME,
   columnsOf,
@@ -80,9 +83,11 @@ interface LadderRowData {
   markGlyph: string;
   markColor: string;
   markLabel: string;
-  /** #390: the anchored VPVR's gray bar (% of the cell), null when no bin covers the row. */
+  /** #390: the profile's gray bar (% of the cell), null when no bin covers the row. #396: the
+   * profile the header picks (Swing or Day). */
   vpPct: number | null;
-  /** The day's delta bar (% of the cell), null when no bin of the day covers the row. */
+  /** The same profile's delta bar (% of the cell, against the biggest |delta| on screen), null
+   * when no bin covers the row. */
   deltaPct: number | null;
   /** The delta's sign: buyers (+) or sellers (−) dominated. */
   deltaUp: boolean;
@@ -220,10 +225,21 @@ function LaneHead({ live, compact }: { live: LiveState; compact: boolean }) {
   );
 }
 
-/** #390: the left cell. The anchored VPVR as a gray bar from the left, the day's delta as a thin
- * green (buyers) or red (sellers) bar over it, and the POC, VAH or VAL at the right. A row no bin
- * covers is empty: no bar, not a zero one. */
+/** #396: each mark's line: its colour (the theme's POC red, VAH purple, VAL orange) and where
+ * it sits in the row (`LINE_EDGE`). */
+const LINE_CLASS: Record<ProfileMark, string> = {
+  POC: "top-1/2 -translate-y-1/2 bg-poc",
+  VAH: "top-0 bg-vah",
+  VAL: "bottom-0 bg-val",
+};
+
+/** #390: the left cell. The profile as a gray bar from the left, its delta as a thin green
+ * (buyers) or red (sellers) bar over it, and the POC, VAH or VAL at the right. A row no bin
+ * covers is empty: no bar, not a zero one. #396: each mark also draws its line across this
+ * cell only (POC red through the middle, VAH purple at the row's top, VAL orange at its bottom);
+ * its name stays as text in the text colour, so colour is never the only signal. */
 function VpCell({ row }: { row: LadderRowData }) {
+  const marks = row.vpMarks ? (row.vpMarks.split(" ") as ProfileMark[]) : [];
   return (
     <td
       className="relative overflow-hidden p-0"
@@ -244,8 +260,18 @@ function VpCell({ row }: { row: LadderRowData }) {
           data-testid="delta-bar"
         />
       )}
+      {marks.map((mark) => (
+        <span
+          key={mark}
+          aria-hidden
+          className={`absolute inset-x-0 h-0.5 ${LINE_CLASS[mark]}`}
+          data-testid="vp-line"
+          data-mark={mark}
+          data-edge={LINE_EDGE[mark]}
+        />
+      ))}
       {row.vpMarks && (
-        <span aria-hidden className="relative block truncate pr-0.5 text-right text-[10px] leading-none font-semibold text-profile" data-testid="vp-mark">
+        <span aria-hidden className="relative block truncate pr-0.5 text-right text-[10px] leading-none font-semibold text-text" data-testid="vp-mark">
           {row.vpMarks}
         </span>
       )}
@@ -279,8 +305,16 @@ function NetCellView({ net, flag, testId }: { net: number | null; flag: FlagKind
   );
 }
 
+/** A depth bar's width (% of its cell): the size against the largest bid or ask on screen. */
+export function depthPct(btc: number, scale: number): number {
+  return scale > 0 ? Math.min(100, (100 * btc) / scale) : 0;
+}
+
 /** One price row: memoised on its numbers, so a frame redraws only the rows that changed.
- * #348: Bid | Price | Ask | the 12 px memory mark (then the Shadow lane when it is on). */
+ * #348: Bid | Price | Ask | the 12 px memory mark (then the Shadow lane when it is on).
+ * The owner, 2026-12-28 (reversing #390's removal): the depth bars are back behind the Bid and
+ * Ask numbers, green from the right and red from the left at 25 %, "they truly show by first look
+ * where the big entries are"; the number stays on top. */
 export const LadderRow = memo(function LadderRow({
   decimals,
   showLane,
@@ -298,9 +332,12 @@ export const LadderRow = memo(function LadderRow({
   level,
   zone,
   area,
+  scale,
   ...row
 }: LadderRowData &
   LaneProps & {
+    /** The largest bid or ask on screen: the depth bars' 100 %. */
+    scale: number;
     decimals: number;
     showLane: boolean;
     compact: boolean;
@@ -327,8 +364,17 @@ export const LadderRow = memo(function LadderRow({
       data-selected={outlined || undefined}
     >
       <VpCell row={row} />
-      <td className={`truncate text-right ${bold(row.bid)}`} data-testid="ladder-bid" title={blank(row.bid) || undefined}>
-        {blank(row.bid)}
+      <td className={`relative truncate text-right ${bold(row.bid)}`} data-testid="ladder-bid" title={blank(row.bid) || undefined}>
+        {row.bid > 0 && (
+          <span
+            aria-hidden
+            className="absolute inset-y-px right-0 bg-up/25"
+            style={{ width: `${depthPct(row.bid, scale)}%` }}
+            data-testid="depth-bar"
+            data-pct={Math.round(depthPct(row.bid, scale))}
+          />
+        )}
+        <span className="relative">{blank(row.bid)}</span>
       </td>
       <td
         className={`relative truncate px-0.5 text-center ${row.averageColor ? "font-semibold" : ""}`}
@@ -346,8 +392,17 @@ export const LadderRow = memo(function LadderRow({
         {formatPrice(row.price, decimals)}
         {row.average && <span className="sr-only">, {row.average}</span>}
       </td>
-      <td className={`truncate pl-0.5 text-left ${bold(row.ask)}`} data-testid="ladder-ask" title={blank(row.ask) || undefined}>
-        {blank(row.ask)}
+      <td className={`relative truncate pl-0.5 text-left ${bold(row.ask)}`} data-testid="ladder-ask" title={blank(row.ask) || undefined}>
+        {row.ask > 0 && (
+          <span
+            aria-hidden
+            className="absolute inset-y-px left-0 bg-down/25"
+            style={{ width: `${depthPct(row.ask, scale)}%` }}
+            data-testid="depth-bar"
+            data-pct={Math.round(depthPct(row.ask, scale))}
+          />
+        )}
+        <span className="relative">{blank(row.ask)}</span>
       </td>
       <td className="p-0 text-center" data-testid="ladder-memory">
         {row.markGlyph && (
@@ -378,6 +433,8 @@ interface LadderView {
   /** #348: the averages off the ladder, pinned above and below it. */
   above: { label: string; color: string }[];
   below: { label: string; color: string }[];
+  /** The largest bid or ask among the rows on screen: the depth bars' 100 %. */
+  scale: number;
   prices: number[];
   decimals: number;
   mid: string;
@@ -385,9 +442,16 @@ interface LadderView {
   group: Group;
 }
 
-/** #390: the headers' one-line readings. */
-const VP_TITLE =
-  "VP · Δ day: gray, the chart's anchored volume profile (POC, VAH, VAL marked); over it, the day's aggression delta per price since 00:00 UTC (21:00 BRT), green where buyers dominated, red where sellers did";
+/** #390: the headers' one-line readings. #396: the VP column's follows its span. */
+function vpTitle(span: DomSpan): string {
+  return (
+    `VP · Δ ${SPAN_LABEL[span]}: gray, the volume profile ${SPAN_WORDS[span]}, its POC (red line), VAH (purple) and VAL (orange); ` +
+    `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did, scaled to the biggest on screen. ` +
+    `Switch to ${SPAN_LABEL[otherSpan(span)]} (${SPAN_WORDS[otherSpan(span)]}) above the ladder`
+  );
+}
+/** The header cell's spare pixel: its words fit the column with it. */
+const SPAN_PAD_PX = 1;
 const NET_TITLE = `+/− 5m: BTC added minus pulled at each price in the last ${WINDOW_MS / 60_000} minutes (changes of 5 BTC or more), below the price on the left, above it on the right, 10 rows each side; empty after a page load, it fills over 5 minutes. A large + where aggression keeps hitting: an iceberg or a refill holding the price`;
 
 /** #390: the column edges' handles, over the header: drag, or focus and press ← →; a
@@ -482,6 +546,122 @@ function textMeasure(box: HTMLElement): MeasureText {
   };
 }
 
+/** #399: "↕ scrolled · back in 3s", ticking on its own so the ladder does not redraw each second. */
+function ScrollChip({ lastMove, autoCenter, returnS }: { lastMove: number; autoCenter: boolean; returnS: number }) {
+  const now = useNow(250);
+  return (
+    <span className="shrink-0 rounded-full border border-info/60 px-2 py-0.5 text-[11px] text-text" data-testid="ladder-scrolled" aria-live="polite">
+      {scrollChip(autoCenter, secondsLeft(lastMove, Math.max(now, lastMove), returnS))}
+    </span>
+  );
+}
+
+/** #399: the ladder's scrolling: the wheel (a native listener, so it can keep the page from
+ * scrolling), a drag (mouse, pen or touch, past 4 px so a click stays a click), ↑ ↓ PageUp
+ * PageDown on the focused ladder; then, with auto-center on, back to the price `returnS` after
+ * the last movement, in a few frames (at once with reduced motion). Paused, it does not move. */
+function useLadderScroll(
+  store: FlowStore,
+  box: HTMLElement | null,
+  rows: number,
+  autoCenter: boolean,
+  returnS: number,
+  reduced: boolean,
+  paused: boolean,
+) {
+  const [lastMove, setLastMove] = useState<number | null>(null);
+  const wheelRest = useRef(0);
+  const drag = useRef<{ id: number; y: number; total: number; on: boolean } | null>(null);
+  const frame = useRef<number | null>(null);
+  const cancelBack = () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  };
+  const move = useCallback(
+    (by: number) => {
+      if (by === 0 || paused || !store.ladder.centred()) return;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      store.scrollLadder(by);
+      setLastMove(performance.now());
+    },
+    [store, paused],
+  );
+  useEffect(() => {
+    if (!box) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !store.ladder.centred() || paused) return; // a pinch zooms the page
+      event.preventDefault();
+      const out = pxToRows(wheelRest.current + wheelPx(event.deltaY, event.deltaMode, ROW_PX, rows), ROW_PX);
+      wheelRest.current = out.restPx;
+      move(out.rows);
+    };
+    box.addEventListener("wheel", onWheel, { passive: false });
+    return () => box.removeEventListener("wheel", onWheel);
+  }, [box, rows, move, store, paused]);
+  // back to the price, `returnS` after the last movement
+  useEffect(() => {
+    if (lastMove === null || !autoCenter) return;
+    const back = () => {
+      frame.current = null;
+      const price = store.ladderPrice();
+      const offset = price === null ? 0 : store.ladder.offsetOf(price);
+      const by = backStep(offset);
+      if (reduced || by === 0 || by === offset) {
+        store.backLadder();
+        setLastMove(null);
+        return;
+      }
+      store.scrollLadder(by);
+      frame.current = requestAnimationFrame(back);
+    };
+    const timer = window.setTimeout(back, Math.max(0, lastMove + returnS * 1000 - performance.now()));
+    return () => {
+      window.clearTimeout(timer);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [lastMove, autoCenter, returnS, reduced, store]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return; // a button inside keeps its keys
+    const by = keyRows(event.key, rows);
+    if (by === null) return;
+    event.preventDefault();
+    move(by);
+  };
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest("button, select, a")) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    drag.current = { id: event.pointerId, y: event.clientY, total: 0, on: false };
+  };
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== event.pointerId) return;
+    d.total += event.clientY - d.y;
+    d.y = event.clientY;
+    if (!d.on) {
+      if (Math.abs(d.total) < 4) return;
+      d.on = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const out = dragRows(d.total, ROW_PX);
+    d.total = out.restPx;
+    move(out.rows);
+  };
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== event.pointerId) return;
+    if (d.on && event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    drag.current = null;
+  };
+  /** ⟳ Center: back now, nothing left to count down. */
+  const stop = () => {
+    cancelBack();
+    setLastMove(null);
+  };
+  return { lastMove, onKeyDown, onPointerDown, onPointerMove, onPointerUp, stop };
+}
+
 /** #390: the ladder's column widths: the owner's saved shares, else the defaults, and the
  * ladder's measured width (the handles' places). */
 function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | null) {
@@ -499,16 +679,20 @@ function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | 
   const [tablePx, setTablePx] = useState(0);
   // the minimums measured from the text in the font this browser uses (it differs by OS)
   const [measured, setMeasured] = useState<Record<ColumnId, number>>(MIN_PX);
+  // #396: the VP header's toggle texts at 12 px, so the longest that fits is shown
+  const [heads, setHeads] = useState<Record<string, number> | null>(null);
   useEffect(() => {
     // the first observation comes at once: the ladder's width, then each change of it
     if (!box || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       setTablePx(entry.contentRect.width);
+      const measure = textMeasure(box);
       setMeasured((current) => {
-        const next = measuredMins(textMeasure(box));
+        const next = measuredMins(measure);
         return COLUMN_IDS.every((id) => next[id] === current[id]) ? current : next;
       });
+      setHeads((current) => current ?? Object.fromEntries(Object.values(SPAN_HEADS).flat().map((t) => [t, measure(t, 400)])));
     });
     observer.observe(box);
     return () => observer.disconnect();
@@ -529,7 +713,9 @@ function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | 
     if (!px) return;
     commit(resetColumn(px, index, defaultPx(variant, tablePx, mins), minList));
   };
-  return { columns, css, px, fontPx, mins: minList, custom: saved.shares !== null, onMove: setDragging, commit, reset };
+  /** #396: a text's width at the ladder's font size, once measured; null before. */
+  const headPx = heads ? (text: string) => ((heads[text] ?? Infinity) * fontPx) / FONT_PX : null;
+  return { columns, css, px, fontPx, mins: minList, custom: saved.shares !== null, onMove: setDragging, commit, reset, headPx };
 }
 
 const noSubscribe = () => () => {};
@@ -588,6 +774,8 @@ export function BookColumn({
   profile = null,
   dayProfile = null,
   instance = "panel",
+  returnS = 3,
+  onReturnS,
 }: {
   store: FlowStore;
   depth: number;
@@ -611,11 +799,15 @@ export function BookColumn({
   market?: MarketStore | null;
   /** #348: read and show the level memory (the live DOM; not a playback). */
   memory?: boolean;
-  /** #390: the chart's anchored volume profile (the left column's gray bars), null: none. */
+  /** #390: the chart's anchored volume profile (the left column's "Swing"), null: none. */
   profile?: VolumeProfileData | null;
-  /** #390: the UTC day's volume profile (the left column's delta bars), null: none. */
+  /** #390: the UTC day's volume profile (the left column's "Day", #396), null: none. */
   dayProfile?: VolumeProfileData | null;
-  /** #390: which DOM this is ("panel", "phone"): its column widths are saved apart. */
+  /** #399: seconds after the last scroll before the ladder comes back, and its select. */
+  returnS?: number;
+  onReturnS?: (seconds: number) => void;
+  /** #390: which DOM this is ("panel", "phone"): its column widths and (#396) its profile span
+   * are saved apart. */
   instance?: string;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
@@ -665,26 +857,41 @@ export function BookColumn({
   const asOf = memoryData?.as_of ?? "";
   // #390: the profiles on the rows (the whole profile, so a bar's width keeps its scale as the
   // ladder moves), and the 5-minute added − pulled on the 10 rows each side of the price
-  const vp = useMemo(() => binsToRows(profile?.found ? profile.bins : [], group, tick), [profile, group, tick]);
-  const vpScale = useMemo(() => largest(vp.volume), [vp]);
-  const marks = useMemo(() => profileMarks(profile, group, tick), [profile, group, tick]);
-  const day = useMemo(() => binsToRows(dayProfile?.found ? dayProfile.bins : [], group, tick), [dayProfile, group, tick]);
-  // the delta against the day's busiest price, so a bar says how one-sided that price traded
-  const dayScale = useMemo(() => largest(day.volume), [day]);
-  const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null);
+  // #396: one profile, the header's pick (Swing or Day, saved per DOM): its gray bars, its lines
+  // and its delta together. The gray against the profile's busiest price; the delta against the
+  // biggest |delta| on screen, so the most one-sided price in view fills the column.
+  const [span, setSpan] = useState<{ instance: string; span: DomSpan }>(() => ({ instance, span: loadDomSpan(window.localStorage, instance) }));
+  if (span.instance !== instance) setSpan({ instance, span: loadDomSpan(window.localStorage, instance) });
+  const onSpan = (next: DomSpan) => {
+    saveDomSpan(window.localStorage, instance, next);
+    setSpan({ instance, span: next });
+  };
+  const shownProfile = span.span === "day" ? dayProfile : profile;
+  const vp = useMemo(() => binsToRows(shownProfile?.found ? shownProfile.bins : [], group, tick), [shownProfile, group, tick]);
+  const vpScale = useMemo(() => largestOn(vp.volume, [...vp.volume.keys()]), [vp]);
+  const marks = useMemo(() => profileMarks(shownProfile, group, tick), [shownProfile, group, tick]);
+  const deltaScale = largestOn(vp.delta, prices);
+  const step = ladder.step();
+  const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null, step);
   // #390: the ⚑ flag's column, on any row: above the price Right 2, below it Right 1; with no
-  // price on the ladder, by the flag's side (a bid's below, an ask's above)
-  const lastIndex = lastRow === null ? -1 : prices.indexOf(lastRow);
-  const data = prices.map((price, index) => {
+  // price yet, by the flag's side (a bid's below, an ask's above). #399: counted from the price,
+  // so it holds with the price scrolled off the ladder
+  const data = prices.map((price) => {
     const avg = onLadder.rows.get(price) ?? [];
     const bidFlag = flags.get(`bid${price}`);
     const flag = bidFlag ?? flags.get(`ask${price}`) ?? null;
     const flagColumn: NetColumn | null =
-      flag === null ? null : lastIndex >= 0 ? columnAt(index, lastIndex, last?.side ?? null) : bidFlag ? "r1" : "r2";
+      flag === null
+        ? null
+        : lastRow !== null
+          ? columnAt(-rowsAbove(price, lastRow, step), 0, last?.side ?? null)
+          : bidFlag
+            ? "r1"
+            : "r2";
     const events = memoryByRow.get(price) ?? [];
     const newest = events[0];
     const volume = vp.volume.get(price);
-    const delta = day.delta.get(price);
+    const delta = vp.delta.get(price);
     const rowMarks = marks.get(price) ?? [];
     const cell = net.get(price);
     return {
@@ -700,10 +907,10 @@ export function BookColumn({
       markColor: newest ? KIND_STYLE[newest.kind].color : "",
       markLabel: newest ? markLabel(price, decimals, events, asOf) : "",
       vpPct: volume === undefined ? null : barPct(volume, vpScale),
-      deltaPct: delta === undefined ? null : barPct(delta, dayScale),
+      deltaPct: delta === undefined ? null : barPct(delta, deltaScale),
       deltaUp: (delta ?? 0) > 0,
       vpMarks: rowMarks.join(" "),
-      vpLabel: profileCellLabel(volume, delta, rowMarks),
+      vpLabel: profileCellLabel(volume, delta, rowMarks, span.span),
       net: cell?.btc ?? null,
       netColumn: cell?.column ?? null,
       lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price), placed.area.get(price)) : NO_LANE,
@@ -721,6 +928,7 @@ export function BookColumn({
     rows: data,
     above: onLadder.above.map((a) => pin(a, "above")),
     below: onLadder.below.map((a) => pin(a, "below")),
+    scale: Math.max(0, ...data.map((r) => Math.max(r.bid, r.ask))),
     prices,
     decimals,
     mid:
@@ -743,6 +951,7 @@ export function BookColumn({
   const away = selected ? offLadder(selected.price, view.prices, rowOf) : null;
   const [ladderBox, setLadderBox] = useState<HTMLElement | null>(null);
   const cols = useColumnWidths(lane ? (compact ? "compact" : "lane") : "none", instance, ladderBox);
+  const scroll = useLadderScroll(store, ladderBox, rows, autoCenter, returnS, reduced, paused);
   return (
     <section
       // relative: its screen-reader-only text stays inside the panel's scroll, not below the page
@@ -771,7 +980,10 @@ export function BookColumn({
           )}
           <button
             type="button"
-            onClick={() => store.centerLadder()}
+            onClick={() => {
+              store.centerLadder();
+              scroll.stop();
+            }}
             className="rounded-full border border-line px-2 py-0.5 text-[12px] text-text"
             data-testid="ladder-center"
           >
@@ -807,6 +1019,45 @@ export function BookColumn({
             {g}
           </button>
         ))}
+        {onReturnS && (
+          <label className="ml-auto flex items-center gap-1 text-[12px] text-muted" title="After a scroll, the ladder comes back to the price this long after your last movement (with Auto-center on)">
+            Back after
+            <select
+              className="rounded border border-line bg-surface px-0.5 text-text"
+              value={returnS}
+              onChange={(event) => onReturnS(Number(event.target.value))}
+              data-testid="ladder-return"
+            >
+              {RETURN_SECONDS.map((s) => (
+                <option key={s} value={s}>
+                  {s} s
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {/* #396: the VP column's span, Swing or Day, saved per DOM. Above the ladder, not in the
+          column's header: that column is 9 to 25 px wide in the Cockpit, too narrow for a button */}
+      <div className="mt-1 flex flex-wrap items-center gap-1" role="group" aria-label="Volume profile span" data-testid="vp-span">
+        <span className="mr-1 text-[12px] text-muted" title={vpTitle(span.span)}>
+          VP · Δ
+        </span>
+        {DOM_SPANS.map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={span.span === option}
+            title={`The VP · Δ column: the volume profile and its delta ${SPAN_WORDS[option]}`}
+            onClick={() => onSpan(option)}
+            className={`rounded-full border px-2 py-0.5 text-[12px] ${
+              span.span === option ? "border-info/60 bg-info/15 text-text" : "border-line text-muted"
+            }`}
+            data-testid={`vp-span-${option}`}
+          >
+            {SPAN_LABEL[option]}
+          </button>
+        ))}
       </div>
       {belowTick(group, tick) && (
         <p className="mt-1 text-[12px] text-muted" data-testid="below-tick">
@@ -815,6 +1066,9 @@ export function BookColumn({
       )}
       <p className="mt-1 flex items-center gap-2 text-[12px] text-muted" data-testid="book-mid">
         <span className="min-w-0 flex-1">{view.mid}</span>
+        {scroll.lastMove !== null && store.ladder.scrolled && (
+          <ScrollChip lastMove={scroll.lastMove} autoCenter={autoCenter} returnS={returnS} />
+        )}
         {cols.custom && (
           <button
             type="button"
@@ -848,11 +1102,24 @@ export function BookColumn({
       {view.waiting !== null ? (
         <p className="mt-2 text-muted">{view.waiting}</p>
       ) : (
-        <div className="relative mt-1" ref={setLadderBox} data-testid="ladder-box" data-mins={cols.mins.join(",")}>
+        <div
+          className="relative mt-1 touch-none select-none focus-visible:outline-2 focus-visible:outline-info"
+          ref={setLadderBox}
+          data-testid="ladder-box"
+          data-mins={cols.mins.join(",")}
+          data-scrolled={store.ladder.scrolled || undefined}
+          tabIndex={0}
+          aria-label="Price ladder: scroll with the wheel, a drag, ↑ ↓ or Page Up / Page Down"
+          onKeyDown={scroll.onKeyDown}
+          onPointerDown={scroll.onPointerDown}
+          onPointerMove={scroll.onPointerMove}
+          onPointerUp={scroll.onPointerUp}
+          onPointerCancel={scroll.onPointerUp}
+        >
         {cols.px && <EdgeHandles columns={cols.columns} mins={cols.mins} px={cols.px} onMove={cols.onMove} onCommit={cols.commit} onReset={cols.reset} />}
         <table className="w-full table-fixed" style={{ fontSize: cols.fontPx }} data-testid="ladder" data-rows={rows} data-font={cols.fontPx}>
           <caption className="sr-only">
-            Price ladder grouped by {view.group} USD: first the anchored volume profile with the day&apos;s delta per price,
+            Price ladder grouped by {view.group} USD: first the volume profile {SPAN_WORDS[span.span]} with its delta per price,
             then bids, the price and asks, the 5-minute averages on their price, each level&apos;s memory mark, then the BTC
             added minus pulled in the last 5 minutes below and above the price
             {lane ? "; then what the shadow detector sees at each price" : ""}
@@ -864,8 +1131,16 @@ export function BookColumn({
           </colgroup>
           <thead className="text-muted">
             <tr style={{ height: ROW_PX }}>
-              <th scope="col" className="truncate text-left font-normal" title={VP_TITLE} data-testid="head-vp">
-                VP · Δ day
+              <th
+                scope="col"
+                className="truncate p-0 text-left font-normal"
+                title={vpTitle(span.span)}
+                data-testid="head-vp"
+                data-span={span.span}
+              >
+                {/* #396: the span's name, the longest words that fit the column (none when even a
+                    letter would clip: the title and the toggle above the ladder say it) */}
+                <span data-testid="vp-head-text">{spanHead(span.span, cols.px?.[0] ?? null, cols.headPx, SPAN_PAD_PX)}</span>
               </th>
               <th scope="col" className="truncate text-right font-normal" data-testid="head-bid">Bid</th>
               <th scope="col" className="truncate text-center font-normal" data-testid="head-price">Price</th>
@@ -885,6 +1160,7 @@ export function BookColumn({
                 key={r.price}
                 {...r}
                 {...cell}
+                scale={view.scale}
                 decimals={view.decimals}
                 showLane={lane !== null}
                 compact={compact}
