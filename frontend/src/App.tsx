@@ -621,6 +621,8 @@ function Overview({
       depth={depth}
       autoCenter={flowSettings.autoCenter}
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
+      returnS={flowSettings.returnS}
+      onReturnS={(returnS) => onFlowSetting({ returnS })}
       className={className}
       lane={switches.shadow && !replay ? { day: shadow, seen } : null}
       compact={phone || narrow}

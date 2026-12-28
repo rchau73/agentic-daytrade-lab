@@ -10,6 +10,7 @@ covers:
   - frontend/src/lib/flowState.ts
   - frontend/src/components/BookColumn.tsx
   - frontend/src/lib/profileSpan.ts
+  - frontend/src/lib/ladderScroll.ts
   - frontend/src/lib/averages.ts
   - frontend/src/lib/levelMemory.ts
   - frontend/src/lib/domProfile.ts
@@ -73,6 +74,15 @@ As colunas: VP · Δ | Bid | Price | Ask | marca de memória | +/− 5m (Right 1
 ◀ marca o último preço. Níveis de 25 BTC ou mais ficam em negrito.
 Atrás de cada número de Bid e Ask, uma barra de profundidade: verde a partir da direita nas compras (bids), vermelha a partir da esquerda nas vendas (asks), contra o maior tamanho na tela. As grandes ordens paradas aparecem num relance; o número fica por cima.
 "Group by" define o tamanho da linha em USD.
+
+### Rolar a escada {#dom-scroll}
+
+Para ver outros níveis, role a escada: a roda do mouse ou o trackpad, um arrasto na escada (com o dedo no celular), ou ↑ ↓ e Page Up / Page Down depois de clicar na escada.
+- Os tamanhos, a coluna VP, o delta, as bandeiras e as marcas acompanham as suas linhas. Um nível sem dados fica vazio.
+- Right 1 e Right 2 mantêm as suas 10 linhas de cada lado do preço, mesmo com o preço fora da tela.
+- Enquanto a escada está rolada, o chip "↕ scrolled · back in 3s" faz a contagem. Cada novo movimento recomeça a contagem.
+- Com Auto-center ligado, a escada volta ao preço depois do tempo de "Back after" (3 s por padrão, de 1 a 10 s, guardado neste aparelho). Com Auto-center desligado ela fica onde está até você apertar ⟳ Center.
+- ⟳ Center sempre traz de volta na hora.
 
 ### VP · Δ (Swing ou Day) {#dom-profile}
 

@@ -25,7 +25,9 @@ import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEn
 import type { ShadowDay, VolumeProfileData } from "../schema";
 import { barPct, binsToRows, largestOn, LINE_EDGE, profileCellLabel, profileMarks, spanHead, SPAN_HEADS, type ProfileMark } from "../lib/domProfile";
 import { DOM_SPANS, loadDomSpan, otherSpan, saveDomSpan, SPAN_LABEL, SPAN_WORDS, type DomSpan } from "../lib/profileSpan";
-import { columnAt, formatNet, netByRow, placeNet, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
+import { columnAt, formatNet, netByRow, placeNet, rowsAbove, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
+import { backStep, dragRows, keyRows, pxToRows, scrollChip, secondsLeft, wheelPx } from "../lib/ladderScroll";
+import { RETURN_SECONDS } from "../lib/flowSettings";
 import {
   COLUMN_NAME,
   columnsOf,
@@ -544,6 +546,122 @@ function textMeasure(box: HTMLElement): MeasureText {
   };
 }
 
+/** #399: "↕ scrolled · back in 3s", ticking on its own so the ladder does not redraw each second. */
+function ScrollChip({ lastMove, autoCenter, returnS }: { lastMove: number; autoCenter: boolean; returnS: number }) {
+  const now = useNow(250);
+  return (
+    <span className="shrink-0 rounded-full border border-info/60 px-2 py-0.5 text-[11px] text-text" data-testid="ladder-scrolled" aria-live="polite">
+      {scrollChip(autoCenter, secondsLeft(lastMove, Math.max(now, lastMove), returnS))}
+    </span>
+  );
+}
+
+/** #399: the ladder's scrolling: the wheel (a native listener, so it can keep the page from
+ * scrolling), a drag (mouse, pen or touch, past 4 px so a click stays a click), ↑ ↓ PageUp
+ * PageDown on the focused ladder; then, with auto-center on, back to the price `returnS` after
+ * the last movement, in a few frames (at once with reduced motion). Paused, it does not move. */
+function useLadderScroll(
+  store: FlowStore,
+  box: HTMLElement | null,
+  rows: number,
+  autoCenter: boolean,
+  returnS: number,
+  reduced: boolean,
+  paused: boolean,
+) {
+  const [lastMove, setLastMove] = useState<number | null>(null);
+  const wheelRest = useRef(0);
+  const drag = useRef<{ id: number; y: number; total: number; on: boolean } | null>(null);
+  const frame = useRef<number | null>(null);
+  const cancelBack = () => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  };
+  const move = useCallback(
+    (by: number) => {
+      if (by === 0 || paused || !store.ladder.centred()) return;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      store.scrollLadder(by);
+      setLastMove(performance.now());
+    },
+    [store, paused],
+  );
+  useEffect(() => {
+    if (!box) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !store.ladder.centred() || paused) return; // a pinch zooms the page
+      event.preventDefault();
+      const out = pxToRows(wheelRest.current + wheelPx(event.deltaY, event.deltaMode, ROW_PX, rows), ROW_PX);
+      wheelRest.current = out.restPx;
+      move(out.rows);
+    };
+    box.addEventListener("wheel", onWheel, { passive: false });
+    return () => box.removeEventListener("wheel", onWheel);
+  }, [box, rows, move, store, paused]);
+  // back to the price, `returnS` after the last movement
+  useEffect(() => {
+    if (lastMove === null || !autoCenter) return;
+    const back = () => {
+      frame.current = null;
+      const price = store.ladderPrice();
+      const offset = price === null ? 0 : store.ladder.offsetOf(price);
+      const by = backStep(offset);
+      if (reduced || by === 0 || by === offset) {
+        store.backLadder();
+        setLastMove(null);
+        return;
+      }
+      store.scrollLadder(by);
+      frame.current = requestAnimationFrame(back);
+    };
+    const timer = window.setTimeout(back, Math.max(0, lastMove + returnS * 1000 - performance.now()));
+    return () => {
+      window.clearTimeout(timer);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+    };
+  }, [lastMove, autoCenter, returnS, reduced, store]);
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return; // a button inside keeps its keys
+    const by = keyRows(event.key, rows);
+    if (by === null) return;
+    event.preventDefault();
+    move(by);
+  };
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest("button, select, a")) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    drag.current = { id: event.pointerId, y: event.clientY, total: 0, on: false };
+  };
+  const onPointerMove = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== event.pointerId) return;
+    d.total += event.clientY - d.y;
+    d.y = event.clientY;
+    if (!d.on) {
+      if (Math.abs(d.total) < 4) return;
+      d.on = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const out = dragRows(d.total, ROW_PX);
+    d.total = out.restPx;
+    move(out.rows);
+  };
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== event.pointerId) return;
+    if (d.on && event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    drag.current = null;
+  };
+  /** ⟳ Center: back now, nothing left to count down. */
+  const stop = () => {
+    cancelBack();
+    setLastMove(null);
+  };
+  return { lastMove, onKeyDown, onPointerDown, onPointerMove, onPointerUp, stop };
+}
+
 /** #390: the ladder's column widths: the owner's saved shares, else the defaults, and the
  * ladder's measured width (the handles' places). */
 function useColumnWidths(variant: Variant, instance: string, box: HTMLElement | null) {
@@ -656,6 +774,8 @@ export function BookColumn({
   profile = null,
   dayProfile = null,
   instance = "panel",
+  returnS = 3,
+  onReturnS,
 }: {
   store: FlowStore;
   depth: number;
@@ -683,6 +803,9 @@ export function BookColumn({
   profile?: VolumeProfileData | null;
   /** #390: the UTC day's volume profile (the left column's "Day", #396), null: none. */
   dayProfile?: VolumeProfileData | null;
+  /** #399: seconds after the last scroll before the ladder comes back, and its select. */
+  returnS?: number;
+  onReturnS?: (seconds: number) => void;
   /** #390: which DOM this is ("panel", "phone"): its column widths and (#396) its profile span
    * are saved apart. */
   instance?: string;
@@ -748,16 +871,23 @@ export function BookColumn({
   const vpScale = useMemo(() => largestOn(vp.volume, [...vp.volume.keys()]), [vp]);
   const marks = useMemo(() => profileMarks(shownProfile, group, tick), [shownProfile, group, tick]);
   const deltaScale = largestOn(vp.delta, prices);
-  const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null);
+  const step = ladder.step();
+  const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null, step);
   // #390: the ⚑ flag's column, on any row: above the price Right 2, below it Right 1; with no
-  // price on the ladder, by the flag's side (a bid's below, an ask's above)
-  const lastIndex = lastRow === null ? -1 : prices.indexOf(lastRow);
-  const data = prices.map((price, index) => {
+  // price yet, by the flag's side (a bid's below, an ask's above). #399: counted from the price,
+  // so it holds with the price scrolled off the ladder
+  const data = prices.map((price) => {
     const avg = onLadder.rows.get(price) ?? [];
     const bidFlag = flags.get(`bid${price}`);
     const flag = bidFlag ?? flags.get(`ask${price}`) ?? null;
     const flagColumn: NetColumn | null =
-      flag === null ? null : lastIndex >= 0 ? columnAt(index, lastIndex, last?.side ?? null) : bidFlag ? "r1" : "r2";
+      flag === null
+        ? null
+        : lastRow !== null
+          ? columnAt(-rowsAbove(price, lastRow, step), 0, last?.side ?? null)
+          : bidFlag
+            ? "r1"
+            : "r2";
     const events = memoryByRow.get(price) ?? [];
     const newest = events[0];
     const volume = vp.volume.get(price);
@@ -821,6 +951,7 @@ export function BookColumn({
   const away = selected ? offLadder(selected.price, view.prices, rowOf) : null;
   const [ladderBox, setLadderBox] = useState<HTMLElement | null>(null);
   const cols = useColumnWidths(lane ? (compact ? "compact" : "lane") : "none", instance, ladderBox);
+  const scroll = useLadderScroll(store, ladderBox, rows, autoCenter, returnS, reduced, paused);
   return (
     <section
       // relative: its screen-reader-only text stays inside the panel's scroll, not below the page
@@ -849,7 +980,10 @@ export function BookColumn({
           )}
           <button
             type="button"
-            onClick={() => store.centerLadder()}
+            onClick={() => {
+              store.centerLadder();
+              scroll.stop();
+            }}
             className="rounded-full border border-line px-2 py-0.5 text-[12px] text-text"
             data-testid="ladder-center"
           >
@@ -885,6 +1019,23 @@ export function BookColumn({
             {g}
           </button>
         ))}
+        {onReturnS && (
+          <label className="ml-auto flex items-center gap-1 text-[12px] text-muted" title="After a scroll, the ladder comes back to the price this long after your last movement (with Auto-center on)">
+            Back after
+            <select
+              className="rounded border border-line bg-surface px-0.5 text-text"
+              value={returnS}
+              onChange={(event) => onReturnS(Number(event.target.value))}
+              data-testid="ladder-return"
+            >
+              {RETURN_SECONDS.map((s) => (
+                <option key={s} value={s}>
+                  {s} s
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       {/* #396: the VP column's span, Swing or Day, saved per DOM. Above the ladder, not in the
           column's header: that column is 9 to 25 px wide in the Cockpit, too narrow for a button */}
@@ -915,6 +1066,9 @@ export function BookColumn({
       )}
       <p className="mt-1 flex items-center gap-2 text-[12px] text-muted" data-testid="book-mid">
         <span className="min-w-0 flex-1">{view.mid}</span>
+        {scroll.lastMove !== null && store.ladder.scrolled && (
+          <ScrollChip lastMove={scroll.lastMove} autoCenter={autoCenter} returnS={returnS} />
+        )}
         {cols.custom && (
           <button
             type="button"
@@ -948,7 +1102,20 @@ export function BookColumn({
       {view.waiting !== null ? (
         <p className="mt-2 text-muted">{view.waiting}</p>
       ) : (
-        <div className="relative mt-1" ref={setLadderBox} data-testid="ladder-box" data-mins={cols.mins.join(",")}>
+        <div
+          className="relative mt-1 touch-none select-none focus-visible:outline-2 focus-visible:outline-info"
+          ref={setLadderBox}
+          data-testid="ladder-box"
+          data-mins={cols.mins.join(",")}
+          data-scrolled={store.ladder.scrolled || undefined}
+          tabIndex={0}
+          aria-label="Price ladder: scroll with the wheel, a drag, ↑ ↓ or Page Up / Page Down"
+          onKeyDown={scroll.onKeyDown}
+          onPointerDown={scroll.onPointerDown}
+          onPointerMove={scroll.onPointerMove}
+          onPointerUp={scroll.onPointerUp}
+          onPointerCancel={scroll.onPointerUp}
+        >
         {cols.px && <EdgeHandles columns={cols.columns} mins={cols.mins} px={cols.px} onMove={cols.onMove} onCommit={cols.commit} onReset={cols.reset} />}
         <table className="w-full table-fixed" style={{ fontSize: cols.fontPx }} data-testid="ladder" data-rows={rows} data-font={cols.fontPx}>
           <caption className="sr-only">
