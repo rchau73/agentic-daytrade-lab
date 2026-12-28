@@ -34,6 +34,7 @@ Every line has `time` (UTC ISO 8601), `asset` and `event`. A test trade's lines 
 | `exit order` | just **before** an exit order is sent | label, slices, `action`, levels, limit price, amount |
 | `exit state` | after an exit decision | steps taken, base, levels used |
 | `fill` | a fill of the bot's orders | price, `fill_time`, `fee`, `fee_currency`, `liquidity` (M/T) |
+| `found` | #393: an order on the exchange the journal did not name, at start | `action` (adopted, cancelled), `role`, `label`, `order_id`, `reason` |
 | `mark` | what the monitor draws: signal, entry, exit, stop | `trade_event`, `evidence` (levels, swings, flow gate, B, slice, drawdown left) |
 | `open trade` | the open-trade card | side, average entry, slices, stops, exits taken |
 | `close all` | the constitution's close-all (C3, C9, C11) | reason |
