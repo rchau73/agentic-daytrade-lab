@@ -595,6 +595,8 @@ export function FlowTape({
   paused = false,
   notice,
   idle,
+  band: givenBand,
+  onBand: givenOnBand,
 }: {
   store: FlowStore;
   testId: string;
@@ -604,11 +606,16 @@ export function FlowTape({
   paused?: boolean;
   notice?: ReactNode;
   idle?: string;
+  /** The band, when the page holds it (#347: the phone's tab names it); else the tape's own. */
+  band?: FlowBand;
+  onBand?: (band: FlowBand) => void;
 }) {
   const revision = useRevision(store);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const [band, setBand] = useState(() => loadFlowBand(window.localStorage));
+  const [ownBand, setBand] = useState(() => loadFlowBand(window.localStorage));
+  const band = givenBand ?? ownBand;
   const onBand = (next: FlowBand) => {
+    if (givenOnBand) return givenOnBand(next);
     setBand(next);
     saveFlowBand(window.localStorage, next);
   };

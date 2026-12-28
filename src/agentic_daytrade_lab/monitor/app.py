@@ -3,6 +3,7 @@
 `GET /api/trade-review` (#321: one past trade's marks and targets, `trade_review.py`),
 `GET /api/replay/book-tape` (#330: the recorded DOM and tape of a past span, `replay.py`),
 `GET /api/level-memory` (#348: the flow events kept at their price, `level_memory.py`),
+`GET /api/entry-gate` (#347: the entries' flow gate, read only from `trading/entries.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
@@ -72,6 +73,7 @@ from agentic_daytrade_lab.monitor.schema import (
     BookTapeReplay,
     CandleHistory,
     DiskData,
+    EntryGateData,
     FlowFeed,
     FlowStateNow,
     FreshnessData,
@@ -104,6 +106,7 @@ from agentic_daytrade_lab.monitor.xmarkets import MAX_WINDOW as XMARKETS_MAX
 from agentic_daytrade_lab.monitor.xmarkets import XmarketsReader
 from agentic_daytrade_lab.monitor.xmarkets import known as known_symbol
 from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, read_markets
+from agentic_daytrade_lab.trading.entries import DEFAULT_SETTINGS as ENTRY_SETTINGS
 
 log = logging.getLogger(__name__)
 
@@ -534,6 +537,17 @@ def create_app(
         if level_memory is None:
             return empty_memory(service.market.asset, now)
         return level_memory.read(now)
+
+    @app.get("/api/entry-gate")
+    def entry_gate() -> EntryGateData:
+        """The entries' flow gate (#347): the ratio, net and half-life the bot's gate reads, for
+        the Flow card. Read only: the values are tier 2 and change only with the owner."""
+        return EntryGateData(
+            version=ENTRY_SETTINGS.version,
+            min_ratio=ENTRY_SETTINGS.gate_min_ratio,
+            min_net_usd=ENTRY_SETTINGS.gate_min_net,
+            half_life_s=ENTRY_SETTINGS.gate_half_life.total_seconds(),
+        )
 
     @app.get("/api/replay/book-tape")
     def replay_book_tape(

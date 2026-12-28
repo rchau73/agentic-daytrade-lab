@@ -1682,6 +1682,14 @@ export interface LevelMemoryData {
   levels: LevelMemoryLevel[];
 }
 
+/** `GET /api/entry-gate` (#347): the entries' flow gate as the bot reads it, for the Flow */
+export interface EntryGateData {
+  version: string;
+  min_ratio: number;
+  min_net_usd: number;
+  half_life_s: number;
+}
+
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;
 export type FlowMessage = TradeMessage | BookMessage | DayDeltaMessage | ShadowLiveMessage;
 export type AccountStreamMessage = AccountMessage | RegimeMessage;

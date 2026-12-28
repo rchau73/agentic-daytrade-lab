@@ -43,7 +43,8 @@ export const SWITCHES: readonly SwitchDef[] = [
   { id: "signals", label: "Look-to signals", built: true },
   { id: "trades", label: "Trades", built: true },
   // #179: the defended levels (every chart) and the shadow trades (5 min and 30 s), on by default.
-  { id: "shadow", label: "Shadow", built: true },
+  // #347: a layer of the Layers menu, named for what it draws
+  { id: "shadow", label: "Defended levels · shadow", built: true },
   // #203: the owner's own cases ("I'd take this"), a ★ at the candle on every chart, on by default.
   { id: "cases", label: "My cases", built: true },
   // #247, #257: the anchored volume profile on the 5 min and 30 s charts (histogram, POC, node), on

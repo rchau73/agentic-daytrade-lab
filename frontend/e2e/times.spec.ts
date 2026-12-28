@@ -50,9 +50,14 @@ test("Scenario: the chart axis in BRT", async ({ page }) => {
 
 test("Scenario: UTC rules shown in both", async ({ page }) => {
   // Then the books reset reads "21:00 BRT (00:00 UTC)", and the 0DTE expiry "05:00 BRT (08:00 UTC)"
-  await expect(page.getByTestId("books-reset")).toHaveText("Books reset 21:00 BRT (00:00 UTC)");
+  // (#347: the expiry in the Gamma chip's popover, the server's clock in the Data chip's)
+  await page.getByTestId("chip-gamma").click();
   await expect(page.getByTestId("regime-expiry")).toHaveText("0DTE expiry 05:00 BRT (08:00 UTC)");
   // and the server's clock, from its last message, in BRT with the exact UTC in the tooltip
+  await page.getByTestId("chip-data").click();
   await expect(page.getByTestId("server-clock")).toHaveText("11:00:00 BRT");
   await expect(page.getByTestId("server-clock")).toHaveAttribute("title", "Server time 2026-12-18 14:00:00.000 UTC");
+  // the books reset, on the Performance page
+  await page.getByTestId("nav-performance").click();
+  await expect(page.getByTestId("books-reset")).toHaveText("Books reset 21:00 BRT (00:00 UTC)");
 });

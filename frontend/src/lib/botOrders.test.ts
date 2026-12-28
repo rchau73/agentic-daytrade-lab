@@ -223,14 +223,14 @@ describe("the bot's position and the Open trade box", () => {
     const view = botOrdersView(data([STOP1, STOP2, X1, REENTRY]));
     expect(view).toEqual({
       stops: ["Stop E1+E2 · 400 USD · 43,100 · the trade's stop"],
-      targets: ["X1 · X2 SMA 20 · 200 USD · 43,759"],
+      targets: ["Exit 1 · X2 SMA 20 · 200 USD · 43,759"],
       entries: ["re-entry buy-stop · 200 USD · trigger 48,215.5"],
     });
     const html = renderToStaticMarkup(
       createElement(OpenTradeView, { trade: openTrade({ trade_id: TRADE }), manual: null, orders: view }),
     );
     expect(html).toContain('data-testid="open-trade-targets"');
-    expect(html).toContain("X1 · X2 SMA 20 · 200 USD · 43,759");
+    expect(html).toContain("Exit 1 · X2 SMA 20 · 200 USD · 43,759");
     expect(html).toContain("re-entry buy-stop · 200 USD · trigger 48,215.5");
     expect(html).toContain("Stop E1+E2 · 400 USD · 43,100 · the trade&#x27;s stop");
   });

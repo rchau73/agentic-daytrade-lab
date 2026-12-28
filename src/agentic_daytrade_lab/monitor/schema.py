@@ -2666,3 +2666,20 @@ LEVEL_MEMORY_EXPORTED: tuple[type[BaseModel], ...] = (
     LevelMemoryData,
 )
 """The DOM's level memory (#348), declared after `REPLAY_EXPORTED`."""
+
+
+class EntryGateData(_Model):
+    """`GET /api/entry-gate` (#347): the entries' flow gate as the bot reads it, for the Flow
+    card's "Gate 1.2x met". Read only from `trading/entries.py`'s `DEFAULT_SETTINGS` (tier 2);
+    the monitor never changes it. Go needs our side's decayed aggression to be at least
+    `min_ratio` x the other side's and to beat it by more than `min_net_usd`, decayed with
+    `half_life_s`. `version`: the settings' version."""
+
+    version: str
+    min_ratio: float
+    min_net_usd: float
+    half_life_s: float
+
+
+ENTRY_GATE_EXPORTED: tuple[type[BaseModel], ...] = (EntryGateData,)
+"""The entries' flow gate (#347), declared after `LEVEL_MEMORY_EXPORTED`."""

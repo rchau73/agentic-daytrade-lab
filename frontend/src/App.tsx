@@ -1,33 +1,32 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PriceChart } from "./chart/PriceChart";
-import { DayRangeCard } from "./components/DayRangeCard";
-import { FlowStateChip } from "./components/FlowStateChip";
+import { FlowCard } from "./components/FlowCard";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
 import { ResearchPage } from "./components/ResearchPage";
 import { SettingsPage } from "./components/SettingsPage";
-import { OpenTradeCard } from "./components/OpenTradeCard";
-import { IndicatorSwitches } from "./components/IndicatorSwitches";
 import { BookColumn } from "./components/BookColumn";
+import { LayersMenu } from "./components/LayersMenu";
 import { LevelsBanner } from "./components/LevelsBanner";
+import { ManualMenu } from "./components/ManualMenu";
 import { PanelGrid } from "./components/PanelGrid";
 import { PhoneSwitch } from "./components/PhoneSwitch";
 import { ShadowLegend } from "./components/ShadowLegend";
-import { ShadowLevels } from "./components/ShadowLevels";
 import { ShadowStrip } from "./components/ShadowStrip";
+import { StatusStrip } from "./components/StatusStrip";
 import { AggressionMeter, FlowTape, TapeTable } from "./components/Tape";
-import { bigChoice, FLOW_MAX, FLOW_MIN } from "./lib/cockpitTape";
+import { bandLabel, bigChoice, loadFlowBand, saveFlowBand, type FlowBand } from "./lib/cockpitTape";
+import { useEntryGate } from "./lib/entryGate";
 import { StreamBanner } from "./components/StreamStatus";
 import { TestModeBanner } from "./components/TestMode";
-import { TopBar } from "./components/TopBar";
-import { AutoSwitch, ManualPanels, ManualToasts, ManualToolbar } from "./components/Manual";
+import { TodayBooks } from "./components/TodayBooks";
+import { ManualPanels, ManualToasts } from "./components/Manual";
 import { ManualDesk } from "./lib/manualDesk";
 import { MarketConnection } from "./lib/connection";
-import { debouncedSave } from "./lib/debounce";
 import { loadFlowSettings, saveFlowSettings, type FlowSettings } from "./lib/flowSettings";
 import { useMediaQuery, useNow } from "./lib/hooks";
-import { clearLayouts, loadLayouts, saveLayouts, type Breakpoint, type Layout, type Layouts, type PanelId } from "./lib/layout";
+import { applyPreset, type PresetId } from "./lib/layers";
 import { MarketStore, TIMEFRAMES } from "./lib/market";
 import { navigate, useLocation } from "./lib/route";
 import { useReview, type ReviewState } from "./lib/useReview";
@@ -41,6 +40,17 @@ import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabe
 import { flowFlags, type FlowLabels } from "./lib/flowLabels";
 import { useFlowLabels } from "./lib/useFlowLabels";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
+import { debouncedSave } from "./lib/debounce";
+import {
+  clearLayouts,
+  LANE_WORDS_COLS,
+  loadLayouts,
+  saveLayouts,
+  type Breakpoint,
+  type Layout,
+  type Layouts,
+  type PanelId,
+} from "./lib/layout";
 import { streamView } from "./lib/status";
 import { BIG_ROWS, SMALL_ROWS } from "./lib/tape";
 import {
@@ -59,6 +69,7 @@ import {
   saveFilters,
   type TapeId,
 } from "./lib/tapeFilters";
+import type { AccountStore } from "./lib/account";
 import { useAccount } from "./lib/useAccount";
 import { type TradingModeState, useTradingMode } from "./lib/useTradingMode";
 import { useCases, type CasesRead } from "./lib/useCases";
@@ -154,17 +165,18 @@ function useManualDesk(store: MarketStore): ManualDesk {
   return desk;
 }
 
-/** The width's layout (#156): md 768–1199 px, xl 1200–1599 px, 3xl from 1600 px; null on a phone. */
+/** The width's layout (#156): md 768–1279 px, xl 1280–1599 px, 3xl from 1600 px; null on a
+ * phone. #347: under 1280 px the Cockpit's columns wrap. */
 function useBreakpoint(): Breakpoint | null {
   const md = useMediaQuery("(min-width: 768px)");
-  const xl = useMediaQuery("(min-width: 1200px)");
+  const xl = useMediaQuery("(min-width: 1280px)");
   const wide = useMediaQuery("(min-width: 1600px)");
   return wide ? "3xl" : xl ? "xl" : md ? "md" : null;
 }
 
 /** The Overview's panel layouts (#156), one per desktop width, saved on this device: #218, a
  * moment after the last move or resize (an arrow key held down writes once), and at once when
- * the page goes away. "Reset layout" also resets every chart's zoom. */
+ * the page goes away. "Reset layout" puts back the Cockpit (#347) and resets every chart's zoom. */
 function useLayouts() {
   const [layouts, setLayouts] = useState(() => loadLayouts(window.localStorage));
   const [saver] = useState(() =>
@@ -196,15 +208,28 @@ function useLayouts() {
   return { layouts, onLayout, reset };
 }
 
+/** #347: the manual position and its open orders, on the Performance page. */
+function ManualPosition({ desk, store }: { desk: ManualDesk; store: MarketStore }) {
+  const now = useNow();
+  useSyncExternalStore(store.subscribe, () => store.statusRevision);
+  const view = streamView(store.link, store.freshness, now);
+  const streamLive = view.state !== "lost" && view.state !== "closed" && store.link.state === "open";
+  return <ManualPanels desk={desk} store={store} streamLive={streamLive} />;
+}
+
 /** The page (#154): the menu bar, then Overview, Detail, Performance, Research (#180) or Settings (#166) by the URL. The Overview
- * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches), its
- * streams and its panel layout (#156) are as the owner left them on return. */
+ * stays mounted while another page shows, hidden, so its charts (zoom, pan, switches) and its
+ * streams are as the owner left them on return. The market and account streams and the manual
+ * desk are the page's (#347): the Performance page shows today's books and the manual position. */
 export function App() {
   const { route, search } = useLocation();
   const breakpoint = useBreakpoint();
   const { layouts, onLayout, reset } = useLayouts();
   const cases = useCases(); // #203: the ★ on the charts and the list on the Research page
   const tradingMode = useTradingMode(); // #227: the test-mode switch and its banner, every page
+  const store = useMarket();
+  const desk = useManualDesk(store);
+  const account = useAccount();
   // #321: the Overview's own query (a reviewed trade), kept while another page shows
   const [overviewSearch, setOverviewSearch] = useState(search);
   if (route === "overview" && search !== overviewSearch) setOverviewSearch(search);
@@ -217,6 +242,9 @@ export function App() {
           breakpoint={breakpoint}
           layout={breakpoint ? layouts[breakpoint] : null}
           onLayout={(layout, commit) => breakpoint && onLayout(breakpoint, layout, commit)}
+          store={store}
+          desk={desk}
+          account={account}
           cases={cases}
           tradingMode={tradingMode}
           search={overviewSearch}
@@ -224,19 +252,29 @@ export function App() {
         />
       </div>
       {route === "detail" && <DetailPage search={search} />}
-      {route === "performance" && <PerformancePage search={search} />}
+      {route === "performance" && (
+        <PerformancePage search={search} today={<TodayBooks account={account} manual={<ManualPosition desk={desk} store={store} />} />} />
+      )}
       {route === "research" && <ResearchPage search={search} cases={cases} />}
       {route === "settings" && <SettingsPage />}
     </div>
   );
 }
 
-/** Today's live page (handoff "Layout"): the top bar, then the charts, the flow panels and the
- * DOM, on a grid the owner arranges (#156); on a phone, stacked. */
+const HIGHER_TABS: readonly Timeframe[] = ["5m", "15m", "1h"];
+const TAB_NAME: Record<string, string> = { "5m": "5 min", "15m": "15 min", "1h": "1 h" };
+
+/** Today's live page (#347, design "Cockpit"): the status strip, then the panel grid (#156) with
+ * the Cockpit as its default: the 5 min chart (15 min and 1 h as tabs), the 30 s chart and the
+ * Flow card, the DOM, the two tapes, each moved and resized by the owner. Under 1280 px the
+ * columns wrap; on a phone, stacked. */
 function Overview({
   breakpoint,
   layout,
   onLayout,
+  store,
+  desk,
+  account,
   cases,
   tradingMode,
   search,
@@ -245,6 +283,9 @@ function Overview({
   breakpoint: Breakpoint | null;
   layout: Layout | null;
   onLayout: (layout: Layout, commit: boolean) => void;
+  store: MarketStore;
+  desk: ManualDesk;
+  account: AccountStore;
   cases: CasesRead;
   tradingMode: TradingModeState;
   /** The Overview's query: `?trade=&date=` reviews a past trade (#321). */
@@ -252,7 +293,6 @@ function Overview({
   /** Whether the Overview shows (it stays mounted, hidden, under the other pages). */
   visible: boolean;
 }) {
-  const store = useMarket();
   const review = useReview(search);
   const reviewing = review.state === "loading" || review.state === "ready" ? review : null;
   const player = review.state === "ready" ? review.player : null;
@@ -277,9 +317,7 @@ function Overview({
     if (!visible) player?.pause(); // another page shows: the playback waits
   }, [visible, player]);
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const desk = useManualDesk(store);
   const flowStore = useFlow();
-  const accountStore = useAccount();
   const now = useNow();
   useSyncExternalStore(store.subscribe, () => store.statusRevision);
   const view = streamView(store.link, store.freshness, now);
@@ -291,6 +329,14 @@ function Overview({
       return next;
     });
   }, []);
+  // #347: a preset of the Layers menu sets every layer at once
+  const onPreset = useCallback((id: PresetId) => {
+    const next = applyPreset(id);
+    saveSwitches(window.localStorage, next);
+    setSwitches(next);
+  }, []);
+  // #347: the 5 min chart's tabs, 15 min and 1 h
+  const [higher, setHigher] = useState<Timeframe>("5m");
   // #249: the 5 min chart's "Walls" selector, remembered with the switches
   const [wallSet, setWallSet] = useState(() => loadWallSet(window.localStorage));
   const onWallSet = useCallback((set: WallSet) => {
@@ -304,6 +350,12 @@ function Overview({
       saveFilters(window.localStorage, next);
       return next;
     });
+  }, []);
+  // #358: the flow tape's size band, held here so the phone's tab names it (#347)
+  const [flowBand, setFlowBand] = useState(() => loadFlowBand(window.localStorage));
+  const onFlowBand = useCallback((band: FlowBand) => {
+    saveFlowBand(window.localStorage, band);
+    setFlowBand(band);
   }, []);
   const [flowSettings, setFlowSettings] = useState(() => loadFlowSettings(window.localStorage));
   const onFlowSetting = useCallback((change: Partial<FlowSettings>) => {
@@ -437,8 +489,7 @@ function Overview({
     replay ? <ReplayNotice replay={replay} panel={panel} /> : review.state !== "none" ? <LiveNotice /> : undefined;
   const livePause = replay ? null : pause; // the live DOM's pause is not the playback's
   const idle = replayView ? (replayView.status === "loading" ? "Loading the recording…" : "Nothing to replay here.") : undefined;
-  const manualPanels = (grip?: ReactNode) => <ManualPanels desk={desk} store={store} streamLive={streamLive} grip={grip} />;
-  const aggression = (grip?: ReactNode) => (
+  const aggression = (
     <AggressionMeter
       store={panelStore}
       minBtc={aggressionMin(filters)}
@@ -446,20 +497,33 @@ function Overview({
       onHalfLife={(halfLife) => onFlowSetting({ halfLife })}
       aggregate={flowSettings.aggregate}
       onAggregate={(aggregate) => onFlowSetting({ aggregate })}
-      grip={grip}
       notice={flowNotice("tape")}
       idle={idle}
     />
   );
+  const gate = useEntryGate();
+  const flowCard = (grip?: ReactNode) => (
+    <FlowCard
+      grip={grip}
+      flow={panelStore}
+      market={store}
+      minBtc={aggressionMin(filters)}
+      halfLife={flowSettings.halfLife}
+      bigMin={filters.big}
+      aggregate={flowSettings.aggregate}
+      aggression={aggression}
+      gate={gate}
+    />
+  );
   const bigTape = (grip?: ReactNode) => (
     <TapeTable
+      grip={grip}
       store={panelStore}
       minBtc={bigChoice(filters.big)}
       testId="tape-big"
       rows={BIG_ROWS}
       aggregate={flowSettings.aggregate}
       onChange={(btc) => onFilter("big", btc)}
-      grip={grip}
       shadow={replay ? null : tape}
       paused={livePause !== null}
       notice={flowNotice("tape")}
@@ -468,26 +532,29 @@ function Overview({
   );
   const oneTape = (grip?: ReactNode) => (
     <FlowTape
+      grip={grip}
+      band={flowBand}
+      onBand={onFlowBand}
       store={panelStore}
       testId="tape-small"
       rows={SMALL_ROWS}
-      grip={grip}
       shadow={replay ? null : tape}
       paused={livePause !== null}
       notice={flowNotice("tape")}
       idle={idle}
     />
   );
-  const ladder = (depth: number, className?: string, grip?: ReactNode) => (
+  // #347: on a narrow DOM panel the Shadow lane shows glyphs only, so it never outgrows its column
+  const ladder = (depth: number, className?: string, grip?: ReactNode, narrow = false) => (
     <BookColumn
+      grip={grip}
       store={panelStore}
       depth={depth}
       autoCenter={flowSettings.autoCenter}
       onAutoCenter={(autoCenter) => onFlowSetting({ autoCenter })}
       className={className}
-      grip={grip}
       lane={switches.shadow && !replay ? { day: shadow, seen } : null}
-      compact={phone}
+      compact={phone || narrow}
       paused={livePause !== null}
       onPause={replay ? undefined : onPause}
       selected={replay ? null : chosen}
@@ -498,87 +565,132 @@ function Overview({
       memory={!replay}
     />
   );
-  const FILL = "min-h-0 flex-1";
+  // #347: "Manual ▾" on the 30 s chart, where an armed Buy or Sell is placed
+  const manualMenu = <ManualMenu desk={desk} store={store} streamLive={streamLive} />;
+  // #347: the 5 min chart's tabs: 15 min and 1 h show in its place (each keeps its own zoom)
+  const tabs = (
+    <span role="tablist" aria-label="Timeframe of the main chart" className="flex gap-1" data-testid="chart-tabs">
+      {HIGHER_TABS.map((tf) => (
+        <button
+          key={tf}
+          type="button"
+          role="tab"
+          aria-selected={higher === tf}
+          tabIndex={higher === tf ? 0 : -1}
+          onClick={() => setHigher(tf)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const at = HIGHER_TABS.indexOf(higher);
+            const next = HIGHER_TABS[(at + (event.key === "ArrowRight" ? 1 : HIGHER_TABS.length - 1)) % HIGHER_TABS.length];
+            if (!next) return;
+            setHigher(next);
+            // the tabs move to the chart now shown: keep the focus on the chosen one
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="tab-${next}"]`)?.focus());
+          }}
+          className={`min-h-[28px] rounded-full border px-2.5 text-[12px] ${
+            higher === tf ? "border-info bg-info/15 font-semibold text-text" : "border-line text-muted hover:text-text"
+          }`}
+          data-testid={`tab-${tf}`}
+        >
+          {TAB_NAME[tf]}
+        </button>
+      ))}
+    </span>
+  );
+  /** A chart that fills its box on the grid: the box sets the height. */
+  const filled = (tf: Timeframe, panes: boolean, box: string, header?: ReactNode, hidden = false) => (
+    <div
+      key={tf}
+      className={`flex min-h-0 min-w-0 flex-col [&>section]:min-h-0 [&>section]:flex-1 ${box} ${hidden ? "hidden" : ""}`}
+      data-testid={`box-${tf}`}
+    >
+      {chart(tf, panes, "min-h-0 flex-1", header)}
+    </div>
+  );
+  /** One panel of the grid (#156) with its move handle; #347: the Cockpit's panels. */
   const panel = (id: PanelId, grip: ReactNode): ReactNode => {
     switch (id) {
       case "chart5m":
-        return chart("5m", true, FILL, grip);
-      case "chart30s":
-        return chart("30s", true, FILL, grip);
-      case "chart15m":
-        return chart("15m", false, FILL, grip);
-      case "chart1h":
-        return chart("1h", false, FILL, grip);
-      case "range":
-        return (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto">
-            <DayRangeCard store={store} grip={grip} />
-            <OpenTradeCard store={store} />
-            <FlowStateChip store={store} />
-          </div>
+        // the 5 min chart with 15 min and 1 h as its tabs, each kept mounted (its own zoom)
+        return HIGHER_TABS.map((tf) =>
+          filled(tf, tf === "5m", "min-h-0 flex-1", higher === tf ? <>{tabs}{grip}</> : undefined, higher !== tf),
         );
-      case "aggression":
-        return aggression(grip);
+      case "chart30s":
+        return chart("30s", true, "min-h-0 flex-1", <>{manualMenu}{grip}</>);
+      case "flow":
+        return flowCard(grip);
       case "big":
         return bigTape(grip);
       case "small":
         return oneTape(grip);
-      case "dom":
-        return ladder(20, undefined, grip);
-      case "manual":
-        return manualPanels(grip);
+      case "dom": {
+        const cols = layout?.find((i) => i.id === "dom")?.w ?? LANE_WORDS_COLS;
+        return ladder(20, undefined, grip, cols < LANE_WORDS_COLS);
+      }
     }
   };
+  const strip = (
+    <StatusStrip
+      asset={store.asset}
+      view={view}
+      account={account}
+      market={store}
+      desk={desk}
+      mode={tradingMode}
+      layers={(open, onOpen, onClose) => (
+        <LayersMenu
+          switches={switches}
+          onToggle={onToggle}
+          onPreset={onPreset}
+          shadow={shadow}
+          open={open}
+          onOpen={onOpen}
+          onClose={onClose}
+        />
+      )}
+    />
+  );
 
   return (
     <main className="flex min-w-0 flex-col gap-2">
-      <TopBar
-        asset={store.asset}
-        view={view}
-        account={accountStore}
-        mode={tradingMode}
-        auto={<AutoSwitch desk={desk} store={store} />}
-      />
+      {strip}
       <ManualToasts desk={desk} />
       <StreamBanner view={view} />
       <LevelsBanner store={store} />
       <ReviewBanner review={review} labels={flowLabels} />
-      <div className={`flex min-w-0 flex-col gap-2 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
-        <IndicatorSwitches switches={switches} onToggle={onToggle} />
-        <ShadowLevels day={shadow} />
-        <ManualToolbar desk={desk} store={store} streamLive={streamLive} />
-        {pause && (
-          <div
-            role="status"
-            className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-warn/60 bg-warn/10 px-3 py-1.5 text-[12px]"
-            data-testid="paused-banner"
+      {pause && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-warn/60 bg-warn/10 px-3 py-1.5 text-[12px]"
+          data-testid="paused-banner"
+        >
+          <span>
+            <b>
+              DOM and tape paused at {clock(new Date(pause.server))} {ZONE_LABEL}
+            </b>{" "}
+            ({Math.max(0, Math.round((now - pause.local) / 1000))} s ago). Nothing moves or fades until you resume; new
+            detections queue in the strip: <b data-testid="paused-queued">{queued.size} new</b>.
+          </span>
+          <button
+            type="button"
+            onClick={onPause}
+            className="rounded-full border border-warn/70 px-2 py-0.5 text-text"
+            data-testid="paused-resume"
           >
-            <span>
-              <b>
-                DOM and tape paused at {clock(new Date(pause.server))} {ZONE_LABEL}
-              </b>{" "}
-              ({Math.max(0, Math.round((now - pause.local) / 1000))} s ago). Nothing moves or fades until you resume; new
-              detections queue in the strip: <b data-testid="paused-queued">{queued.size} new</b>.
-            </span>
-            <button
-              type="button"
-              onClick={onPause}
-              className="rounded-full border border-warn/70 px-2 py-0.5 text-text"
-              data-testid="paused-resume"
-            >
-              ▶ Resume
-            </button>
-          </div>
-        )}
+            ▶ Resume
+          </button>
+        </div>
+      )}
+      {/* stale data looks stale: the grid greys out while the stream is lost (the Data chip says which feed) */}
+      <div className={`min-w-0 ${stale ? "opacity-45" : ""}`} data-testid="below-top-bar">
         {phone || !layout ? (
-          <>
+          <div className="flex min-w-0 flex-col gap-2">
             {chart("5m", true, "h-[420px]")}
-            {chart("30s", true, "h-[420px]")}
-            {manualPanels()}
-            {aggression()}
-            <FlowStateChip store={store} />
+            {chart("30s", true, "h-[420px]", manualMenu)}
+            {flowCard()}
             <PhoneSwitch
-              labels={{ big: `≥ ${formatThreshold(bigChoice(filters.big))} BTC`, one: `${formatThreshold(FLOW_MIN)}–${formatThreshold(FLOW_MAX)} BTC` }}
+              labels={{ big: `≥ ${formatThreshold(bigChoice(filters.big))} BTC`, one: bandLabel(flowBand) }}
               panels={{
                 big: bigTape(),
                 one: oneTape(),
@@ -591,9 +703,9 @@ function Overview({
                 ),
               }}
             />
-          </>
+          </div>
         ) : (
-          <PanelGrid layout={layout} onChange={onLayout} render={panel} />
+          layout && <PanelGrid layout={layout} onChange={onLayout} render={panel} />
         )}
       </div>
     </main>

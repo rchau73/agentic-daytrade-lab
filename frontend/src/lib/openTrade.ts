@@ -1,5 +1,5 @@
 import { formatPrice } from "../chart/chartData";
-import type { OpenTradeData, TradeStopData } from "../schema";
+import type { BotOrdersData, OpenTradeData, TradeStopData } from "../schema";
 
 /** The open-trade card's lines (#191): what is open now, apart from what was built.
  *
@@ -29,14 +29,38 @@ export function builtLine(t: OpenTradeData): string {
   return `${t.slices} of ${slices(t.max_slices)}${average}`;
 }
 
-/** "X1 ✓ 15 % at 46,424.0 · X2 resting 20 % at 46,129.5": each step taken, then what rests. */
-export function exitParts(t: OpenTradeData): string[] {
-  if (t.exit_steps.length === 0) return t.exits.map((n) => `X${n}`);
+/** The level each exit step's target rests at, from the bot's resting orders (`bot_orders`):
+ * step 1 → "X5-edge" (merged levels "X1 + X2"). Only the open trade's targets; the runner has no
+ * step. #347: the exit's number is not its level, so the card names both. */
+export function exitLevels(t: OpenTradeData, orders: BotOrdersData | null | undefined): Map<number, string> {
+  const out = new Map<number, string>();
+  if (!orders || orders.trade_id !== t.trade_id) return out;
+  for (const o of orders.orders) {
+    if (o.role !== "target" || o.trade_id !== t.trade_id || o.step === null) continue;
+    const levels = o.levels.filter((l) => l !== "runner");
+    if (levels.length > 0) out.set(o.step, levels.join(" + "));
+  }
+  return out;
+}
+
+/** "Exit 1 ✓ 15 % at 46,424.0 · Exit 2 · X5-edge 48,144.0 · 20 % resting": each step taken, then
+ * what rests, by its number and, when the bot's orders say it, the level it rests at (#347: the
+ * card said "X1 resting" for exit 1 at an X5-edge level, as if it were the EMA 9 level). */
+export function exitParts(t: OpenTradeData, orders: BotOrdersData | null = null): string[] {
+  const levels = exitLevels(t, orders);
+  if (t.exit_steps.length === 0) return t.exits.map((n) => `Exit ${n}`);
   const of = (v: number) => (t.filled > 0 ? `${pct(v, t.filled)} %` : `${usd(v)} USD`);
   const out: string[] = [];
   for (const s of t.exit_steps) {
-    if (s.taken > 0) out.push(`X${s.step} ✓ ${of(s.taken)} at ${formatPrice(s.taken_price)}`);
-    if (s.resting > 0) out.push(`X${s.step} resting ${of(s.resting)} at ${formatPrice(s.resting_price)}`);
+    if (s.taken > 0) out.push(`Exit ${s.step} ✓ ${of(s.taken)} at ${formatPrice(s.taken_price)}`);
+    if (s.resting > 0) {
+      const level = levels.get(s.step);
+      out.push(
+        level
+          ? `Exit ${s.step} · ${level} ${formatPrice(s.resting_price)} · ${of(s.resting)} resting`
+          : `Exit ${s.step} resting ${of(s.resting)} at ${formatPrice(s.resting_price)}`,
+      );
+    }
   }
   return out;
 }

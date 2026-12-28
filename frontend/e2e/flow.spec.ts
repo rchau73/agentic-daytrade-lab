@@ -94,22 +94,40 @@ test("Scenario: phone layout", async ({ page }) => {
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
 });
 
-test("desktop: the DOM is a full-height right column, grouped by 1 to 1000, 5 by default", async ({ page }) => {
+test("phone: the flow tape's tab names the saved band (#358), and follows a change", async ({ page }) => {
+  await page.addInitScript(() => {
+    // once: a reload keeps what the owner chose
+    if (!window.localStorage.getItem("adl.monitor.flowBand.v1")) {
+      window.localStorage.setItem("adl.monitor.flowBand.v1", JSON.stringify({ min: 0.2, max: 2 }));
+    }
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fakeServer(page);
+  await page.goto("/");
+  await expect(page.getByRole("tab", { name: "0.1–1 BTC" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "0.2–2 BTC" }).click();
+  await expect(page.getByTestId("tape-small-title")).toHaveText("T&T · flow 0.2–2 BTC");
+  // the owner widens the band in the tape's header: the tab follows, and it is remembered
+  await page.getByTestId("tape-small-max").selectOption("5");
+  await expect(page.getByRole("tab", { name: "0.2–5 BTC" })).toHaveAttribute("aria-selected", "true");
+  await page.reload();
+  await expect(page.getByRole("tab", { name: "0.2–5 BTC" })).toBeVisible();
+});
+
+test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped by 1 to 1000, 5 by default", async ({ page }) => {
   await open(page, 1600);
   const dom = await box(page, "dom");
+  const thirty = await box(page, "chart-30s");
   const five = await box(page, "chart-5m");
-  const height = await page.evaluate(() => document.documentElement.scrollHeight);
-  // right of the charts and the flow column, from the top of the panels to the bottom (#156: the
-  // top bar spans the page above the panels)
-  expect(dom.x).toBeGreaterThan(five.x + five.width);
-  expect(dom.x + dom.width).toBeGreaterThan(1600 - 20);
-  expect(dom.y).toBeLessThanOrEqual(five.y);
-  expect(dom.y + dom.height).toBeGreaterThan(height - 20);
+  // right of the charts, as tall as the 5 min chart, from the top of the grid
+  expect(dom.x).toBeGreaterThan(thirty.x + thirty.width);
+  expect(Math.abs(dom.y - five.y)).toBeLessThan(2);
+  expect(dom.height).toBeGreaterThan(five.height - 20);
   await expect(page.getByTestId("ladder-row")).toHaveCount(40);
-  // the middle column sits between them
+  // the tapes on the right of it, at the page's edge
   const tape = await box(page, "tape-big");
-  expect(tape.x).toBeGreaterThan(five.x + five.width);
-  expect(tape.x + tape.width).toBeLessThanOrEqual(dom.x);
+  expect(tape.x).toBeGreaterThan(dom.x + dom.width - 1);
+  expect(tape.x + tape.width).toBeGreaterThan(1600 - 20);
 
   // #348: the columns are Bid | Price | Ask | the memory mark, and 5 USD is the default group
   await expect(page.getByTestId("ladder").locator("thead th")).toHaveText(["Bid", "Price", "Ask", "Level memory", /Shadow/]);
@@ -313,7 +331,9 @@ test("a flow band saved that is not valid reads as 0.1 to under 1 BTC", async ({
 test("Scenario: no key", async ({ page }) => {
   // Given no read-only key (the server says the flow is on the 100 ms channels)
   await open(page, 1600);
-  // Then the data-age card says "flow: 100 ms"
+  // Then the Data chip's popover says "flow: 100 ms"
+  await page.getByTestId("chip-data").click();
+  await expect(page.getByTestId("flow-feed")).toBeVisible();
   await expect(page.getByTestId("flow-feed")).toHaveText("flow: 100 ms");
 });
 
@@ -424,4 +444,28 @@ test("Scenario: the ladder recenters near the edge", async ({ page }) => {
   flow.at(-1)!.send(envelope("trade", { trades: [print("edge", 0.2, "buy", 98_648)] }));
   await expect.poll(lastIndex).toBe(2);
   expect(await top()).toBe("98650");
+});
+
+test("the Flow card says whether the entries' gate is met (#347), with the bot's own ratio", async ({ page }) => {
+  // Given the welcome's prints: buy 0.4 + 7.5 BTC, sell 2.0 BTC (every print, as the gate reads)
+  const flow = await open(page, 1600);
+  const gate = page.getByTestId("flow-gate");
+  await expect(gate).toHaveText("Gate 1.2× met · buy");
+  await expect(gate).toHaveAttribute("title", /half-life 15 s/);
+  // When the sellers take over, 1.2× the buyers
+  flow.at(-1)!.send(envelope("trade", { trades: [print("g1", 9.5, "sell")] }));
+  // 11.5 sell against 7.9 buy: about 1.46×
+  await expect(gate).toHaveText("Gate 1.2× met · sell");
+  // and when neither side leads by 1.2×
+  flow.at(-1)!.send(envelope("trade", { trades: [print("g2", 3.0, "buy")] }));
+  await expect(gate).toHaveText("Gate 1.2× not met");
+});
+
+test("no gate line when the gate's settings cannot be read", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page);
+  await page.route("**/api/entry-gate", (route) => route.fulfill({ status: 503, body: "down" }));
+  await page.goto("/");
+  await expect(page.getByTestId("flow-ratio")).toBeVisible();
+  await expect(page.getByTestId("flow-gate")).toHaveCount(0);
 });

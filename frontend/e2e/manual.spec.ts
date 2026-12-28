@@ -131,8 +131,13 @@ test("Scenario: holding Shift previews the order, only the click sends it, and t
       ["stop", false],
     ]);
   }
-  await expect(page.getByTestId("manual-order")).toHaveCount(2);
+  // #347: the toolbar is behind "Manual ▾" on the 30 s chart
+  await page.getByTestId("manual-menu").click();
+  await expect(page.getByTestId("manual-flatten-summary")).toBeVisible();
   await expect(page.getByTestId("manual-flatten-summary")).toHaveText("Flatten: cancel 2 orders");
+  // the manual position and its open orders are on the Performance page
+  await page.getByTestId("nav-performance").click();
+  await expect(page.getByTestId("manual-order")).toHaveCount(2);
 });
 
 test("Scenario: drag a stop, then the X cancels", async ({ page }) => {
@@ -141,8 +146,7 @@ test("Scenario: drag a stop, then the X cancels", async ({ page }) => {
   const stop = (price: number) => order({ label: "adl-r1-m1-1-stop", role: "stop", side: "sell", type: "stop_market", price, entry_label: "adl-r1-m1-1" });
   const entry2 = order({ label: "adl-r1-m1-2", slice: 2, price: 47_040, entry_label: "adl-r1-m1-2" });
   ws.send(state({ trade, orders: [stop(46_960), entry2] }));
-  await expect(page.getByTestId("manual-badge")).toBeVisible();
-  await expect(page.getByTestId("manual-position-slices")).toHaveText("1 of 5");
+  await expect(page.getByTestId("manual-menu-badge")).toBeVisible(); // #347: on "Manual ▾"
   await expect.poll(async () => (await manual(page))?.lines.length).toBe(2);
 
   // When the owner drags the stop line to 46,980 and releases the click
@@ -172,10 +176,16 @@ test("Scenario: drag a stop, then the X cancels", async ({ page }) => {
   await expect.poll(() => posts.length).toBe(2);
   expect(posts[1]).toMatchObject({ path: "/api/manual/cancel", body: { order: "adl-r1-m1-2" } });
   await expect.poll(async () => (await manual(page))?.lines.map((l) => l.label)).toEqual(["adl-r1-m1-1-stop"]);
+  // the manual position, on the Performance page (#347)
+  await page.getByTestId("nav-performance").click();
+  await expect(page.getByTestId("manual-position-slices")).toHaveText("1 of 5");
 });
 
 test("Scenario: disabled while the bot trades; the Auto switch", async ({ page }) => {
   const { ws, posts } = await open(page);
+  // #347: the Auto switch is in the strip's "Auto · mode" popover
+  await expect(page.getByTestId("chip-auto-text")).toContainText("Auto on");
+  await page.getByTestId("chip-auto").click();
   await expect(page.getByTestId("auto-label")).toHaveText("Auto: on");
   await expect(page.getByTestId("auto-toggle")).toHaveAttribute(
     "title",
@@ -194,6 +204,11 @@ test("Scenario: disabled while the bot trades; the Auto switch", async ({ page }
     await expect(page.getByTestId(id)).toBeDisabled();
   }
   await expect(page.getByTestId("auto-label")).toHaveText("Auto: paused, finishing trade 5941000…");
+  // "Manual ▾" is greyed out with its reason beside it
+  await expect(page.getByTestId("manual-menu")).toBeDisabled();
+  await expect(page.getByTestId("manual-menu-reason")).toHaveText("Manual off: the bot has a trade open");
+  // and the bot trade chip says what is open
+  await expect(page.getByTestId("chip-trade-text")).toContainText("Long 1/5 · avg 47,000.0");
   // and Shift + click sends nothing
   const before = posts.length;
   const p = await at30s(page, 47_030);

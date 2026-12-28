@@ -76,7 +76,11 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   expect(first.markers[1]?.tooltip).toBe("E1 · buy 200 USD (0.0020 BTC) at 98,560.0");
   expect(first.stops).toHaveLength(1);
   expect(first.stops[0]?.[0]).toEqual({ time: T, price: 98_500 });
+  // #347: the open trade is in the strip's "Bot trade" chip and its popover
+  await expect(page.getByTestId("chip-trade-text")).toContainText("Long 2/5 · avg 98,560.0");
+  await page.getByTestId("chip-trade").click();
   const tradeCard = page.getByTestId("open-trade");
+  await expect(tradeCard).toBeVisible();
   await expect(tradeCard.getByTestId("open-trade-side")).toContainText("Long");
   // #191: what is open now first, apart from what was built
   await expect(tradeCard.getByTestId("open-trade-open")).toHaveText("400 USD · 100 % of 400 (2 slices)");
@@ -113,7 +117,7 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   expect(drawn.stops[1]?.[0]).toEqual({ time: T + 1800, price: BREAK_EVEN });
   await expect(tradeCard.getByTestId("open-trade-stops")).toHaveText("98,500.0 (140 USD)98,620.0 (200 USD)");
   await expect(tradeCard.getByTestId("open-trade-open")).toHaveText("340 USD · 85 % of 400 (≈1.7 slices)");
-  await expect(tradeCard.getByTestId("open-trade-exits")).toHaveText("X1 ✓ 15 % at 98,640.0X2 resting 20 % at 98,700.0");
+  await expect(tradeCard.getByTestId("open-trade-exits")).toHaveText("Exit 1 ✓ 15 % at 98,640.0Exit 2 resting 20 % at 98,700.0");
 
   // When exit 2 moves every stop to break-even, the lines join at break-even
   ws.send(stops(T + 2400, [BREAK_EVEN]));
@@ -135,6 +139,7 @@ test("Scenario: trade markers and the stop line", async ({ page }) => {
   expect(drawn.stops.every((line) => line.every((p) => p.time <= T + 2400))).toBe(true);
 
   // The "Trades" switch hides the entries and exits, the "Look-to signals" switch the signal
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "Trades", exact: true }).click();
   await expect.poll(async () => (await trades(page))?.markers.map((m) => m.text)).toEqual(["Look to buy"]);
   await page.getByRole("button", { name: "Look-to signals" }).click();
@@ -166,9 +171,12 @@ test("Scenario: no signals on the higher timeframes", async ({ page }) => {
     const drawn = await tradesOn(page, tf);
     expect(drawn?.markers).toEqual([]);
     expect(drawn?.stops).toEqual([]);
+    await page.getByTestId(`tab-${tf}`).click(); // #347: the 5 min chart's tabs
     await expect(page.getByTestId(`chart-${tf}`).getByRole("img", { name: /chart, time in/ })).not.toHaveAccessibleName(/signals/);
   }
+  await page.getByTestId("tab-5m").click();
   // The switches affect only the charts that draw them
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "Look-to signals" }).click();
   await expect.poll(async () => (await tradesOn(page, "5m"))?.markers.map((m) => m.text)).toEqual(["E1", "E2"]);
   expect((await tradesOn(page, "5m"))?.stops).toHaveLength(1); // the stop stays with the trades

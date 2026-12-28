@@ -79,16 +79,39 @@ test("desktop: the 5 min and 30 s charts side by side, the switches remembered",
   const thirty = await box(page, "chart-30s");
   expect(Math.abs(five.y - thirty.y)).toBeLessThan(2);
   expect(thirty.x).toBeGreaterThan(five.x + five.width - 1);
+  // #347: the 15 min and 1 h charts are the 5 min chart's tabs
+  await expect(page.getByTestId("chart-15m")).toBeHidden();
+  await page.getByRole("tab", { name: "15 min" }).click();
   await expect(page.getByTestId("chart-15m")).toBeVisible();
+  await expect(page.getByTestId("chart-5m")).toBeHidden();
+  await page.getByRole("tab", { name: "15 min" }).press("ArrowRight");
+  await expect(page.getByTestId("chart-1h")).toBeVisible();
+  await expect(page.getByRole("tab", { name: "1 h" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "1 h" }).press("ArrowRight");
+  await expect(page.getByTestId("chart-5m")).toBeVisible();
+  // #347: the Show switches are in "Layers ▾"
+  const layers = page.getByTestId("layers");
+  await layers.click();
+  await expect(layers).toHaveAttribute("aria-expanded", "true");
   const swings = page.getByRole("button", { name: "Swings" });
   await expect(swings).toHaveAttribute("aria-pressed", "true");
   await swings.click();
   await page.reload();
+  await page.getByTestId("layers").click();
   await expect(page.getByRole("button", { name: "Swings" })).toHaveAttribute("aria-pressed", "false");
   // EMA 9, SMA 20 and VWAP are always on: no switch (owner, 2026-12-18)
   for (const always of ["EMA 9", "SMA 20", "VWAP"])
     await expect(page.getByRole("button", { name: always, exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Wall ranges" })).toBeVisible(); // #28's
+  // a preset sets every layer at once: "Walls only" keeps the walls, ranges, labels and the flip
+  await page.getByTestId("preset-walls").click();
+  await expect(page.getByTestId("preset-walls")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Swings" })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Wall ranges" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("layers-label")).toHaveText("· Walls only");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Wall ranges" })).toHaveCount(0);
+  await expect(layers).toBeFocused();
 });
 
 test("#325: the flow state chip shows both sides when flat, the evidence on hover", async ({ page }) => {

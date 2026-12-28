@@ -2,22 +2,14 @@
 // 20 px, one layout per desktop width (handoff "Layout"), moved and resized by the owner and
 // remembered on this device (localStorage, a versioned key). The phone keeps its stacked layout.
 // #218: a saved layout is migrated, never thrown away, when a deploy adds, drops or grows a panel.
+// #347 (the owner, 2026-12-28): the Cockpit is the default; its panel set replaced the old one,
+// so a layout saved before it (version 1) is not migrated but gives the Cockpit default.
 //
 // Placement is free: a panel goes exactly where it is put, gaps allowed, and any panel it lands
 // on is pushed down under it (and so on down the page). Nothing floats up by itself, so one
 // arrow key press is always one column or one row.
 
-export type PanelId =
-  | "chart5m"
-  | "chart30s"
-  | "chart15m"
-  | "chart1h"
-  | "range"
-  | "aggression"
-  | "big"
-  | "small"
-  | "dom"
-  | "manual";
+export type PanelId = "chart5m" | "chart30s" | "flow" | "dom" | "big" | "small";
 
 export interface PanelDef {
   id: PanelId;
@@ -28,20 +20,23 @@ export interface PanelDef {
   minH: number;
 }
 
+/** #347: the Cockpit's panels. The 5 min chart shows the 15 min and 1 h as its tabs; the day's
+ * range and the aggression meter are in the Flow card; the manual position is on Performance. */
 export const PANELS: readonly PanelDef[] = [
   { id: "chart5m", name: "5 min chart", minW: 4, minH: 8 },
   { id: "chart30s", name: "30 s chart", minW: 4, minH: 8 },
-  { id: "chart15m", name: "15 min chart", minW: 4, minH: 6 },
-  { id: "chart1h", name: "1 h chart", minW: 4, minH: 6 },
-  { id: "range", name: "Day's range and open trade", minW: 3, minH: 4 },
-  { id: "aggression", name: "Aggression", minW: 3, minH: 3 },
-  { id: "big", name: "Big players", minW: 3, minH: 6 },
-  { id: "small", name: "Times & Trades", minW: 3, minH: 6 },
-  // #182: the Shadow lane takes 40 % of the ladder, so the DOM needs 5 columns.
-  { id: "dom", name: "DOM", minW: 5, minH: 8 },
-  // #270: the manual position and open orders, beside the charts
-  { id: "manual", name: "Manual position and orders", minW: 3, minH: 6 },
+  { id: "flow", name: "Flow card", minW: 3, minH: 4 },
+  // #347: the DOM's default is the Cockpit's narrow column (~176 px). The ladder is fixed to its
+  // panel's width (its cells truncate, the full words in their title); resized to 2 columns, the
+  // Shadow lane shows glyphs only, as on a phone.
+  { id: "dom", name: "DOM", minW: 2, minH: 8 },
+  { id: "big", name: "Big players", minW: 2, minH: 6 },
+  { id: "small", name: "Times & Trades", minW: 2, minH: 6 },
 ];
+
+/** Under this many columns the DOM's Shadow lane shows glyphs only (#182 sized its words for 5;
+ * the Cockpit's default, 3, truncates them). */
+export const LANE_WORDS_COLS = 3;
 
 const BY_ID = new Map(PANELS.map((p) => [p.id, p]));
 
@@ -66,7 +61,7 @@ export interface Item {
 
 export type Layout = readonly Item[];
 
-/** The desktop widths of the handoff: 768–1199 px, 1200–1599 px and from 1600 px. */
+/** The desktop widths: 768–1279 px (the Cockpit's columns wrap), 1280–1599 px and from 1600 px. */
 export type Breakpoint = "md" | "xl" | "3xl";
 export const BREAKPOINTS: readonly Breakpoint[] = ["md", "xl", "3xl"];
 
@@ -74,45 +69,36 @@ export type Layouts = Record<Breakpoint, Layout>;
 
 const item = (id: PanelId, x: number, y: number, w: number, h: number): Item => ({ id, x, y, w, h });
 
-/** The handoff's layouts, as before #156: the 5 min and 30 s charts side by side, the 15 min
- * and 1 h under them; from 1600 px the flow column and the full-height DOM on the right, from
- * 1200 px the DOM on the right and the flow under the charts, below that everything stacked. */
+/** The Cockpit (#347, option A, approved 2026-12-28): col 1 the 5 min chart (15 min and 1 h as
+ * its tabs; the rows under it are left for the macro panes, #350), col 2 the 30 s chart over the
+ * Flow card, col 3 the DOM, col 4 the two Times & Trades panels. On 24 columns the design's
+ * ~176 px DOM and ~212 px tapes are the nearest whole columns: from 1600 px 3 + 3 (about 189 +
+ * 189 px at 1600, 229 at 1920), 1280–1599 px 3 + 4 (about 160 + 216 px at 1366, 169 + 228 at
+ * 1440). Under 1280 px the columns wrap: the charts side by side, the DOM and the tapes below. */
 const DEFAULTS: Layouts = {
   "3xl": [
-    item("chart5m", 0, 0, 7, 19),
-    item("chart30s", 7, 0, 7, 19),
-    item("chart15m", 0, 19, 7, 11),
-    item("chart1h", 7, 19, 7, 11),
-    item("range", 14, 0, 5, 10),
-    item("aggression", 14, 10, 5, 5),
-    item("big", 14, 15, 5, 15),
-    item("small", 14, 30, 5, 26),
-    item("dom", 19, 0, 5, 56),
-    item("manual", 0, 30, 14, 12),
+    item("chart5m", 0, 0, 10, 27),
+    item("chart30s", 10, 0, 8, 17),
+    item("flow", 10, 17, 8, 10),
+    item("dom", 18, 0, 3, 27),
+    item("big", 21, 0, 3, 12),
+    item("small", 21, 12, 3, 15),
   ],
   xl: [
-    item("chart5m", 0, 0, 9, 19),
-    item("chart30s", 9, 0, 9, 19),
-    item("chart15m", 0, 19, 9, 11),
-    item("chart1h", 9, 19, 9, 11),
-    item("range", 0, 30, 9, 10),
-    item("aggression", 0, 40, 9, 5),
-    item("big", 0, 45, 9, 15),
-    item("small", 9, 30, 9, 20),
-    item("dom", 18, 0, 6, 60),
-    item("manual", 9, 50, 9, 10),
+    item("chart5m", 0, 0, 10, 27),
+    item("chart30s", 10, 0, 7, 17),
+    item("flow", 10, 17, 7, 10),
+    item("dom", 17, 0, 3, 27),
+    item("big", 20, 0, 4, 12),
+    item("small", 20, 12, 4, 15),
   ],
   md: [
-    item("chart5m", 0, 0, 12, 19),
-    item("chart30s", 12, 0, 12, 19),
-    item("chart15m", 0, 19, 12, 11),
-    item("chart1h", 12, 19, 12, 11),
-    item("range", 0, 30, 12, 10),
-    item("aggression", 0, 40, 12, 5),
-    item("big", 0, 45, 12, 15),
-    item("small", 12, 30, 12, 26),
-    item("dom", 0, 60, 24, 34),
-    item("manual", 0, 94, 24, 12),
+    item("chart5m", 0, 0, 12, 24),
+    item("chart30s", 12, 0, 12, 15),
+    item("flow", 12, 15, 12, 9),
+    item("dom", 0, 24, 12, 26),
+    item("big", 12, 24, 12, 12),
+    item("small", 12, 36, 12, 14),
   ],
 };
 
@@ -123,7 +109,7 @@ export function defaultLayouts(): Layouts {
 /** The layout for a window width; null on a phone (< 768 px), which keeps its stacked layout. */
 export function breakpointOf(width: number): Breakpoint | null {
   if (width >= 1600) return "3xl";
-  if (width >= 1200) return "xl";
+  if (width >= 1280) return "xl";
   if (width >= 768) return "md";
   return null;
 }
@@ -196,10 +182,12 @@ export function describe(i: Item): string {
 
 // --- Saving ---------------------------------------------------------------------------------
 
-/** The key carries the format's version. #218: a saved layout of this or an older version is
- * migrated (`parseLayout`), never thrown away; only an unreadable one gives the default. */
+/** The key carries the format's version. #218: a saved layout of this version or a newer one is
+ * migrated (`parseLayout`), never thrown away; only an unreadable one gives the default.
+ * #347: version 2, the Cockpit's panels. A version 1 save (the panels before the Cockpit: four
+ * charts, the range, the aggression and the manual panels) gives the Cockpit default. */
 export const STORAGE_KEY = "adl.monitor.layout.v1";
-const VERSION = 1;
+export const VERSION = 2;
 
 const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
 
@@ -248,9 +236,9 @@ export function loadLayouts(storage: Pick<Storage, "getItem"> | undefined): Layo
   }
   if (typeof saved !== "object" || saved === null) return out;
   const { version, layouts } = saved as { version?: unknown; layouts?: unknown };
-  // Any version up to this one is migrated; a newer one (a rolled-back deploy) too, as far as
-  // its panels are understood.
-  if (!isInt(version) || typeof layouts !== "object" || layouts === null) return out;
+  // This version is migrated; a newer one (a rolled-back deploy) too, as far as its panels are
+  // understood. An older one is another panel set (#347): the default.
+  if (!isInt(version) || version < VERSION || typeof layouts !== "object" || layouts === null) return out;
   for (const bp of BREAKPOINTS) {
     const parsed = parseLayout((layouts as Record<string, unknown>)[bp], out[bp]);
     if (parsed) out[bp] = parsed;

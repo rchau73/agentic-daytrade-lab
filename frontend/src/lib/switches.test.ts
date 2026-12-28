@@ -34,7 +34,7 @@ describe("the Show switches", () => {
       "Swings",
       "Look-to signals",
       "Trades",
-      "Shadow",
+      "Defended levels · shadow", // #347: a layer of the Layers menu
       "My cases", // #203
       "Volume profile", // #247
     ]);

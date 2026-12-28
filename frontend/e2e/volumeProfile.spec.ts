@@ -68,6 +68,7 @@ test("Scenario: the 5 min and 30 s charts draw the anchored volume profile, one 
   await expect.poll(() => anchor(page, "30s")).toBe("left");
 
   // the switch hides it, and the choice is remembered across a reload
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   const toggle = page.getByRole("button", { name: "Volume profile" });
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click();
@@ -79,6 +80,7 @@ test("Scenario: the 5 min and 30 s charts draw the anchored volume profile, one 
   await page.reload();
   await expect(page.getByTestId("close-5m")).not.toHaveText("–");
   await expect(page.getByTestId("close-30s")).not.toHaveText("–");
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await expect(page.getByRole("button", { name: "Volume profile" })).toHaveAttribute("aria-pressed", "false");
   expect((await drawn(page))?.bars).toEqual([]);
   expect((await drawn(page, "30s"))?.bars).toEqual([]);

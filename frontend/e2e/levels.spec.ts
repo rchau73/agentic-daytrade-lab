@@ -70,20 +70,43 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
   expect(bars.length).toBeGreaterThan(3);
   // Then the candles are drawn over them: where a candle's body crosses the σ line and the band,
   // the pixel is the candle's own colour, not a blend
-  for (const c of bars) {
-    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
-    expect(near(await pixel(page, "5m", p.x, p.y), UP), `the candle of ${c.start}`).toBe(true);
-  }
+  // (every pixel of a list from one screenshot: one screenshot a pixel timed out at #347's size)
+  const SIDES = [[0, 0], [2, 0], [-2, 0], [2, -1], [2, 1], [-2, -1], [-2, 1]] as const;
+  const samples = (times: number[]) =>
+    page.evaluate(
+      ([times, price, sides]) => {
+        const chart = window.__adlCharts?.["5m"];
+        if (!chart) return times.map(() => null);
+        const at = times.map((t) => chart.point(t, price));
+        const wanted = at.flatMap((p) => (p ? sides.map(([dx, dy]) => [p.x + dx, p.y + dy] as const) : []));
+        const read = chart.pixels(wanted);
+        let next = 0;
+        return at.map((p) => (p ? sides.map(() => read[next++]!) : null));
+      },
+      [times, level, SIDES] as const,
+    );
+  const onBars = await samples(bars.map((c) => Date.parse(c.start) / 1000));
+  bars.forEach((c, i) => {
+    const read = onBars[i];
+    expect(read, `the candle of ${c.start}: on the chart`).not.toBeNull();
+    expect(near(read![0]!, UP), `the candle of ${c.start}`).toBe(true);
+  });
   // and where no candle reaches the line, the σ line is drawn there (purple over the band)
   const below = history("5m").candles.filter(
     (c) => c.high < level - 3 && Date.parse(c.start) / 1000 > NOW - 6 * 3600,
   );
   expect(below.length).toBeGreaterThan(3);
-  for (const c of below) {
-    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
-    const [r, g, b] = await pixel(page, "5m", p.x + 2, p.y); // beside the time axis' grid lines
-    expect(r! > 50 && b! > g!, `the σ line over ${c.start}: ${[r, g, b]}`).toBe(true);
-  }
+  const onLine = await samples(below.map((c) => Date.parse(c.start) / 1000));
+  below.forEach((c, i) => {
+    const read = onLine[i];
+    expect(read, `the σ line over ${c.start}: on the chart`).not.toBeNull();
+    // beside the time axis' grid lines, across the 2 px line: at this chart's size (#347's grid) a
+    // grid line (`line`, 1 px) can fall on one side of the point, or on the level's price when the
+    // scale's ticks meet it (as the late σ test below reads it)
+    const sides = read!.slice(1);
+    const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
+    expect(purple, `the σ line over ${c.start}: ${sides.map(String).join(" / ")}`).toBe(true);
+  });
 });
 
 test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
@@ -97,8 +120,16 @@ test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
   // between two bars (off the vertical grid lines), in the newest walls row
   const band = LEVELS.walls.at(-1)!.call[0]!;
   const price = band.high - 20;
+  // #347: the 15 min and 1 h charts are the 5 min chart's tabs: the one sampled is shown
   const sample = async (tf: Timeframe) => {
     const last = Date.parse(history(tf).candles.at(-1)!.start) / 1000;
+    if (tf !== "30s") {
+      await page.getByTestId(`tab-${tf}`).click();
+      // shown now: wait for the chart to take its size
+      await expect
+        .poll(() => page.evaluate(([n, t, v]) => window.__adlCharts?.[n]?.point(t, v) ?? null, [tf, last - STEP[tf] / 2, price] as const))
+        .not.toBeNull();
+    }
     const p = await point(page, tf, last - STEP[tf] / 2, price);
     return pixel(page, tf, p.x, p.y);
   };
@@ -108,6 +139,7 @@ test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {
     expect(near(before[tf], BG), `${tf}: the band is drawn (${before[tf]})`).toBe(false);
   }
   // When the owner turns off "Wall ranges"
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "Wall ranges" }).click();
   await expect(page.getByRole("button", { name: "Wall ranges" })).toHaveAttribute("aria-pressed", "false");
   // Then the gray bands and their edges disappear on every chart and the wall lines stay
@@ -167,14 +199,14 @@ test("State: no σ today", async ({ page }) => {
   await expect(page.getByTestId("no-walls-banner")).toHaveCount(0);
 });
 
-test("the day's range card with σ", async ({ page }) => {
+test("the day's range line with σ (#347: one line of the Flow card)", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await fakeServer(page);
   await page.goto("/?test"); // ?test: the chart's test hook
   const card = page.getByTestId("day-range").locator("visible=true");
-  await expect(card).toContainText("1σ20 USD");
-  await expect(card).toContainText("68 %98,580.0 – 98,620.0");
-  await expect(card).toContainText("95 %98,560.0 – 98,640.0");
+  await expect(card).toContainText("1σ 20 USD");
+  await expect(card).toContainText("68 % 98,580.0 – 98,620.0");
+  await expect(card).toContainText("95 % 98,560.0 – 98,640.0");
   await expect(card).toContainText("from the open");
 });
 
@@ -200,6 +232,7 @@ test("Scenario: a far wall does not squash the candles", async ({ page }) => {
     .poll(() => page.evaluate(() => window.__adlCharts?.["5m"]?.edges() ?? []))
     .toEqual(["▲ Call 1 · 60,000 · +34.5 %", "▼ Put 1 · 40,000 · −10.3 %"]);
   // a far wall still draws when in view; with "Call/put walls" off, no edge marker
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await page.getByRole("button", { name: "Call/put walls" }).click();
   await expect.poll(() => page.evaluate(() => window.__adlCharts?.["5m"]?.edges() ?? [])).toEqual([]);
 });
@@ -265,6 +298,7 @@ test("Scenario: the open % levels on the chart (#157)", async ({ page }) => {
   const pctTags = async (tf: Timeframe) =>
     ((await drawn(page, tf))?.tags ?? []).filter((t) => t.text.endsWith(" %")).map((t) => `${t.text} ${t.price}`);
   // Off by default
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   const button = page.getByRole("button", { name: "Open % levels" });
   await expect(button).toHaveAttribute("aria-pressed", "false");
   expect(await pctTags("5m")).toEqual([]);
@@ -285,6 +319,7 @@ test("Scenario: the open % levels on the chart (#157)", async ({ page }) => {
   for (const tf of tfs) await expect.poll(() => pctTags(tf), { message: tf }).toEqual(expected);
   // and the choice is remembered on the device
   await page.reload();
+  await page.getByTestId("layers").click(); // #347: the switches are in "Layers ▾"
   await expect(page.getByRole("button", { name: "Open % levels" })).toHaveAttribute("aria-pressed", "true");
 });
 

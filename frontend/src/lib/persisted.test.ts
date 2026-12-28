@@ -1,6 +1,7 @@
 // #218: every choice the Overview remembers on this device still loads after a deploy. The
-// storage below is what the release before #218 wrote (the DOM 4 columns wide, before #182, the
-// switches before "My cases" and "Shadow", the tapes and flow settings): nothing is wiped.
+// storage below is what the release before #218 wrote (the switches before "My cases" and
+// "Shadow", the tapes and flow settings): nothing is wiped, but for the panel layout (#347: the
+// Cockpit's panel set replaced the old one, so the old layout gives the Cockpit default).
 import { describe, expect, it } from "vitest";
 import { FLOW_SETTINGS_KEY, loadFlowSettings } from "./flowSettings";
 import { defaultLayouts, loadLayouts, STORAGE_KEY as LAYOUT_KEY } from "./layout";
@@ -31,17 +32,8 @@ const previous: Record<string, string> = {
 const storage = { getItem: (k: string) => previous[k] ?? null };
 
 describe("a saved state from the previous format still loads (#218)", () => {
-  it("keeps the layout, growing the DOM to its new minimum and adding the new panel", () => {
-    const layout = loadLayouts(storage)["3xl"];
-    const at = (id: string) => layout.find((i) => i.id === id);
-    expect(at("dom")).toMatchObject({ x: 0, y: 0, w: 5, h: 50 }); // grown from 4 to 5 columns
-    // the chart the wider DOM now covers keeps its size and goes down under it, as a move pushes
-    expect(at("chart5m")).toEqual({ id: "chart5m", x: 4, y: 50, w: 8, h: 20 });
-    expect(at("chart30s")).toEqual({ id: "chart30s", x: 12, y: 0, w: 7, h: 19 }); // the others stay
-    expect(at("range")).toEqual({ id: "range", x: 19, y: 0, w: 5, h: 10 });
-    // the panel the save did not have: its default columns, under the owner's panel there
-    expect(at("aggression")).toEqual({ id: "aggression", x: 14, y: 30, w: 5, h: 5 });
-    expect(loadLayouts(storage).xl).toEqual(defaultLayouts().xl); // a width never arranged
+  it("opens the Cockpit for a layout of the panels before it (#347), without breaking", () => {
+    expect(loadLayouts(storage)).toEqual(defaultLayouts());
   });
 
   it("keeps the switches, tapes and flow settings, new ones at their defaults", () => {

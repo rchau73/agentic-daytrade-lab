@@ -114,6 +114,7 @@ def render() -> str:
         *schema.FLOW_STATE_EXPORTED,
         *schema.REPLAY_EXPORTED,
         *schema.LEVEL_MEMORY_EXPORTED,
+        *schema.ENTRY_GATE_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")
