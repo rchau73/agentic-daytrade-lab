@@ -6,6 +6,9 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `event`        | when                                                                     |
 |----------------|--------------------------------------------------------------------------|
 | `bot`          | started, took over a trade, refused to start, stopped or started by the owner |
+|                | (#393: the start's `reconciled`: the exchange's `position`, the open      |
+|                | `orders`, the `fills` replayed, the stops `sent`, `fills_while_down`,     |
+|                | `stops_moved`, `down_since` and `down_s`)                                |
 | `trade`        | a look-to decision opens a trade: its number, the run, side and range    |
 |                | (and since #154 its zone and the stop's edge)                            |
 | `exit order`   | just BEFORE an exit order is sent: its label and the slices it closes; a |
@@ -14,7 +17,9 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 | `exit state`   | the exits' ladder after a decision (steps taken, base, levels used)      |
 | `fill`         | a fill of the bot's orders, as the order client linked it: the price it  |
 |                | touched and the exchange's time (`fill_time`); since #215 the exchange's |
-|                | `fee` (in `fee_currency`, the coin), and `liquidity` (M maker, T taker)  |
+|                | `fee` (in `fee_currency`, the coin), and `liquidity` (M maker, T taker); |
+|                | `while_down` (#393) when a restart found it on the exchange, not in the  |
+|                | journal                                                                  |
 | `mark`         | what the monitor draws: signal, entry, exit or stop (`trade_event`)      |
 |                | a signal's, entry's and exit's `evidence` (#154, `evidence.py`): the 5 m |
 |                | levels and swings, the flow gate, B, the slice, the drawdown left        |
@@ -99,6 +104,7 @@ status` and `adl-guard` both call it (#135), and it says which journal it read, 
 stores) set the commands' defaults there, so `docker exec <bot> adl-bot status` reads the right one.
 """
 
+import contextlib
 import json
 import os
 from collections.abc import Iterator
@@ -139,6 +145,8 @@ STOP_SUFFIX = "-stop"
 TEST_MODE: Final = "test"
 """The `mode` of every line of a test trade (#227); counted trades' lines carry none."""
 RESUME_DAYS = 7
+TAIL_BYTES = 64 * 1024
+"""How much of a day file's end `last_time` reads: many lines, never the whole day."""
 """How many days back a restart looks for the open trade's first line."""
 DATA_ROOT_ENV = "ADL_DATA_ROOT"
 JOURNAL_ROOT_ENV = "ADL_JOURNAL_ROOT"
@@ -226,6 +234,23 @@ class BotJournal:
                 if isinstance(record, dict):
                     yield record
 
+    def last_time(self, now: datetime, days: int = RESUME_DAYS) -> datetime | None:
+        """When the bot was last heard of (#393): the latest `time` of the newest day file's
+        last whole lines, read from its end (`TAIL_BYTES`), never the whole history. None with
+        no journal in `days`."""
+        today = now.astimezone(UTC).date()
+        for back in range(days + 1):
+            path = self.path(today - timedelta(days=back))
+            if not path.exists():
+                continue
+            times = []
+            for record in _tail(path):
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    times.append(parse_time(str(record["time"])))
+            if times:
+                return max(times)
+        return None
+
     def open_trade(self, now: datetime, days: int = RESUME_DAYS) -> "JournaledTrade | None":
         """The trade the journal opened and never closed, as the journal knows it, or None."""
         today = now.astimezone(UTC).date()
@@ -265,6 +290,26 @@ class BotJournal:
         return watch if isinstance(watch, dict) else None
 
 
+def _tail(path: Path) -> list[dict[str, Any]]:
+    """The whole JSON lines in the last `TAIL_BYTES` of a journal file (a cut first or last line
+    left out)."""
+    with path.open("rb") as raw:
+        size = raw.seek(0, os.SEEK_END)
+        start = max(size - TAIL_BYTES, 0)
+        raw.seek(start)
+        text = raw.read().decode("utf-8", errors="replace")
+    lines = text.splitlines()
+    if start > 0 and lines:
+        lines = lines[1:]  # it may start mid-line
+    out = []
+    for line in lines:
+        with contextlib.suppress(json.JSONDecodeError):
+            record = json.loads(line)
+            if isinstance(record, dict):
+                out.append(record)
+    return out
+
+
 @dataclass
 class JournaledSlice:
     number: int
@@ -274,8 +319,11 @@ class JournaledSlice:
     amount: float
     placed_at: datetime
     extra: bool = False
-    """A slice placed outside the build, with its own stop: a breakout add (#210) or a pullback
-    slice (#222). A restart never makes it the build's working stop."""
+    """A slice placed outside the build, with its own stop: a breakout add (#210), a pullback
+    slice (#222) or a re-entry (#262). A restart never makes it the build's working stop."""
+    reentry: bool = False
+    """A re-entry (#262): it keeps its own stop, out of the break-even moves (`own_stops`), even
+    when the bot died before the `exit state` line that says so (#393)."""
     closed: bool = False
     """#398: a `cancelled` or `refused` line closed it (a replaced slice has none)."""
 
@@ -303,6 +351,10 @@ class JournaledTrade:
     slices: dict[int, JournaledSlice] = field(default_factory=dict)
     stops: dict[str, float] = field(default_factory=dict)
     """Entry label -> the stop the journal last gave it."""
+    stop_moves: dict[str, tuple[float | None, float]] = field(default_factory=dict)
+    """Entry label -> its stop's last move the journal wrote before sending it (#393): (from,
+    to), from the exits' break-even moves and the owner's moves of a taken-over trade (`from`
+    None when the line has none). A restart finishes a move the exchange never got."""
     trade_stop: float | None = None
     filled: float = 0.0
     """USD filled by the entries' slices (their `filled` lines)."""
@@ -367,7 +419,8 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
             float(record["stop"]),
             float(record["amount"]),
             parse_time(record["time"]),
-            bool(record.get("pullback") or record.get("breakout_add")),
+            bool(record.get("pullback") or record.get("breakout_add") or record.get("reentry")),
+            bool(record.get("reentry")),
         )
         trade.stops[trade.label(n)] = float(record["stop"])
     elif event == "moved" and record.get("slice") in trade.slices:  # the working stop (#129)
@@ -378,6 +431,7 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.stops[trade.label(moved.number)] = moved.stop
     elif event == "stop" and "old" in record:  # an exit's stop move
         trade.stops[str(record["label"])] = float(record["new"])
+        trade.stop_moves[str(record["label"])] = (float(record["old"]), float(record["new"]))
     elif event == "stop" and "trigger" in record:  # an exchange-side stop the entries saw
         trade.stops[str(record["label"]).removesuffix(STOP_SUFFIX)] = float(record["trigger"])
     elif event == "stop" and "stop" in record:  # the trade's stop level moved (entries)
@@ -415,7 +469,13 @@ def _read(trades: dict[int, JournaledTrade], record: dict[str, Any]) -> None:
         trade.taken_over = record
     elif event == TAKEOVER and record.get("action") == "move" and record.get("role") == "stop":
         for label in record.get("labels") or ():  # the owner moved its stops (PRD E9)
-            trade.stops[str(label).removesuffix(STOP_SUFFIX)] = float(record["price"])
+            entry = str(label).removesuffix(STOP_SUFFIX)
+            trade.stops[entry] = float(record["price"])
+            old = record.get("old")
+            trade.stop_moves[entry] = (
+                float(old) if isinstance(old, int | float) else None,
+                float(record["price"]),
+            )
 
 
 @dataclass(frozen=True)

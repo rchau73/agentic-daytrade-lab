@@ -34,8 +34,10 @@ back):
 
 **A restart** takes the bot path back from its last line (today's or yesterday's, read once when
 the taken-over trade is seen again) and writes a `shadow update` with `resumed`. A trade taken
-over before a restart with no bot-path line yet has no bot path: the position at the takeover is
-not known any more, and a path from the owner's stops would not be the bot's (a warning).
+over before a restart with no bot-path line yet starts its bot path from the position the
+restart rebuilt (#393: the slices with the stops the `takeover` line shows, when nothing filled
+since); with fills since, that position is not known any more, and a path from the owner's stops
+would not be the bot's: no bot path (a warning).
 """
 
 import logging

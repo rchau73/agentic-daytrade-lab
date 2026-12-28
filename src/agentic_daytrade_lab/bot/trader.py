@@ -185,6 +185,18 @@ still resting keeps working (#129): the next flow second reads the gate again, t
 moves it. With nothing working, the next close places the next slice. A journaled trade the
 exchange shows flat with no order resting (its stops filled while the bot was down) is closed at
 start, "closed on the exchange, reconciled" (#175).
+
+**Crash safety (#393, `tests/test_crash_restart.py`).** A kill at any point (an order sent and
+its answer lost, fills while down) resumes the same way: the resting orders are linked by label
+first and only then is each slice's stop decided from what the exchange holds (a stop an exit
+freed while down is cancelled, a moved one kept where it rests); a stop move the journal wrote
+and the exchange never got (a break-even move cut between two slices) is finished
+(`_finish_stop_moves`); a re-entry stays out of the build and keeps its own stop; the fills the
+journal did not hold are written at start with `while_down`, then the card; a taken-over trade
+gets back the position it had at the takeover when nothing filled since, so its bot path can
+start. The start line's `reconciled` says what was found and done: the exchange's position, the
+open orders, the fills replayed, the stops sent, the moves finished, and since when the bot was
+down (`down_since`, `down_s`: the journal's last line before the start).
 """
 
 import contextlib
@@ -482,6 +494,9 @@ class Bot:
         self.ledger = LedgerReader(journal.root, stores.asset)
         self.test_ledger: ModeLedger | None = None
         """The test trades' fills, reread with the balance: what the counted P&L leaves out."""
+        self.down_fills: set[str] = set()
+        """The account's trades a restart replayed that the journal did not hold (#393): their
+        `fill` lines say `while_down`."""
         self.late_journaled: set[str] = set()
         """The entries sent as a limit after a passed trigger whose line is written (#216)."""
         self.trade: OpenTrade | None = None
@@ -556,6 +571,7 @@ class Bot:
         Raises `StartupRefused` (from the order client) when the account holds anything the
         journal does not name; the refusal is journaled first.
         """
+        down_since = self.journal.last_time(now)  # #393: the last line before this start
         journaled = self.journal.open_trade(now)
         manual = manual_journaled(self.journal, now)  # #269: an open manual trade
         try:
@@ -582,14 +598,22 @@ class Bot:
         self.last_30s = last.end if last else bucket_start(now, THIRTY_S)
         if manual is not None:
             self.manual.restore(manual)
+        moved: list[str] = []
         if journaled is not None:
             await self._restore(journaled, now)
+            self.down_fills = {f.trade_id for f in self.client.state.fills} - journaled.fills
+            self._takeover_position(journaled)
+            moved = await self._finish_stop_moves(journaled)
             self.market = self._market(now)
             managed = self._managed()
             if managed is not None and last is not None:
                 self._aim(managed, last.close, now)
             await self._rest_exits(now)  # the resting exits match by label: none placed twice
             await self._reconcile_on_start(journaled, now)
+            if self.trade is not None:  # the fills and the card as the exchange holds them (#393)
+                self._journal_fills(self.trade, now)
+                self._journal_stops(self.trade, now)
+                self._journal_card(self.trade, now)
         self.journal.write(
             now,
             bj.BOT,
@@ -610,8 +634,78 @@ class Bot:
                 if self.trade is None
                 else f"took over trade {journaled.trade} from the journal and the exchange"
             ),
+            reconciled=self._reconciled(down_since, moved, now),
         )
         await self._read_account(now)
+
+    def _reconciled(
+        self, down_since: datetime | None, moved: list[str], now: datetime
+    ) -> dict[str, Any]:
+        """The start line's `reconciled` (#393): what the order client read on the exchange and
+        did (`Reconciliation`), the stop moves finished, and how long the bot was down (from
+        the journal's last line before this start)."""
+        found = self.client.reconciliation
+        record = (
+            found.record()
+            if found is not None
+            else {"position": self.client.state.position, "orders": [], "fills": [], "sent": []}
+        )
+        return {
+            **record,
+            "fills_while_down": sorted(self.down_fills),
+            "stops_moved": moved,
+            "down_since": down_since,
+            "down_s": None if down_since is None else round((now - down_since).total_seconds(), 1),
+        }
+
+    def _takeover_position(self, journaled: JournaledTrade) -> None:
+        """A trade taken over before the restart gets back the position the bot held at the
+        takeover (#393), so the bot-path shadow can still start when the bot died before its
+        first line: the slices as they are now, each with the stop the `takeover` line's orders
+        show. Only when nothing filled since: the open USD is the line's `open` and no fill
+        was replayed; otherwise it stays unknown (None) and there is no bot path."""
+        trade = self.trade
+        record = journaled.taken_over
+        if trade is None or trade.taken_over is None or record is None:
+            return
+        position = self.position()
+        open_at = record.get("open")
+        if position is None or self.down_fills or not isinstance(open_at, int | float):
+            return
+        if abs(position.size - float(open_at)) > EPSILON:
+            return
+        stops = {
+            str(o.get("label", "")).removesuffix(bj.STOP_SUFFIX): float(o["price"])
+            for o in record.get("orders") or ()
+            if isinstance(o, dict) and o.get("role") == "stop" and o.get("price") is not None
+        }
+        slices = tuple(replace(s, stop=stops.get(s.label, s.stop)) for s in position.slices)
+        trade.taken_over = replace(trade.taken_over, position=replace(position, slices=slices))
+
+    async def _finish_stop_moves(self, journaled: JournaledTrade) -> list[str]:
+        """A stop move the journal wrote and the exchange never got (#393): the bot died between
+        the line and the edit, or between two slices' edits of one break-even move. A stop still
+        resting where the move started (or anywhere but its target, for a move with no known
+        start) is moved now; one resting elsewhere was moved since and stays. Returns the entry
+        labels moved."""
+        state = self.client.state
+        moved = []
+        for label, (old, new) in sorted(journaled.stop_moves.items()):
+            entry = state.entries.get(label)
+            stop = None if entry is None else entry.stop
+            if stop is None or not stop.resting or stop.exchange_trigger is None:
+                continue
+            at = stop.exchange_trigger
+            if abs(at - new) <= EPSILON or (old is not None and abs(at - old) > EPSILON):
+                continue
+            log.warning("restart: stop %s rests at %g, the journal moved it to %g", label, at, new)
+            try:
+                await self.client.move_stop(label, new)
+            except ERRORS as error:
+                log.error("restart: stop %s not moved to %g: %s", label, new, error)
+                continue
+            moved.append(label)
+        return moved
 
     async def _reconcile_on_start(self, journaled: JournaledTrade, now: datetime) -> None:
         """The journal's open trade, flat on the exchange with no order resting, is closed (#175).
@@ -688,12 +782,16 @@ class Bot:
             # filled slices' stops rest
             fixed_stop=journaled.initial_stop or journaled.trade_stop,
         )
+        meta = ExitMeta.from_journal(journaled.exit_state)
+        reentered = frozenset(labels[n] for n, js in journaled.slices.items() if js.reentry)
+        if not reentered <= meta.own_stops:  # #393: died before the `exit state` line
+            meta = replace(meta, own_stops=meta.own_stops | reentered)
         self.trade = OpenTrade(
             trade=journaled.trade,
             run=journaled.run,
             direction=journaled.direction,
             build=build,
-            meta=ExitMeta.from_journal(journaled.exit_state),
+            meta=meta,
             exit_steps={label: step for label, (step, _) in journaled.exits.items()},
             exit_levels=dict(journaled.exit_levels),
             entry_marks=dict(journaled.entry_marks),
@@ -2674,6 +2772,7 @@ class Bot:
             fee=fill.fee,
             fee_currency=fill.fee_currency,
             liquidity=fill.liquidity,
+            **({"while_down": True} if fill.trade_id in self.down_fills else {}),
         )
         self._mark_fill(trade, fill, at, now)
 
