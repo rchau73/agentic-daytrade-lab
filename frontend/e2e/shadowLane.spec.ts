@@ -111,8 +111,8 @@ test("Scenario: a defended support on the DOM, absorption and the delta turn on 
     envelope("trade", {
       trades: [
         print("t25", 0.5, "buy", 98_630, Date.parse(at("13:59:25"))),
-        print("t15", 2, "sell", 98_612, Date.parse(at("13:59:15"))),
-        print("t10", 1, "sell", 98_700, Date.parse(at("13:59:10"))),
+        print("t15", 0.6, "sell", 98_612, Date.parse(at("13:59:15"))),
+        print("t10", 0.7, "sell", 98_700, Date.parse(at("13:59:10"))),
       ],
     }),
   );
@@ -120,12 +120,13 @@ test("Scenario: a defended support on the DOM, absorption and the delta turn on 
   await expect(tape.locator("thead th").first()).toHaveText("S");
   await expect(tape.locator("tr:has([data-absorbed])")).toHaveCount(1);
   await expect(tape.locator("tr:has([data-absorbed])")).toContainText("98,612.0");
-  // and the delta turn is a line between the prints at 13:59:30 − 10 s
+  // and the delta turn is a line between the prints at 13:59:30 − 10 s (#349: the flow tape
+  // holds the orders of 0.1 to 1 BTC, the welcome's 0.4 on top)
   const rows = tape.locator("tbody tr");
-  await expect(rows.nth(4)).toHaveAttribute("data-testid", "tape-turn");
-  await expect(rows.nth(4)).toHaveText("↺ Delta turned at 10:59:20: sellers 96k USD, then buyers 41k USD in the last 10 s");
-  await expect(rows.nth(3)).toContainText("98,630.0");
-  await expect(rows.nth(5)).toContainText("98,612.0");
+  await expect(rows.nth(2)).toHaveAttribute("data-testid", "tape-turn");
+  await expect(rows.nth(2)).toHaveText("↺ Delta turned at 10:59:20: sellers 96k USD, then buyers 41k USD in the last 10 s");
+  await expect(rows.nth(1)).toContainText("98,630.0");
+  await expect(rows.nth(3)).toContainText("98,612.0");
 });
 
 test("Scenario: find a detection, and one off the ladder", async ({ page }) => {
@@ -162,7 +163,7 @@ test("Scenario: find a detection, and one off the ladder", async ({ page }) => {
 test("Scenario: pause", async ({ page }) => {
   let current = day();
   const flow = await open(page, 1600, 1000, () => current);
-  const tape = page.getByTestId("tape-small");
+  const tape = page.getByTestId("tape-big");
   await expect(tape.locator("tbody tr").first()).toContainText("7.50");
   const mid = await page.getByTestId("book-mid").textContent();
   // Given the DOM is paused
@@ -210,7 +211,7 @@ test("Scenario: the Shadow switch, and quiet", async ({ page }) => {
   await expect(page.getByTestId("lane-head")).toHaveCount(0);
   await expect(page.getByTestId("lane")).toHaveCount(0);
   await expect(page.getByTestId("tape-s")).toHaveCount(0);
-  await expect(page.getByTestId("tape-small").locator("thead th").first()).toHaveText("Time BRT");
+  await expect(page.getByTestId("tape-small").locator("thead th").first()).toHaveText("Side");
   await expect(page.getByTestId("shadow-legend")).toHaveCount(0);
   await expect(page.getByTestId("shadow-strip")).toHaveCount(0);
   // and the ⚑ flags are back in the price cell
@@ -334,7 +335,7 @@ test("Scenario: live marks on their rows, and a mark whose id disappears fades",
   await expect(page.getByTestId("shadow-legend")).toContainText("at least 1.5× the average");
   // the buys that hit the iceberg show ◇ on the tape
   socket.send(envelope("trade", { trades: [print("ice", 1.5, "buy", 98_650, (NOW - 5) * 1000)] }));
-  await expect(page.getByTestId("tape-small").locator("tr:has([data-iceberg])")).toContainText("98,650.0");
+  await expect(page.getByTestId("tape-big").locator("tr:has([data-iceberg])")).toContainText("98,650.0");
 
   // When its id is no longer in the set, it fades (5 s by the server's clock), then is gone
   socket.send(shadowMessage(2, [TESTED, AREA]));

@@ -186,6 +186,8 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "bot",
         "analyst",
         "markets",
+        "tvhook",  # ADR 0010: TradingView's alerts, and the tunnel that reaches it
+        "tunnel",
     }
     loops = ("retention", "markets")  # sleep loops in a shell
     commands = {name: s["command"][:2] for name, s in services.items() if name not in loops}
@@ -198,12 +200,17 @@ def test_one_service_per_recorder_each_restarted_unless_stopped() -> None:
         "books": ["adl-books"],
         "bot": ["adl-bot", "--root"],
         "analyst": ["adl-analyst", "--root"],
+        "tvhook": ["adl-tvhook", "--root"],
+        "tunnel": ["tunnel", "--no-autoupdate"],  # cloudflared's own image
     }
     assert "adl-candles retain" in services["retention"]["command"][-1]
     assert "adl-research --root /app/research-data markets" in services["markets"]["command"][-1]
     for name, service in services.items():
         restart = "on-failure:3" if name == "bot" else "unless-stopped"
         assert service["restart"] == restart, name
+        if name == "tunnel":  # cloudflared forwards to tvhook: it reads and writes no data
+            assert "volumes" not in service
+            continue
         assert any(v.endswith((":/app/data", ":/app/data:ro")) for v in service["volumes"])
 
 
@@ -214,7 +221,10 @@ def test_the_bot_is_not_started_by_default_and_writes_only_its_own_volume() -> N
     services = compose()["services"]
     bot = services["bot"]
     assert bot["profiles"] == ["bot"]
-    assert all("profiles" not in s for name, s in services.items() if name != "bot")
+    # ADR 0010: the TradingView receiver and its tunnel are off until the owner sets them up
+    assert services["tvhook"]["profiles"] == services["tunnel"]["profiles"] == ["tvhook"]
+    others = {"bot", "tvhook", "tunnel"}
+    assert all("profiles" not in s for name, s in services.items() if name not in others)
     assert bot["volumes"] == [
         "${ADL_DATA_DIR:-data}:/app/data:ro",
         "bot:/app/bot",
@@ -337,6 +347,8 @@ def test_the_recorders_get_no_api_keys() -> None:
             "monitor": list(MONITOR_KEY),
             "books": list(MONITOR_KEY[:3]),
             "bot": list(BOT_KEY),
+            # ADR 0010: cloudflared reads its tunnel token from TUNNEL_TOKEN only
+            "tunnel": ["TUNNEL_TOKEN"],
         }
         assert extra == expected.get(name, []), name
     assert "DERIBIT_ENV=testnet" in compose()["services"]["bot"]["environment"]
@@ -376,6 +388,7 @@ case "$*" in
     case "$last" in -*) last=all ;; esac
     touch "$DOCKER_CALLS.up.$last" ;;
   *"--status running bot"*) [ -n "${FAKE_BOT_RUNNING:-}" ] && echo "c0ffee-bot" ;;
+  *"--status running tvhook"*) [ -n "${FAKE_TVHOOK_RUNNING:-}" ] && echo "c0ffee-tvhook" ;;
   *"--status running"*) [ -n "${FAKE_DOWN:-}" ] || echo "c0ffee" ;;
   *" ps -q "*) echo "c0ffee-${*: -1}" ;;
   *"{{.Image}}"*)
@@ -654,6 +667,15 @@ def test_a_running_bot_follows_a_pulled_tag(tmp_path: Path) -> None:
     assert code == 0, out
     assert restarts(calls)[1].startswith("ADL_IMAGE_TAG=abc1234 ")
     assert restarts(calls)[1].endswith("--profile bot up -d --no-build --no-deps bot")
+
+
+def test_a_running_tradingview_receiver_follows_the_deploy(tmp_path: Path) -> None:
+    """ADR 0010: when the receiver runs, `up` recreates it on the new image; else it stays off."""
+    code, out, calls = run_deploy(tmp_path, "up", FAKE_TVHOOK_RUNNING="1", ADL_ASSET="BTC")
+    assert code == 0, out
+    assert restarts(calls)[-1].endswith("--profile tvhook up -d --no-build --no-deps tvhook")
+    _, out, calls = run_deploy(tmp_path, "up", ADL_ASSET="BTC")
+    assert "TradingView receiver" not in out and len(restarts(calls)) == 1
 
 
 def test_a_stopped_bot_stays_stopped(tmp_path: Path) -> None:
@@ -1028,7 +1050,7 @@ def test_status_and_the_guard_default_to_the_bot_s_journal_in_the_stack() -> Non
 def _mounts(service: dict[str, Any]) -> list[tuple[str, str, bool]]:
     """(source, target, writable) of each short-syntax volume."""
     out = []
-    for item in service["volumes"]:
+    for item in service.get("volumes", []):  # the tunnel has none (ADR 0010)
         found = re.fullmatch(r"(.+?):(/[^:]*)(?::(ro|rw))?", item)  # the source may hold ":-"
         assert found, item
         source, target, mode = found.groups()
