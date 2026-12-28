@@ -1,6 +1,6 @@
 """Flow features every second: Times & Trades aggression read together with the DOM (#20).
 
-Every entry tranche needs a flow confirmation no older than 1 s (C10). This module measures the
+Every entry tranche needs a flow confirmation no older than 1.5 s (C10). This module measures the
 flow; the confirmation rule itself is calibrated later (E5 M3).
 
 - **Times & Trades:** buy and sell aggressor volume, their delta, CVD since 00:00 UTC, the slope
@@ -174,7 +174,7 @@ LIST_FIELDS = ("bid_prices", "bid_sizes", "ask_prices", "ask_sizes")
 def flow_age(last_end: datetime | None, now: datetime) -> timedelta | None:
     """How old the flow reading is at `now`: the time since the last row was computed.
 
-    This is the value for `AccountState.data_age["flow"]` (C10, at most 1 s). None means no
+    This is the value for `AccountState.data_age["flow"]` (C10, at most 1.5 s). None means no
     reading at all, which C10 also refuses. It is measured from the row's end, not from the last
     trade: a quiet second is still a fresh reading.
     """
