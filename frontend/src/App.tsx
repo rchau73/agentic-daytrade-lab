@@ -40,7 +40,7 @@ import type { ReviewPlayer } from "./lib/reviewPlayer";
 import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabels";
 import { flowFlags, type FlowLabels } from "./lib/flowLabels";
 import { useFlowLabels } from "./lib/useFlowLabels";
-import { CoverageChip, StampBar } from "./components/StampBar";
+import { StampBar } from "./components/StampBar";
 import { StampBar as StampBarStore } from "./lib/stampBar";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { debouncedSave } from "./lib/debounce";
@@ -665,7 +665,6 @@ function Overview({
       market={store}
       desk={desk}
       mode={tradingMode}
-      labels={(open, onOpen, onClose) => <CoverageChip bar={stampBar} serverMs={flowStore.serverNow} open={open} onOpen={onOpen} onClose={onClose} />}
       layers={(open, onOpen, onClose) => (
         <LayersMenu
           switches={switches}

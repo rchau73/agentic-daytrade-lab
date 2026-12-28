@@ -39,7 +39,11 @@ test("Scenario: stamp a shake-out, an I'd enter long, undo and a reason", async 
   await page.goto("/");
   const bar = page.getByTestId("stamp-bar");
   await expect(bar).toBeVisible();
-  await expect(page.getByTestId("chip-labels-text")).toHaveText("Asia 0 · Europe 0 · US 0 · Late US 0 · of ~30");
+  await expect(page.getByTestId("stamp-coverage-text")).toHaveText("Asia 0 · Europe 0 · US 0 · Late US 0 · of ~30");
+  await page.getByTestId("stamp-coverage-open").click();
+  await expect(page.getByTestId("coverage-late_us")).toHaveText("0 / 30");
+  await page.getByTestId("stamp-coverage-open").click();
+  await expect(page.getByTestId("coverage")).toHaveCount(0);
   await expect(page.getByTestId("tape-big")).toContainText("7.50"); // the flow's welcome arrived
   market.at(-1)!.send(freshness()); // the flow 0.3 s old: live
 

@@ -1,6 +1,6 @@
 // The Cockpit's stamp bar (#371): docked under the panel grid, L arms it, 1–7 stamp the current
-// second, U undoes, N adds a reason; the random "What is this?" ask shows here too. The coverage
-// chip of the status strip (`CoverageChip`) counts the labels per session. The logic and the
+// second, U undoes, N adds a reason; the random "What is this?" ask shows here too, and the
+// coverage per session (its header's "⚑ 30 days" button). The logic and the
 // store are `lib/stampBar.ts`; nothing here sends, moves or cancels an order.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { EntryGateData } from "../schema";
@@ -29,7 +29,6 @@ import {
 import { kindText, NOTE_MAX } from "../lib/flowLabels";
 import { formatAge, type StreamView } from "../lib/status";
 import { clock, ZONE_LABEL } from "../lib/time";
-import { Popover } from "./Popover";
 
 const PILL = "min-h-[32px] rounded-full border px-2.5 text-[12px] disabled:opacity-40";
 
@@ -61,6 +60,7 @@ export function stampContext(s: StampInputs): StampContext {
 export function StampBar({ bar, inputs, active }: { bar: StampBarStore; inputs: StampInputs; active: boolean }) {
   const snap = useSyncExternalStore(bar.subscribe, () => bar.snap);
   const now = useNow(1000);
+  const [coverageOpen, setCoverageOpen] = useState(false);
   const latest = useRef(inputs);
   useEffect(() => {
     latest.current = inputs;
@@ -134,6 +134,7 @@ export function StampBar({ bar, inputs, active }: { bar: StampBarStore; inputs: 
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CoverageButton bar={bar} open={coverageOpen} onToggle={() => setCoverageOpen((o) => !o)} />
           <span className="text-[12px] text-muted" data-testid="stamp-context">
             {trade ? `Attaches to bot trade #${trade.trade} (${trade.direction === "buy" ? "long" : "short"}) · never touches it` : "Flat · market labels"}
           </span>
@@ -150,6 +151,7 @@ export function StampBar({ bar, inputs, active }: { bar: StampBarStore; inputs: 
         </div>
       </div>
 
+      {coverageOpen && <Coverage bar={bar} serverMs={ctx.serverMs} />}
       {snap.ask && <AskPrompt bar={bar} now={now} />}
 
       {snap.armed && (
@@ -321,46 +323,40 @@ function AskPrompt({ bar, now }: { bar: StampBarStore; now: number }) {
   );
 }
 
-/** The status strip's "⚑ Labels · 30 days" chip and its coverage panel (#371). */
-export function CoverageChip({
-  bar,
-  serverMs,
-  open,
-  onOpen,
-  onClose,
-}: {
-  bar: StampBarStore;
-  /** The flow stream's server time (ms), for "now: US"; 0 before the first message. */
-  serverMs: number;
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
-}) {
+/** "⚑ 30 days: Asia 12 · Europe 5 · US 3 · Late US 0 · of ~30": the flow labels' coverage
+ * (#371), in the bar's header; it opens the coverage panel inside the bar. Not in the status
+ * strip, which stays one row. */
+function CoverageButton({ bar, open, onToggle }: { bar: StampBarStore; open: boolean; onToggle: () => void }) {
+  const snap = useSyncExternalStore(bar.subscribe, () => bar.snap);
+  return (
+    <button
+      type="button"
+      className={`${PILL} border-info/70`}
+      onClick={onToggle}
+      aria-expanded={open}
+      aria-controls="stamp-coverage"
+      title="Your flow labels per session, last 30 days"
+      data-testid="stamp-coverage-open"
+    >
+      ⚑ 30 days: <span data-testid="stamp-coverage-text">{coverageChip(snap.coverage)}</span>
+    </button>
+  );
+}
+
+function Coverage({ bar, serverMs }: { bar: StampBarStore; serverMs: number }) {
   const snap = useSyncExternalStore(bar.subscribe, () => bar.snap);
   const c = snap.coverage;
   const noise = c ? noisePct(c) : null;
   const nowSession = serverMs > 0 ? SESSIONS.find((s) => s.session === sessionOf(serverMs))?.name : undefined;
   return (
-    <Popover
-      open={open}
-      onOpen={onOpen}
-      onClose={onClose}
-      testId="chip-labels"
-      panelLabel="Your flow labels per session, last 30 days"
-      buttonTitle="Your flow labels per session, last 30 days"
-      buttonClass="flex min-h-[44px] min-w-0 flex-col justify-center rounded-[var(--radius-card)] border border-info/70 bg-surface px-2.5 py-1 text-left leading-tight hover:bg-line/60"
-      width="w-[420px]"
-      button={
-        <>
-          <span className="text-[11px] text-muted">⚑ Labels · 30 days</span>
-          <span className="whitespace-nowrap text-[13px] font-semibold" data-testid="chip-labels-text">
-            {coverageChip(c)}
-          </span>
-        </>
-      }
+    <section
+      id="stamp-coverage"
+      aria-label="Your flow labels per session, last 30 days"
+      className="flex flex-col gap-2 rounded-lg border border-line bg-chart px-2.5 py-2 text-[12px]"
+      data-testid="coverage"
     >
       {c ? (
-        <div className="flex flex-col gap-2 text-[12px]" data-testid="coverage">
+        <>
           <div className="flex flex-wrap justify-between gap-1.5">
             <b>Coverage, last 30 days (target ~{SESSION_TARGET} per session)</b>
             <span className="text-muted">
@@ -368,25 +364,27 @@ export function CoverageChip({
               {nowSession ? ` · now: ${nowSession}` : ""}
             </span>
           </div>
-          {SESSIONS.map((s) => {
-            const count = sessionCount(c, s.session);
-            const pct = Math.min(100, Math.round((count / SESSION_TARGET) * 100));
-            return (
-              <div key={s.session} className="flex flex-col gap-1">
-                <div className="flex justify-between gap-1.5">
-                  <span>
-                    {s.name} <span className="text-muted">{s.hours}</span>
-                  </span>
-                  <b data-testid={`coverage-${s.session}`}>
-                    {count} / {SESSION_TARGET}
-                  </b>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2">
+            {SESSIONS.map((s) => {
+              const count = sessionCount(c, s.session);
+              const pct = Math.min(100, Math.round((count / SESSION_TARGET) * 100));
+              return (
+                <div key={s.session} className="flex flex-col gap-1">
+                  <div className="flex justify-between gap-1.5">
+                    <span>
+                      {s.name} <span className="text-muted">{s.hours}</span>
+                    </span>
+                    <b data-testid={`coverage-${s.session}`}>
+                      {count} / {SESSION_TARGET}
+                    </b>
+                  </div>
+                  <div aria-hidden className="h-1.5 overflow-hidden rounded bg-line">
+                    <div className={`h-1.5 ${pct >= 100 ? "bg-up" : "bg-info"}`} style={{ width: `${pct}%` }} />
+                  </div>
                 </div>
-                <div aria-hidden className="h-1.5 overflow-hidden rounded bg-line">
-                  <div className={`h-1.5 ${pct >= 100 ? "bg-up" : "bg-info"}`} style={{ width: `${pct}%` }} />
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
           <p className="text-muted">
             {c.total} labels in all ({c.live} stamped live or asked) ·{" "}
             {c.kinds.map((k) => `${kindText(k.label)} ${k.count}`).join(" · ") || "none yet"}
@@ -396,10 +394,10 @@ export function CoverageChip({
               ▲ Noise is {noise} % of your labels. The model needs plain moments too: label a calm second as Noise now and then.
             </p>
           )}
-        </div>
+        </>
       ) : (
-        <p className="text-[12px] text-muted">Reading your flow labels…</p>
+        <p className="text-muted">Reading your flow labels…</p>
       )}
-    </Popover>
+    </section>
   );
 }
