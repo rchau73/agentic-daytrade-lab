@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from agentic_daytrade_lab.analyst.trades import read_trades
 from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.journal import BotJournal
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.stores import Stores
 from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.bot.trading_mode import (
@@ -37,6 +38,7 @@ from agentic_daytrade_lab.monitor.books import (
     open_book,
 )
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
+from agentic_daytrade_lab.monitor.manual import ManualPage
 from agentic_daytrade_lab.monitor.market import Market
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, fold
 from agentic_daytrade_lab.monitor.performance import Performance
@@ -483,8 +485,12 @@ def test_the_day_s_book_records_the_test_p_and_l(tmp_path: Path) -> None:
 
 def test_the_switch_s_api(tmp_path: Path) -> None:
     market = Market("BTC", candles(20, end=NOON), started=NOON)
-    service = MarketService(market, quiet, clock=Clock(NOON))
-    with TestClient(create_app(service, settings_root=tmp_path)) as client:
+    manual = ManualPage(Channel(tmp_path / "bot", "BTC"), "BTC")  # #370: the write guard
+    service = MarketService(market, quiet, clock=Clock(NOON), manual=manual)
+    app = create_app(service, settings_root=tmp_path)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        token = client.get("/api/manual/session").json()["token"]
+        client.headers.update({"Origin": "http://127.0.0.1:8000", "X-ADL-Token": token})
         assert client.get("/api/settings/trading-mode").json()["mode"] == "counted"
         answer = client.post("/api/settings/trading-mode", json={"mode": "test"})
         assert answer.status_code == 200, answer.text

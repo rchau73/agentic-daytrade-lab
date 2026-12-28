@@ -243,7 +243,8 @@ def start_market(store: CandleStore, asset: str, instrument: str, backfill_hours
     now = datetime.now(UTC)
     stored = store.read(instrument, THIRTY_S, now - KEEP, now)
     earliest = now - timedelta(hours=backfill_hours)
-    since = max(stored[-1].end, earliest) if stored else earliest
+    # from the last stored candle's start: its trades tell whether the sequence went on (#369)
+    since = max(stored[-1].start, earliest) if stored else earliest
     trades: list[Trade] = []
     if backfill_hours > 0 and now - since > THIRTY_S:
         try:
