@@ -70,29 +70,40 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
   expect(bars.length).toBeGreaterThan(3);
   // Then the candles are drawn over them: where a candle's body crosses the σ line and the band,
   // the pixel is the candle's own colour, not a blend
-  for (const c of bars) {
-    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
-    expect(near(await pixel(page, "5m", p.x, p.y), UP), `the candle of ${c.start}`).toBe(true);
-  }
+  // (read in one call per list: a pixel read takes the chart's whole canvas, too slow one by one)
+  const SIDES = [[0, 0], [2, 0], [-2, 0], [2, -1], [2, 1], [-2, -1], [-2, 1]] as const;
+  const samples = (times: number[]) =>
+    page.evaluate(
+      ([times, price, sides]) =>
+        times.map((t) => {
+          const chart = window.__adlCharts?.["5m"];
+          const p = chart?.point(t, price) ?? null;
+          return p && chart ? sides.map(([dx, dy]) => chart.pixel(p.x + dx, p.y + dy)) : null;
+        }),
+      [times, level, SIDES] as const,
+    );
+  const onBars = await samples(bars.map((c) => Date.parse(c.start) / 1000));
+  bars.forEach((c, i) => {
+    const read = onBars[i];
+    expect(read, `the candle of ${c.start}: on the chart`).not.toBeNull();
+    expect(near(read![0]!, UP), `the candle of ${c.start}`).toBe(true);
+  });
   // and where no candle reaches the line, the σ line is drawn there (purple over the band)
   const below = history("5m").candles.filter(
     (c) => c.high < level - 3 && Date.parse(c.start) / 1000 > NOW - 6 * 3600,
   );
   expect(below.length).toBeGreaterThan(3);
-  for (const c of below) {
-    const p = await point(page, "5m", Date.parse(c.start) / 1000, level);
+  const onLine = await samples(below.map((c) => Date.parse(c.start) / 1000));
+  below.forEach((c, i) => {
+    const read = onLine[i];
+    expect(read, `the σ line over ${c.start}: on the chart`).not.toBeNull();
     // beside the time axis' grid lines, across the 2 px line: at this chart's size (#347's grid) a
     // grid line (`line`, 1 px) can fall on one side of the point, or on the level's price when the
     // scale's ticks meet it (as the late σ test below reads it)
-    const sides = [];
-    let purple = false;
-    for (const [dx, dy] of [[2, 0], [-2, 0], [2, -1], [2, 1], [-2, -1], [-2, 1]] as const) {
-      const [r, g, b] = await pixel(page, "5m", p.x + dx, p.y + dy);
-      sides.push([r, g, b]);
-      if ((purple = r! > 50 && b! > g!)) break;
-    }
+    const sides = read!.slice(1);
+    const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
     expect(purple, `the σ line over ${c.start}: ${sides.map(String).join(" / ")}`).toBe(true);
-  }
+  });
 });
 
 test("Scenario: switching off the ranges keeps the walls", async ({ page }) => {

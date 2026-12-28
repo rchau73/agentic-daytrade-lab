@@ -50,6 +50,9 @@ export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
 export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other";
 export type XmarketInterval = "1m" | "30s";
 export type FlowStateName = "for" | "neutral" | "turning" | "against";
+export type LevelMemoryKind = "absorbed" | "delta turned" | "defended" | "iceberg" | "pulled";
+export type LevelMemorySource = "live" | "journal" | "book";
+export type LevelOutcome = "held" | "broke" | "testing";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -1636,6 +1639,55 @@ export interface BookTapeReplay {
   recorded: RecordedSpan[];
   books: ReplayBook[];
   trades: TapeTrade[];
+}
+
+/** A return of the price to a level (#348). */
+export interface LevelRevisit {
+  at: string;
+  outcome: LevelOutcome;
+}
+
+/** One event kept at its price (#348). */
+export interface LevelMemoryEvent {
+  id: string;
+  kind: LevelMemoryKind;
+  source: LevelMemorySource;
+  time: string;
+  last: string;
+  price: number;
+  side: LevelKind;
+  text: string;
+  revisits: LevelRevisit[];
+  revisit_count: number;
+  checked_until: string | null;
+}
+
+/** A `level_usd` wide level (its lower edge) with its events, newest first (at most 4). */
+export interface LevelMemoryLevel {
+  price: number;
+  events: LevelMemoryEvent[];
+}
+
+/** `GET /api/level-memory` (#348): the flow events of the UTC day and the day before, by level. */
+export interface LevelMemoryData {
+  asset: string;
+  as_of: string;
+  since: string;
+  live_since: string | null;
+  candles_until: string | null;
+  level_usd: number;
+  near_bp: number;
+  away_bp: number;
+  break_bp: number;
+  levels: LevelMemoryLevel[];
+}
+
+/** `GET /api/entry-gate` (#347): the entries' flow gate as the bot reads it, for the Flow */
+export interface EntryGateData {
+  version: string;
+  min_ratio: number;
+  min_net_usd: number;
+  half_life_s: number;
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;

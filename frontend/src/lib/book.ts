@@ -6,9 +6,10 @@
 export type BookSide = "bid" | "ask";
 export type Level = [price: number, btc: number];
 
-export const GROUPS = [0.01, 0.1, 1, 10, 100, 1000] as const;
+/** #348: 5 USD added, and the default: the Cockpit's narrow DOM reads 5 USD rows. */
+export const GROUPS = [0.01, 0.1, 1, 5, 10, 100, 1000] as const;
 export type Group = (typeof GROUPS)[number];
-export const DEFAULT_GROUP: Group = 1;
+export const DEFAULT_GROUP: Group = 5;
 
 export interface Row {
   /** The bucket's price: its lower edge for bids, its upper edge for asks. */

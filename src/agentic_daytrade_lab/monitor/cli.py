@@ -116,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_dir
     from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
     from agentic_daytrade_lab.monitor.journal_day import JournalReader
+    from agentic_daytrade_lab.monitor.level_memory import LevelMemory, LevelMemoryReader
     from agentic_daytrade_lab.monitor.levels import Levels
     from agentic_daytrade_lab.monitor.manual import ManualPage
     from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader
@@ -156,7 +157,11 @@ def main(argv: list[str] | None = None) -> int:
     shadow_live = ShadowLive(
         Stores(root, asset, instrument), BotJournal(journal_root, asset), RuntimeDefended(root)
     )
-    flow = FlowService(Flow(asset), flow_feed, kind=lambda: source.kind, shadow=shadow_live)
+    # #348: the DOM's level memory, fed the live marks and the pulled levels, kept from now
+    memory = LevelMemory(datetime.now(UTC))
+    flow = FlowService(
+        Flow(asset), flow_feed, kind=lambda: source.kind, shadow=shadow_live, memory=memory
+    )
     service = MarketService(
         market,
         feed,
@@ -208,6 +213,9 @@ def main(argv: list[str] | None = None) -> int:
         xmarkets=XmarketsReader(root),  # the cross-asset bars (#328), read only
         flow_state=FlowStateLive(FlowStore(root), instrument, asset),  # #325, in shadow
         replay=BookTapeReader(FlowStore(root), asset, instrument),  # the playback's DOM (#330)
+        level_memory=LevelMemoryReader(  # the DOM's level memory (#348), read only
+            Stores(root, asset, instrument), BotJournal(journal_root, asset), memory
+        ),
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

@@ -1,5 +1,5 @@
-// #218: each chart's zoom survives a reload (and so a deploy), and "Reset zoom" puts it back
-// (#347: the Cockpit grid has no movable panels). Against the mocked API (e2e/fixtures.ts); the zoom is read from the
+// #218: each chart's zoom and the panel sizes survive a reload (and so a deploy), and "Reset
+// layout" puts both back. Against the mocked API (e2e/fixtures.ts); the zoom is read from the
 // chart's test hook (`window.__adlCharts[tf].view()`).
 import { expect, test, type Page } from "@playwright/test";
 import { bar, envelope, fakeServer, NOW } from "./fixtures";
@@ -37,7 +37,12 @@ async function wheel(page: Page, dy: number) {
   await page.waitForTimeout(400);
 }
 
-test("Scenario: the zoom is back after a reload", async ({ page }) => {
+const domSize = async (page: Page) => {
+  const panel = page.getByTestId("panel-dom");
+  return { w: Number(await panel.getAttribute("data-w")), h: Number(await panel.getAttribute("data-h")) };
+};
+
+test("Scenario: the zoom and a panel's size are back after a reload", async ({ page }) => {
   await open(page);
   await expect.poll(async () => (await view(page, "5m"))?.follow).toBe(true);
   const opening = (await view(page, "5m"))!;
@@ -46,16 +51,25 @@ test("Scenario: the zoom is back after a reload", async ({ page }) => {
   const zoomed = (await view(page, "5m"))!;
   expect(zoomed.barSpacing).toBeGreaterThan(opening.barSpacing * 1.3);
   expect(zoomed.follow).toBe(true);
+  // and made the DOM panel taller
+  await page.getByRole("button", { name: "Resize the DOM" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  expect(await domSize(page)).toEqual({ w: 3, h: 29 });
   // saved once things are quiet
   await expect.poll(() => saved(page)).not.toBeNull();
+  await expect
+    .poll(() => page.evaluate(() => window.localStorage.getItem("adl.monitor.layout.v1") ?? ""))
+    .toContain('"id":"dom","x":18,"y":0,"w":3,"h":29');
 
   // When I reload the page
   await page.reload();
   await expect(page.getByTestId("close-5m")).not.toHaveText("–");
 
-  // Then the same zoom is back
+  // Then the same zoom and size are back
   await expect.poll(async () => (await view(page, "5m"))?.barSpacing ?? 0).toBeCloseTo(zoomed.barSpacing, 1);
   expect((await view(page, "5m"))!.follow).toBe(true);
+  expect(await domSize(page)).toEqual({ w: 3, h: 29 });
   // the charts never zoomed open as before
   expect((await view(page, "30s"))!.follow).toBe(true);
 });
@@ -106,7 +120,7 @@ test("a chart parked on the past comes back on the same times", async ({ page })
   expect(Math.abs(back.to! - parked.to!)).toBeLessThanOrEqual(300);
 });
 
-test("Reset zoom resets every chart's zoom", async ({ page }) => {
+test("Reset layout also resets every chart's zoom", async ({ page }) => {
   await open(page);
   await expect.poll(async () => (await view(page, "5m"))?.follow).toBe(true);
   const opening = (await view(page, "5m"))!;
@@ -114,7 +128,7 @@ test("Reset zoom resets every chart's zoom", async ({ page }) => {
   await expect.poll(() => saved(page)).not.toBeNull();
   expect((await view(page, "5m"))!.barSpacing).toBeGreaterThan(opening.barSpacing * 1.2);
 
-  await page.getByRole("button", { name: "Reset zoom" }).click();
+  await page.getByRole("button", { name: "Reset layout" }).click();
   await expect.poll(async () => (await view(page, "5m"))?.barSpacing ?? 0).toBeCloseTo(opening.barSpacing, 1);
   expect(await saved(page)).toBeNull();
   await page.reload();

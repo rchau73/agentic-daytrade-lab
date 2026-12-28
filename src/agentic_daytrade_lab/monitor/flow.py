@@ -328,6 +328,13 @@ class Flow:
                     flags.append((price, round(change / price, SIZE_DP)))
         return added, pulled
 
+    def mid(self) -> float | None:
+        """The book's mid now, or None without both sides (#348: the pulled levels' side)."""
+        best_bid, best_ask = self._bids.best(), self._asks.best()
+        if best_bid is None or best_ask is None:
+            return None
+        return (best_bid + best_ask) / 2
+
     def _near(self, price: float) -> bool:
         best_bid, best_ask = self._bids.best(), self._asks.best()
         if best_bid is None or best_ask is None:

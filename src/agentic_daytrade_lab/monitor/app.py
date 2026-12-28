@@ -2,6 +2,8 @@
 (#154), `GET /api/performance` (#155), `/api/settings/ranges` (#166, `range_settings.py`),
 `GET /api/trade-review` (#321: one past trade's marks and targets, `trade_review.py`),
 `GET /api/replay/book-tape` (#330: the recorded DOM and tape of a past span, `replay.py`),
+`GET /api/level-memory` (#348: the flow events kept at their price, `level_memory.py`),
+`GET /api/entry-gate` (#347: the entries' flow gate, read only from `trading/entries.py`),
 `GET /api/analyst/reports` and `/api/analyst/reports/{id}` (#180, the analyst's reports, read
 only), `GET /api/research/markets` (#217: BTC and the traditional markets, read only from the
 research store), `/api/cases` (#203: the owner's "I'd take this" cases, `cases.py`),
@@ -56,6 +58,7 @@ from agentic_daytrade_lab.monitor.flow import Flow
 from agentic_daytrade_lab.monitor.flow_labels import FlowLabelStore, flow_labels_routes
 from agentic_daytrade_lab.monitor.flow_state import FlowStateLive
 from agentic_daytrade_lab.monitor.journal_day import JournalReader
+from agentic_daytrade_lab.monitor.level_memory import LevelMemory, LevelMemoryReader, empty_memory
 from agentic_daytrade_lab.monitor.levels import Levels
 from agentic_daytrade_lab.monitor.manual import ManualPage, manual_routes
 from agentic_daytrade_lab.monitor.market import TIMEFRAMES, Market
@@ -66,15 +69,18 @@ from agentic_daytrade_lab.monitor.replay import BookTapeReader, check_span, empt
 from agentic_daytrade_lab.monitor.schema import (
     AnalystReport,
     AnalystReportList,
+    BookMessage,
     BookTapeReplay,
     CandleHistory,
     DiskData,
+    EntryGateData,
     FlowFeed,
     FlowStateNow,
     FreshnessData,
     FreshnessMessage,
     Health,
     JournalDay,
+    LevelMemoryData,
     MarketData,
     PerformanceData,
     PerformancePeriod,
@@ -100,6 +106,7 @@ from agentic_daytrade_lab.monitor.xmarkets import MAX_WINDOW as XMARKETS_MAX
 from agentic_daytrade_lab.monitor.xmarkets import XmarketsReader
 from agentic_daytrade_lab.monitor.xmarkets import known as known_symbol
 from agentic_daytrade_lab.research.cross_asset import CrossAssetStore, read_markets
+from agentic_daytrade_lab.trading.entries import DEFAULT_SETTINGS as ENTRY_SETTINGS
 
 log = logging.getLogger(__name__)
 
@@ -313,6 +320,7 @@ def create_app(
     xmarkets: XmarketsReader | None = None,
     flow_state: FlowStateLive | None = None,
     replay: BookTapeReader | None = None,
+    level_memory: LevelMemoryReader | None = None,
 ) -> FastAPI:
     """The app. `journal` reads the bot's journal for the Detail page; by default the one the
     trade events come from (`service.trades`). `performance` reads the books, the equity
@@ -327,7 +335,8 @@ def create_app(
     guard, so it is refused without `service.manual`. `xmarkets` reads the cross-asset bars
     (#328); without it, none and no health line. `flow_state` reads the live flow state from
     the recorder's last seconds (#325); without it, no reading. `replay` reads the recorded DOM
-    and tape for the trade playback (#330); without it, nothing recorded."""
+    and tape for the trade playback (#330); without it, nothing recorded. `level_memory` reads
+    the flow events kept at their price for the DOM (#348); without it, none."""
     if flow_labels is not None and service.manual is None:
         raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
     if journal is None and service.trades is not None:
@@ -515,6 +524,27 @@ def create_app(
             )  # fmt: skip
         return flow_state.read(now)
 
+    @app.get("/api/level-memory")
+    def level_memory_now() -> LevelMemoryData:
+        """The flow events of today and yesterday by level, with their revisits (#348): the
+        DOM's memory marks. A plain `def` (a thread): the journal and candle reads never stall
+        the streams."""
+        now = service.clock()
+        if level_memory is None:
+            return empty_memory(service.market.asset, now)
+        return level_memory.read(now)
+
+    @app.get("/api/entry-gate")
+    def entry_gate() -> EntryGateData:
+        """The entries' flow gate (#347): the ratio, net and half-life the bot's gate reads, for
+        the Flow card. Read only: the values are tier 2 and change only with the owner."""
+        return EntryGateData(
+            version=ENTRY_SETTINGS.version,
+            min_ratio=ENTRY_SETTINGS.gate_min_ratio,
+            min_net_usd=ENTRY_SETTINGS.gate_min_net,
+            half_life_s=ENTRY_SETTINGS.gate_half_life.total_seconds(),
+        )
+
     @app.get("/api/replay/book-tape")
     def replay_book_tape(
         start: Annotated[datetime, Query(alias="from")],
@@ -659,9 +689,12 @@ class FlowService:
         raw_publish_every: float = RAW_PUBLISH_EVERY,
         shadow: ShadowLive | None = None,
         shadow_every: float = SHADOW_POLL,
+        memory: LevelMemory | None = None,
     ) -> None:
         self.flow = flow
         self.shadow = shadow
+        self.memory = memory
+        """The DOM's level memory (#348): fed the live marks and the pulled levels, or None."""
         """The shadow's marks every second (#197): a `shadow` message, or None (not sent)."""
         self.shadow_every = shadow_every
         self._shadow_latest: str | None = None
@@ -706,8 +739,11 @@ class FlowService:
 
     async def run_publisher(self) -> None:
         while True:
-            for message in self.flow.drain(self.clock()):
+            now = self.clock()
+            for message in self.flow.drain(now):
                 self._broadcast(message.model_dump_json())
+                if self.memory is not None and isinstance(message, BookMessage):
+                    self.memory.on_pulled(now, message.data.pulled, self.flow.mid())
             raw = self.kind() == "raw"
             await asyncio.sleep(self.raw_publish_every if raw else self.publish_every)
 
@@ -724,6 +760,8 @@ class FlowService:
                 log.exception("shadow marks: a look failed; the next one reads again")
                 data = None
             if data is not None:
+                if self.memory is not None:
+                    self.memory.on_live(data.marks)
                 message = ShadowLiveMessage(asset=self.flow.asset, ts=now, data=data)
                 self._shadow_latest = message.model_dump_json()
                 self._broadcast(self._shadow_latest)

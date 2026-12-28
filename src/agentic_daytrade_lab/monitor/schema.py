@@ -2583,3 +2583,101 @@ class BookTapeReplay(_Model):
 
 REPLAY_EXPORTED: tuple[type[BaseModel], ...] = (ReplayBook, RecordedSpan, BookTapeReplay)
 """The DOM and tape replay's models (#330), declared after `FLOW_STATE_EXPORTED`."""
+
+
+# --- GET /api/level-memory (#348): each flow event kept at its price ----------------------------
+
+LevelMemoryKind = Literal["absorbed", "delta turned", "defended", "iceberg", "pulled"]
+"""The DOM's level memory marks (#348): ⊠ absorbed, ↺ delta turned, S defended, ◇ iceberg?,
+⇣ pulled."""
+LevelMemorySource = Literal["live", "journal", "book"]
+"""Where an event comes from: the shadow's live marks (#197), the journal's shadow signals
+(#178), the book's pulled flag (`flow.py`)."""
+LevelOutcome = Literal["held", "broke", "testing"]
+
+
+class LevelRevisit(_Model):
+    """A return of the price to a level (#348).
+
+    `at` is the 30 s candle's start when it came back; it `held` (left again on the event's
+    side), it `broke` (traded through), or it is still `testing` it."""
+
+    at: UtcTime
+    outcome: LevelOutcome
+
+
+class LevelMemoryEvent(_Model):
+    """One event kept at its price (#348).
+
+    `time` is when it began, `last` the latest moment it describes (a live mark that went on,
+    pulls that added up); `side` support (the bids') or resistance (the asks'). `text` its
+    figures in words, as the detector or the book gave them. `revisits` the newest ones (at most
+    10), `revisit_count` all of them; `checked_until` the end of the last 30 s candle read for
+    them (null: none read since the event, so no revisit is known yet)."""
+
+    id: str
+    kind: LevelMemoryKind
+    source: LevelMemorySource
+    time: UtcTime
+    last: UtcTime
+    price: float
+    side: LevelKind
+    text: str
+    revisits: list[LevelRevisit]
+    revisit_count: int
+    checked_until: UtcTime | None
+
+
+class LevelMemoryLevel(_Model):
+    """A `level_usd` wide level (its lower edge) with its events, newest first (at most 4)."""
+
+    price: float
+    events: list[LevelMemoryEvent]
+
+
+class LevelMemoryData(_Model):
+    """`GET /api/level-memory` (#348): the flow events of the UTC day and the day before, by level.
+
+    Computed from the events the monitor already has (`monitor/level_memory.py`), never invented:
+    the live marks are kept from `live_since` (when this monitor started; null: none kept), the
+    journal's from 00:00 UTC yesterday (`since`). Revisits are read from the 30 s candles up to
+    `candles_until` (null: no candle recorded), with the display's bands in basis points of the
+    level: `near_bp` touches it, `away_bp` has left it, `break_bp` through it broke it. Levels
+    highest price first."""
+
+    asset: str
+    as_of: UtcTime
+    since: UtcTime
+    live_since: UtcTime | None
+    candles_until: UtcTime | None
+    level_usd: float
+    near_bp: float
+    away_bp: float
+    break_bp: float
+    levels: list[LevelMemoryLevel]
+
+
+LEVEL_MEMORY_EXPORTED: tuple[type[BaseModel], ...] = (
+    LevelRevisit,
+    LevelMemoryEvent,
+    LevelMemoryLevel,
+    LevelMemoryData,
+)
+"""The DOM's level memory (#348), declared after `REPLAY_EXPORTED`."""
+
+
+class EntryGateData(_Model):
+    """`GET /api/entry-gate` (#347): the entries' flow gate as the bot reads it, for the Flow
+    card's "Gate 1.2x met". Read only from `trading/entries.py`'s `DEFAULT_SETTINGS` (tier 2);
+    the monitor never changes it. Go needs our side's decayed aggression to be at least
+    `min_ratio` x the other side's and to beat it by more than `min_net_usd`, decayed with
+    `half_life_s`. `version`: the settings' version."""
+
+    version: str
+    min_ratio: float
+    min_net_usd: float
+    half_life_s: float
+
+
+ENTRY_GATE_EXPORTED: tuple[type[BaseModel], ...] = (EntryGateData,)
+"""The entries' flow gate (#347), declared after `LEVEL_MEMORY_EXPORTED`."""

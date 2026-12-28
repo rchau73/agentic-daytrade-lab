@@ -13,9 +13,9 @@ Measured by: from the first screen of a desktop, without scrolling, the owner ca
 
 > **Since #347 (design "Cockpit", approved by the owner 2026-12-28)** the Overview's top bar, Show
 > switches, defended-levels row and manual toolbar are one status strip of chips with popovers and a
-> "Layers ▾" menu, and the panels sit on a fixed grid (5 min chart with 15 min / 1 h tabs · 30 s chart
-> and the Flow card · DOM · Times & Trades); the movable panels and "Reset layout" below are gone
-> ("Reset zoom" remains). See [frontend/README.md](../../frontend/README.md) and
+> "Layers ▾" menu, and the movable panels below have a new default layout (5 min chart with
+> 15 min / 1 h tabs · 30 s chart and the Flow card · DOM · Times & Trades); they still move and
+> resize, and "Reset layout" puts the Cockpit back. See [frontend/README.md](../../frontend/README.md) and
 > [cockpit-overview.png](cockpit-overview.png) (mock data). The rest of this handoff still holds.
 
 | Width | Behaviour |

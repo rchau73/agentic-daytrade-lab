@@ -332,7 +332,9 @@ export async function fakeServer(
   });
   await page.routeWebSocket("**/ws/flow", (ws) => {
     flow.push(ws);
-    ws.send(envelope("trade", { trades: [print("w1", 0.4), print("w2", 2.0, "sell"), print("w3", 7.5)] }));
+    // 30 s old at fixed times: not shifted by the prints earlier tests in this worker made (`seq`)
+    const at = (NOW - 30) * 1000;
+    ws.send(envelope("trade", { trades: [print("w1", 0.4, "buy", MID, at + 1), print("w2", 2.0, "sell", MID, at + 2), print("w3", 7.5, "buy", MID, at + 3)] }));
     ws.send(envelope("day_delta", DAY_DELTA));
     ws.send(envelope("book", book()));
   });
@@ -367,6 +369,19 @@ export async function fakeServer(
         asset: "BTC", as_of: iso(NOW), newest_end: iso(NOW), stale: false,
         buy: { direction: "buy", state: "neutral", score: 0.05, evidence: ["price +10.0 in 15 s, net -750k USD"], at: iso(NOW), effective_usd: [0, 0, 0], net_usd: -750000, price_change: 10, absorption: false, dom_bias: null, against_growing: false, spike: false },
         sell: { direction: "sell", state: "against", score: -0.76, evidence: ["price +10.0 in 15 s, net -750k USD", "absorption: net sell 750k USD in 15 s with price +10.0"], at: iso(NOW), effective_usd: [0, -562000, 0], net_usd: -750000, price_change: 10, absorption: true, dom_bias: null, against_growing: false, spike: false },
+      },
+    }),
+  );
+  // #347: the entries' flow gate as the bot reads it (`trading/entries.py`), unless a test routes its own
+  await page.route("**/api/entry-gate", (route) =>
+    route.fulfill({ json: { version: "2026-12-27-gate-1.2-slip-10", min_ratio: 1.2, min_net_usd: 0, half_life_s: 15 } }),
+  );
+  // #348: no level memory unless a test routes its own (a later route wins)
+  await page.route("**/api/level-memory", (route) =>
+    route.fulfill({
+      json: {
+        asset: "BTC", as_of: iso(NOW), since: "2026-12-17T00:00:00.000Z", live_since: null, candles_until: null,
+        level_usd: 5, near_bp: 3, away_bp: 12, break_bp: 6, levels: [],
       },
     }),
   );

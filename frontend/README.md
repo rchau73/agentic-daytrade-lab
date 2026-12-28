@@ -41,16 +41,33 @@ The Gamma chip reads the regime and the flip of the walls the charts draw (the `
 and the account stream's `regime` only when the charts have no walls: before #347 it said
 "Unknown · No walls yet" beside drawn walls whenever the account stream had not sent its regime.
 
-**The grid** (`App.tsx`, from 1280 px; under it the columns wrap two by two, under 768 px the phone's
-stacked page): col 1 the 5 min chart with 15 min and 1 h as tabs (the macro panes, #350, go under
-it); col 2 the 30 s chart with **Manual ▾** in its header (the manual toolbar; greyed out with its
-reason while the bot has a trade) and the Flow card (`components/FlowCard.tsx`: the flow state,
-which side leads the aggression and by how much, the big players' net, the day's range in one
-line, the aggression meter); col 3 the DOM (176 px); col 4 the two Times & Trades panels (212 px).
+**The grid** (`components/PanelGrid.tsx`, `lib/layout.ts`): the panel grid of #156, with the
+Cockpit as its default layout (version 2 of the saved layout). Every panel moves by the handle in
+its header and resizes by its corner, with the mouse or the arrow keys; the layout is saved per
+width on this device, and **Reset layout** puts the Cockpit back (and every chart's zoom). A layout
+saved before #347 (another panel set) opens the Cockpit. The default, from 1280 px:
+
+- col 1: the 5 min chart with 15 min and 1 h as tabs (the macro panes, #350, go under it);
+- col 2: the 30 s chart with **Manual ▾** in its header (the manual toolbar; greyed out with its
+  reason while the bot has a trade), then the Flow card (`components/FlowCard.tsx`: the flow
+  state, which side leads the aggression and by how much, the entries' gate, the big players' net,
+  the day's range in one line, the aggression meter);
+- col 3: the DOM; col 4: the two Times & Trades panels.
+
+The design's ~176 px DOM and ~212 px tapes are default sizes on 24 columns, the nearest whole
+columns: 3 + 3 from 1600 px (about 189 px each at 1600, 229 at 1920), 3 + 4 at 1280–1599 px (about
+160 + 216 px at 1366). The ladder keeps to its panel's width (a fixed table; the lane's cells truncate, the words in
+their title); at 2 columns the Shadow lane shows glyphs only. Under 1280 px the default wraps (the charts
+side by side, the DOM and the tapes below); under 768 px the phone's stacked page.
 While the stream is lost the grid is at 45 % opacity and the Data chip names the feed.
+
+**The entries' gate** in the Flow card ("Gate 1.2× met · buy" / "Gate 1.2× not met") reads the
+bot's own settings from `GET /api/entry-gate` (`trading/entries.py`'s `DEFAULT_SETTINGS`, read
+only) and its own meter: every print, the gate's half-life (15 s), not the page's filter.
 
 **Moved to the Performance page** (`components/TodayBooks.tsx`): the day's realized and open split,
 the BTC to the target and to the drawdowns, the BTC balance and how B was sized, the books reset,
 and the manual position with its open orders.
 
-The panels are no longer moved or resized (#156's grid): "Reset layout" is now **Reset zoom**.
+**The Data chip follows C10** (`lib/status.ts`): a feed turns red past its C10 limit (the walls at
+2 min), not at the issue's first "walls 12 s" example, which C10 does not have.
