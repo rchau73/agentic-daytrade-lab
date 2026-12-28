@@ -2422,6 +2422,10 @@ class VolumeProfileData(_Model):
     UTC day's open. `poc` is the bin with the most volume (its middle), `va_low`-`va_high` the 70 %
     value area, `node_low`-`node_high` the high-volume node nearest the entry range, `position`
     the last close against it. Recorded and drawn only: no rule reads it.
+
+    #390: `GET /api/volume-profile/day` sends the same shape for the UTC day (anchor "day
+    open", 00:00 UTC), with no node (`node_low`, `node_high` and `position` null): the DOM's left
+    column draws its buy minus sell per price.
     """
 
     asset: str

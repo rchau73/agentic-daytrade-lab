@@ -80,6 +80,7 @@ import { useCases, type CasesRead } from "./lib/useCases";
 import { useFlow } from "./lib/useFlow";
 import { useSeen, useShadow } from "./lib/useShadow";
 import { useVolumeProfile } from "./lib/useVolumeProfile";
+import { fetchDayProfile } from "./lib/domProfile";
 import { queuedWhilePaused, STRIP_MAX, stripEntries, tapeShadow, type StripEntry } from "./lib/shadowMarks";
 import { liveEntries, mergeEntries, withLiveTape } from "./lib/shadowLive";
 import { clock, ZONE_LABEL } from "./lib/time";
@@ -388,8 +389,10 @@ function Overview({
     });
   }, []);
   const { day: shadow, failedAt: shadowFailedAt } = useShadow(switches.shadow);
-  // #247, #257: the VPVR, one read for the 5 min and 30 s charts (PriceChart draws it on those only)
-  const profile = useVolumeProfile(switches.vpvr);
+  // #247, #257: the VPVR, one read for the 5 min and 30 s charts (PriceChart draws it on those only,
+  // with the switch on); #390: and the DOM's left column, always, with the day's profile
+  const profile = useVolumeProfile(true);
+  const dayProfile = useVolumeProfile(true, fetchDayProfile);
   const phone = breakpoint === null;
   const caseList = useMemo(() => cases.list?.cases ?? [], [cases.list]);
   const stale = view.state === "lost" || view.state === "closed";
@@ -494,7 +497,7 @@ function Overview({
       cases={caseList}
       casesWritable={cases.list?.writable ?? true}
       onCaseSaved={cases.reload}
-      profile={profile}
+      profile={switches.vpvr ? profile : null}
       wallSet={tf === "5m" ? wallSet : undefined}
       onWallSet={tf === "5m" ? onWallSet : undefined}
       desk={desk}
@@ -589,7 +592,7 @@ function Overview({
     />
   );
   // #347: on a narrow DOM panel the Shadow lane shows glyphs only, so it never outgrows its column
-  const ladder = (depth: number, className?: string, grip?: ReactNode, narrow = false) => (
+  const ladder = (depth: number, className?: string, grip?: ReactNode, narrow = false, instance = "panel") => (
     <BookColumn
       grip={grip}
       store={panelStore}
@@ -607,6 +610,9 @@ function Overview({
       idle={idle}
       market={replay ? null : store}
       memory={!replay}
+      profile={replay ? (review.state === "ready" ? review.data.profile : null) : profile}
+      dayProfile={replay ? null : dayProfile}
+      instance={instance}
     />
   );
   // #347: "Manual ▾" on the 30 s chart, where an armed Buy or Sell is placed
@@ -740,7 +746,7 @@ function Overview({
               panels={{
                 big: bigTape(),
                 one: oneTape(),
-                book: ladder(14),
+                book: ladder(14, undefined, undefined, false, "phone"),
                 higher: (
                   <>
                     {chart("15m", false, "h-[260px]")}
