@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { candle, indicator } from "../lib/fixtures";
 import { tokens } from "../lib/tokens";
-import { formatPrice, swingMarkers, toPoint } from "./chartData";
+import { formatPrice, LINE_KEYS, swingMarkers, toPoint } from "./chartData";
 
 describe("chart data", () => {
   it("a bar becomes a candle, its lines and its panes", () => {
@@ -18,6 +18,24 @@ describe("chart data", () => {
     const p = toPoint({ time: 100, candle: candle() });
     expect(p.lines.vwap).toEqual({ time: 100 });
     expect(p.delta).toEqual({ time: 100 });
+  });
+
+  it("#369: a missing bar (a lost feed) is no point: nothing at its time, never a zero", () => {
+    // 12:00:00 and 12:01:30 traded; 12:00:30 and 12:01:00 are missing (no candle from the server)
+    const points = [
+      { time: 0, candle: candle(), indicator: indicator() },
+      { time: 90, candle: candle({ close: 100_040 }), indicator: indicator({ ema9: 100_030 }) },
+    ].map(toPoint);
+    expect(points.map((p) => p.candle.time)).toEqual([0, 90]);
+    for (const p of points) {
+      expect(p.candle).not.toMatchObject({ close: 0 });
+      for (const key of LINE_KEYS) expect(p.lines[key]).not.toMatchObject({ value: 0 });
+    }
+    // a bar with neither a candle nor an indicator is whitespace, not a zero
+    const empty = toPoint({ time: 30 });
+    expect(empty.candle).toEqual({ time: 30 });
+    expect(empty.volume).toEqual({ time: 30 });
+    for (const key of LINE_KEYS) expect(empty.lines[key]).toEqual({ time: 30 });
   });
 
   it("swings are purple dots, highs above and lows under", () => {

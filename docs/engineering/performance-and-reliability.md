@@ -129,6 +129,8 @@ def flat_gap(last: Candle, until: datetime) -> list[Candle]:
 
 **The direction (issue #294, open).** On reconnect, backfill the missing candles from Deribit's history; mark any still missing as missing; show a candle gap on the monitor.
 
+The monitor's live chart (`monitor/market.py`, #369) follows the same rule: a hole in `trade_seq` leaves the buckets between missing, a quiet market with no hole still gets its no-trade candles, and seeding takes the store as the recorder wrote it, gaps included.
+
 **Lessons**
 - "No data" and "zero" are different values. Use `None`, a `missing` flag or no row, never a made-up number.
 - A filler written by the recorder is believed by every reader after it: the bot, the studies, the models.
