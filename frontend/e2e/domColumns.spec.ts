@@ -205,3 +205,30 @@ test("the narrow Cockpit DOM: every column, inside the panel, nothing saved befo
   }
   expect(await page.evaluate(() => window.localStorage.getItem("adl.monitor.domWidths.v1"))).toBeNull();
 });
+
+/** The ladder's number cells whose text does not fit (scrollWidth past clientWidth). */
+async function cut(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="ladder-bid"], [data-testid="ladder-price"], [data-testid="ladder-ask"], [data-testid="ladder-r1"], [data-testid="ladder-r2"]')]
+      .filter((td) => td.textContent !== "" && td.scrollWidth > td.clientWidth)
+      .map((td) => `${td.dataset.testid}:${td.textContent}`),
+  );
+}
+
+for (const width of [1600, 1366]) {
+  test(`the Cockpit's default DOM at ${width} px shows Bid, Price, Ask, Right 1 and Right 2 whole, the Shadow lane off`, async ({ page }) => {
+    // #390 (owner, 2026-12-28): the DOM 4 columns from 1600 px, 5 at 1280–1599 px
+    const flow = await open(page, width, 1000);
+    await page.goto("/");
+    await page.getByTestId("layers").click();
+    await page.getByRole("button", { name: "Defended levels · shadow", exact: true }).click();
+    await expect(page.getByTestId("lane-head")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    // bold three-digit sizes (the fixture's 5 USD rows sum to 145.0–165.0) and six-character nets
+    flow.at(-1)!.send(bookAt({ added: [[98_600, 123.4], [98_640, 12.4]], pulled: [[98_650, 88.1]] }, T + 1000));
+    await expect(row(page, 98_600).getByTestId("ladder-r1")).toHaveText("⚑ added +123.4");
+    await expect(row(page, 98_650).getByTestId("ladder-r2")).toHaveText("⚑ pulled −88.1");
+    await expect(row(page, 98_615).getByTestId("ladder-bid")).toHaveText("145.0");
+    expect(await cut(page)).toEqual([]);
+  });
+}

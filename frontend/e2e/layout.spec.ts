@@ -117,10 +117,10 @@ test("Scenario: the layout is remembered", async ({ page }) => {
 
   // "Reset layout" restores the default
   await page.getByRole("button", { name: "Reset layout" }).click();
-  expect(await place(page, "dom")).toMatchObject({ x: 18, y: 0, w: 3 });
+  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0, w: 4 }); // #390: 4 columns
   expect(await place(page, "chart5m")).toMatchObject({ x: 0, y: 0 });
   await page.reload();
-  expect(await place(page, "dom")).toMatchObject({ x: 18, y: 0 });
+  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0 });
 });
 
 test("keyboard: the arrow keys move and resize a panel, one cell a press, announced", async ({ page }) => {
@@ -131,8 +131,9 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   await resize.focus();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 7, h: 18 });
-  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart resized: column 11, row 1, 7 columns by 18 rows.");
+  // (#390: the 30 s chart is 7 columns by default, the DOM beside it 4)
+  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 6, h: 18 });
+  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart resized: column 11, row 1, 6 columns by 18 rows.");
   await expect.poll(async () => (await drawn(page, "30s"))!.size.width).toBeLessThan(before.size.width - 20);
   // the Flow card under it moved down a row; the DOM beside it did not
   expect((await place(page, "flow")).y).toBe(18);
@@ -144,8 +145,8 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowRight");
-  expect(await place(page, "chart30s")).toMatchObject({ x: 11, y: 2, w: 7, h: 18 });
-  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart moved: column 12, row 3, 7 columns by 18 rows.");
+  expect(await place(page, "chart30s")).toMatchObject({ x: 11, y: 2, w: 6, h: 18 });
+  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart moved: column 12, row 3, 6 columns by 18 rows.");
   await expect(move).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowUp");
@@ -159,10 +160,10 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   await expect(page.getByRole("button", { name: "Reset layout" })).toHaveCount(0); // the Overview's only
   await page.getByTestId("nav-overview").click();
   await expect(page.getByTestId("overview")).toBeVisible();
-  expect(await place(page, "chart30s")).toMatchObject({ w: 7, h: 18 });
+  expect(await place(page, "chart30s")).toMatchObject({ w: 6, h: 18 });
   expect(await page.evaluate(() => (window.__adlCharts!["30s"] as unknown as { kept?: boolean }).kept)).toBe(true);
   await page.reload();
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 7, h: 18 });
+  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 6, h: 18 });
 });
 
 test("a bad saved layout falls back to the default", async ({ page }) => {
@@ -170,7 +171,7 @@ test("a bad saved layout falls back to the default", async ({ page }) => {
     window.localStorage.setItem("adl.monitor.layout.v1", JSON.stringify({ version: 2, layouts: { "3xl": [{ id: "dom" }] } })),
   );
   await open(page);
-  expect(await place(page, "dom")).toMatchObject({ x: 18, y: 0, w: 3, h: 27 });
+  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0, w: 4, h: 27 });
 });
 
 test("a layout saved before the Cockpit opens the Cockpit (#347), and the page works", async ({ page }) => {
@@ -199,9 +200,10 @@ test("a layout saved before the Cockpit opens the Cockpit (#347), and the page w
   );
   await open(page);
   expect(await place(page, "chart5m")).toEqual({ x: 0, y: 0, w: 10, h: 27 });
-  expect(await place(page, "chart30s")).toEqual({ x: 10, y: 0, w: 8, h: 17 });
-  expect(await place(page, "flow")).toEqual({ x: 10, y: 17, w: 8, h: 10 });
-  expect(await place(page, "dom")).toEqual({ x: 18, y: 0, w: 3, h: 27 });
+  // #390 (owner, 2026-12-28): the DOM 4 columns, the 30 s chart beside it giving the width
+  expect(await place(page, "chart30s")).toEqual({ x: 10, y: 0, w: 7, h: 17 });
+  expect(await place(page, "flow")).toEqual({ x: 10, y: 17, w: 7, h: 10 });
+  expect(await place(page, "dom")).toEqual({ x: 17, y: 0, w: 4, h: 27 });
   expect(await place(page, "big")).toEqual({ x: 21, y: 0, w: 3, h: 12 });
   expect(await place(page, "small")).toEqual({ x: 21, y: 12, w: 3, h: 15 });
   await expect(page.getByTestId("flow-card")).toBeVisible();
@@ -224,10 +226,10 @@ test("the DOM with the Shadow lane stays inside its column; at 2 columns the lan
         gap: tape.getBoundingClientRect().left - p.right,
       };
     });
-  // the default: 3 columns (about 189 px at 1600 px, the design's ~176), the lane's words truncated
+  // the default: #390 (owner, 2026-12-28), 4 columns (about 256 px at 1600 px), the lane's words truncated
   const at = await fits();
-  expect(at.width).toBeGreaterThan(170);
-  expect(at.width).toBeLessThan(200);
+  expect(at.width).toBeGreaterThan(245);
+  expect(at.width).toBeLessThan(265);
   expect(at.overflow).toBeLessThanOrEqual(0);
   expect(at.ladder).toBeLessThanOrEqual(0);
   expect(Math.round(at.gap)).toBe(8); // the grid's gap: the DOM never runs under the tapes
@@ -236,15 +238,17 @@ test("the DOM with the Shadow lane stays inside its column; at 2 columns the lan
   const resize = page.getByRole("button", { name: "Resize the DOM" });
   await resize.focus();
   await page.keyboard.press("ArrowLeft");
+  expect((await place(page, "dom")).w).toBe(3);
+  await expect(page.getByTestId("lane-head")).toContainText("Shadow"); // 3 columns: still words
+  await page.keyboard.press("ArrowLeft");
   expect((await place(page, "dom")).w).toBe(2);
   await expect(page.getByTestId("lane-head")).toHaveText("S");
   const narrow = await fits();
   expect(narrow.overflow).toBeLessThanOrEqual(0);
   expect(narrow.ladder).toBeLessThanOrEqual(0);
   // wider: the owner sizes it, not the layout
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowRight");
-  expect((await place(page, "dom")).w).toBe(4);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+  expect((await place(page, "dom")).w).toBe(5);
 });
 
 test("phone: the stacked layout, with no handles and no Reset layout", async ({ page }) => {

@@ -92,7 +92,7 @@ BTC adicionado menos retirado em cada preço nos últimos 5 minutos, um número 
 Arraste a borda de uma coluna no cabeçalho para mudar a largura; a coluna ao lado cede ou toma a largura, e a escada mantém o tamanho.
 Ou foque a borda e use ← ou → (4 px por toque). Clique duas vezes numa borda para voltar aquela coluna; "Reset widths" volta todas.
 Nenhuma coluna fica mais estreita que os seus números. As larguras ficam guardadas neste aparelho, separadas para o DOM do Cockpit e o do celular.
-No DOM estreito do Cockpit (3 colunas da grade, cerca de 170 px em 1600 px) as colunas ficam abaixo do mínimo e os números podem ser cortados (passe o mouse para ver o valor): alargue o painel para cerca de 240 px (4 colunas da grade em 1600 px, 5 em 1366 px) para ver todos os números inteiros.
+O DOM do Cockpit tem 4 colunas da grade a partir de 1600 px e 5 a partir de 1280 px (cerca de 236 e 254 px de escada em 1600 e 1366 px): todos os números aparecem inteiros com a chave "Shadow" desligada. Com ela ligada, o perfil e a faixa do Shadow estreitam primeiro (em 1600 px um preço pode perder um pixel); alargue o painel para mais espaço.
 
 ### Médias na escada {#averages}
 

@@ -258,13 +258,13 @@ function NetCellView({ net, flag, testId }: { net: number | null; flag: FlagKind
     net !== null ? `${formatNet(net)} BTC added − pulled here in the last 5 minutes` : null,
   ].filter(Boolean);
   return (
-    <td className="truncate pr-0.5 text-right" data-testid={testId} data-net={net ?? undefined} title={words.join(" · ") || undefined}>
+    <td className="relative truncate pr-0.5 text-right" data-testid={testId} data-net={net ?? undefined} title={words.join(" · ") || undefined}>
+      {/* the ⚑ over the cell's left edge, so the number keeps its whole width (it shows 1 s) */}
       {flag && (
-        <span className="text-wall" data-testid="book-flag" data-flag={flag}>
-          ⚑<span className="sr-only"> {flag}</span>
+        <span className="absolute top-1/2 left-0 -translate-y-1/2 text-[10px] leading-none text-wall" data-testid="book-flag" data-flag={flag}>
+          ⚑<span className="sr-only"> {flag} </span>
         </span>
       )}
-      {flag && net !== null && " "}
       {net !== null && (
         <span className={net > 0 ? "text-up-text" : "text-down-text"} data-testid="net-btc">
           {formatNet(net)}
@@ -326,7 +326,7 @@ export const LadderRow = memo(function LadderRow({
         {blank(row.bid)}
       </td>
       <td
-        className={`relative truncate px-1 text-center ${row.averageColor ? "font-semibold" : ""}`}
+        className={`relative truncate px-0.5 text-center ${row.averageColor ? "font-semibold" : ""}`}
         data-testid="ladder-price"
         data-average={row.average || undefined}
         title={row.average || undefined}

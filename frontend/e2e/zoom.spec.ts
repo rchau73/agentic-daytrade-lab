@@ -55,12 +55,12 @@ test("Scenario: the zoom and a panel's size are back after a reload", async ({ p
   await page.getByRole("button", { name: "Resize the DOM" }).focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  expect(await domSize(page)).toEqual({ w: 3, h: 29 });
+  expect(await domSize(page)).toEqual({ w: 4, h: 29 }); // #390: the DOM's default is 4 columns
   // saved once things are quiet
   await expect.poll(() => saved(page)).not.toBeNull();
   await expect
     .poll(() => page.evaluate(() => window.localStorage.getItem("adl.monitor.layout.v1") ?? ""))
-    .toContain('"id":"dom","x":18,"y":0,"w":3,"h":29');
+    .toContain('"id":"dom","x":17,"y":0,"w":4,"h":29');
 
   // When I reload the page
   await page.reload();
@@ -69,7 +69,7 @@ test("Scenario: the zoom and a panel's size are back after a reload", async ({ p
   // Then the same zoom and size are back
   await expect.poll(async () => (await view(page, "5m"))?.barSpacing ?? 0).toBeCloseTo(zoomed.barSpacing, 1);
   expect((await view(page, "5m"))!.follow).toBe(true);
-  expect(await domSize(page)).toEqual({ w: 3, h: 29 });
+  expect(await domSize(page)).toEqual({ w: 4, h: 29 });
   // the charts never zoomed open as before
   expect((await view(page, "30s"))!.follow).toBe(true);
 });

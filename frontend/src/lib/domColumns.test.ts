@@ -42,7 +42,7 @@ describe("the DOM's columns", () => {
 
   it("under the minimums narrow the profile and the lane first", () => {
     const columns = columnsOf("lane");
-    const px = defaultPx("lane", 238); // 10 px under the minimums (248)
+    const px = defaultPx("lane", 254); // 6 px under the minimums (260)
     const at = (id: string) => px[columns.indexOf(id as never)]!;
     expect(at("price")).toBe(MIN_PX.price);
     expect(at("r1")).toBe(MIN_PX.r1);

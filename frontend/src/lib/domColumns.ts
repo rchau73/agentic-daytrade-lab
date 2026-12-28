@@ -22,16 +22,16 @@ export const COLUMN_NAME: Record<ColumnId, string> = {
 };
 
 /** The narrowest a column goes (px): its widest usual text at 12 px with the cells' padding (a
- * bold "145.0" is 37 px, "98,620" 40 px, "+123.4" 39 px), the memory mark's glyph, the lane's
+ * bold "145.0" is 37 px, "98,620" 40 px (42 semibold), "+123.4" 40 px, with the padding), the memory mark's glyph, the lane's
  * glyph, the profile's bars. */
 export const MIN_PX: Record<ColumnId, number> = {
   vp: 16,
   bid: 40,
-  price: 44,
+  price: 48,
   ask: 40,
   mark: 12,
-  r1: 40,
-  r2: 40,
+  r1: 44,
+  r2: 44,
   lane: 16,
 };
 
@@ -60,9 +60,10 @@ const EXTRA: Record<Variant, Partial<Record<ColumnId, number>>> = {
 };
 
 /** The default widths in px for a ladder `tablePx` wide: every column's minimum, and the rest
- * shared by `EXTRA`. A ladder narrower than the minimums (the Cockpit's 3-column DOM: about
- * 170 px at 1600 px) first narrows the profile and the lane, then shares what is left in
- * proportion to the minimums: the numbers truncate (their value in the cell's title). */
+ * shared by `EXTRA`. A ladder narrower than the minimums (the Cockpit's default DOM with the
+ * Shadow lane at 1600 px: about 236 px for 260) first narrows the profile and the lane, then
+ * shares what is left in proportion to the minimums: the numbers can lose a pixel or two
+ * (their value in the cell's title). */
 export function defaultPx(variant: Variant, tablePx: number): number[] {
   const columns = columnsOf(variant);
   const mins = columns.map((id) => MIN_PX[id]);
