@@ -60,7 +60,7 @@ def statistics(
     trades = read_trades(journal_root, asset, first, last)
     before = read_trades(journal_root, asset, previous_first, previous_last)
     missing: list[str] = []
-    b_of = _b_by_day(books, asset, first - timedelta(days=7), last, missing)
+    b_of = b_by_day(books, asset, first - timedelta(days=7), last, missing)
     b_pct = {id(t): _b_pct(t, b_of) for t in [*trades, *before]}
 
     def tables(source: TradeSource, of: list[ClosedTrade]) -> AnalystTables:
@@ -167,7 +167,7 @@ def _metric(row: AnalystGroup, metric: str) -> float | None:
     return None if value is None else float(value)
 
 
-def _b_by_day(
+def b_by_day(
     books: BooksStore | None, asset: str, first: date, last: date, missing: list[str]
 ) -> dict[date, float]:
     """Each day's B in BTC, from its book (B in USD at the book's index before #168)."""

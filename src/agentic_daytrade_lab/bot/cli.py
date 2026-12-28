@@ -54,6 +54,7 @@ from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
 from agentic_daytrade_lab.shadow.settings import RuntimeDefended
+from agentic_daytrade_lab.shadow.takeover_path_live import BotPathShadow
 from agentic_daytrade_lab.trading.pullback import PullbackSettings
 
 log = logging.getLogger(__name__)
@@ -180,6 +181,8 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         # The range edge as the pullbacks' first target (PRD v3.43): shadow, journal only;
         # ADL_EDGE_EXIT_SHADOW=false switches it off.
         edge_exit=EdgeExitShadow(stores, journal) if settings.edge_exit_shadow else None,
+        # The bot's own path after the owner takes a trade over (PRD E9): shadow, journal only.
+        takeover_path=BotPathShadow(stores, journal),
         # The open trade's flow state (#325): shadow, a `flow state` line per change.
         flow_state=FlowStateShadow(journal),
         manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands

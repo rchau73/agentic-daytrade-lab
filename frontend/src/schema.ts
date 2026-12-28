@@ -1191,6 +1191,56 @@ export interface AnalystMarkets {
   cycle: string | null;
 }
 
+/** One takeover (PRD E9, decision item 6): the owner's path beside the bot's own, from the */
+export interface AnalystTakeover {
+  trade_id: string;
+  setup: string;
+  side: TradeSide;
+  reason: string;
+  note: string | null;
+  taken_over_at: string;
+  takeover_price: number | null;
+  owner_closed_at: string | null;
+  owner_pnl_btc: number | null;
+  owner_pnl_b_pct: number | null;
+  owner_mae_pts: number | null;
+  owner_risk_btc: number | null;
+  owner_duration_s: number | null;
+  bot_closed_at: string | null;
+  bot_pnl_btc: number | null;
+  bot_pnl_b_pct: number | null;
+  bot_mae_pts: number | null;
+  bot_risk_btc: number | null;
+  bot_duration_s: number | null;
+  difference_btc: number | null;
+  better: "owner" | "bot" | "same" | null;
+  missing: string[];
+}
+
+/** The takeovers of one reason, or of one setup, both paths ended (`compared`). */
+export interface AnalystTakeoverGroup {
+  key: string;
+  count: number;
+  compared: number;
+  owner_better: number;
+  bot_better: number;
+  owner_pnl_btc: number;
+  bot_pnl_btc: number;
+  difference_btc: number;
+  difference_b_pct: number | null;
+}
+
+/** The period's takeovers, owner vs bot path, grouped by reason and by setup; `proposals` */
+export interface AnalystTakeovers {
+  method: string;
+  cases: AnalystTakeover[];
+  by_reason: AnalystTakeoverGroup[];
+  by_setup: AnalystTakeoverGroup[];
+  min_cases: number;
+  proposals: string[];
+  missing: string[];
+}
+
 /** `GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180). */
 export interface AnalystReport {
   id: string;
@@ -1201,6 +1251,7 @@ export interface AnalystReport {
   narrative: AnalystNarrative;
   cases: AnalystCases | null;
   markets: AnalystMarkets | null;
+  takeovers: AnalystTakeovers | null;
 }
 
 /** One row of the Research page's list of reports. */

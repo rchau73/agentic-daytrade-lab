@@ -62,6 +62,7 @@ Com o Auto desligado e uma operação do bot aberta, o chip Bot trade mostra "Ta
 - "Turn auto on" não devolve a operação. O bot não abre entrada nova até ela fechar.
 - A operação fica no livro do bot (o P&L conta para C3–C5, não para os limites manuais). O kill switch e C9–C11 continuam fechando-a.
 - A página Performance e a revisão da operação mostram "taken over at HH:MM BRT".
+- A partir do momento em que você assume, uma sombra (shadow) continua gerindo uma cópia da operação como o bot teria feito (as saídas, os stops no break-even, o runner; nunca uma ordem). O relatório noturno do analista coloca então o seu caminho ao lado do caminho do bot em cada operação assumida: o P&L líquido de taxas, o quanto o preço foi contra, o risco carregado e o tempo, agrupados por motivo e por setup.
 - Take over fica cinza, com o motivo ao lado, enquanto o bot não puder entregar a operação: por exemplo, o kill switch a está fechando, ou o bot não está rodando.
 
 ## Limites {#limits}

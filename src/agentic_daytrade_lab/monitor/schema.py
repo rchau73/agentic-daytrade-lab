@@ -2041,6 +2041,66 @@ class AnalystMarkets(_Model):
     months, cycle year 3 of 4 · ETF era"; null in a report written before it."""
 
 
+class AnalystTakeover(_Model):
+    """One takeover (PRD E9, decision item 6): the owner's path beside the bot's own, from the
+    takeover on (`analyst/takeovers.py`). P&L in BTC net of the exits' fees, of the position
+    held at the takeover (the entries' fees were paid before it, on both paths); `mae_pts` the
+    furthest the price went against it from the takeover price while held; `risk_btc` the most
+    it had at risk to its stops. A figure not known is null, and `missing` says why."""
+
+    trade_id: str
+    setup: str
+    side: TradeSide
+    reason: str
+    note: str | None
+    taken_over_at: UtcTime
+    takeover_price: float | None
+    owner_closed_at: UtcTime | None
+    owner_pnl_btc: float | None
+    owner_pnl_b_pct: float | None
+    owner_mae_pts: float | None
+    owner_risk_btc: float | None
+    owner_duration_s: float | None
+    bot_closed_at: UtcTime | None
+    bot_pnl_btc: float | None
+    bot_pnl_b_pct: float | None
+    bot_mae_pts: float | None
+    bot_risk_btc: float | None
+    bot_duration_s: float | None
+    difference_btc: float | None
+    """The owner's P&L less the bot path's: positive, the owner did better."""
+    better: Literal["owner", "bot", "same"] | None
+    missing: list[str]
+
+
+class AnalystTakeoverGroup(_Model):
+    """The takeovers of one reason, or of one setup, both paths ended (`compared`)."""
+
+    key: str
+    count: int
+    compared: int
+    owner_better: int
+    bot_better: int
+    owner_pnl_btc: float
+    bot_pnl_btc: float
+    difference_btc: float
+    difference_b_pct: float | None
+
+
+class AnalystTakeovers(_Model):
+    """The period's takeovers, owner vs bot path, grouped by reason and by setup; `proposals`
+    the shadow hypotheses (at least `min_cases` takeovers of one reason and setup where the
+    owner's path did better): only proposals, the owner approves them."""
+
+    method: str
+    cases: list[AnalystTakeover]
+    by_reason: list[AnalystTakeoverGroup]
+    by_setup: list[AnalystTakeoverGroup]
+    min_cases: int
+    proposals: list[str]
+    missing: list[str]
+
+
 class AnalystReport(_Model):
     """`GET /api/analyst/reports/{id}`: one report, `reports/analyst/<id>.json` (#180).
 
@@ -2057,6 +2117,8 @@ class AnalystReport(_Model):
     """The owner's cases studied (#203); null in a report written before, or with no cases."""
     markets: AnalystMarkets | None = None
     """BTC and traditional markets (#217), in the week's report; null in a day's."""
+    takeovers: AnalystTakeovers | None = None
+    """The owner's takeovers of bot trades (PRD E9): null with none in the period."""
 
 
 class AnalystReportSummary(_Model):
@@ -2117,6 +2179,9 @@ ANALYST_EXPORTED: tuple[type[BaseModel], ...] = (
     MarketSummary,
     MarketData,
     AnalystMarkets,
+    AnalystTakeover,
+    AnalystTakeoverGroup,
+    AnalystTakeovers,
     AnalystReport,
     AnalystReportSummary,
     AnalystReportList,

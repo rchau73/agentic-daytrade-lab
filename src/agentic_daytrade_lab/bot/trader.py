@@ -147,6 +147,13 @@ the live one; after it, today's exits. It reads the trade, its position and `exi
 journals `shadow entry`/`update`/`exit` lines (`setup` "edge first exit"). Never an order, and
 no rule reads it (`ADL_EDGE_EXIT_SHADOW`, on by default).
 
+**The bot's own path after a takeover, in shadow (PRD E9, `shadow/takeover_path.py`).** Once the
+owner takes a trade over, a copy of it, from the position the bot held at the takeover, is
+managed by today's exit rules as the bot would have managed it: `shadow entry`/`update`/`exit`
+lines (`setup` "bot path after takeover", ids `T-<trade>`), ending when its own path is flat.
+The bot's close-alls close it too; the owner's Flatten does not. Never an order; the analyst
+compares both paths (`analyst/takeovers.py`).
+
 **The shadows' share of a tick (#290, `shadow/budget.py`).** The shadows run last, after the
 order client, the stops, C10 and the health stamp, and each reads at most 10 closes or 50 ms of
 work per tick, the oldest first: a backlog (a long pause) is caught up over the next ticks, in
@@ -238,6 +245,7 @@ from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
 from agentic_daytrade_lab.shadow.runner import ShadowRunner
+from agentic_daytrade_lab.shadow.takeover_path_live import BotPathShadow
 from agentic_daytrade_lab.trading import (
     continuation,
     entries,
@@ -453,6 +461,7 @@ class Bot:
         manual_channel: Channel | None = None,
         entry_filter_shadow: bool = True,
         edge_exit: EdgeExitShadow | None = None,
+        takeover_path: BotPathShadow | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -505,6 +514,8 @@ class Bot:
         self.flow_exits = flow_exits
         """The flow-trailed last target and the reversal exit in shadow (#248): journal only."""
         self.edge_exit = edge_exit
+        self.takeover_path = takeover_path
+        """The bot's own path after a takeover (PRD E9, item 6): shadow, journal only."""
         """The range edge as the first target of the continuation pullbacks, in shadow (PRD
         v3.43): the live trade's exits copied with `first_exit_target="edge"`, journal only."""
         self.flow_state = flow_state
@@ -745,6 +756,10 @@ class Bot:
             began = perf_counter()
             self.edge_exit.tick(now, self.trade, self.position, self.exit_rules)
             spent["edge first exit"] = perf_counter() - began
+        if self.takeover_path is not None:
+            began = perf_counter()
+            self.takeover_path.tick(now, self.trade, self.position, self.exit_rules)
+            spent["bot path after takeover"] = perf_counter() - began
         if self.flow_state is not None:
             began = perf_counter()
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)

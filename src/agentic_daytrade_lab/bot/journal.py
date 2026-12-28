@@ -58,7 +58,10 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | (also `setup` "flow exit", #248, and "edge first exit", PRD v3.43:      |
 |                | `shadow/first_exit_edge_live.py`, a continuation pullback's exits with   |
 |                | the first one at the entry range's edge, `trade` "E-<trade>", the live   |
-|                | trade in `live_trade`)                                                   |
+|                | trade in `live_trade`; and "bot path after takeover", PRD E9:            |
+|                | `shadow/takeover_path_live.py`, a taken-over trade managed as the bot    |
+|                | would have, `trade` "T-<trade>", the comparison's figures in             |
+|                | `state.path`)                                                            |
 | `shadow pullback slice` / `shadow pullback exit` | pullback slices in shadow mode (#222,  |
 |                | `trading/pullback.py`): the signal, the hypothetical fill, its stop move or |
 |                | expiry, then its exit; `shadow: true`, `trade` "P-<trade>-<n>", the live |
