@@ -166,7 +166,7 @@ test("Scenario: the DOM and the tape follow the playback (#330)", async ({ page 
   // Then the DOM shows the recorded book at 10:15:00 and the tape the trades up to it
   await expect(dom.getByTestId("flow-replay-notice")).toHaveText("Replay: recorded at the playback time");
   await expect(mid).toHaveText("Last 98,899.0 · spread 1.0");
-  await expect(page.getByTestId("tape-small").locator("tbody tr").first()).toContainText("98,899.0");
+  await expect(page.getByTestId("tape-big").locator("tbody tr").first()).toContainText("98,899.0");
   await expect(page.getByTestId("tape-small").getByTestId("flow-replay-notice")).toBeVisible();
   // And neither moves while paused
   await page.waitForTimeout(600);

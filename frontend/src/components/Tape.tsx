@@ -1,33 +1,40 @@
 import { memo, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { HALF_LIVES, meter, type HalfLife } from "../lib/aggression";
+import {
+  BIG_CHOICES,
+  FLOW_MAX,
+  FLOW_MIN,
+  flowRows,
+  pulse,
+  pulseColor,
+  pulseLabel,
+  pulseLevel,
+  rowLabel,
+  shortTime,
+  SIZE_TIERS,
+  sizeTier,
+  TAPE_BG,
+  TAPE_TEXT,
+  type Pulse,
+} from "../lib/cockpitTape";
 import type { FlowStore } from "../lib/flow";
 import { useMediaQuery } from "../lib/hooks";
-import { LARGE_BTC, type Print } from "../lib/prints";
+import type { Print } from "../lib/prints";
 import {
   DRAWN_ROWS,
   flashClass,
   formatBtc,
-  formatRange,
+  formatPrice,
   formatSigned,
-  formatTime,
-  formatUsdK,
   isFresh,
   summarize,
   summaryLine,
   tapeRows,
 } from "../lib/tape";
-import { sinceLabel, utcExact } from "../lib/time";
+import { clock, sinceLabel, utcExact, ZONE_LABEL } from "../lib/time";
 import { isAbsorbed, isIceberg, withTurns, type TapeShadow } from "../lib/shadowMarks";
-import {
-  formatThreshold,
-  MAX_BTC,
-  MIN_BTC,
-  parseThreshold,
-  PRESETS,
-  rowBackground,
-} from "../lib/tapeFilters";
+import { formatThreshold } from "../lib/tapeFilters";
 
-const CUSTOM = "custom";
 /** A tape row's height (px): the boxes are sized in rows (#113). */
 export const ROW_PX = 20;
 
@@ -189,100 +196,44 @@ export function AggressionMeter({
   );
 }
 
-/** The tape's size filter: the presets, or a custom value from 0.01 to 1000 BTC (#102). */
-function ThresholdPicker({
-  name,
-  value,
-  onChange,
-  testId,
-}: {
-  name: string;
-  value: number;
-  onChange: (btc: number) => void;
-  testId: string;
-}) {
+/** The big players' size select (#349): 1, 5 or 10 BTC. */
+function BigPicker({ value, onChange, testId }: { value: number; onChange: (btc: number) => void; testId: string }) {
   const id = useId();
-  const preset = PRESETS.includes(value);
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(String(value));
-  const parsed = parseThreshold(text);
-  const apply = () => {
-    if (parsed === null) return;
-    onChange(parsed);
-    setEditing(false);
-  };
   return (
     <div className="flex items-center gap-1.5 text-[12px]">
       <label htmlFor={id} className="text-muted">
-        Filter
+        Min
       </label>
       <select
         id={id}
-        aria-label={`${name} size filter, BTC`}
+        aria-label="Big players minimum size, BTC"
         data-testid={`${testId}-filter`}
         className="rounded-md border border-line bg-bg px-1.5 py-0.5 text-text focus-visible:outline-2 focus-visible:outline-info"
-        value={editing ? CUSTOM : preset ? String(value) : CUSTOM}
-        onChange={(e) => {
-          if (e.target.value === CUSTOM) {
-            setText(String(value));
-            setEditing(true);
-          } else {
-            setEditing(false);
-            onChange(Number(e.target.value));
-          }
-        }}
+        value={String(value)}
+        onChange={(e) => onChange(Number(e.target.value))}
       >
-        {PRESETS.map((p) => (
+        {BIG_CHOICES.map((p) => (
           <option key={p} value={String(p)}>
-            ≥ {formatThreshold(p)} BTC
+            {formatThreshold(p)} BTC
           </option>
         ))}
-        <option value={CUSTOM}>{preset ? "Custom…" : `Custom: ≥ ${formatThreshold(value)} BTC`}</option>
       </select>
-      {editing && (
-        <form
-          className="flex items-center gap-1"
-          onSubmit={(e) => {
-            e.preventDefault();
-            apply();
-          }}
-        >
-          <input
-            type="text"
-            inputMode="decimal"
-            aria-label={`${name} custom size filter, ${MIN_BTC} to ${MAX_BTC} BTC`}
-            aria-invalid={parsed === null}
-            data-testid={`${testId}-custom`}
-            className="w-16 rounded-md border border-line bg-bg px-1.5 py-0.5 text-right text-text focus-visible:outline-2 focus-visible:outline-info"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            autoFocus
-          />
-          <button
-            type="submit"
-            disabled={parsed === null}
-            className="rounded-md border border-line px-1.5 py-0.5 text-text disabled:text-muted"
-          >
-            Set
-          </button>
-          {parsed === null && <span className="text-warn">0.01–1000</span>}
-        </form>
-      )}
     </div>
   );
 }
 
-/** One row: memoised on its print, so a frame redraws only the rows that are new or grew. */
+/** One row: memoised on its print, so a frame redraws only the rows that are new or grew. The
+ * strong background is the side (#349); ▲ ▼ and the row's accessible name say it too, so colour
+ * is never the only signal. On the big players' tape the size is coloured by its tier. */
 const TapeRow = memo(function TapeRow({
   print,
-  minBtc,
   flash,
   lane,
   absorbed,
   iceberg = false,
+  tiers,
 }: {
   print: Print;
-  minBtc: number;
   /** The flash class when the row is new (#113), "" otherwise or under reduced motion. */
   flash: string;
   /** The S column (#182: the "Shadow" switch on). */
@@ -291,22 +242,26 @@ const TapeRow = memo(function TapeRow({
   absorbed: boolean;
   /** ◇: the print hit an iceberg the shadow saw (#201). */
   iceberg?: boolean;
+  /** The size's colour by the owner's tiers (the big players). */
+  tiers: boolean;
 }) {
   // Kept from the row's first render: a row flashes once, when it arrives.
   const [arrived] = useState(flash);
-  const fills = print.fills.length;
+  const tier = tiers ? sizeTier(print.btc) : null;
+  const label = rowLabel(print);
   return (
-    // On the tint every cell is in `text`, >= 4.5:1 up to the 40 % tint; the side keeps its
-    // ▲ Buy / ▼ Sell, so colour is never the only signal.
     <tr
       data-side={print.side}
-      data-fills={fills}
-      className={`border-t border-line whitespace-nowrap text-text ${print.btc >= LARGE_BTC ? "font-bold" : ""} ${arrived}`}
-      style={{ backgroundColor: rowBackground(print.side, print.btc, minBtc), height: ROW_PX }}
+      data-fills={print.fills.length}
+      data-tier={tier?.min}
+      aria-label={label}
+      title={`${label} (${utcExact(print.time)})`}
+      className={`border-t border-black/20 whitespace-nowrap ${arrived}`}
+      style={{ backgroundColor: TAPE_BG[print.side], color: TAPE_TEXT, height: ROW_PX }}
     >
       {lane && (
         <td
-          className="text-center text-shadow"
+          className="text-center"
           data-testid="tape-s"
           data-absorbed={absorbed || undefined}
           data-iceberg={iceberg || undefined}
@@ -324,26 +279,134 @@ const TapeRow = memo(function TapeRow({
           )}
         </td>
       )}
-      <td className="pl-1" title={utcExact(print.time)}>{formatTime(print.time)}</td>
-      <td className="text-right">{formatRange(print.first, print.last)}</td>
-      <td className="text-right">{formatBtc(print.btc)}</td>
-      <td className="text-right">{formatUsdK(print.usd)}</td>
-      <td className="pl-2 font-semibold">
-        {print.side === "buy" ? "▲ Buy" : "▼ Sell"}
-        {fills > 1 && <span className="ml-1 font-normal" data-testid="fills">×{fills}</span>}
-        {print.block && <span className="ml-1 font-normal">· block</span>}
+      <td className="pl-1 text-center" aria-hidden data-testid="tape-arrow">
+        {print.side === "buy" ? "▲" : "▼"}
+      </td>
+      <td className="pl-1" data-testid="tape-time">{shortTime(print.time)}</td>
+      <td className="text-right" data-testid="tape-price">{formatPrice(print.last, 1)}</td>
+      <td
+        className={`pr-1 text-right ${tier ? "font-bold" : ""}`}
+        data-testid="tape-btc"
+        style={tier ? { color: tier.color } : undefined}
+      >
+        {formatBtc(print.btc)}
       </td>
     </tr>
   );
 });
 
-/** One Times & Trades tape: the prints of `minBtc` or more, newest on top, buys tinted green and
- * sells red, stronger with size (#102), in a box `rows` tall whatever the number of prints
- * (#113: 15 for the big players, 30 for the other). */
+/** The rows' table: the shared header, the rows (with the shadow's marks when on). */
+function TapeBody({
+  rows,
+  title,
+  marks,
+  paused,
+  reduced,
+  now,
+  tiers,
+}: {
+  rows: Print[];
+  title: string;
+  marks: TapeShadow | null;
+  paused: boolean;
+  reduced: boolean;
+  now: number;
+  tiers: boolean;
+}) {
+  const items = useMemo(() => (marks ? withTurns(rows, marks) : null), [rows, marks]);
+  const flash = (p: Print) => (paused ? "" : flashClass(reduced, isFresh(p.at, now)));
+  return (
+    <table className="w-full text-[12px]">
+      <caption className="sr-only">{title}, newest first: green ▲ buyers, red ▼ sellers</caption>
+      <thead className="sticky top-0 bg-surface text-muted">
+        <tr style={{ height: ROW_PX }}>
+          {marks && (
+            <th scope="col" className="w-5 text-center font-normal text-shadow" title="Shadow marks">
+              S
+            </th>
+          )}
+          <th scope="col" className="w-4 font-normal">
+            <span className="sr-only">Side</span>
+          </th>
+          <th scope="col" className="pl-1 text-left font-normal" title="Minutes and seconds, BRT">
+            mm:ss
+          </th>
+          <th scope="col" className="text-right font-normal">Price</th>
+          <th scope="col" className="pr-1 text-right font-normal">BTC</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items
+          ? items.map((item) =>
+              item.kind === "turn" ? (
+                <tr key={item.id} className="border-t border-shadow/60" data-testid="tape-turn">
+                  <td colSpan={5} className="truncate py-0.5 pl-1 text-shadow" title={item.text}>
+                    {item.text}
+                  </td>
+                </tr>
+              ) : (
+                <TapeRow
+                  key={item.print.id}
+                  print={item.print}
+                  flash={flash(item.print)}
+                  lane
+                  absorbed={marks !== null && isAbsorbed(item.print, marks)}
+                  iceberg={marks !== null && isIceberg(item.print, marks)}
+                  tiers={tiers}
+                />
+              ),
+            )
+          : rows.map((p) => <TapeRow key={p.id} print={p} flash={flash(p)} lane={false} absorbed={false} tiers={tiers} />)}
+      </tbody>
+    </table>
+  );
+}
+
+/** The pause (#182) for a view: what was shown when it was pressed, until Resume. */
+function usePaused<T>(live: T, paused: boolean): T {
+  const [frozen, setFrozen] = useState<T | null>(null);
+  const [wasPaused, setWasPaused] = useState(paused);
+  if (paused !== wasPaused) {
+    setWasPaused(paused);
+    setFrozen(paused ? live : null);
+  }
+  return paused && frozen !== null ? frozen : live;
+}
+
+/** The shadow's marks freeze with the rows (#201: they come every second now). */
+function usePausedShadow(shadow: TapeShadow | null, paused: boolean): TapeShadow | null {
+  const [frozen, setFrozen] = useState<TapeShadow | null>(null);
+  if (paused && frozen === null && shadow) setFrozen(shadow);
+  if (!paused && frozen !== null) setFrozen(null);
+  return paused && frozen && shadow ? frozen : shadow;
+}
+
+/** The big players' size legend (#349): the owner's tiers in their colours, bold. */
+function TierLegend() {
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted" data-testid="tape-big-legend">
+      <span className="rounded px-1" style={{ backgroundColor: TAPE_BG.buy, color: TAPE_TEXT }}>
+        ▲ buy
+      </span>
+      <span className="rounded px-1" style={{ backgroundColor: TAPE_BG.sell, color: TAPE_TEXT }}>
+        ▼ sell
+      </span>
+      {[...SIZE_TIERS].reverse().map((t) => (
+        <span key={t.min} className="rounded px-1 font-bold" style={{ backgroundColor: TAPE_BG.sell, color: t.color }}>
+          ≥{t.min}
+        </span>
+      ))}
+      <span>BTC</span>
+    </p>
+  );
+}
+
+/** "T&T · big players" (#349): the aggressive orders of 1, 5 or 10 BTC or more, newest on top, on
+ * the strong green and red, the size coloured by the owner's tiers, in a box `rows` tall
+ * whatever the number of prints (#113). */
 export function TapeTable({
   store,
   minBtc,
-  name,
   testId,
   rows,
   aggregate,
@@ -355,9 +418,8 @@ export function TapeTable({
   idle,
 }: {
   store: FlowStore;
+  /** 1, 5 or 10 BTC (`bigChoice`). */
   minBtc: number;
-  /** "Big players" or "Times & Trades": the title adds "≥ N BTC". */
-  name: string;
   testId: string;
   rows: number;
   aggregate: boolean;
@@ -382,28 +444,16 @@ export function TapeTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
     [store, revision, minBtc, aggregate],
   );
-  // The pause keeps the rows as they were when it was pressed.
-  const [frozen, setFrozen] = useState<typeof live | null>(null);
-  const [wasPaused, setWasPaused] = useState(paused);
-  if (paused !== wasPaused) {
-    setWasPaused(paused);
-    setFrozen(paused ? live : null);
-  }
-  const shown = paused && frozen ? frozen : live;
-  // The shadow's marks freeze with the rows (#201: they come every second now).
-  const [frozenShadow, setFrozenShadow] = useState<TapeShadow | null>(null);
-  if (paused && frozenShadow === null && shadow) setFrozenShadow(shadow);
-  if (!paused && frozenShadow !== null) setFrozenShadow(null);
-  const marks = paused && frozenShadow && shadow ? frozenShadow : shadow;
-  const items = useMemo(() => (marks ? withTurns(shown.rows, marks) : null), [shown, marks]);
-  const title = `${name} ≥ ${formatThreshold(minBtc)} BTC`;
+  const shown = usePaused(live, paused);
+  const marks = usePausedShadow(shadow, paused);
+  const title = `T&T · big players ≥ ${formatThreshold(minBtc)} BTC`;
   return (
     <Card
       title={title}
       testId={testId}
       grip={grip}
       notice={notice}
-      control={<ThresholdPicker name={name} value={minBtc} onChange={onChange} testId={testId} />}
+      control={<BigPicker value={minBtc} onChange={onChange} testId={testId} />}
     >
       <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
         {summaryLine(shown.summary, minBtc)}
@@ -414,55 +464,15 @@ export function TapeTable({
         data-testid={`${testId}-box`}
         data-rows={rows}
       >
-        <table className="w-full text-[12px]">
-          <caption className="sr-only">{title}, newest first</caption>
-          <thead className="sticky top-0 bg-surface text-muted">
-            <tr style={{ height: ROW_PX }}>
-              {shadow && (
-                <th scope="col" className="w-6 text-center font-normal text-shadow" title="Shadow marks">
-                  S
-                </th>
-              )}
-              <th scope="col" className="text-left font-normal">Time BRT</th>
-              <th scope="col" className="text-right font-normal">Price</th>
-              <th scope="col" className="text-right font-normal">BTC</th>
-              <th scope="col" className="text-right font-normal">USD</th>
-              <th scope="col" className="pl-2 text-left font-normal">Side</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items
-              ? items.map((item) =>
-                  item.kind === "turn" ? (
-                    <tr key={item.id} className="border-t border-shadow/60" data-testid="tape-turn">
-                      <td colSpan={6} className="truncate py-0.5 pl-1 text-shadow" title={item.text}>
-                        {item.text}
-                      </td>
-                    </tr>
-                  ) : (
-                    <TapeRow
-                      key={item.print.id}
-                      print={item.print}
-                      minBtc={minBtc}
-                      flash={paused ? "" : flashClass(reduced, isFresh(item.print.at, store.serverNow))}
-                      lane
-                      absorbed={marks !== null && isAbsorbed(item.print, marks)}
-                      iceberg={marks !== null && isIceberg(item.print, marks)}
-                    />
-                  ),
-                )
-              : shown.rows.map((p) => (
-                  <TapeRow
-                    key={p.id}
-                    print={p}
-                    minBtc={minBtc}
-                    flash={paused ? "" : flashClass(reduced, isFresh(p.at, store.serverNow))}
-                    lane={false}
-                    absorbed={false}
-                  />
-                ))}
-          </tbody>
-        </table>
+        <TapeBody
+          rows={shown.rows}
+          title={title}
+          marks={marks}
+          paused={paused}
+          reduced={reduced}
+          now={store.serverNow}
+          tiers
+        />
         {shown.rows.length === 0 && (
           <p className="py-2 text-muted">
             {store.connected
@@ -471,6 +481,109 @@ export function TapeTable({
           </p>
         )}
       </div>
+      <TierLegend />
+    </Card>
+  );
+}
+
+/** The flow's pulse (#349): 60 cells, one a second, the newest on the right, green or red by the
+ * second's net aggression and more opaque for a stronger one; "net 60 s" under it. */
+function PulseStrip({ value, testId }: { value: Pulse; testId: string }) {
+  const tone = value.net > 0 ? "text-up-text" : value.net < 0 ? "text-down-text" : "text-muted";
+  return (
+    <div className="mt-1.5">
+      <div
+        className="flex h-3 gap-px overflow-hidden rounded-sm bg-bg"
+        role="img"
+        aria-label={pulseLabel(value)}
+        data-testid={`${testId}-pulse`}
+      >
+        {value.cells.map((c) => {
+          const color = pulseColor(c.net);
+          return (
+            <div
+              key={c.at}
+              className="flex-1"
+              data-testid="pulse-cell"
+              data-side={c.net > 1e-9 ? "buy" : c.net < -1e-9 ? "sell" : "none"}
+              data-level={pulseLevel(c.net)}
+              title={`${clock(c.at)} ${ZONE_LABEL}: net ${formatSigned(c.net)} BTC`}
+              style={{ backgroundColor: color ?? "var(--color-line)" }}
+            />
+          );
+        })}
+      </div>
+      <p className="mt-0.5 text-[12px]" data-testid={`${testId}-net`}>
+        <span className="text-muted">net 60 s </span>
+        <span className={tone}>
+          {value.net > 0 ? "▲ " : value.net < 0 ? "▼ " : ""}
+          {formatSigned(value.net)} BTC
+        </span>
+      </p>
+    </div>
+  );
+}
+
+/** "T&T · flow" (#349): the noise out. Whole aggressive orders of 0.1 to 1 BTC (the fills of one
+ * millisecond and side are one row, always), on the strong green and red, newest on top, in a box
+ * `rows` tall; under it the 60-second pulse. */
+export function FlowTape({
+  store,
+  testId,
+  rows,
+  grip,
+  shadow = null,
+  paused = false,
+  notice,
+  idle,
+}: {
+  store: FlowStore;
+  testId: string;
+  rows: number;
+  grip?: ReactNode;
+  shadow?: TapeShadow | null;
+  paused?: boolean;
+  notice?: ReactNode;
+  idle?: string;
+}) {
+  const revision = useRevision(store);
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const live = useMemo(
+    () => ({ rows: flowRows(store.prints, DRAWN_ROWS), pulse: pulse(store.prints, store.serverNow) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` is the store's change
+    [store, revision],
+  );
+  const shown = usePaused(live, paused);
+  const marks = usePausedShadow(shadow, paused);
+  const band = `${formatThreshold(FLOW_MIN)}–${formatThreshold(FLOW_MAX)} BTC`;
+  const title = `T&T · flow ${band}`;
+  return (
+    <Card title={title} testId={testId} grip={grip} notice={notice}>
+      <p className="mb-1 text-[12px] text-muted" data-testid={`${testId}-summary`}>
+        Under {formatThreshold(FLOW_MIN)} BTC dropped; one order, one row
+      </p>
+      <div
+        className="overflow-y-auto"
+        style={{ height: (rows + 1) * ROW_PX + 2 }}
+        data-testid={`${testId}-box`}
+        data-rows={rows}
+      >
+        <TapeBody
+          rows={shown.rows}
+          title={title}
+          marks={marks}
+          paused={paused}
+          reduced={reduced}
+          now={store.serverNow}
+          tiers={false}
+        />
+        {shown.rows.length === 0 && (
+          <p className="py-2 text-muted">
+            {store.connected ? `No orders of ${band} yet.` : (idle ?? "Waiting for the flow stream…")}
+          </p>
+        )}
+      </div>
+      <PulseStrip value={shown.pulse} testId={testId} />
     </Card>
   );
 }

@@ -16,7 +16,8 @@ import { PhoneSwitch } from "./components/PhoneSwitch";
 import { ShadowLegend } from "./components/ShadowLegend";
 import { ShadowLevels } from "./components/ShadowLevels";
 import { ShadowStrip } from "./components/ShadowStrip";
-import { AggressionMeter, TapeTable } from "./components/Tape";
+import { AggressionMeter, FlowTape, TapeTable } from "./components/Tape";
+import { bigChoice, FLOW_MAX, FLOW_MIN } from "./lib/cockpitTape";
 import { StreamBanner } from "./components/StreamStatus";
 import { TestModeBanner } from "./components/TestMode";
 import { TopBar } from "./components/TopBar";
@@ -453,8 +454,7 @@ function Overview({
   const bigTape = (grip?: ReactNode) => (
     <TapeTable
       store={panelStore}
-      minBtc={filters.big}
-      name="Big players"
+      minBtc={bigChoice(filters.big)}
       testId="tape-big"
       rows={BIG_ROWS}
       aggregate={flowSettings.aggregate}
@@ -467,14 +467,10 @@ function Overview({
     />
   );
   const oneTape = (grip?: ReactNode) => (
-    <TapeTable
+    <FlowTape
       store={panelStore}
-      minBtc={filters.small}
-      name="Times & Trades"
       testId="tape-small"
       rows={SMALL_ROWS}
-      aggregate={flowSettings.aggregate}
-      onChange={(btc) => onFilter("small", btc)}
       grip={grip}
       shadow={replay ? null : tape}
       paused={livePause !== null}
@@ -580,7 +576,7 @@ function Overview({
             {aggression()}
             <FlowStateChip store={store} />
             <PhoneSwitch
-              labels={{ big: `≥ ${formatThreshold(filters.big)} BTC`, one: `≥ ${formatThreshold(filters.small)} BTC` }}
+              labels={{ big: `≥ ${formatThreshold(bigChoice(filters.big))} BTC`, one: `${formatThreshold(FLOW_MIN)}–${formatThreshold(FLOW_MAX)} BTC` }}
               panels={{
                 big: bigTape(),
                 one: oneTape(),
