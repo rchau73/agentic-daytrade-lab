@@ -1,12 +1,17 @@
-import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { averageLabel, latestAverages, pinnedLabel, placeAverages } from "../lib/averages";
 import { belowTick, bucketOf, DEFAULT_GROUP, GROUPS, priceDecimals, type BookSide, type Group } from "../lib/book";
+import { detailLine, glyphOf, KIND_STYLE, KINDS, markLabel, memoryRows, whenText } from "../lib/levelMemory";
+import type { MarketStore } from "../lib/market";
+import { useLevelMemory } from "../lib/useLevelMemory";
 import { FLAG_KEEP_MS, type FlagKind, type FlowStore } from "../lib/flow";
 import { useMediaQuery, useNow } from "../lib/hooks";
 import { heartbeat, liveLaneMarks, type LiveState } from "../lib/shadowLive";
 import { levelPrice } from "../lib/shadow";
 import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEntry } from "../lib/shadowMarks";
 import type { ShadowDay } from "../schema";
-import { formatBtc, formatPrice } from "../lib/tape";
+import { formatPrice } from "../lib/tape";
+import { tokens } from "../lib/tokens";
 
 /** Levels of this size or more are bold (handoff). */
 const BOLD_BTC = 25;
@@ -27,12 +32,17 @@ interface LadderRowData {
   price: number;
   bid: number;
   ask: number;
-  /** BTC sold at the bid and bought at the ask here since the last recenter. */
-  sold: number;
-  bought: number;
   /** The pulled/added flag in the price cell (the Shadow switch off). */
   flag: FlagKind | null;
   last: boolean;
+  /** #348: the 5-minute averages on this row, "EMA 9 48,687.5 (5 min)", "" when none. */
+  average: string;
+  /** The first one's colour (EMA 9, SMA 20, VWAP), null when none. */
+  averageColor: string | null;
+  /** #348: the row's newest level-memory event: its glyph, colour and name; "" when none. */
+  markGlyph: string;
+  markColor: string;
+  markLabel: string;
 }
 
 /** One Shadow lane cell, flattened so the row's memo compares numbers and strings. */
@@ -83,7 +93,9 @@ function bySide(store: FlowStore, side: BookSide, group: number, rows: Set<numbe
   return out;
 }
 
-const blank = (btc: number) => (btc > 0 ? formatBtc(btc) : "");
+const btc1 = new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+/** #348: sizes in BTC with one decimal; an empty level is blank. */
+const blank = (btc: number) => (btc > 0 ? btc1.format(btc) : "");
 
 /** The Shadow lane's cell: a glyph and a few words (glyph only on a phone), the level's ┃
  * bracket and tint over its tolerance, a breakout area's ┊ (#201), "+N" when more marks wanted
@@ -158,13 +170,16 @@ function LaneHead({ live, compact }: { live: LiveState; compact: boolean }) {
   );
 }
 
-/** One price row: memoised on its numbers, so a frame redraws only the rows that changed. */
+/** One price row: memoised on its numbers, so a frame redraws only the rows that changed.
+ * #348: Bid | Price | Ask | the 12 px memory mark (then the Shadow lane when it is on). */
 const LadderRow = memo(function LadderRow({
   scale,
   decimals,
   showLane,
   compact,
   outlined,
+  open,
+  onMark,
   laneId,
   glyph,
   text,
@@ -184,6 +199,9 @@ const LadderRow = memo(function LadderRow({
     compact: boolean;
     /** The row of the detection selected in the strip (#182): a `shadow` outline. */
     outlined: boolean;
+    /** The row whose memory line is open under the ladder (#348). */
+    open: boolean;
+    onMark: (price: number) => void;
   }) {
   const lane: LaneProps = { laneId, glyph, text, label, opacity, extra, book, level, zone, area };
   const bar = (btc: number) => (scale > 0 ? Math.min(100, (100 * btc) / scale) : 0);
@@ -202,14 +220,20 @@ const LadderRow = memo(function LadderRow({
       data-last={row.last || undefined}
       data-selected={outlined || undefined}
     >
-      <td className="text-right text-down-text" data-testid="ladder-sold">{blank(row.sold)}</td>
       <td className={`relative text-right ${bold(row.bid)}`} data-testid="ladder-bid">
         <span aria-hidden className="absolute inset-y-px right-0 bg-up/25" style={{ width: `${bar(row.bid)}%` }} />
         <span className="relative">{blank(row.bid)}</span>
       </td>
-      <td className="px-1.5 text-center">
+      <td
+        className={`px-1 text-center ${row.averageColor ? "font-semibold" : ""}`}
+        data-testid="ladder-price"
+        data-average={row.average || undefined}
+        title={row.average || undefined}
+        style={row.averageColor ? { color: row.averageColor, boxShadow: `inset 2px 0 0 ${row.averageColor}` } : undefined}
+      >
         {row.last && <span aria-label="last price">◀ </span>}
         {formatPrice(row.price, decimals)}
+        {row.average && <span className="sr-only">, {row.average}</span>}
         {row.flag && (
           <span className="ml-1 text-[11px] font-normal text-wall" data-testid="book-flag">
             ⚑ {row.flag}
@@ -220,7 +244,22 @@ const LadderRow = memo(function LadderRow({
         <span aria-hidden className="absolute inset-y-px left-0 bg-down/25" style={{ width: `${bar(row.ask)}%` }} />
         <span className="relative">{blank(row.ask)}</span>
       </td>
-      <td className="text-left text-up-text" data-testid="ladder-bought">{blank(row.bought)}</td>
+      <td className="p-0 text-center" data-testid="ladder-memory">
+        {row.markGlyph && (
+          <button
+            type="button"
+            className="w-full leading-none font-bold focus-visible:outline-2 focus-visible:outline-info"
+            style={{ color: row.markColor }}
+            aria-label={row.markLabel}
+            aria-expanded={open}
+            title={row.markLabel}
+            data-testid="memory-mark"
+            onClick={() => onMark(row.price)}
+          >
+            {row.markGlyph}
+          </button>
+        )}
+      </td>
       {showLane && <LaneCellView lane={lane} compact={compact} />}
     </tr>
   );
@@ -229,6 +268,9 @@ const LadderRow = memo(function LadderRow({
 /** Everything the ladder draws at one moment: what a pause keeps on the screen. */
 interface LadderView {
   rows: (LadderRowData & { lane: LaneProps })[];
+  /** #348: the averages off the ladder, pinned above and below it. */
+  above: { label: string; color: string }[];
+  below: { label: string; color: string }[];
   prices: number[];
   scale: number;
   decimals: number;
@@ -237,12 +279,40 @@ interface LadderView {
   group: Group;
 }
 
-/** Column widths: the handoff's, with the Shadow lane (40 %, 17 % on a phone) or without it. */
+/** Column widths (#348): Bid | Price | Ask | the 12 px memory mark, with the Shadow lane (40 %,
+ * 17 % on a phone) or without it. */
+const MARK_PX = "12px";
 const WIDTHS = {
-  none: ["auto", "auto", "34%", "auto", "auto"],
-  lane: ["10%", "12%", "16%", "12%", "10%", "40%"],
-  compact: ["13%", "15%", "25%", "15%", "15%", "17%"],
+  none: ["30%", "40%", "30%", MARK_PX],
+  lane: ["18%", "24%", "18%", MARK_PX, "40%"],
+  compact: ["24%", "32%", "24%", MARK_PX, "20%"],
 };
+
+const noSubscribe = () => () => {};
+
+/** The level memory's and the averages' legend (#348), in their colours. */
+function MemoryLegend({ live, asOf }: { live: string | null; asOf: string }) {
+  return (
+    <div className="mt-1.5 text-[11px] text-muted" data-testid="dom-legend">
+      <p className="flex flex-wrap gap-x-2">
+        {KINDS.map((k) => (
+          <span key={k}>
+            <b style={{ color: KIND_STYLE[k].color }}>{KIND_STYLE[k].glyph}</b> {KIND_STYLE[k].word}
+          </span>
+        ))}
+      </p>
+      <p className="flex flex-wrap gap-x-2">
+        <span>5 min:</span>
+        <span style={{ color: tokens.ema9 }}>EMA 9</span>
+        <span style={{ color: tokens.sma20 }}>SMA 20</span>
+        <span style={{ color: tokens.vwap }}>VWAP</span>
+      </p>
+      {live !== null && (
+        <p data-testid="memory-since">Kept: today and yesterday (UTC); live marks since {whenText(live, asOf)}</p>
+      )}
+    </div>
+  );
+}
 
 /** The DOM as a price ladder (handoff "BookColumn", #113): fixed price rows of the grouping's
  * step, bids on the left and asks on the right, the last price's row marked as it moves. The
@@ -269,6 +339,8 @@ export function BookColumn({
   footer,
   notice,
   idle,
+  market = null,
+  memory = false,
 }: {
   store: FlowStore;
   depth: number;
@@ -288,8 +360,17 @@ export function BookColumn({
   notice?: ReactNode;
   /** What an empty ladder says instead of "Waiting for the flow stream…" (#330: the replay). */
   idle?: string;
+  /** #348: the 5-minute averages' source (the live market); null: none drawn (a playback). */
+  market?: MarketStore | null;
+  /** #348: read and show the level memory (the live DOM; not a playback). */
+  memory?: boolean;
 }) {
   useSyncExternalStore(store.subscribe, () => store.revision);
+  // #348: redraw when a 5-minute bar comes (its averages)
+  useSyncExternalStore(market?.subscribe ?? noSubscribe, () => market?.get("5m").revision ?? 0);
+  const memoryData = useLevelMemory(memory);
+  const [openRow, setOpenRow] = useState<number | null>(null);
+  const onMark = useCallback((price: number) => setOpenRow((cur) => (cur === price ? null : price)), []);
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [group, setGroup] = useState<Group>(DEFAULT_GROUP);
   const rows = depth * 2;
@@ -321,23 +402,47 @@ export function BookColumn({
     : null;
   const last = ladder.last;
   const lastRow = last === null ? null : ladder.rowOf(last.price, last.side === "buy" ? "ask" : "bid");
-  const data = prices.map((price) => ({
-    price,
-    bid: bids.get(price) ?? 0,
-    ask: asks.get(price) ?? 0,
-    sold: ladder.traded.get(price)?.sell ?? 0,
-    bought: ladder.traded.get(price)?.buy ?? 0,
-    flag: flags.get(`bid${price}`) ?? flags.get(`ask${price}`) ?? null,
-    last: price === lastRow,
-    lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price), placed.area.get(price)) : NO_LANE,
-  }));
+  const decimals = priceDecimals(group, tick);
+  // #348: the averages of the newest closed 5-minute candle, on their rows or pinned off the ladder
+  const averages = market ? latestAverages(market.get("5m").bars) : [];
+  const onLadder = placeAverages(averages, prices, group, tick);
+  const lastPrice = last?.price ?? null;
+  // #348: each row's newest event from the level memory
+  const memoryByRow = useMemo(() => memoryRows(memoryData, group, tick), [memoryData, group, tick]);
+  const asOf = memoryData?.as_of ?? "";
+  const data = prices.map((price) => {
+    const avg = onLadder.rows.get(price) ?? [];
+    const events = memoryByRow.get(price) ?? [];
+    const newest = events[0];
+    return {
+      price,
+      bid: bids.get(price) ?? 0,
+      ask: asks.get(price) ?? 0,
+      flag: flags.get(`bid${price}`) ?? flags.get(`ask${price}`) ?? null,
+      last: price === lastRow,
+      average: avg.map(averageLabel).join(", "),
+      averageColor: avg[0]?.color ?? null,
+      markGlyph: newest ? glyphOf(newest) : "",
+      markColor: newest ? KIND_STYLE[newest.kind].color : "",
+      markLabel: newest ? markLabel(price, decimals, events, asOf) : "",
+      lane: placed ? laneProps(placed.cells.get(price), placed.zone.get(price), placed.area.get(price)) : NO_LANE,
+    };
+  });
+  const pin = (a: (typeof averages)[number], where: "above" | "below") => ({
+    label: pinnedLabel(a, where, lastPrice),
+    color: a.color,
+  });
+  const openEvents = openRow === null ? [] : (memoryByRow.get(openRow) ?? []);
+  const openFirst = openEvents[0];
   const bid = store.bestBid();
   const ask = store.bestAsk();
   const live: LadderView = {
     rows: data,
+    above: onLadder.above.map((a) => pin(a, "above")),
+    below: onLadder.below.map((a) => pin(a, "below")),
     prices,
     scale: Math.max(0, ...data.map((r) => Math.max(r.bid, r.ask))),
-    decimals: priceDecimals(group, tick),
+    decimals,
     mid:
       (last !== null ? `Last ${formatPrice(last.price, 1)}` : "No trade yet") +
       (bid !== null && ask !== null ? ` · spread ${formatPrice(ask - bid, 1)}` : ""),
@@ -440,13 +545,19 @@ export function BookColumn({
           {away === "above" ? "↑" : "↓"} {levelPrice(selected.price)} is {away} the ladder · Center on it
         </button>
       )}
+      {view.waiting === null &&
+        view.above.map((a) => (
+          <p key={a.label} className="mt-1 text-[12px] font-semibold" style={{ color: a.color }} data-testid="average-above">
+            {a.label}
+          </p>
+        ))}
       {view.waiting !== null ? (
         <p className="mt-2 text-muted">{view.waiting}</p>
       ) : (
         <table className="mt-1 w-full table-fixed text-[12px]" data-testid="ladder" data-rows={rows}>
           <caption className="sr-only">
-            Price ladder grouped by {view.group} USD: bids and the BTC sold on the left, asks and the BTC bought on the
-            right, since the last recenter{lane ? "; then what the shadow detector sees at each price" : ""}
+            Price ladder grouped by {view.group} USD: bids on the left, asks on the right, the 5-minute averages on their
+            price, then each level&apos;s memory mark{lane ? "; then what the shadow detector sees at each price" : ""}
           </caption>
           <colgroup>
             {widths.map((w, i) => (
@@ -455,11 +566,12 @@ export function BookColumn({
           </colgroup>
           <thead className="text-muted">
             <tr style={{ height: ROW_PX }}>
-              <th scope="col" className="text-right font-normal">Sold</th>
               <th scope="col" className="text-right font-normal">Bid</th>
               <th scope="col" className="text-center font-normal">Price</th>
               <th scope="col" className="text-left font-normal">Ask</th>
-              <th scope="col" className="text-left font-normal">Bought</th>
+              <th scope="col" className="p-0 font-normal" title="Level memory">
+                <span className="sr-only">Level memory</span>
+              </th>
               {lane && <LaneHead live={store.live} compact={compact} />}
             </tr>
           </thead>
@@ -474,11 +586,39 @@ export function BookColumn({
                 showLane={lane !== null}
                 compact={compact}
                 outlined={r.price === selectedRow}
+                open={r.price === openRow}
+                onMark={onMark}
               />
             ))}
           </tbody>
         </table>
       )}
+      {view.waiting === null &&
+        view.below.map((a) => (
+          <p key={a.label} className="mt-1 text-[12px] font-semibold" style={{ color: a.color }} data-testid="average-below">
+            {a.label}
+          </p>
+        ))}
+      {openRow !== null && openFirst && (
+        <div className="mt-1 flex items-start gap-1 rounded border border-line bg-bg p-1.5 text-[12px]" data-testid="memory-detail">
+          <p className="min-w-0 flex-1" aria-live="polite">
+            <span className="font-bold" style={{ color: KIND_STYLE[openFirst.kind].color }} aria-hidden>
+              {glyphOf(openFirst)}{" "}
+            </span>
+            {detailLine(openRow, view.decimals, openEvents, asOf)}
+          </p>
+          <button
+            type="button"
+            className="text-muted hover:text-text"
+            aria-label="Close the level's details"
+            data-testid="memory-detail-close"
+            onClick={() => setOpenRow(null)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      <MemoryLegend live={memoryData?.live_since ?? null} asOf={asOf} />
       {footer}
     </section>
   );

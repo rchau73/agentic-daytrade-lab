@@ -54,7 +54,7 @@ test("Scenario: liquidity pulled is visible", async ({ page }) => {
   const flow = await open(page, 1600);
   flow.at(-1)!.send(envelope("book", book(20, { asks: [[MID, 50], [MID + 1, 3]] })));
   const best = page.locator(`[data-testid="ladder-row"][data-price="${MID}"]`);
-  await expect(best.getByTestId("ladder-ask")).toHaveText("50.00");
+  await expect(best.getByTestId("ladder-ask")).toHaveText("50.0"); // #348: one decimal
   // When 50 resting at the best ask disappear without a trade (the server flags it pulled)
   flow.at(-1)!.send(
     envelope("book", { ...book(0), snapshot: false, asks: [[MID, 0]], pulled: [[MID, 50]] }),
@@ -99,7 +99,7 @@ test("Scenario: phone layout", async ({ page }) => {
   expect(widths[0]).toBeLessThanOrEqual(widths[1]!);
 });
 
-test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", async ({ page }) => {
+test("desktop: the DOM is a full-height right column, grouped by 1 to 1000, 5 by default", async ({ page }) => {
   await open(page, 1600);
   const dom = await box(page, "dom");
   const five = await box(page, "chart-5m");
@@ -116,11 +116,13 @@ test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", asy
   expect(tape.x).toBeGreaterThan(five.x + five.width);
   expect(tape.x + tape.width).toBeLessThanOrEqual(dom.x);
 
-  const one = page.getByRole("button", { name: "1", exact: true });
-  await expect(one).toHaveAttribute("aria-pressed", "true");
+  // #348: the columns are Bid | Price | Ask | the memory mark, and 5 USD is the default group
+  await expect(page.getByTestId("ladder").locator("thead th")).toHaveText(["Bid", "Price", "Ask", "Level memory", /Shadow/]);
+  const fiveUsd = page.getByRole("button", { name: "5", exact: true });
+  await expect(fiveUsd).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "10", exact: true }).click();
   await expect(page.getByRole("button", { name: "10", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(one).toHaveAttribute("aria-pressed", "false");
+  await expect(fiveUsd).toHaveAttribute("aria-pressed", "false");
   // 40 bids 0.5 apart under 98,620: buckets 98,610 and 98,600, on a ladder of 10 USD rows
   await expect(page.getByTestId("ladder-row")).toHaveCount(40);
   const bids = page.getByTestId("ladder-bid").filter({ hasText: /\d/ });
@@ -299,6 +301,7 @@ test("a new row flashes, except under reduced motion", async ({ page }) => {
 
 test("Scenario: the ladder recenters near the edge", async ({ page }) => {
   const flow = await open(page, 1600);
+  await page.getByRole("button", { name: "1", exact: true }).click(); // the scenario's 1 USD rows
   const rows = page.getByTestId("ladder-row");
   await expect(rows).toHaveCount(40);
   const top = () => rows.first().getAttribute("data-price");
@@ -311,8 +314,6 @@ test("Scenario: the ladder recenters near the edge", async ({ page }) => {
   flow.at(-1)!.send(envelope("trade", { trades: [print("up", 0.5, "buy", 98_634)] }));
   await expect.poll(top).toBe("98654");
   expect(await lastIndex()).toBe(20);
-  // the volume traded there since the recenter
-  await expect(page.locator('[data-testid="ladder-row"][data-price="98634"] [data-testid="ladder-bought"]')).toHaveText("0.50");
   // And it does not recenter while the price stays in the middle 60 %
   flow.at(-1)!.send(envelope("trade", { trades: [print("mid", 0.2, "sell", 98_630)] }));
   await expect.poll(lastIndex).toBe(24);

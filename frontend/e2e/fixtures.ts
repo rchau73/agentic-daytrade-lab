@@ -370,6 +370,15 @@ export async function fakeServer(
       },
     }),
   );
+  // #348: no level memory unless a test routes its own (a later route wins)
+  await page.route("**/api/level-memory", (route) =>
+    route.fulfill({
+      json: {
+        asset: "BTC", as_of: iso(NOW), since: "2026-12-17T00:00:00.000Z", live_since: null, candles_until: null,
+        level_usd: 5, near_bp: 3, away_bp: 12, break_bp: 6, levels: [],
+      },
+    }),
+  );
   // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
   await page.route("**/api/settings/trading-mode", (route) =>
     route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),

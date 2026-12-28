@@ -221,6 +221,8 @@ test("Scenario: the Shadow switch, and quiet", async ({ page }) => {
 test("Scenario: phone, glyphs only in the lane", async ({ page }) => {
   await open(page, 390, 844, () => day());
   await page.getByRole("tab", { name: "Book" }).click();
+  // the scenario's 1 USD rows (#348: 5 USD is the default)
+  await page.getByRole("group", { name: "Group by (USD)" }).getByRole("button", { name: "1", exact: true }).click();
   await expect(page.getByTestId("ladder-row")).toHaveCount(28);
   await expect(page.getByTestId("lane-head")).toHaveText("S");
   // the level's row: the glyph, its words in the label and the strip
