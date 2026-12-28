@@ -85,7 +85,7 @@ def test_the_flow_s_latest_second_rewritten_while_it_is_read(tmp_path: Path) -> 
     """`latest.json`, read by the bot every tick for C10, is never seen empty or cut short."""
     store = FlowStore(tmp_path)
     now = DAY_START + timedelta(hours=1)
-    store.write_latest(INSTRUMENT, now)
+    store.write_latest(INSTRUMENT, now, now)
     stop = threading.Event()
     errors: list[BaseException] = []
 
@@ -93,7 +93,9 @@ def test_the_flow_s_latest_second_rewritten_while_it_is_read(tmp_path: Path) -> 
         i = 0
         while not stop.is_set():
             i += 1
-            store.write_latest(INSTRUMENT, now - timedelta(seconds=i % 5))
+            store.write_latest(
+                INSTRUMENT, now - timedelta(seconds=i % 5), now - timedelta(seconds=i % 5)
+            )
 
     def reader() -> None:
         while not stop.is_set():
@@ -178,7 +180,7 @@ def test_no_temporary_file_is_left_after_a_write(tmp_path: Path) -> None:
     """Every store's write moves its temporary file into place: none is left, and the file
     keeps a plain write's mode (the other containers read it)."""
     CandleStore(tmp_path).write(INSTRUMENT, candles(3))
-    FlowStore(tmp_path).write_latest(INSTRUMENT, DAY_START)
+    FlowStore(tmp_path).write_latest(INSTRUMENT, DAY_START, DAY_START)
     Control(tmp_path, "BTC").stop()
     assert leftovers(tmp_path) == []
     assert Control(tmp_path, "BTC").read() == "pause"

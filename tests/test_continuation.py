@@ -289,7 +289,7 @@ def test_an_open_defence_sell_closes_at_once(tmp_path: Path) -> None:
         world.fake.now_ms = tb.ms(later)
         flow_store = tb.FlowStore(tmp_path)
         flow_store.write_recent(tb.INSTRUMENT, tb.flow_rows(later))  # the buyers now: gate go
-        flow_store.write_latest(tb.INSTRUMENT, later)
+        flow_store.write_latest(tb.INSTRUMENT, later, later)
         tb.WallStore(tmp_path).append(tb.wall_row(later.replace(second=0)))
         bot.last_30s = later  # the 30 s candles, the walls and the account are fresh (C10)
         await bot._read_account(later)

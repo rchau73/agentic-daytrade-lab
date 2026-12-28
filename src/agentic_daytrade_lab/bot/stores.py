@@ -4,7 +4,8 @@
   closed candles only, so a candle on disk has closed);
 - the walls (`adl-walls record`, a row a minute): the newest row computed by `now`;
 - the flow (`adl-flow record`): the last 2 minutes of one-second rows, rewritten every second
-  (`recent.parquet`), and the end of the last row (`latest.json`, its age for C10);
+  (`recent.parquet`), the end of the last row and when the recorder last confirmed it was up
+  to date (`latest.json`; C10's age counts from the confirmation, PRD v3.47);
 - the books (`adl-books`, at 00:00 UTC): the collateral, the margin band, B and the day's
   limits (#152).
 
@@ -61,5 +62,10 @@ class Stores:
         return [r for r in self.flow.read_recent(self.instrument) if r.end <= now]
 
     def flow_end(self) -> datetime | None:
-        """When the newest flow row ended (`latest.json`): the flow's age is `now` minus it."""
+        """When the newest flow row ended (`latest.json`): a new row is a new flow second."""
         return health.flow_last_end(self.root, self.instrument)
+
+    def flow_confirmed(self) -> datetime | None:
+        """When the flow recorder last confirmed it was up to date (`latest.json`): C10's flow
+        age is `now` minus it (PRD v3.47); the row's end for a file from before v3.47."""
+        return health.flow_confirmed(self.root, self.instrument)

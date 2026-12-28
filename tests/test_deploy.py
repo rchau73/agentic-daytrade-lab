@@ -90,7 +90,7 @@ def test_the_walls_age_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 def test_the_flow_check_reads_what_the_flow_store_writes(tmp_path: Path) -> None:
     store = FlowStore(tmp_path)
-    store.write_latest("BTC-PERPETUAL", NOW)
+    store.write_latest("BTC-PERPETUAL", NOW, NOW)
     assert health.flow_last_end(tmp_path, "BTC-PERPETUAL") == NOW
     assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1)) == 0
     assert health.check("flow", tmp_path, "BTC-PERPETUAL", NOW + timedelta(seconds=1.2)) == 1

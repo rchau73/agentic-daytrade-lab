@@ -176,14 +176,38 @@ FLOW_SCHEMA = pa.schema(
 LIST_FIELDS = ("bid_prices", "bid_sizes", "ask_prices", "ask_sizes")
 
 
-def flow_age(last_end: datetime | None, now: datetime) -> timedelta | None:
-    """How old the flow reading is at `now`: the time since the last row was computed.
+CONFIRM_EVERY = timedelta(milliseconds=250)
+"""How often the recorder confirms it is up to date with the exchange (C10, PRD v3.47)."""
 
-    This is the value for `AccountState.data_age["flow"]` (C10, at most 1.5 s). None means no
-    reading at all, which C10 also refuses. It is measured from the row's end, not from the last
-    trade: a quiet second is still a fresh reading.
+
+def flow_age(confirmed: datetime | None, now: datetime) -> timedelta | None:
+    """How old the flow reading is at `now` (C10, at most 1.5 s): the time since the recorder last
+    confirmed it was up to date with the exchange (PRD v3.47, 2026-12-28).
+
+    This is the value for `AccountState.data_age["flow"]`. None means no confirmation at all,
+    which C10 also refuses. A quiet market with no trades is still confirmed (the book keeps
+    moving); a lost connection, a book gap or a recorder behind the exchange is not. For a
+    `latest.json` written before v3.47 the caller passes the last row's end instead
+    (`health.latest_confirmed`).
     """
-    return None if last_end is None else now - last_end
+    return None if confirmed is None else now - confirmed
+
+
+def confirmation(
+    newest_event: datetime | None, last_end: datetime | None, book_ok: bool, now: datetime
+) -> datetime | None:
+    """Up to when the recorder is known to be up to date with the exchange, or None (C10, v3.47).
+
+    It is the exchange's timestamp of the newest message read, so the age counts from what the
+    exchange last said: a stream that stalls (a lost connection, or the recorder behind on its
+    messages) goes stale exactly 1 s after its last message. Not confirmed while the book is not
+    known (a sequence gap, until the next snapshot) or before the first row. Capped at the next
+    row's due end, so a ticker that stops closing seconds goes stale too, and at `now`, so a
+    clock a few ms behind the exchange never gives a time in the future.
+    """
+    if newest_event is None or last_end is None or not book_ok:
+        return None
+    return min(newest_event, last_end + SECOND, now)
 
 
 def aggression_slope(deltas: Sequence[float]) -> float:
@@ -240,6 +264,7 @@ class FlowEngine:
         self._warming = warming
         self._first_live_seq: int | None = None  # the first trade the stream gave (#412)
         self._second: datetime | None = None
+        self._newest: datetime | None = None  # the newest event's exchange time (C10, v3.47)
         self._ready: list[FlowRow] = []
         # Times & Trades
         self._buy = self._sell = 0.0
@@ -265,6 +290,11 @@ class FlowEngine:
     def warming(self) -> bool:
         """True until `apply_history`: the rows' CVD and large prints are then None."""
         return self._warming
+
+    @property
+    def newest_event(self) -> datetime | None:
+        """The exchange's timestamp of the newest trade or book update fed (C10, v3.47)."""
+        return self._newest
 
     @property
     def book_ok(self) -> bool:
@@ -366,6 +396,8 @@ class FlowEngine:
         return False
 
     def _enter(self, time: datetime) -> None:
+        if self._newest is None or time > self._newest:
+            self._newest = time
         second = bucket_start(time, SECOND)
         if self._second is None:
             self._second = second
