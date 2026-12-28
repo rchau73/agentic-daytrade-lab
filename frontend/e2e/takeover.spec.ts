@@ -116,6 +116,18 @@ test("Scenario: the owner takes the bot's trade over with a reason, drags its st
   // Given Auto is off and the bot holds a trade: the Bot trade chip shows Take over
   await page.getByTestId("chip-trade").click();
   await page.getByTestId("take-over").click();
+  // the tall confirmation may lie over the charts: no chart layer may take its clicks (CI's
+  // layout put "Take over" on lightweight-charts' pane-separator handle, z-index 50)
+  const above = await page.evaluate(() => {
+    const panel = document.querySelector<HTMLElement>('[data-testid="chip-trade-panel"]')!;
+    const z = (el: Element) => Number.parseInt(getComputedStyle(el).zIndex, 10) || 0;
+    const grid = document.querySelector('[data-testid="below-top-bar"]')!;
+    // the charts' own layers: every element of the grid but the other popovers ("Manual ▾")
+    const layers = Array.from(grid.querySelectorAll("*")).filter((el) => !el.closest('[data-testid$="-panel"]'));
+    return { panel: z(panel), charts: Math.max(0, ...layers.map(z)) };
+  });
+  expect(above.charts).toBeGreaterThanOrEqual(50); // the charts are drawn, their separators too
+  expect(above.panel).toBeGreaterThan(above.charts);
   await expect(page.getByTestId("take-over-consequence")).toHaveText(
     `The bot stops managing trade #${TRADE}: no stop moves, exits, slices or re-entries. You manage it as a manual trade. It stays in the bot's book, marked taken over.`,
   );
