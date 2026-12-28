@@ -47,7 +47,10 @@ export type ManualOrderStatus = "planned" | "sending" | "resting";
 export type ManualResultStatus = "done" | "refused" | "expired" | "error" | "pending";
 export type BotSwitch = "trading" | "pause" | "flatten";
 export type TradeTargetAction = "place" | "move" | "cancel" | "skip" | "fill";
-export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other";
+export type FlowLabelKind = "flow_for" | "turning_against" | "absorption_against" | "spike_hold" | "turning_in_favour" | "other" | "turn_up" | "turn_down" | "noise" | "would_enter_long" | "would_enter_short" | "would_exit" | "shakeout_trap";
+export type FlowLabelSource = "review" | "live" | "ask";
+export type FlowLabelJudged = "live" | "hindsight";
+export type FlowLabelSession = "asia" | "europe" | "us" | "late_us";
 export type XmarketInterval = "1m" | "30s";
 export type FlowStateName = "for" | "neutral" | "turning" | "against";
 export type LevelMemoryKind = "absorbed" | "delta turned" | "defended" | "iceberg" | "pulled";
@@ -1535,26 +1538,61 @@ export interface TradeReview {
   flow_states: FlowStateChange[];
 }
 
-/** The body of `POST /api/flow-labels` (#326): one moment of a trade's playback, labelled. */
+/** The Times & Trades print a stamp was retargeted to (#371): its time, price, size, side. */
+export interface FlowLabelAnchor {
+  time: string;
+  price: number;
+  amount_btc: number;
+  side: TradeSide;
+}
+
+/** What the Flow card and the DOM showed at the stamp (#371): a missing value is null, never 0. */
+export interface FlowLabelSnapshot {
+  price: number | null;
+  flow_age_s: number | null;
+  aggression_buy_btc: number | null;
+  aggression_sell_btc: number | null;
+  gate_min_ratio: number | null;
+  gate_side: TradeSide | null;
+  big_min_btc: number | null;
+  big_net_btc: number | null;
+  dom_bid_btc: number | null;
+  dom_ask_btc: number | null;
+  dom_imbalance: number | null;
+  spread: number | null;
+}
+
+/** The body of `POST /api/flow-labels`: one labelled moment. Any other key is refused. */
 export interface FlowLabelInput {
   id: string | null;
-  trade: string;
-  direction: TradeSide;
+  trade: string | null;
+  direction: TradeSide | null;
   t: string;
   label: FlowLabelKind;
   note: string;
+  source: FlowLabelSource;
+  judged: FlowLabelJudged;
+  anchor: FlowLabelAnchor | null;
+  snapshot: FlowLabelSnapshot | null;
+  stale: boolean;
 }
 
-/** One flow label as saved (#326): a JSON line of the day file of its `t` (UTC). */
+/** One flow label as saved: a JSON line of the day file of its `t` (UTC). */
 export interface FlowLabel {
   id: string;
-  trade: string;
-  direction: TradeSide;
+  trade: string | null;
+  direction: TradeSide | null;
   t: string;
   label: FlowLabelKind;
   note: string;
   created_at: string;
   updated_at: string;
+  source: FlowLabelSource;
+  judged: FlowLabelJudged;
+  anchor: FlowLabelAnchor | null;
+  snapshot: FlowLabelSnapshot | null;
+  stale: boolean;
+  case: string | null;
 }
 
 /** `GET /api/flow-labels?trade=&from=&to=` (#326): the trade's labels, oldest `t` first. */
@@ -1563,6 +1601,29 @@ export interface FlowLabelList {
   trade: string;
   labels: FlowLabel[];
   days_read: string[];
+  writable: boolean;
+}
+
+export interface FlowLabelSessionCount {
+  session: FlowLabelSession;
+  count: number;
+}
+
+export interface FlowLabelKindCount {
+  label: FlowLabelKind;
+  count: number;
+}
+
+/** `GET /api/flow-labels/coverage` (#371): the last 30 days' labels by session and kind. */
+export interface FlowLabelCoverage {
+  asset: string;
+  days: number;
+  first_day: string;
+  last_day: string;
+  total: number;
+  live: number;
+  sessions: FlowLabelSessionCount[];
+  kinds: FlowLabelKindCount[];
   writable: boolean;
 }
 

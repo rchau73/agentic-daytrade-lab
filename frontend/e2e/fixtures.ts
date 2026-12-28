@@ -387,6 +387,15 @@ export async function fakeServer(
   await page.route("**/api/cases", (route) =>
     route.fulfill({ json: { asset: "BTC", cases: [], writable: true, problem: null } }),
   );
+  // #371: no flow label yet in the last 30 days unless a test routes its own (a later route wins)
+  await page.route("**/api/flow-labels/coverage", (route) =>
+    route.fulfill({
+      json: {
+        asset: "BTC", days: 30, first_day: "2026-11-19", last_day: "2026-12-18", total: 0, live: 0, writable: true, kinds: [],
+        sessions: [{ session: "asia", count: 0 }, { session: "europe", count: 0 }, { session: "us", count: 0 }, { session: "late_us", count: 0 }],
+      },
+    }),
+  );
   // #325: the flow state (shadow): a short would read against, a long neutral
   await page.route("**/api/flow-state", (route) =>
     route.fulfill({

@@ -40,6 +40,8 @@ import type { ReviewPlayer } from "./lib/reviewPlayer";
 import { FlowLabelControl, FlowLabelLog, openLabel } from "./components/FlowLabels";
 import { flowFlags, type FlowLabels } from "./lib/flowLabels";
 import { useFlowLabels } from "./lib/useFlowLabels";
+import { CoverageChip, StampBar } from "./components/StampBar";
+import { StampBar as StampBarStore } from "./lib/stampBar";
 import { resetZoom, SAVE_DELAY_MS } from "./lib/zoom";
 import { debouncedSave } from "./lib/debounce";
 import {
@@ -503,6 +505,28 @@ function Overview({
     />
   );
   const gate = useEntryGate();
+  // #371: the stamp bar, on the live Cockpit (a trade's review keeps L for its own label form)
+  const reloadCases = cases.reload;
+  const stampBar = useMemo(
+    () => new StampBarStore(undefined, window.localStorage, null, reloadCases),
+    [reloadCases],
+  );
+  useEffect(() => {
+    const abort = new AbortController();
+    void stampBar.loadCoverage(abort.signal);
+    return () => abort.abort();
+  }, [stampBar]);
+  const liveCockpit = review.state === "none";
+  const stampInputs = {
+    flow: flowStore,
+    market: store,
+    view,
+    minBtc: aggressionMin(filters),
+    halfLife: flowSettings.halfLife,
+    bigMin: filters.big,
+    aggregate: flowSettings.aggregate,
+    gate,
+  };
   const flowCard = (grip?: ReactNode) => (
     <FlowCard
       grip={grip}
@@ -641,6 +665,7 @@ function Overview({
       market={store}
       desk={desk}
       mode={tradingMode}
+      labels={(open, onOpen, onClose) => <CoverageChip bar={stampBar} serverMs={flowStore.serverNow} open={open} onOpen={onOpen} onClose={onClose} />}
       layers={(open, onOpen, onClose) => (
         <LayersMenu
           switches={switches}
@@ -711,6 +736,7 @@ function Overview({
           layout && <PanelGrid layout={layout} onChange={onLayout} render={panel} />
         )}
       </div>
+      {liveCockpit && <StampBar bar={stampBar} inputs={stampInputs} active={visible} />}
     </main>
   );
 }

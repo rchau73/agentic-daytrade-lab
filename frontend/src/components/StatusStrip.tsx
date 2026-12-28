@@ -29,7 +29,7 @@ import { OpenTradeCard } from "./OpenTradeCard";
 import { Popover } from "./Popover";
 import { TradingModeSwitch } from "./TestMode";
 
-export type ChipId = "auto" | "pnl" | "balance" | "gamma" | "trade" | "data" | "layers";
+export type ChipId = "auto" | "pnl" | "balance" | "gamma" | "trade" | "data" | "labels" | "layers";
 
 /** A chip: a real button at least 44 px tall, its name small over its value. */
 const CHIP =
@@ -342,6 +342,7 @@ export function StatusStrip({
   desk,
   mode,
   layers,
+  labels,
 }: {
   asset: string;
   view: StreamView;
@@ -351,6 +352,8 @@ export function StatusStrip({
   mode: TradingModeState;
   /** "Layers ▾" (#347), at the end of the row; it opens with `open === "layers"`. */
   layers: (open: boolean, onOpen: () => void, onClose: () => void) => ReactNode;
+  /** #371: "⚑ Labels · 30 days", the flow labels' coverage; it opens with `open === "labels"`. */
+  labels?: (open: boolean, onOpen: () => void, onClose: () => void) => ReactNode;
 }) {
   useSyncExternalStore(account.subscribe, () => account.revision);
   const manual = useSyncExternalStore(market.subscribe, () => market.manual);
@@ -541,6 +544,7 @@ export function StatusStrip({
         </span>
       )}
 
+      {labels?.(open === "labels", opener("labels"), close)}
       <div className="ml-auto">{layers(open === "layers", opener("layers"), close)}</div>
     </header>
   );

@@ -15,7 +15,7 @@ bot's journal; #197 adds `shadow` on `WS /ws/flow` (the shadow detector's marks 
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, model_validator
 
 VERSION: Literal[1] = 1
 
@@ -2412,11 +2412,57 @@ REVIEW_EXPORTED: tuple[type[BaseModel], ...] = (TradeTargetChange, FlowStateChan
 
 
 FlowLabelKind = Literal[
-    "flow_for", "turning_against", "absorption_against", "spike_hold", "turning_in_favour", "other"
+    "flow_for",
+    "turning_against",
+    "absorption_against",
+    "spike_hold",
+    "turning_in_favour",
+    "other",
+    "turn_up",
+    "turn_down",
+    "noise",
+    "would_enter_long",
+    "would_enter_short",
+    "would_exit",
+    "shakeout_trap",
 ]
-"""The owner's reading of the flow at a moment of a trade (#326): flow for the trade; flow
-turning against (should exit); absorption against; a spike only (hold); flow turning in favour
-(should add); other."""
+"""The owner's reading of the flow at a moment. A trade's review (#326): flow for the trade;
+flow turning against (should exit); absorption against; a spike only (hold); flow turning in
+favour (should add); other. The Cockpit's stamp bar (#371, the market's kinds, keys 1-7): a
+real turn up or down (one that holds 5 minutes); noise; I'd enter long, I'd enter short, I'd
+exit (no order is ever sent); a shake-out or trap."""
+REVIEW_LABEL_KINDS: frozenset[str] = frozenset(
+    {
+        "flow_for",
+        "turning_against",
+        "absorption_against",
+        "spike_hold",
+        "turning_in_favour",
+        "other",
+    }
+)
+"""The trade-relative kinds of a trade's review (#326)."""
+MARKET_LABEL_KINDS: frozenset[str] = frozenset(
+    {
+        "turn_up",
+        "turn_down",
+        "noise",
+        "would_enter_long",
+        "would_enter_short",
+        "would_exit",
+        "shakeout_trap",
+    }
+)
+"""The stamp bar's seven kinds (#371): the market's, with or without an open bot trade."""
+FlowLabelSource = Literal["review", "live", "ask"]
+"""Where a label was made: a trade's review (#326; every line written before #371), the stamp
+bar on the Cockpit (#371), or the bar's random "What is this?" ask (against selection bias)."""
+FlowLabelJudged = Literal["live", "hindsight"]
+"""Whether the owner judged the moment live (without knowing what came next) or in hindsight
+(a review, or a print retargeted more than 30 s back)."""
+FlowLabelSession = Literal["asia", "europe", "us", "late_us"]
+"""The sessions of #371 (BRT): Asia 21-05, Europe 05-10, US 10-18, late US 18-21; in UTC
+00-08, 08-13, 13-21, 21-24. Derived from `t`, never stored."""
 FLOW_LABEL_NOTE_MAX = 200
 """The longest note a flow label keeps, in characters."""
 FLOW_LABEL_ID = r"^\d{8}-[0-9a-f]{12}$"
@@ -2425,33 +2471,104 @@ file only, and a random suffix."""
 FlowLabelId = Annotated[str, Field(pattern=FLOW_LABEL_ID)]
 TradeNumber = Annotated[str, Field(pattern=r"^\d{1,20}$")]
 """A bot trade's number (`trade_number`): digits only."""
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class FlowLabelAnchor(_Model):
+    """The Times & Trades print a stamp was retargeted to (#371): its time, price, size, side."""
+
+    time: UtcTime
+    price: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    amount_btc: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    side: TradeSide
+
+
+class FlowLabelSnapshot(_Model):
+    """What the Flow card and the DOM showed at the stamp (#371): a missing value is null, never 0.
+
+    Under the owner's filters, for audit; the recorder's per-second rows stay the features'
+    source."""
+
+    price: FiniteFloat | None = None
+    """The last traded price."""
+    flow_age_s: FiniteFloat | None = None
+    """The flow feed's age (C10 wants at most 1 s)."""
+    aggression_buy_btc: FiniteFloat | None = None
+    aggression_sell_btc: FiniteFloat | None = None
+    """The Flow card's decayed aggression, each side, BTC."""
+    gate_min_ratio: FiniteFloat | None = None
+    gate_side: TradeSide | None = None
+    """The entries' gate (read only): the side that met it, null when none did or no gate."""
+    big_min_btc: FiniteFloat | None = None
+    big_net_btc: FiniteFloat | None = None
+    """The big players' 5 min net, BTC, at the page's big-players filter."""
+    dom_bid_btc: FiniteFloat | None = None
+    dom_ask_btc: FiniteFloat | None = None
+    dom_imbalance: FiniteFloat | None = None
+    """The DOM's top 10 levels each side, BTC, and (bid - ask) / (bid + ask)."""
+    spread: FiniteFloat | None = None
 
 
 class FlowLabelInput(_Model):
-    """The body of `POST /api/flow-labels` (#326): one moment of a trade's playback, labelled.
+    """The body of `POST /api/flow-labels`: one labelled moment. Any other key is refused.
 
-    Without `id` a new label; with one, that label's `label` and `note` change (its trade,
-    direction and `t` stay). `t` is the playback time, UTC. Any other key is refused."""
+    A trade's review (#326, `source` "review"): the trade, its direction, the playback time `t`
+    and a review kind. The Cockpit's stamp bar (#371, `source` "live" or "ask"): `t` is the flow
+    stream's server time, one of the seven market kinds, the open bot trade and its direction
+    when there is one (both or neither), what the screen showed (`snapshot`), the print it was
+    retargeted to (`anchor`), and `stale` when the flow was 1-10 s old.
+
+    With `id`, that label's `label` and `note` change (everything else stays)."""
 
     id: FlowLabelId | None = None
-    trade: TradeNumber
-    direction: TradeSide
+    trade: TradeNumber | None = None
+    direction: TradeSide | None = None
     t: UtcTime
     label: FlowLabelKind
     note: Annotated[str, Field(max_length=FLOW_LABEL_NOTE_MAX)] = ""
+    source: FlowLabelSource = "review"
+    judged: FlowLabelJudged = "hindsight"
+    anchor: FlowLabelAnchor | None = None
+    snapshot: FlowLabelSnapshot | None = None
+    stale: bool = False
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "FlowLabelInput":
+        if (self.trade is None) != (self.direction is None):
+            raise ValueError("trade and direction go together: both or neither")
+        if self.source == "review":
+            if self.trade is None:
+                raise ValueError("a review's label names its trade")
+            if self.label not in REVIEW_LABEL_KINDS:
+                raise ValueError(f"{self.label} is not a review's label")
+        elif self.label not in MARKET_LABEL_KINDS:
+            raise ValueError(f"{self.label} is not a stamp bar's label")
+        if self.source == "ask" and self.judged != "live":
+            raise ValueError("an ask's answer is judged live")
+        return self
 
 
 class FlowLabel(_Model):
-    """One flow label as saved (#326): a JSON line of the day file of its `t` (UTC)."""
+    """One flow label as saved: a JSON line of the day file of its `t` (UTC).
+
+    Lines written before #371 have no `source`, `judged`, `anchor`, `snapshot`, `stale` or
+    `case`: they read as a review's, judged in hindsight. `case` is the ★ case an "I'd enter"
+    stamp made (#371)."""
 
     id: FlowLabelId
-    trade: TradeNumber
-    direction: TradeSide
+    trade: TradeNumber | None
+    direction: TradeSide | None
     t: UtcTime
     label: FlowLabelKind
     note: str
     created_at: UtcTime
     updated_at: UtcTime
+    source: FlowLabelSource = "review"
+    judged: FlowLabelJudged = "hindsight"
+    anchor: FlowLabelAnchor | None = None
+    snapshot: FlowLabelSnapshot | None = None
+    stale: bool = False
+    case: str | None = None
 
 
 class FlowLabelList(_Model):
@@ -2467,8 +2584,45 @@ class FlowLabelList(_Model):
     writable: bool
 
 
-FLOW_LABEL_EXPORTED: tuple[type[BaseModel], ...] = (FlowLabelInput, FlowLabel, FlowLabelList)
-"""The flow labels' models (#326), declared after `REVIEW_EXPORTED`."""
+class FlowLabelSessionCount(_Model):
+    session: FlowLabelSession
+    count: int
+
+
+class FlowLabelKindCount(_Model):
+    label: FlowLabelKind
+    count: int
+
+
+class FlowLabelCoverage(_Model):
+    """`GET /api/flow-labels/coverage` (#371): the last 30 days' labels by session and kind.
+
+    Every label of the last `days` UTC day files (`first_day` to `last_day`), by the session of
+    its `t`; `live` counts the stamp bar's and the asks' labels. Cached by the monitor and
+    updated on each write."""
+
+    asset: str
+    days: int
+    first_day: str
+    last_day: str
+    total: int
+    live: int
+    sessions: list[FlowLabelSessionCount]
+    kinds: list[FlowLabelKindCount]
+    writable: bool
+
+
+FLOW_LABEL_EXPORTED: tuple[type[BaseModel], ...] = (
+    FlowLabelAnchor,
+    FlowLabelSnapshot,
+    FlowLabelInput,
+    FlowLabel,
+    FlowLabelList,
+    FlowLabelSessionCount,
+    FlowLabelKindCount,
+    FlowLabelCoverage,
+)
+"""The flow labels' models (#326, #371), declared after `REVIEW_EXPORTED`."""
 
 
 # --- GET /api/xmarkets (#328): cross-asset bars from Binance's TradFi perpetuals --------------
