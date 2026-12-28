@@ -6,7 +6,7 @@ Date: 2026-12-28 · Decided by: the owner · Recorded by: PM · PRD v3.44 (E4 §
 
 "One important thing to document on the help page, but also on how AI should combine DOM and TT: DOM indicated the trend and suggest the flow. The TT validates the suggestion as the aggression should confirm the reading, then a decision must be made."
 
-The owner, before merging, on the two T&T panels: "There are two TT. One to read bigger aggressions (supposed to be from institutional/smart money players), so that is more important for strong movements. They should quickly be impacted reading red for selling trend and green for buying trend. The other TT helps to confirm the current trend during a trade. The combination of both usually signs a breakout moment and its direction, with DOM running like crazy."
+The owner, before merging, on the two T&T panels: "There are two TT. One to read bigger aggressions (supposed to be from institutional/smart money players), so that is more important for strong movements. They should quickly be impacted reading red for selling trend and green for buying trend. The other TT helps to confirm the current trend during a trade. The combination of both usually signs a breakout moment and its direction, with DOM running like crazy." And: "Or a reversion trend. In that case it also signals to get out of a trade if it is too strong and against your trade."
 
 ## Decision
 
@@ -19,7 +19,7 @@ The owner, before merging, on the two T&T panels: "There are two TT. One to read
 2. **The two T&T panels have different jobs:**
    - **the big players** (institutional, smart money) lead strong moves and should turn fast: red for a selling trend, green for a buying one;
    - **the flow tape** confirms the current trend during a trade;
-   - **both agreeing, with the DOM moving fast** (levels pulled or eaten), usually sign a breakout and its direction.
+   - **both agreeing, with the DOM moving fast** (levels pulled or eaten), usually sign a breakout and its direction, **or a reversal**. A strong reversal against an open trade is a signal to get out. It feeds the shadow "exit on reversal" (`decisions/2026-12-23-exits-beyond-the-range.md`) and the rule "Flow against" (E4 §4) without changing either.
 
    This is a hypothesis to measure, like the reading order: the labels' snapshot stores the big players' net, the tape's aggression and the DOM's activity at the same second.
 3. **The live gate is unchanged.** It reads the T&T aggression, at least 1.2× the other side's (`decisions/2026-12-27-gate-margin-and-slip.md`).
