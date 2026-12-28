@@ -18,36 +18,31 @@ async function open(page: Page, width: number, height = 1000): Promise<WebSocket
   return flow;
 }
 
-/** The thresholds of #29 and #102 (5 and 1 BTC), which the older scenarios are written for. */
-async function oldFilters(page: Page) {
-  await page.getByTestId("tape-big-filter").selectOption("5");
-  await page.getByTestId("tape-small-filter").selectOption("1");
-}
-
 test("Scenario: the tape is live", async ({ page }) => {
   const flow = await open(page, 1600);
   // When a trade prints on Deribit (the server relays it)
   const sentAt = Date.now();
-  flow.at(-1)!.send(envelope("trade", { trades: [print("live-1", 12.34, "sell")] }));
+  flow.at(-1)!.send(envelope("trade", { trades: [print("live-1", 12.34, "sell"), print("live-2", 0.55, "buy")] }));
   // Then it is at the top of the tape within 1 second
   const top = page.getByTestId("tape-big").locator("tbody tr").first();
   await expect(top).toContainText("12.34", { timeout: 1000 });
-  await expect(top).toContainText("▼ Sell");
+  // #349: ▼ and the red background carry the side; the word stays in the row's name
+  await expect(top.getByTestId("tape-arrow")).toHaveText("▼");
+  await expect(top).toHaveAttribute("aria-label", /^Sell 12\.34 BTC at /);
   expect(Date.now() - sentAt).toBeLessThan(1000);
-  await expect(page.getByTestId("tape-small").locator("tbody tr").first()).toContainText("12.34");
+  // the flow tape takes the orders of 0.1 to 1 BTC
+  await expect(page.getByTestId("tape-small").locator("tbody tr").first()).toContainText("0.55");
 });
 
 test("Scenario: the big-player tape", async ({ page }) => {
   // Given trades of 0.4, 2.0 and 7.5 BTC (the fake server's welcome)
   await open(page, 1600);
-  await oldFilters(page);
-  // Then the >= 5 BTC tape shows only the 7.5 BTC trade and the >= 1 BTC tape shows 2.0 and 7.5
+  await page.getByTestId("tape-big-filter").selectOption("5");
+  // Then the >= 5 BTC tape shows only the 7.5 BTC trade and the flow tape (0.1 to 1 BTC) the 0.4
   const big = page.getByTestId("tape-big").locator("tbody tr");
   await expect(big).toHaveCount(1);
   await expect(big.first()).toContainText("7.50");
-  // the BTC column, after the S column (#182) and Time and Price
-  const one = page.getByTestId("tape-small").locator("tbody tr td:nth-child(4)");
-  await expect(one).toHaveText(["7.50", "2.00"]);
+  await expect(page.getByTestId("tape-small").getByTestId("tape-btc")).toHaveText(["0.40"]);
 });
 
 test("Scenario: liquidity pulled is visible", async ({ page }) => {
@@ -86,8 +81,8 @@ test("Scenario: phone layout", async ({ page }) => {
   const tabs = page.getByRole("tab");
   for (const tab of await tabs.all()) expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
-  await page.getByRole("tab", { name: "≥ 0.1 BTC" }).click();
-  await expect(page.getByTestId("tape-small").locator("tbody tr")).toHaveCount(3);
+  await page.getByRole("tab", { name: "0.1–1 BTC" }).click();
+  await expect(page.getByTestId("tape-small").locator("tbody tr")).toHaveCount(1);
   await expect(page.getByTestId("tape-big")).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Book" }).click();
@@ -133,41 +128,33 @@ test("desktop: the DOM is a full-height right column, grouped by 1 to 1000", asy
 
 // --- #102: owner-set size filters, the feed's kind, green and red rows ------------------------
 
-test("Scenario: the owner lowers the big-player filter", async ({ page }) => {
-  // Given the big-player tape at 5 BTC
+test("Scenario: the owner raises the big-player filter (1, 5 or 10 BTC)", async ({ page }) => {
+  // Given the big-player tape at its default, 1 BTC
   await open(page, 1600);
-  await page.getByTestId("tape-big-filter").selectOption("5");
   const big = page.getByTestId("tape-big");
-  await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 5 BTC");
-  await expect(big.locator("tbody tr")).toHaveCount(1);
-  // When the owner picks 2 BTC
-  await page.getByTestId("tape-big-filter").selectOption("2");
-  // Then trades of 2 BTC or more show, the title reads "Big players ≥ 2 BTC"
-  await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 2 BTC");
-  await expect(big.locator("tbody tr td:nth-child(4)")).toHaveText(["7.50", "2.00"]);
-  await expect(page.getByTestId("tape-big-summary")).toContainText("Last 5 min ≥ 2 BTC: 2 prints");
-  // the aggression meter follows the lower threshold (0.1 BTC, the other tape)
+  await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
+  await expect(big.locator("tbody tr")).toHaveCount(2);
+  // the select offers the three sizes only
+  await expect(page.getByTestId("tape-big-filter").locator("option")).toHaveText(["1 BTC", "5 BTC", "10 BTC"]);
+  // When the owner picks 5 BTC
+  await page.getByTestId("tape-big-filter").selectOption("5");
+  // Then only the 7.5 BTC trade shows, the title reads "≥ 5 BTC"
+  await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 5 BTC");
+  await expect(big.getByTestId("tape-btc")).toHaveText(["7.50"]);
+  await expect(page.getByTestId("tape-big-summary")).toContainText("Last 5 min ≥ 5 BTC: 1 print");
+  // the aggression meter follows the lower threshold (0.1 BTC)
   await expect(page.getByTestId("aggression")).toContainText("Aggression ≥ 0.1 BTC");
   // and the choice survives a reload
   await page.reload();
-  await expect(page.getByTestId("tape-big-title")).toHaveText("Big players ≥ 2 BTC");
-  await expect(page.getByTestId("tape-big-filter")).toHaveValue("2");
-  await expect(big.locator("tbody tr")).toHaveCount(2);
+  await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 5 BTC");
+  await expect(page.getByTestId("tape-big-filter")).toHaveValue("5");
 });
 
-test("a custom filter from 0.01 to 1000 BTC, and the aggression meter on the lower one", async ({ page }) => {
+test("a big-player filter saved before #349 (2 BTC) reads as 1 BTC", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 2, small: 0.1 })));
   await open(page, 1600);
-  await page.getByTestId("tape-small-filter").selectOption("custom");
-  const custom = page.getByTestId("tape-small-custom");
-  await custom.fill("0.001");
-  await expect(page.getByRole("button", { name: "Set", exact: true })).toBeDisabled();
-  await custom.fill("0.3");
-  await custom.press("Enter");
-  await expect(page.getByTestId("tape-small-title")).toHaveText("Times & Trades ≥ 0.3 BTC");
-  await expect(page.getByTestId("tape-small").locator("tbody tr")).toHaveCount(3);
-  await expect(page.getByTestId("aggression")).toContainText("Aggression ≥ 0.3 BTC");
-  await page.reload();
-  await expect(page.getByTestId("tape-small-title")).toHaveText("Times & Trades ≥ 0.3 BTC");
+  await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
+  await expect(page.getByTestId("tape-big-filter")).toHaveValue("1");
 });
 
 test("Scenario: the flow's direction at a glance", async ({ page }) => {
@@ -187,28 +174,95 @@ test("Scenario: the flow's direction at a glance", async ({ page }) => {
   );
   const rows = page.getByTestId("tape-big").locator("tbody tr");
   await expect(rows).toHaveCount(6); // and the welcome's 7.5 BTC buy
-  // Then the buy rows have green backgrounds, the sell rows red, each with its text
+  // Then (#349) the buy rows have the strong green background, the sell rows the strong red,
+  // white text, ▲ or ▼
   for (const row of await rows.all()) {
     const side = await row.getAttribute("data-side");
-    const bg = await row.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const style = await row.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+    expect(style[1]).toBe("rgb(255, 255, 255)");
     if (side === "buy") {
-      expect(bg).toMatch(/^rgba\(38, 166, 154, /);
-      await expect(row).toContainText("▲ Buy");
+      expect(style[0]).toBe("rgb(11, 90, 77)");
+      await expect(row.getByTestId("tape-arrow")).toHaveText("▲");
     } else {
-      expect(bg).toMatch(/^rgba\(239, 83, 80, /);
-      await expect(row).toContainText("▼ Sell");
+      expect(style[0]).toBe("rgb(140, 38, 38)");
+      await expect(row.getByTestId("tape-arrow")).toHaveText("▼");
     }
+    await expect(row).not.toContainText(/Buy|Sell/);
   }
   const sides = await rows.evaluateAll((els) => els.map((el) => el.getAttribute("data-side")));
   expect(sides.filter((s) => s === "buy")).toHaveLength(4);
   expect(sides.filter((s) => s === "sell")).toHaveLength(2);
-  // the alpha grows with size: 12 % at the threshold, 40 % from 20 x it
-  const alpha = async (id: string) => {
-    const row = rows.filter({ has: page.locator("td", { hasText: id }) });
-    return row.evaluate((el) => Number(getComputedStyle(el).backgroundColor.split(",")[3]!.replace(")", "")));
-  };
-  expect(await alpha("5.00")).toBeCloseTo(0.12, 2);
-  expect(await alpha("100.00")).toBeCloseTo(0.4, 2);
+});
+
+test("Scenario: a 54 BTC sell", async ({ page }) => {
+  const flow = await open(page, 1600);
+  // Given a 54 BTC sell print
+  flow.at(-1)!.send(envelope("trade", { trades: [print("s54", 54, "sell"), print("b12", 12, "buy"), print("b120", 120, "buy")] }));
+  const row = page.getByTestId("tape-big").locator("tbody tr").filter({ hasText: "54.00" });
+  // Then the big players row has the sell background and its size is blue and bold
+  await expect(row).toHaveAttribute("data-side", "sell");
+  expect(await row.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(140, 38, 38)");
+  const size = row.getByTestId("tape-btc");
+  expect(await size.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).fontWeight])).toEqual([
+    "rgb(146, 200, 255)",
+    "700",
+  ]);
+  // the other tiers: 12 BTC orange, 120 BTC yellow; under 10 BTC white and not bold
+  const color = (text: string) =>
+    page.getByTestId("tape-big").locator("tbody tr").filter({ hasText: text }).getByTestId("tape-btc").evaluate((el) => getComputedStyle(el).color);
+  expect(await color("12.00")).toBe("rgb(255, 179, 102)");
+  expect(await color("120.00")).toBe("rgb(255, 225, 77)");
+  expect(await color("7.50")).toBe("rgb(255, 255, 255)");
+  // and the legend names the tiers
+  await expect(page.getByTestId("tape-big-legend")).toHaveText("▲ buy▼ sell≥10≥20≥50≥100BTC");
+});
+
+test("Scenario: noise is merged", async ({ page }) => {
+  const flow = await open(page, 1600);
+  // Given 6 fills of one 0.6 BTC buy in the same millisecond, and a 0.05 BTC print
+  const at = NOW * 1000 - 5_000;
+  flow.at(-1)!.send(
+    envelope("trade", {
+      trades: [
+        ...Array.from({ length: 6 }, (_, i) => print(`n${i}`, 0.1, "buy", 98_620 + i * 0.5, at)),
+        print("dust", 0.05, "sell", 98_620, at + 300),
+      ],
+    }),
+  );
+  // Then the flow T&T shows one 0.60 row (and drops the 0.05)
+  const rows = page.getByTestId("tape-small").locator("tbody tr");
+  await expect(rows.first().getByTestId("tape-btc")).toHaveText("0.60");
+  await expect(rows.first()).toHaveAttribute("data-fills", "6");
+  await expect(rows.first()).toHaveAttribute("aria-label", /^Buy 0\.60 BTC at 98,620\.0 to 98,622\.5, .* BRT, 6 fills$/);
+  await expect(rows.first().getByTestId("tape-time")).toHaveText(/^59:55\.0$/);
+  await expect(rows).toHaveCount(2); // and the welcome's 0.4
+});
+
+test("Scenario: the pulse", async ({ page }) => {
+  const flow = await open(page, 1600);
+  // Given net sellers in each of the last 20 seconds
+  const now = NOW * 1000 + 60_500;
+  flow.at(-1)!.send(
+    envelope("trade", {
+      trades: Array.from({ length: 20 }, (_, i) => print(`p${i}`, i < 10 ? 0.3 : 3, "sell", MID, now - i * 1000)),
+    }),
+  );
+  flow.at(-1)!.send(JSON.stringify({ ...JSON.parse(envelope("book", { ...book(0), snapshot: false })), ts: new Date(now).toISOString() }));
+  // Then the strip's last 20 cells are red, the stronger seconds more opaque
+  const cells = page.getByTestId("tape-small-pulse").getByTestId("pulse-cell");
+  await expect(cells).toHaveCount(60);
+  await expect.poll(() => cells.evaluateAll((els) => els.slice(-20).map((el) => el.getAttribute("data-side")))).toEqual(
+    Array(20).fill("sell"),
+  );
+  const sides = await cells.evaluateAll((els) => els.slice(0, 40).map((el) => el.getAttribute("data-side")));
+  expect(sides.every((s) => s === "none")).toBe(true);
+  const levels = await cells.evaluateAll((els) => els.slice(-20).map((el) => Number(el.getAttribute("data-level"))));
+  expect(levels.slice(-10)).toEqual(Array(10).fill(1)); // 0.3 BTC a second
+  expect(levels.slice(0, 10)).toEqual(Array(10).fill(3)); // 3 BTC a second
+  expect(await cells.last().evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(140, 38, 38, 0.35)");
+  // and "net 60 s" under it
+  await expect(page.getByTestId("tape-small-net")).toHaveText("net 60 s ▼ −33.00 BTC");
+  await expect(page.getByTestId("tape-small-pulse")).toHaveAttribute("aria-label", /20 s net sellers, 0 s net buyers/);
 });
 
 test("Scenario: no key", async ({ page }) => {
@@ -240,7 +294,7 @@ test("the tapes show at least 15 and 30 rows, at a height that does not shrink o
   expect(await height("tape-small-box")).toBe(smallBox);
 });
 
-test("Scenario: one sweep is one print, and aggregation can be turned off", async ({ page }) => {
+test("Scenario: one sweep is one print, and aggregation can be turned off on the big players", async ({ page }) => {
   const flow = await open(page, 1600);
   // Given 7 buy fills at the same millisecond, 0.3 BTC in total, from 44,250.0 to 44,253.5
   const at = NOW * 1000 - 10_000;
@@ -249,17 +303,17 @@ test("Scenario: one sweep is one print, and aggregation can be turned off", asyn
   flow.at(-1)!.send(
     envelope("trade", { trades: prices.map((p, i) => print(`f${i}`, sizes[i]!, "buy", p, at)) }),
   );
-  // Then the tape shows one buy row of 0.3 BTC, 44,250.0→44,253.5, ×7
+  // Then the flow tape shows one buy row of 0.3 BTC at the sweep's last price, 7 fills
   const top = page.getByTestId("tape-small").locator("tbody tr").first();
-  await expect(top).toContainText("44,250.0→44,253.5");
-  await expect(top.locator("td").nth(3)).toHaveText("0.30"); // BTC, after the S column (#182)
-  await expect(top).toContainText("▲ Buy×7");
+  await expect(top.getByTestId("tape-price")).toHaveText("44,253.5");
+  await expect(top.getByTestId("tape-btc")).toHaveText("0.30");
+  await expect(top).toHaveAttribute("data-fills", "7");
+  await expect(top).toHaveAttribute("aria-label", /^Buy 0\.30 BTC at 44,250\.0 to 44,253\.5, .*, 7 fills$/);
   await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "true");
-  // With aggregation off, each fill is a row, filtered by its own size (>= 0.1 BTC: none)
+  // With aggregation off the flow tape still merges one order's fills (#349: the noise out)
   await page.getByTestId("aggregate-switch").click();
   await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "false");
-  await page.getByTestId("tape-small-filter").selectOption("0.05");
-  await expect(page.getByTestId("tape-small").locator("tbody tr").filter({ hasText: "44,25" })).toHaveCount(3);
+  await expect(page.getByTestId("tape-small").locator("tbody tr").filter({ hasText: "44,25" })).toHaveCount(1);
   await page.reload();
   await expect(page.getByTestId("aggregate-switch")).toHaveAttribute("aria-pressed", "false");
 });
