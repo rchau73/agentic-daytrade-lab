@@ -6,6 +6,8 @@
 #   scripts/deploy.sh up --wait          when the guard says busy, retry every 30 s for up to 30 min
 #   scripts/deploy.sh up --force         restart even when busy (a warning is printed)
 #   scripts/deploy.sh rollback [--wait|--force]  run the image before the last deploy (rollback-1)
+#   scripts/deploy.sh mark-stable <name> keep the image the stack runs as :stable-<name>, never pruned
+#   scripts/deploy.sh up --tag stable-<name> --force  go back to a kept stable image (no build, no pull)
 #   scripts/deploy.sh build              build the image only (allowed while busy: nothing restarts)
 #   scripts/deploy.sh guard              adl-guard in the stack: exit 0 quiet, 1 busy (a wall, a trade)
 #   scripts/deploy.sh down               stop and remove the containers, the bot's too (volumes kept)
@@ -49,7 +51,7 @@ PROJECT_SOURCE="https://github.com/rchau73/agentic-daytrade-lab"
 SOURCE_LABEL="org.opencontainers.image.source"
 
 usage() {
-    sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -300,6 +302,7 @@ select_prunable() {
         case "$keep_ids" in *" $id "*) continue ;; esac
         if [ "$repo" = "$PROJECT_REPO" ]; then
             case "$keep_tags" in *" $tag "*) continue ;; esac
+            case "$tag" in stable-*) continue ;; esac  # the owner's rollback points (mark-stable)
             if [ "$tag" = "<none>" ]; then
                 printf '%s\n' "$id"
             else
@@ -370,8 +373,13 @@ case "$cmd" in
             echo "rolling stack $project back to $IMAGE:rollback-1 ($(short_id "$(image_id "$PROJECT_REPO:rollback-1")"))"
         elif [ -n "$tag" ] && [ "$tag" != "local" ]; then
             export ADL_IMAGE_TAG="$tag"
-            echo "pulling $IMAGE:$tag for stack $project"
-            compose pull
+            if [[ "$tag" == stable-* ]] && [ -n "$(image_id "$IMAGE:$tag")" ]; then
+                # a stable image kept here (mark-stable): nothing to pull or build
+                echo "using the kept image $IMAGE:$tag for stack $project"
+            else
+                echo "pulling $IMAGE:$tag for stack $project"
+                compose pull
+            fi
         else
             export ADL_IMAGE_TAG=local
             echo "building $IMAGE:local for stack $project"
@@ -476,6 +484,16 @@ case "$cmd" in
         [[ "$(state_of walls)" == running* ]] \
             || die "the walls recorder of stack $project is not running: scripts/deploy.sh up first"
         compose exec -T walls adl-walls ranges "$@"
+        ;;
+    mark-stable)
+        # Tag the image the stack runs as :stable-<name>: a rollback point the image pruning keeps
+        # (the owner, 2026-12-28, with the git tag stable-<name>). Restarts nothing.
+        [ $# -eq 1 ] || die "mark-stable takes one name, e.g. 2026-12-28" 2
+        [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "a name of letters, digits, '.', '_' or '-'" 2
+        running="$(stack_image)"
+        [ -n "$running" ] || die "no image runs the stack here: nothing to mark"
+        docker tag "$running" "$PROJECT_REPO:stable-$1"
+        echo "kept $(short_id "$running") as $PROJECT_REPO:stable-$1 (go back: scripts/deploy.sh up --tag stable-$1 --force)"
         ;;
     status)
         [ $# -eq 0 ] || die "status takes no arguments" 2

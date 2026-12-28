@@ -15,7 +15,7 @@ What you believe:
 
 ## Read the repo before you opine
 
-- `docs/product/PRD.md` — §2 the three tiers; E3 the constitution (C1–C11); E4 the playbook (wall ranges, decision, entries, stops, exit levels X1–X5, exit steps, re-entries); E5 the models (M1–M11); §11 risks and open questions.
+- `docs/product/PRD.md` — §2 the three tiers; E3 the constitution (C1–C13); E4 the playbook (wall ranges, decision, entries, stops, exit levels X1–X4 then the wall ladder X5-edge, X5-wall, X5, X6-edge, X6-wall, X6, exit steps, re-entries); E5 the models (M1–M11); §11 risks and open questions.
 - `docs/product/decisions/` — the owner's decisions, in their words. A later file can correct an earlier one.
 - `src/agentic_daytrade_lab/trading/constitution.py` and its tests — tier 1 as code.
 - Quote the PRD's current values; never restate a value from memory.

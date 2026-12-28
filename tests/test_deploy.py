@@ -790,10 +790,14 @@ sha256:0b6000000000 {SOURCE}-fork
 """
 
 
-def deploy_with_images(tmp_path: Path, *args: str, **env: str) -> tuple[int, str, list[str]]:
+def deploy_with_images(
+    tmp_path: Path, *args: str, extra_images: str = "", extra_tags: str = "", **env: str
+) -> tuple[int, str, list[str]]:
     tags = tmp_path / "tags"
-    tags.write_text(f"{REPO}:local {NEW}\n{REPO}:rollback-1 {RB1}\n{REPO}:rollback-2 {RB2}\n")
-    (tmp_path / "images").write_text(IMAGES)
+    tags.write_text(
+        f"{REPO}:local {NEW}\n{REPO}:rollback-1 {RB1}\n{REPO}:rollback-2 {RB2}\n{extra_tags}"
+    )
+    (tmp_path / "images").write_text(IMAGES + extra_images)
     (tmp_path / "labels").write_text(LABELS)
     return run_deploy(
         tmp_path,
@@ -836,6 +840,48 @@ def test_a_deploy_keeps_local_and_two_rollbacks_and_removes_only_this_project_s_
     # one by one, never forced, never a prune of the machine
     assert not any("prune" in c for c in calls)
     assert not any("-f" in r.split() or "--force" in r for r in removed)
+
+
+STABLE = "sha256:5b5000000000"
+
+
+def test_a_deploy_never_prunes_a_stable_image(tmp_path: Path) -> None:
+    """The owner's rollback points (2026-12-28): an image tagged :stable-<name> stays."""
+    code, out, calls = deploy_with_images(
+        tmp_path, "up", FAKE_OLD="recorder", extra_images=f"{STABLE} {REPO} stable-2026-12-28\n"
+    )
+    assert code == 0, out
+    removed = docker_calls(calls, "rmi")
+    assert removed and not any("stable" in r or STABLE in r for r in removed)
+
+
+def test_mark_stable_tags_the_image_the_stack_runs_and_restarts_nothing(tmp_path: Path) -> None:
+    code, out, calls = deploy_with_images(tmp_path, "mark-stable", "2026-12-28")
+    assert code == 0, out
+    assert docker_calls(calls, "tag") == [f"tag {NEW} {REPO}:stable-2026-12-28"]
+    assert restarts(calls) == []
+    assert "up --tag stable-2026-12-28 --force" in out
+    for bad in ("", "a b", "../x", "-x"):
+        code, _, _ = deploy_with_images(tmp_path, "mark-stable", bad)
+        assert code == 2, bad
+
+
+def test_up_with_a_kept_stable_tag_neither_pulls_nor_builds(tmp_path: Path) -> None:
+    code, out, calls = deploy_with_images(
+        tmp_path,
+        "up",
+        "--tag",
+        "stable-2026-12-28",
+        extra_tags=f"{REPO}:stable-2026-12-28 {STABLE}\n",
+    )
+    assert code == 0, out
+    assert "using the kept image" in out
+    assert not any(c.endswith(" pull") or " build " in c for c in calls)
+    assert restarts(calls)[0].startswith("ADL_IMAGE_TAG=stable-2026-12-28 ")
+    # a stable tag not kept here is pulled, as any other tag
+    code, out, calls = deploy_with_images(tmp_path, "up", "--tag", "stable-1999-01-01")
+    assert code == 0, out
+    assert any(c.endswith("docker compose -p adl-btc pull") for c in calls)
 
 
 def test_a_deploy_of_the_same_image_moves_no_tag(tmp_path: Path) -> None:

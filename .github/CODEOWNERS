@@ -1,0 +1,16 @@
+# The owner reviews these (GitHub requests the review on every PR that touches them). The ruleset
+# "Main Branch protect" requires a PR and the checks check, ml, frontend and image on main; a code
+# owner review is not required yet: the agents open PRs as the owner's account (a bot account or
+# GitHub App comes first, docs/process.md). Free agents' PRs touching these go to Blocked
+# (orchestrator/develop.py PROTECTED).
+/docs/product/                                   @rchau73
+/src/agentic_daytrade_lab/trading/               @rchau73
+/src/agentic_daytrade_lab/execution/client.py    @rchau73
+/src/agentic_daytrade_lab/orchestrator/coding.py @rchau73
+/src/agentic_daytrade_lab/orchestrator/develop.py @rchau73
+/src/agentic_daytrade_lab/orchestrator/policy.py @rchau73
+/.github/                                        @rchau73
+/pyproject.toml                                  @rchau73
+/AGENTS.md                                       @rchau73
+/docs/engineering/                               @rchau73
+/.claude/                                        @rchau73
