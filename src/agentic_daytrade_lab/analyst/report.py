@@ -11,7 +11,7 @@ temporary file, then a rename: `data.atomic`, so a reader never sees half a repo
 """
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -28,12 +28,17 @@ from agentic_daytrade_lab.monitor.schema import (
     AnalystReportSummary,
     AnalystStatistics,
     AnalystTables,
+    AnalystTakeover,
+    AnalystTakeoverGroup,
+    AnalystTakeovers,
     CaseResult,
     CaseStudy,
 )
 
 REPORTS_ROOT_ENV = "ADL_REPORTS_ROOT"
 REPORT_ID = re.compile(r"^(\d{4}-\d{2}-\d{2})(-week)?$")
+BRT = timedelta(hours=-3)
+"""Brasília time, UTC-3 all year: times written for the owner."""
 PROPOSAL_NOTE = "proposal — needs the owner's approval"
 
 
@@ -47,6 +52,7 @@ def build_report(
     now: datetime,
     cases: AnalystCases | None = None,
     markets: AnalystMarkets | None = None,
+    takeovers: AnalystTakeovers | None = None,
 ) -> AnalystReport:
     day = date.fromisoformat(statistics.last_day)
     return AnalystReport(
@@ -58,6 +64,7 @@ def build_report(
         narrative=narrative,
         cases=cases,
         markets=markets,
+        takeovers=takeovers,
     )
 
 
@@ -221,6 +228,8 @@ def markdown(report: AnalystReport) -> str:
         out += ["", *_markets(report.markets)]
     if report.cases is not None:
         out += ["", *_cases(report.cases)]
+    if report.takeovers is not None:
+        out += ["", *_takeovers(report.takeovers)]
     if stats.missing:
         out += ["", "## Missing", "", *_bullets(stats.missing)]
     return "\n".join(out).rstrip() + "\n"
@@ -279,6 +288,64 @@ def _cases(cases: AnalystCases) -> list[str]:
     if cases.missing:
         out += ["", *_bullets(cases.missing)]
     return [*out, ""]
+
+
+TAKEOVER_HEAD = (
+    "| | Takeovers | Compared | Owner better | Bot better | Owner BTC | Bot BTC "
+    "| Owner - bot BTC | % of B |"
+)
+
+
+def _takeovers(t: AnalystTakeovers) -> list[str]:
+    """The owner's takeovers (PRD E9): each one's two paths, the groups, the shadow hypotheses."""
+    out = ["## Takeovers: the owner's path and the bot's", "", t.method, ""]
+    for c in t.cases:
+        out += _takeover(c)
+    for title, groups in (("By reason", t.by_reason), ("By setup", t.by_setup)):
+        out += [f"### {title}", "", TAKEOVER_HEAD, "|---|---|---|---|---|---|---|---|---|"]
+        out += [_group_row(g) for g in groups]
+        out.append("")
+    out += ["### Shadow hypotheses", ""]
+    if not t.proposals:
+        out += [
+            f"None: no reason and setup has {t.min_cases} compared takeovers the owner won.",
+            "",
+        ]
+    out += [f"- ({PROPOSAL_NOTE}) {p}" for p in t.proposals]
+    if t.missing:
+        out += ["", *_bullets(t.missing)]
+    return [*out, ""]
+
+
+def _takeover(c: AnalystTakeover) -> list[str]:
+    brt = c.taken_over_at + BRT
+    price = "an unknown price" if c.takeover_price is None else f"{c.takeover_price:,.1f}"
+    note = f" · {c.note}" if c.note else ""
+    out = [
+        f"- **Trade {c.trade_id}** ({c.setup}, {c.side}) taken over {brt:%Y-%m-%d %H:%M} BRT at "
+        f"{price}: {c.reason}{note}",
+        f"  - Owner: {_cell(c.owner_pnl_btc)} BTC ({_cell(c.owner_pnl_b_pct)} % of B), MAE "
+        f"{_cell(c.owner_mae_pts)} pts, at risk {_cell(c.owner_risk_btc)} BTC, "
+        f"{_minutes(c.owner_duration_s)}",
+        f"  - Bot path: {_cell(c.bot_pnl_btc)} BTC ({_cell(c.bot_pnl_b_pct)} % of B), MAE "
+        f"{_cell(c.bot_mae_pts)} pts, at risk {_cell(c.bot_risk_btc)} BTC, "
+        f"{_minutes(c.bot_duration_s)}",
+        f"  - Owner - bot: {_cell(c.difference_btc)} BTC; better: {c.better or '-'}",
+    ]
+    out += [f"  - {m}" for m in c.missing]
+    return out
+
+
+def _group_row(g: AnalystTakeoverGroup) -> str:
+    return (
+        f"| {g.key} | {g.count} | {g.compared} | {g.owner_better} | {g.bot_better} "
+        f"| {_cell(g.owner_pnl_btc)} | {_cell(g.bot_pnl_btc)} | {_cell(g.difference_btc)} "
+        f"| {_cell(g.difference_b_pct)} |"
+    )
+
+
+def _minutes(seconds: float | None) -> str:
+    return "not ended" if seconds is None else f"{seconds / 60:.0f} min"
 
 
 def _case(study: CaseStudy) -> list[str]:

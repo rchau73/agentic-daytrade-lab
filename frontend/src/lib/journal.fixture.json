@@ -318,7 +318,10 @@
       "fees_usd": 14.67,
       "fees_btc": 0.00032221,
       "fees_source": "estimated",
-      "mode": "counted"
+      "mode": "counted",
+      "taken_over_at": null,
+      "taken_over_price": null,
+      "taken_over_reason": null
     }
   ],
   "events": [

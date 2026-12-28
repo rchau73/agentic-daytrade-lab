@@ -114,6 +114,7 @@ const TONE: Record<JournalEventData["kind"], RowView["tone"]> = {
   continuation: "signal",
   close: "exit",
   closed: "muted",
+  takeover: "signal",
 };
 
 export function rowView(event: JournalEventData): RowView {

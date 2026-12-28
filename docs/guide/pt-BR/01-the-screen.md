@@ -47,7 +47,7 @@ O regime de gama dos dealers a partir das paredes (walls) de opções do dia, co
 ### Bot trade {#bot-trade}
 
 "Flat" (zerado), ou por exemplo "Long 3/5 · avg 94,180.0 · +7.1 bp": 3 de no máximo 5 fatias abertas, o preço médio e o movimento em pontos-base.
-O nome do chip vira "Bot trade · manual open" enquanto você tem uma operação manual.
+O nome do chip vira "Bot trade · manual open" enquanto você tem uma operação manual, e "Bot trade · taken over" enquanto você gere uma operação do bot que assumiu (com o Auto desligado o popover mostra "Take over…": veja 03 · Operações manuais).
 
 ### Data · C10 {#data}
 

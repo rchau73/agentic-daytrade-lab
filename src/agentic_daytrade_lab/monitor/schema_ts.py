@@ -65,6 +65,8 @@ ALIASES: dict[str, Any] = {
     "ManualOrderStatus": schema.ManualOrderStatus,
     "ManualResultStatus": schema.ManualResultStatus,
     "BotSwitch": schema.BotSwitch,
+    "TakeoverReason": schema.TakeoverReason,
+    "TakeoverChange": schema.TakeoverChange,
     "TradeTargetAction": schema.TradeTargetAction,
     "FlowLabelKind": schema.FlowLabelKind,
     "FlowLabelSource": schema.FlowLabelSource,
