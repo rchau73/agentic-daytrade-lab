@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.44 (draft) · 2026-12-28 · owner: PM · status: approved on merge
+Version 3.45 (draft) · 2026-12-28 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -391,6 +391,13 @@ The browser computes nothing the bot uses, so the screen shows exactly what the 
 **Prototype:** published by the UX agent on the epic issue; the build follows it without waiting for an approval (`docs/process.md`).
 
 **Manual trading** (decided 2026-12-24, `decisions/2026-12-24-manual-trading-from-the-monitor.md`; testnet, C13): on the 5-minute and 30-second charts, Shift + click opens a long of one slice and Alt + click a short, at the clicked price. Above the last price a long is a buy-stop ("the move"), and below it a buy limit ("a region"); a short mirrors it. Buttons: Buy and Sell (arm the next click), Buy at market, Sell at market, Flatten (the whole manual trade at market, every order cancelled). Every entry is an OCO bracket: a stop 50 points against, and a target from the bot's exit rules (§5–§6; 50 points in favour only when there is no such level). Both are drawn as lines the owner drags, and releasing the click confirms the move; a dragged target stays where the owner put it. An X on a pending entry cancels it with its bracket. When the trade ends, every order of it is cancelled. Panels show the open orders and the position. Every manual action is journaled with the market as the bot reads it, so the PM can compare the owner's trades with the rules.
+
+**Taking over a bot trade** (decided 2026-12-28, `decisions/2026-12-28-take-over-a-bot-trade.md`; testnet, C13; v3.45): while Auto is off, the open bot trade shows **Take over**. The confirmation says what changes, and the takeover is journaled with the market as the bot reads it.
+- **The bot stops managing it:** no stop moves, no exits placed or moved, no new slice or re-entry for that trade.
+- **Its resting orders become the owner's:** the owner drags its stop and targets, cancels a target, or closes the trade with Flatten, exactly as with a manual trade (§ above). The stop can be moved, never removed: every open position keeps a stop on the exchange (C7).
+- **Turning Auto back on does not hand the trade back.** It stays the owner's until it closes; the bot takes no new entry while it is open, as for a manual trade.
+- **The book:** the trade stays in the **bot's book**, marked **taken over at HH:MM** (the time, the price and the orders at the takeover are kept). Its P&L counts in the bot's book, C3–C5 included. The studies, the analyst and the shadows can split "finished by the bot" from "taken over", and must say which they use.
+- Without a takeover nothing changes: pausing Auto still lets the bot finish its open trade with its own stops and exits.
 
 ## 10. Design
 
