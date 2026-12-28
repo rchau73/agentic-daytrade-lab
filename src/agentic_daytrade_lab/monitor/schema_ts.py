@@ -72,6 +72,9 @@ ALIASES: dict[str, Any] = {
     "LevelMemoryKind": schema.LevelMemoryKind,
     "LevelMemorySource": schema.LevelMemorySource,
     "LevelOutcome": schema.LevelOutcome,
+    "MacroPane": schema.MacroPane,
+    "MacroSource": schema.MacroSource,
+    "MacroKind": schema.MacroKind,
 }
 # Discriminated unions of messages, one per stream.
 UNIONS: dict[str, Any] = {
@@ -115,6 +118,7 @@ def render() -> str:
         *schema.REPLAY_EXPORTED,
         *schema.LEVEL_MEMORY_EXPORTED,
         *schema.ENTRY_GATE_EXPORTED,
+        *schema.MACRO_EXPORTED,
     ):
         lines.extend(_interface(model, alias_of))
         lines.append("")

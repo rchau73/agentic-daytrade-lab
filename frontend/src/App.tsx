@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PriceChart } from "./chart/PriceChart";
 import { FlowCard } from "./components/FlowCard";
+import { MacroPanel } from "./components/MacroPanel";
 import { DetailPage } from "./components/DetailPage";
 import { MenuBar } from "./components/MenuBar";
 import { PerformancePage } from "./components/PerformancePage";
@@ -624,6 +625,8 @@ function Overview({
         return bigTape(grip);
       case "small":
         return oneTape(grip);
+      case "macro":
+        return <MacroPanel grip={grip} />;
       case "dom": {
         const cols = layout?.find((i) => i.id === "dom")?.w ?? LANE_WORDS_COLS;
         return ladder(20, undefined, grip, cols < LANE_WORDS_COLS);

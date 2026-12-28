@@ -8,6 +8,7 @@ import type {
   CandleData,
   CandleHistory,
   IndicatorData,
+  MacroData,
   RankedWallData,
   RegimeData,
   SigmaData,
@@ -317,6 +318,30 @@ export interface AccountServer {
  * sockets go to `flow`: each opens with 3 trades, the day's delta and a book, as the server's welcome. The market
  * socket opens with the age, the latest walls and the day's σ of `levels`, and no open trade; `GET /api/walls`
  * answers with the walls before it. `/ws/account` follows `accountServer`. */
+/** #350: `GET /api/macro` before any source has sent a bar: every pane waiting. */
+export function macroWaiting(): MacroData {
+  const keys = [
+    ["DVOL", "dvol", "DVOL", "price", "index pts"],
+    ["VIX", "vix", "VIX", "price", "index pts"],
+    ["DXY", "dxy", "DXY", "price", "index pts"],
+    ["US02Y", "yields", "US 2y", "price", "%"],
+    ["US05Y", "yields", "US 5y", "price", "%"],
+    ["US10Y", "yields", "US 10y", "price", "%"],
+    ["IBIT", "etf", "IBIT", "volume", "shares"],
+    ["FBTC", "etf", "FBTC", "volume", "shares"],
+  ] as const;
+  return {
+    start: iso(NOW - 86_400),
+    end: iso(NOW + 60),
+    as_of: iso(NOW),
+    series: keys.map(([key, pane, label, kind, unit]) => ({
+      key, pane, label, kind, unit, source: null, bars: [], last_start: null, age_s: null, stale: false,
+      stale_after_s: 900, market_open: true, change_30m: null, rho_24h: null, rho_n: 0,
+      waiting: "waiting for TradingView alerts (docs/operations/tradingview-webhook.md)", note: null, closed: [],
+    })),
+  };
+}
+
 export async function fakeServer(
   page: Page,
   flow: WebSocketRoute[] = [],
@@ -385,6 +410,8 @@ export async function fakeServer(
       },
     }),
   );
+  // #350: the macro panes, every source waiting, unless a test routes its own (a later route wins)
+  await page.route("**/api/macro?*", (route) => route.fulfill({ json: macroWaiting() }));
   // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
   await page.route("**/api/settings/trading-mode", (route) =>
     route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),

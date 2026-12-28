@@ -53,6 +53,9 @@ export type FlowStateName = "for" | "neutral" | "turning" | "against";
 export type LevelMemoryKind = "absorbed" | "delta turned" | "defended" | "iceberg" | "pulled";
 export type LevelMemorySource = "live" | "journal" | "book";
 export type LevelOutcome = "held" | "broke" | "testing";
+export type MacroPane = "dvol" | "vix" | "dxy" | "yields" | "etf";
+export type MacroSource = "tradingview" | "synthetic" | "proxy" | "deribit";
+export type MacroKind = "price" | "volume";
 
 /** One candle; `closed` is false while it is still forming. */
 export interface CandleData {
@@ -1688,6 +1691,53 @@ export interface EntryGateData {
   min_ratio: number;
   min_net_usd: number;
   half_life_s: number;
+}
+
+/** One 5-minute bar of a macro series (#350), by its open. `high`/`low` null: not known (the */
+export interface MacroBar {
+  start: string;
+  open: number;
+  high: number | null;
+  low: number | null;
+  close: number;
+  volume: number | null;
+  open_market: boolean;
+}
+
+/** A span [start, end) when a macro series' market is closed (#350): shaded on its pane. */
+export interface MacroSpan {
+  start: string;
+  end: string;
+}
+
+/** One macro series (#350): its 5-minute bars in [from, to), oldest first, and where they */
+export interface MacroSeries {
+  key: string;
+  pane: MacroPane;
+  label: string;
+  source: MacroSource | null;
+  kind: MacroKind;
+  unit: string;
+  bars: MacroBar[];
+  last_start: string | null;
+  age_s: number | null;
+  stale: boolean;
+  stale_after_s: number;
+  market_open: boolean;
+  change_30m: number | null;
+  rho_24h: number | null;
+  rho_n: number;
+  waiting: string | null;
+  note: string | null;
+  closed: MacroSpan[];
+}
+
+/** `GET /api/macro?from=&to=` (#350): the macro panes' series, read only. Context, not a */
+export interface MacroData {
+  start: string;
+  end: string;
+  as_of: string;
+  series: MacroSeries[];
 }
 
 export type MarketMessage = CandleMessage | IndicatorMessage | FreshnessMessage | WallsMessage | SigmaMessage | TradeEventMessage | OpenTradeMessage | ManualStateMessage | BotOrdersMessage;

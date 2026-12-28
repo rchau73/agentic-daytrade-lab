@@ -9,7 +9,7 @@
 // on is pushed down under it (and so on down the page). Nothing floats up by itself, so one
 // arrow key press is always one column or one row.
 
-export type PanelId = "chart5m" | "chart30s" | "flow" | "dom" | "big" | "small";
+export type PanelId = "chart5m" | "chart30s" | "flow" | "dom" | "big" | "small" | "macro";
 
 export interface PanelDef {
   id: PanelId;
@@ -32,6 +32,8 @@ export const PANELS: readonly PanelDef[] = [
   { id: "dom", name: "DOM", minW: 2, minH: 8 },
   { id: "big", name: "Big players", minW: 2, minH: 6 },
   { id: "small", name: "Times & Trades", minW: 2, minH: 6 },
+  // #350: the macro panes (DVOL, VIX, DXY, yields, ETF volume) under the 5 min chart, on its axis
+  { id: "macro", name: "Macro panes", minW: 4, minH: 10 },
 ];
 
 /** Under this many columns the DOM's Shadow lane shows glyphs only (#182 sized its words for 5;
@@ -70,7 +72,7 @@ export type Layouts = Record<Breakpoint, Layout>;
 const item = (id: PanelId, x: number, y: number, w: number, h: number): Item => ({ id, x, y, w, h });
 
 /** The Cockpit (#347, option A, approved 2026-12-28): col 1 the 5 min chart (15 min and 1 h as
- * its tabs; the rows under it are left for the macro panes, #350), col 2 the 30 s chart over the
+ * its tabs) and under it the macro panes (#350, as wide as it, so their time axes line up), col 2 the 30 s chart over the
  * Flow card, col 3 the DOM, col 4 the two Times & Trades panels. On 24 columns the design's
  * ~176 px DOM and ~212 px tapes are the nearest whole columns: from 1600 px 3 + 3 (about 189 +
  * 189 px at 1600, 229 at 1920), 1280–1599 px 3 + 4 (about 160 + 216 px at 1366, 169 + 228 at
@@ -83,6 +85,7 @@ const DEFAULTS: Layouts = {
     item("dom", 18, 0, 3, 27),
     item("big", 21, 0, 3, 12),
     item("small", 21, 12, 3, 15),
+    item("macro", 0, 27, 10, 22),
   ],
   xl: [
     item("chart5m", 0, 0, 10, 27),
@@ -91,6 +94,7 @@ const DEFAULTS: Layouts = {
     item("dom", 17, 0, 3, 27),
     item("big", 20, 0, 4, 12),
     item("small", 20, 12, 4, 15),
+    item("macro", 0, 27, 10, 22),
   ],
   md: [
     item("chart5m", 0, 0, 12, 24),
@@ -99,6 +103,8 @@ const DEFAULTS: Layouts = {
     item("dom", 0, 24, 12, 26),
     item("big", 12, 24, 12, 12),
     item("small", 12, 36, 12, 14),
+    // under 1280 px the columns wrap: the macro panes go under everything, full width
+    item("macro", 0, 50, 24, 20),
   ],
 };
 

@@ -58,6 +58,7 @@ import { ManualPrimitive, type ManualHit, type ManualModel } from "./manualPrimi
 import { BotPrimitive, EMPTY_BOT, type BotModel } from "./botPrimitive";
 import { ManualGestures, type Keys, type ManualHandlers, type ManualInput } from "./manualGestures";
 import { debounce } from "../lib/debounce";
+import { publishCrosshair, publishRange, timeAtLogical } from "../lib/timeSync";
 import {
   EDGE_OFFSET,
   loadView,
@@ -384,6 +385,15 @@ export class ChartController {
       if (this.touched) this.saver.call();
     };
     this.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    // #350: the live 5 min chart leads the macro panes under it: its span and its crosshair
+    const leads = setup.name === "5m" && !setup.review;
+    const share = () => this.shareRange();
+    const shareCrosshair = (param: { time?: unknown }) =>
+      publishCrosshair(typeof param.time === "number" ? param.time : null, "5m");
+    if (leads) {
+      this.chart.timeScale().subscribeVisibleLogicalRangeChange(share);
+      this.chart.subscribeCrosshairMove(shareCrosshair);
+    }
     const unsubscribeReset = onZoomReset(() => this.resetView());
     // a reload right after a zoom still keeps it
     const flush = () => this.saver.flush();
@@ -392,9 +402,27 @@ export class ChartController {
       window.removeEventListener("pagehide", flush);
       for (const type of TOUCH_EVENTS) container.removeEventListener(type, this.touch, { capture: true });
       this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+      if (leads) {
+        this.chart.timeScale().unsubscribeVisibleLogicalRangeChange(share);
+        this.chart.unsubscribeCrosshairMove(shareCrosshair);
+      }
       unsubscribeReset();
     };
     if (PROBE) window.__adlCharts = { ...window.__adlCharts, [setup.name]: this.probe() };
+  }
+
+  /** #350: the times at the chart's edges (its right offset included) and its price scale's
+   * width, for the macro panes to line up with. */
+  private shareRange(): void {
+    const logical = this.chart.timeScale().getVisibleLogicalRange();
+    const last = this.bars.at(-1)?.time;
+    if (!logical || last === undefined) return;
+    const lastIndex = this.bars.length - 1;
+    publishRange({
+      from: timeAtLogical(logical.from, lastIndex, last, this.setup.step),
+      to: timeAtLogical(logical.to, lastIndex, last, this.setup.step),
+      scaleWidth: this.chart.priceScale("right").width(),
+    });
   }
 
   private readonly touch = () => {

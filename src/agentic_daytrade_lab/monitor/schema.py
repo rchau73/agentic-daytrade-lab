@@ -2683,3 +2683,78 @@ class EntryGateData(_Model):
 
 ENTRY_GATE_EXPORTED: tuple[type[BaseModel], ...] = (EntryGateData,)
 """The entries' flow gate (#347), declared after `LEVEL_MEMORY_EXPORTED`."""
+
+
+# --- GET /api/macro (#350): the macro panes under the 5 min chart -----------------------------
+
+MacroPane = Literal["dvol", "vix", "dxy", "yields", "etf"]
+MacroSource = Literal["tradingview", "synthetic", "proxy", "deribit"]
+MacroKind = Literal["price", "volume"]
+
+
+class MacroBar(_Model):
+    """One 5-minute bar of a macro series (#350), by its open. `high`/`low` null: not known (the
+    synthetic DXY: a composite's extremes cannot be rebuilt from its legs'). `volume` null: an
+    index (no volume), never 0. `open_market`: the series' market was open at the bar's start.
+    A bar that did not arrive is not in the list: missing, never a copy of the previous one."""
+
+    start: UtcTime
+    open: float
+    high: float | None
+    low: float | None
+    close: float
+    volume: float | None
+    open_market: bool
+
+
+class MacroSpan(_Model):
+    """A span [start, end) when a macro series' market is closed (#350): shaded on its pane."""
+
+    start: UtcTime
+    end: UtcTime
+
+
+class MacroSeries(_Model):
+    """One macro series (#350): its 5-minute bars in [from, to), oldest first, and where they
+    come from. `source` null: no source has a bar yet (`waiting` says which one is awaited).
+    `unit`: the Y axis' unit. `last_start`: the newest bar's open (rho's 24 h included), `age_s`
+    since that bar closed; `stale`: older than `stale_after_s` while its market is open.
+    `market_open`: now. `change_30m`: the last close less the close 30 minutes before it (null
+    when that bar is missing). `rho_24h`: the Pearson correlation of its 5-minute returns with
+    BTC's over the 24 h to `to`, on bars where both exist and its market was open and the bar
+    moved; null with fewer than `MIN_RHO_N` pairs, for a volume, or while the market is closed.
+    `note`: a caveat to show (a proxy, the synthetic DXY's level, a failed read). `closed`: the
+    spans of the window when its market is closed (none for DVOL)."""
+
+    key: str
+    pane: MacroPane
+    label: str
+    source: MacroSource | None
+    kind: MacroKind
+    unit: str
+    bars: list[MacroBar]
+    last_start: UtcTime | None
+    age_s: float | None
+    stale: bool
+    stale_after_s: float
+    market_open: bool
+    change_30m: float | None
+    rho_24h: float | None
+    rho_n: int
+    waiting: str | None
+    note: str | None
+    closed: list[MacroSpan]
+
+
+class MacroData(_Model):
+    """`GET /api/macro?from=&to=` (#350): the macro panes' series, read only. Context, not a
+    signal (until the cross-asset study)."""
+
+    start: UtcTime
+    end: UtcTime
+    as_of: UtcTime
+    series: list[MacroSeries]
+
+
+MACRO_EXPORTED: tuple[type[BaseModel], ...] = (MacroBar, MacroSpan, MacroSeries, MacroData)
+"""The macro panes' models (#350), declared after `ENTRY_GATE_EXPORTED`."""
