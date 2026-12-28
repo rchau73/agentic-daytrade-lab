@@ -277,6 +277,11 @@ class DeribitOrderClient:
         self._on_fill = on_fill
         self._ids = count(1)
         self._pending: dict[int, tuple[str, asyncio.Future[Any]]] = {}
+        self.orders_in_flight: dict[int, str] = {}
+        """#393: the order requests sent and not yet answered (request id -> method): what a
+        deploy waits for (`guard.py`, through the bot's `health/<ASSET>-orders.json`)."""
+        self.on_in_flight: Callable[[int, int], None] | None = None
+        """#393: told (count, now in ms) each time an order request goes out or is answered."""
         self._events: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
         self._conn: Connection | None = None
         self._reader: asyncio.Task[None] | None = None
@@ -538,6 +543,9 @@ class DeribitOrderClient:
         future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = (method, future)
         log.debug("-> %s", method)  # the method only: params can hold the key or a token
+        if method in ORDER_METHODS:
+            self.orders_in_flight[request_id] = method
+            self._tell_in_flight()
         try:
             await conn.send(
                 json.dumps(
@@ -549,6 +557,16 @@ class DeribitOrderClient:
             raise ConnectionLost(f"{method}: {type(error).__name__}") from None
         finally:
             self._pending.pop(request_id, None)
+            if self.orders_in_flight.pop(request_id, None) is not None:
+                self._tell_in_flight()
+
+    def _tell_in_flight(self) -> None:
+        if self.on_in_flight is None:
+            return
+        try:
+            self.on_in_flight(len(self.orders_in_flight), self._now_ms())
+        except Exception:  # a status file must never stop an order
+            log.exception("could not report the orders in flight")
 
     async def _read(self, conn: Connection) -> None:
         try:

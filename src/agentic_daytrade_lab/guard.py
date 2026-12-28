@@ -6,7 +6,11 @@ build) can slow the host until the stack stops answering. Neither may happen whi
 - **busy** when the last price is within one range width of any ranked wall range (ranks 1-3 a
   side, all traded since #164): inside the range, or within its half-width either side of it
   (call 45,272.5-45,727.5, half-width 227.5: busy from 45,045 to 45,955);
-- **busy** when the bot has a trade open, or entries working, in its journal (read only);
+- **busy** while the bot has an order request in flight (`health/<ASSET>-orders.json`, at most
+  `IN_FLIGHT_MAX_AGE_S` old): sent and not yet answered (#393);
+- **not busy for a trade open** (#393, decision 2026-12-28 "the exchange is the truth": deploys
+  may restart with a trade open, the crash tests pass): it is named in the quiet line, "a
+  restart resumes it";
 - **busy** when the data is stale or missing: then it cannot tell;
 - otherwise **quiet**.
 
@@ -44,7 +48,8 @@ class Verdict:
 
     def lines(self) -> list[str]:
         if self.busy:
-            return [f"busy: {reason}" for reason in self.busy]
+            also = [f"also: {'; '.join(self.quiet)}"] if self.quiet else []
+            return [f"busy: {reason}" for reason in self.busy] + also
         return [f"quiet: {'; '.join(self.quiet)}"]
 
 
@@ -113,16 +118,29 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
         busy += at_wall
         quiet += away
 
-    # The bot: a trade open or entries working, from its journal (read only), read by the same
-    # function as `adl-bot status` (#135).
+    # The bot: an order request in flight holds a deploy (#393), a trade open does not: a restart
+    # resumes it from the journal and the exchange. Read by the same function as `adl-bot
+    # status` (#135), and named.
+    try:
+        flight = health.orders_in_flight(journal_root, asset)
+    except (OSError, ValueError, KeyError) as error:
+        flight = None
+        busy.append(f"the bot's in-flight flag cannot be read ({error}): cannot tell")
+    if flight is not None and flight[0] > 0:
+        count, at = flight
+        age = (now - at).total_seconds()
+        if age <= health.IN_FLIGHT_MAX_AGE_S:
+            busy.append(f"the bot has {count} order request(s) in flight (since {age:.0f} s)")
+        else:
+            quiet.append(f"an in-flight flag {age:.0f} s old: the bot stopped mid-request")
     report = read_open_trade(journal_root, asset, now)
     if report.trade is None:
         quiet.append(report.headline())
     else:
-        busy.append(f"the bot has {report.headline()}")
+        quiet.append(f"the bot has {report.headline()}: a restart resumes it (#393)")
     manual = BotJournal(journal_root, asset).open_manual_trade(now)  # #269: the owner's
     if manual is not None:
-        busy.append(f"the owner has manual trade {manual} open")
+        quiet.append(f"the owner has manual trade {manual} open: a restart resumes it (#393)")
     return Verdict(busy, quiet)
 
 
@@ -139,7 +157,8 @@ def newest_wall_row(root: Path, asset: str, now: datetime) -> WallRow | None:
 
 def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="adl-guard", description="Exit 0 quiet, 1 busy (a wall, a trade, stale data)."
+        prog="adl-guard",
+        description="Exit 0 quiet, 1 busy (a wall, an order in flight, stale data).",
     )
     data_root, journal_default = default_roots()
     parser.add_argument(

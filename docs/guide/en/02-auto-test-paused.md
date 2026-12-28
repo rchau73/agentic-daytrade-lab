@@ -57,6 +57,8 @@ The chip turns red: "Auto off · kill switch". The monitor cannot set it or clea
 - The mode: yes. It lives in `settings/trading_mode.json`. A missing or broken file reads as Counted, never as test.
 - The kill switch: yes, until `start-bot`.
 - An open manual trade: the bot takes it back from its journal.
+- An open bot trade: yes, after a deploy, a crash, a power cut or an internet outage (#393). The bot reads the position, the orders and the fills from Deribit (the exchange is the truth) and the context from its journal. It journals what it found and how long it was down. A deploy no longer waits for a trade to close. It waits only for an order on its way to Deribit and for the price at a wall.
+- A position or orders the journal does not know: the account is the bot's alone, so the position becomes a bot trade "found on the exchange". Its stop is kept, or placed at once. The orders that fit it are kept, the rest cancelled.
 
 ## Watch out {#watch-out}
 
