@@ -543,6 +543,7 @@ class Bot:
         """That ask's answer, kept until the next one (#242)."""
         self.not_ready_since: datetime | None = None
         self.reconnects_seen = 0
+        self.client.on_in_flight = self._write_in_flight  # #393: what a deploy waits for
         """#393: the order client's reconnects already journaled (`_journal_reconnect`)."""
         """Since when the order client has not been ready (#242); None while it is."""
         self.not_ready_alarm_at: datetime | None = None
@@ -690,6 +691,16 @@ class Bot:
             # #393: journal lines a power cut tore, skipped (`BotJournal.lines`): `<file>:<n>`
             "torn_lines": list(self.journal.torn),
         }
+
+    def _write_in_flight(self, count: int, now_ms: int) -> None:
+        """#393: the order requests in flight, for `adl-guard` (a deploy waits only for them
+        and for the walls, not for a trade open): `health/<ASSET>-orders.json`, rewritten as
+        each order request goes out or is answered (a few a minute)."""
+        at = datetime.fromtimestamp(now_ms / 1000, UTC)
+        try:
+            health.write_orders_in_flight(self.journal.root, self.asset, count, at)
+        except OSError as error:
+            log.warning("in-flight flag not written: %s", error)
 
     def _journal_reconnect(self, now: datetime) -> None:
         """#393: after an outage the order client read the exchange again (`client.
