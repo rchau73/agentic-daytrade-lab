@@ -67,7 +67,7 @@ The monitor has no login. Its safety is that only this machine can reach it.
 | Binds `127.0.0.1` by default | `monitor/cli.py`: `--host` default `"127.0.0.1"`, "no login yet: keep it local" |
 | Published on loopback only | `compose.yaml`: `"127.0.0.1:${ADL_MONITOR_PORT:-8000}:8000"` |
 | Data mounted read-only | `compose.yaml`: `${ADL_DATA_DIR:-data}:/app/data:ro` |
-| Every POST needs a per-page token | `monitor/manual.py`: header `X-ADL-Token`, from `GET /api/manual/session`, compared with `secrets.compare_digest` |
+| Every POST needs a per-page token | `monitor/manual.py`: header `X-ADL-Token`, from `GET /api/manual/session`, compared with `secrets.compare_digest`; every non-GET under `GUARDED`: `/api/manual/`, `/api/bot/`, `/api/flow-labels`, `/api/settings/trading-mode`, `/api/cases` (#370) |
 | Every POST needs the monitor's own `Origin` and a loopback `Host` | `monitor/manual.py`: `LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})`; else 403 |
 | No CORS headers | another origin cannot read a token |
 | The monitor never holds the trading key | a POST writes a command file; the bot executes it (`bot/manual_channel.py`) |

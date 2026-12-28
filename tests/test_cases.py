@@ -35,11 +35,13 @@ from agentic_daytrade_lab.analyst.case_study import (
     study_cases,
 )
 from agentic_daytrade_lab.analyst.report import ReportStore, markdown
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
 from agentic_daytrade_lab.monitor.app import MarketService, create_app
 from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
 from agentic_daytrade_lab.monitor.cases import CasesPage
+from agentic_daytrade_lab.monitor.manual import ManualPage
 from agentic_daytrade_lab.monitor.market import Market
 from agentic_daytrade_lab.monitor.schema import CaseData
 from agentic_daytrade_lab.research.store import DERIBIT_PERP, SCHEMA, Bars, ResearchStore
@@ -180,10 +182,17 @@ GHERKIN = {
 
 
 def client_for(root: Path) -> TestClient:
+    """The monitor with the cases, its writes behind the manual desk's guard (#370): the
+    client sends the page's token and Origin, as the page does (`tests/test_write_guard.py`
+    covers the refusals)."""
     market = Market("BTC", candles(20, end=NOW), started=NOW)
-    service = MarketService(market, quiet, clock=Clock(NOW))
+    manual = ManualPage(Channel(root / "bot", "BTC"), "BTC")
+    service = MarketService(market, quiet, clock=Clock(NOW), manual=manual)
     page = CasesPage(CaseStore(cases_dir(root)), "BTC")
-    return TestClient(create_app(service, cases=page))
+    client = TestClient(create_app(service, cases=page), base_url="http://127.0.0.1:8000")
+    token = client.get("/api/manual/session").json()["token"]
+    client.headers.update({"Origin": "http://127.0.0.1:8000", "X-ADL-Token": token})
+    return client
 
 
 def snapshot(root: Path) -> dict[str, bytes]:

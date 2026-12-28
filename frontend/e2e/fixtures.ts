@@ -342,6 +342,9 @@ export function macroWaiting(): MacroData {
   };
 }
 
+/** The token `fakeServer` hands out on GET /api/manual/session (#370). */
+export const SESSION_TOKEN = "tok-e2e";
+
 export async function fakeServer(
   page: Page,
   flow: WebSocketRoute[] = [],
@@ -412,6 +415,9 @@ export async function fakeServer(
   );
   // #350: the macro panes, every source waiting, unless a test routes its own (a later route wins)
   await page.route("**/api/macro?*", (route) => route.fulfill({ json: macroWaiting() }));
+  // #370: the page's session token for the guarded writes (the cases, the test-mode switch),
+  // unless a test routes its own (a later route wins)
+  await page.route("**/api/manual/session", (route) => route.fulfill({ json: { token: SESSION_TOKEN } }));
   // #227: the test-mode switch, counted, unless a test routes its own (a later route wins)
   await page.route("**/api/settings/trading-mode", (route) =>
     route.fulfill({ json: { mode: "counted", source: "default", changed_at: null, by: null, problem: null, writable: true } }),
