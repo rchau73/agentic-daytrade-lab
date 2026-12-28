@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         MarketService,
         create_app,
         disk_reader,
+        gap_reader,
     )
     from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
     from agentic_daytrade_lab.monitor.cases import CasesPage
@@ -182,6 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         flow_feed=lambda: source.kind,
         trades=TradeJournal(journal_root, asset),
         disk=disk_reader(root),
+        gap=gap_reader(root, instrument),
         # #269: manual trading, relayed to the bot through its command channel; never the key
         manual=ManualPage(
             Channel(journal_root, asset), asset, control=Control(journal_root, asset)

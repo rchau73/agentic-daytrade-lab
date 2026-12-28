@@ -28,7 +28,7 @@ import logging
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -36,8 +36,14 @@ from typing import Any
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.data import health
+from agentic_daytrade_lab.data.candle_recorder import (
+    Between,
+    CandleRecorder,
+    History,
+    Sleep,
+    TradeStream,
+)
 from agentic_daytrade_lab.data.candles import (
-    Candle,
     Trade,
     aggregate,
     bucket_start,
@@ -253,72 +259,44 @@ def check(instrument: str, hours: int) -> int:
     return 1 if mismatches or not compared else 0
 
 
-TradeStream = Callable[[], AsyncIterator[Trade]]
-History = Callable[[datetime], Iterable[Trade]]
-
-
 async def record(
     store: CandleStore,
     instrument: str,
     live: TradeStream | None = None,
     history: History | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    between: Between | None = None,
+    sleep: Sleep = asyncio.sleep,
 ) -> None:
-    """Live: closed 30 s candles of the current UTC day, rewritten after each close.
+    """Live: closed 30 s candles of the current UTC day, rewritten after each close
+    (`CandleRecorder`).
 
     A restart (a crash, a deploy) keeps the day so far (#35): the day's candles already on disk
     are kept, and the trades since the last of them are read from the trades history before the
-    stream starts, so the day has no gap; trades the stream repeats are skipped by trade
-    sequence. With nothing on disk for the day (a first start) it records live at once, so a
-    candle is on disk within a minute; `backfill` fills the hours before. A history that cannot
-    be read is logged and skipped: recording live matters more than the gap.
+    stream starts; trades the stream repeats are skipped by trade sequence. With nothing on disk
+    for the day (a first start) it records live at once; `backfill` fills the hours before. A
+    hole in the trade sequence (a lost feed, #294) is backfilled from the trades history
+    (`between`; by default the history `history` reads), and stays a gap, never flat fillers,
+    when it cannot be.
     """
-    live = live or (lambda: live_trades(instrument))
-    history = history or (lambda since: history_until_now(DeribitPublic(), instrument, since))
-    now = clock()
-    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    kept = store.read(instrument, THIRTY_S, midnight, now)
-    day_trades: list[Trade] = []
-    if kept:
-        resume = kept[-1].start + THIRTY_S
-        try:
-            day_trades = [t for t in history(resume) if t.time.date() == resume.date()]
-        except Exception:
-            logging.exception("%s: no trades history since %s; recording live", instrument, resume)
-        logging.info(
-            "%s: kept %d candles of the day, read %d trades since %s",
-            instrument,
-            len(kept),
-            len(day_trades),
-            f"{resume:%H:%M:%S}",
-        )
-    last_seq = max((t.seq for t in day_trades), default=0)
-    written_until: datetime | None = None
-    async for trade in live():
-        if trade.seq and trade.seq <= last_seq:
-            continue
-        last_seq = max(last_seq, trade.seq)
-        if day_trades and trade.time.date() != day_trades[-1].time.date():
-            _flush(store, instrument, kept, day_trades, trade.time)
-            day_trades, kept = [], []
-        if kept and trade.time.date() != kept[-1].start.date():
-            kept = []
-        day_trades.append(trade)
-        closed = bucket_start(trade.time, THIRTY_S)
-        if written_until is None or closed > written_until:
-            _flush(store, instrument, kept, day_trades, closed)
-            written_until = closed
-
-
-def _flush(
-    store: CandleStore, instrument: str, kept: list[Candle], trades: list[Trade], now: datetime
-) -> None:
-    new: list[Candle] = build_candles(trades, THIRTY_S, now)
-    first = new[0].start if new else None
-    candles = [c for c in kept if first is None or c.start < first] + new
-    if candles:
-        store.write(instrument, candles)
-        store.write(instrument, aggregate(candles, FIVE_MIN))
+    if history is None:
+        history = lambda since: history_until_now(DeribitPublic(), instrument, since)  # noqa: E731
+        # Its own client, a request per 0.1 s at most: the backfill runs in a worker thread.
+        gaps = DeribitPublic(min_interval=0.1)
+        between = between or (lambda start, end: gaps.trades(instrument, start, end))
+    elif between is None:
+        read = history
+        between = lambda start, end: [t for t in read(start) if t.time < end]  # noqa: E731
+    recorder = CandleRecorder(
+        store,
+        instrument,
+        live or (lambda: live_trades(instrument)),
+        history,
+        between,
+        clock,
+        sleep=sleep,
+    )
+    await recorder.run()
 
 
 WALL_PERIOD_S = 60

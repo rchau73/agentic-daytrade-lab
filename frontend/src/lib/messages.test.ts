@@ -37,6 +37,16 @@ describe("parseMessage", () => {
     expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
   });
 
+  it("reads the newest candle gap (#294), and a freshness without it (an older server)", () => {
+    const gap = freshness({ candle_gap: { start: "2026-12-25T07:35:00.000Z", end: "2026-12-25T08:00:00.000Z", seconds: 1500 } });
+    expect(parseMessage(JSON.stringify(gap))).toEqual({ ok: true, message: gap });
+    const older = freshness();
+    delete (older.data as { candle_gap?: unknown }).candle_gap;
+    expect(parseMessage(JSON.stringify(older))).toMatchObject({ ok: true });
+    const bad = freshness({ candle_gap: { start: "x", end: "y", seconds: "long" as unknown as number } });
+    expect(parseMessage(JSON.stringify(bad))).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
   it("refuses a schema version it does not know", () => {
     const parsed = parseMessage(JSON.stringify({ ...message(candle()), v: 2 }));
     expect(parsed).toMatchObject({ ok: false, reason: "version", detail: "schema version 2" });

@@ -2,9 +2,9 @@
 // Ages come from the server's `freshness` (ADR 0008: never from this device's wall clock, which
 // on a phone can be minutes off); between messages they grow by the time elapsed on this page's
 // monotonic clock, so a page cut off from the server still shows the age growing.
-import type { DiskData, FlowFeed } from "../schema";
+import type { CandleGapData, DiskData, FlowFeed } from "../schema";
 import type { Freshness, Link } from "./market";
-import { clock, utcExact, ZONE_LABEL } from "./time";
+import { clock, dayTime, utcExact, ZONE_LABEL } from "./time";
 
 /** C10's limits (src/agentic_daytrade_lab/trading/constitution.py, max_data_age), seconds. */
 export const LIMITS = { candles_30s: 45, walls: 120, flow: 1 } as const;
@@ -35,6 +35,25 @@ export interface StreamView {
   asOf: { text: string; utc: string } | null;
   /** The data volume's free space (#240), only when it is low: null when ok or unknown. */
   disk: DiskView | null;
+  /** The newest hole in the recorded 30 s candles of the last 24 h (#294); null without one. */
+  gap: GapView | null;
+}
+
+/** The candle-gap line of the Data popover (#294): "! Candle gap 25 min · 25/12 04:35–05:00 BRT". */
+export interface GapView {
+  text: string;
+  title: string;
+}
+
+export function gapView(gap: CandleGapData | null | undefined): GapView | null {
+  if (!gap) return null;
+  return {
+    text: `! Candle gap ${formatAge(gap.seconds)} · ${dayTime(gap.start)}–${clock(gap.end).slice(0, 5)} ${ZONE_LABEL}`,
+    title:
+      "The newest hole in the recorded 30 s candles of the last 24 h: the recorder's feed was lost " +
+      "and Deribit's trades history did not fill it (yet). Those candles are missing, never flat " +
+      `fillers. ${utcExact(gap.start)} to ${utcExact(gap.end)}.`,
+  };
 }
 
 /** The disk chip of the data-age card: "! Disk 8.2 GB free" under 10 GB, "×" under 5 GB. */
@@ -86,6 +105,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
   const flowFeed = flowFeedLabel(fresh?.data.flow_feed);
   const asOf = fresh ? { text: `${clock(fresh.ts)} ${ZONE_LABEL}`, utc: utcExact(fresh.ts) } : null;
   const disk = diskView(fresh?.data.disk);
+  const gap = gapView(fresh?.data.candle_gap);
 
   if (link.refused) {
     return {
@@ -96,6 +116,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       flowFeed,
       asOf,
       disk,
+      gap,
     };
   }
   if (link.state === "lost") {
@@ -113,6 +134,7 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       flowFeed,
       asOf,
       disk,
+      gap,
     };
   }
   if (fresh && serverLost) {
@@ -131,9 +153,10 @@ export function streamView(link: Link, fresh: Freshness | null, now: number): St
       flowFeed,
       asOf,
       disk,
+      gap,
     };
   }
-  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf, disk };
+  return { state: link.state === "open" ? "live" : "connecting", lostFor: null, banner: null, chips, flowFeed, asOf, disk, gap };
 }
 
 function chip(feed: Feed, age: number | null, lost: boolean): Chip {

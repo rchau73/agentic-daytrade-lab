@@ -107,6 +107,18 @@ class DiskData(_Model):
     state: DiskState
 
 
+class CandleGapData(_Model):
+    """The newest hole in the recorder's 30 s candles of the last 24 h (#294).
+
+    A time the recorder's feed was lost and the backfill from Deribit's trades history did not
+    fill (or has not yet): its candles are missing, never flat fillers. `seconds`: its length.
+    """
+
+    start: UtcTime
+    end: UtcTime
+    seconds: float
+
+
 class FreshnessData(_Model):
     """The age in seconds of each feed C10 reads (None: never seen), and the stream's state.
 
@@ -114,6 +126,7 @@ class FreshnessData(_Model):
     `flow_feed` (#102): which channels feed Times & Trades and the DOM, "raw" or "100ms" (the
     data-age card says "flow: 100 ms"); None when the monitor has no flow stream.
     `disk` (#240): the data volume's free space; None when the monitor cannot read it.
+    `candle_gap` (#294): the newest hole in the 30 s candles of the last 24 h; None without one.
     """
 
     candles_30s: float | None
@@ -123,6 +136,7 @@ class FreshnessData(_Model):
     since: UtcTime
     flow_feed: FlowFeed | None = None
     disk: DiskData | None = None
+    candle_gap: CandleGapData | None = None
 
 
 class RankedWallData(_Model):
@@ -770,6 +784,7 @@ EXPORTED: tuple[type[BaseModel], ...] = (
     IndicatorData,
     FreshnessData,
     DiskData,
+    CandleGapData,
     RankedWallData,
     StableWallsData,
     WallsData,
