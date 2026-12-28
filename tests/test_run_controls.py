@@ -30,7 +30,7 @@ from agentic_daytrade_lab.orchestrator.comment import ORCHESTRATOR_TAG
 from agentic_daytrade_lab.orchestrator.develop import Developer, Setup
 from agentic_daytrade_lab.orchestrator.graph import build_graph
 from agentic_daytrade_lab.orchestrator.poll import AGENT_MARKS, owner_reply
-from agentic_daytrade_lab.orchestrator.schedule import schedule_once, weekly_summary
+from agentic_daytrade_lab.orchestrator.schedule import machine_busy, schedule_once, weekly_summary
 from agentic_daytrade_lab.orchestrator.tracing import tracing
 
 TRIAGE = '{"work": "bug", "priority": "P1", "summary": "s", "needs_human": false}'
@@ -214,6 +214,62 @@ def test_the_scheduler_starts_nothing_when_the_day_budget_is_spent():
     started: list[Card] = []
     decision = schedule_once(FakeBoard([card(3)]), started.append, 2, day_tokens_left=0)
     assert started == [] and "budget is spent" in decision.reason
+
+
+def test_the_scheduler_starts_nothing_while_the_machine_is_busy():
+    """The owner, 2026-12-28: no agent load while the bot has a trade or is at a wall."""
+    started: list[Card] = []
+    board = FakeBoard([card(3)])
+    decision = schedule_once(
+        board, started.append, 2, 10_000, lambda: "machine busy: the bot has trade 5 open"
+    )
+    assert started == [] and board.moves == []
+    assert decision.card is None and "trade 5 open" in decision.reason
+
+
+def quiet_load() -> tuple[float, float, float]:
+    return (3.0, 4.0, 5.0)
+
+
+@pytest.mark.parametrize(
+    ("load", "guard", "expected"),
+    [
+        ((1.0, 4.0, 5.0), (0, "quiet: no open trade"), None),
+        ((20.0, 9.5, 5.0), (0, "quiet"), "load 9.5 over 8"),
+        (
+            (1.0, 4.0, 5.0),
+            (1, "busy: price 48,423.0 inside the call range\nbusy: trade"),
+            "busy: price 48,423.0 inside the call range",
+        ),
+        ((1.0, 4.0, 5.0), (127, ""), "the guard answered 127"),
+        ((1.0, 4.0, 5.0), (2, "no such service"), "the guard answered 2 (no such service)"),
+    ],
+)
+def test_machine_busy_reads_the_load_then_the_guard(load, guard, expected):
+    why = machine_busy(8, lambda: guard, loadavg=lambda: load)
+    if expected is None:
+        assert why is None
+    else:
+        assert why is not None and expected in why
+
+
+def test_machine_busy_fails_closed_when_the_guard_cannot_run():
+    def broken() -> tuple[int, str]:
+        raise OSError("scripts/deploy.sh: not found")
+
+    why = machine_busy(8, broken, loadavg=quiet_load)
+    assert why is not None and "could not run" in why
+
+
+def test_a_busy_load_skips_the_guard():
+    asked: list[int] = []
+
+    def guard() -> tuple[int, str]:
+        asked.append(1)
+        return 0, ""
+
+    assert machine_busy(8, guard, loadavg=lambda: (9.0, 9.0, 9.0)) is not None
+    assert asked == []
 
 
 def test_the_weekly_summary_adds_up_the_spend_and_the_stops():
