@@ -61,10 +61,10 @@ test("Scenario: the left column", async ({ page }) => {
   }
   await expect(row(page, 98_625).getByTestId("ladder-vp")).toHaveAttribute("data-marks", "VAH");
   await expect(row(page, 98_575).getByTestId("ladder-vp")).toHaveAttribute("data-marks", "VAL");
-  // the delta follows the span: the swing's own buy − sell (the POC row's +10 of its 50), on the
-  // gray bars' scale at the default Δ bar width: 30 × 10 / 50 = 6 % (owner, 2026-12-28; #396's
-  // on-screen scale drew it full, +100)
-  await expect(poc).toHaveAttribute("data-delta", "+6");
+  // the delta follows the span: the swing's own buy − sell (the POC row's +10, half of the
+  // 98,597.5 bin's +20), against the swing's largest |delta| (that same +10): it fills the
+  // default Δ bar width, 30 % (#421's volume scale drew 30 × 10 / 50 = 6 %)
+  await expect(poc).toHaveAttribute("data-delta", "+30");
   await expect(row(page, 98_550).getByTestId("delta-bar")).toHaveCount(0);
   // #396: on Day the same column draws the day's profile and delta
   await page.getByTestId("vp-span-day").click();

@@ -9,7 +9,6 @@ import {
   DELTA_WIDTHS,
   deltaBarPct,
   largest,
-  largestOn,
   LINE_EDGE,
   loadDeltaWidth,
   profileCellLabel,
@@ -100,27 +99,61 @@ describe("the profile on the DOM's rows", () => {
   });
 });
 
-describe("the delta's scale (owner, 2026-12-28: the gray bars' scale, not #396's on-screen one)", () => {
-  it("Scenario: a breakout into a little-traded region shows small delta bars", () => {
-    // Given the shown profile's busiest price traded 1,000 USD, and on screen a region not yet
-    // visited today where each row traded about 50 USD, all of it one-sided (|delta| = volume)
-    const rows = binsToRows(
-      [bin(48_500, 48_505, 500, 500), bin(48_900, 48_905, 50, 0), bin(48_905, 48_910, 0, 48), bin(48_910, 48_915, 45, 0)],
+describe("the delta's scale: the whole shown profile's largest |delta| (not #396's on-screen max, not #421's volume)", () => {
+  // A profile like the live one on 2026-12-29: the busiest price traded 100,000 USD, balanced; the
+  // most one-sided price's |delta| is 1,500 USD, 1.5 % of it (Day 1.4 %, Swing 1.6 %, live)
+  const realistic = () =>
+    binsToRows(
+      [
+        bin(48_500, 48_505, 50_000, 50_000),
+        bin(48_505, 48_510, 40_750, 39_250),
+        bin(48_510, 48_515, 30_000, 30_600),
+        bin(48_515, 48_520, 20_200, 20_000),
+      ],
       5,
       0.5,
     );
-    const vpScale = largest(rows.volume);
-    expect(vpScale).toBe(1_000);
-    // Then their delta bars are small: 30 % × 50 / 1,000 = 1.5 % of the column, not a full column
-    // (#396 scaled them to the biggest |delta| on screen: 100 %, 96 %, 90 %)
-    expect(deltaBarPct(rows.delta.get(48_900)!, vpScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(1.5);
-    expect(deltaBarPct(rows.delta.get(48_905)!, vpScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(1.44);
+
+  it("Scenario: the profile's most one-sided price fills the Δ bar width (regression, #421)", () => {
+    // Given net delta that is small against gross volume (largest |delta| 1.5 % of the largest volume)
+    const rows = realistic();
+    expect(largest(rows.volume)).toBe(100_000);
+    const deltaScale = largest(rows.delta);
+    expect(deltaScale).toBe(1_500);
+    // Then the most one-sided price's bar is exactly the setting's width, at 30 % and at 100 %
+    // (#421's volume scale gave 0.45 % and 1.5 %: the 2 px minimum, whatever the setting)
+    expect(deltaBarPct(rows.delta.get(48_505)!, deltaScale, 30)).toBe(30);
+    expect(deltaBarPct(rows.delta.get(48_505)!, deltaScale, 100)).toBe(100);
+    // and every other row is in proportion: 600 of 1,500 and 200 of 1,500
+    expect(deltaBarPct(rows.delta.get(48_510)!, deltaScale, 100)).toBeCloseTo(40);
+    expect(deltaBarPct(rows.delta.get(48_515)!, deltaScale, 30)).toBeCloseTo(4);
+    // the busiest price's balanced delta draws nothing
+    expect(deltaBarPct(rows.delta.get(48_500)!, deltaScale, 100)).toBe(0);
+  });
+
+  it("Scenario: a breakout into a fresh, lightly traded region shows small delta bars", () => {
+    // Given the realistic profile and, on screen, a region not yet traded today where every row
+    // traded about 50 USD, all of it one-sided: every row on screen is similar
+    const rows = binsToRows(
+      [
+        bin(48_500, 48_505, 50_000, 50_000),
+        bin(48_505, 48_510, 40_750, 39_250),
+        bin(48_900, 48_905, 50, 0),
+        bin(48_905, 48_910, 0, 48),
+        bin(48_910, 48_915, 45, 0),
+      ],
+      5,
+      0.5,
+    );
+    const deltaScale = largest(rows.delta);
+    expect(deltaScale).toBe(1_500);
+    // Then their bars are small, against the profile's biggest delta, not the biggest on screen:
+    // 30 % × 50 / 1,500 = 1 % of the column (#396 scaled them to 100 %, 96 %, 90 % of the width)
+    expect(deltaBarPct(rows.delta.get(48_900)!, deltaScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(1);
+    expect(deltaBarPct(rows.delta.get(48_905)!, deltaScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(0.96);
     for (const price of [48_900, 48_905, 48_910]) {
-      // and never wider than the row's gray bar's share of the same scale
-      expect(deltaBarPct(rows.delta.get(price)!, vpScale, 100)).toBeLessThanOrEqual(barPct(rows.volume.get(price)!, vpScale));
+      expect(deltaBarPct(rows.delta.get(price)!, deltaScale, 100)).toBeLessThan(5);
     }
-    // the busiest price's balanced delta draws nothing wide either
-    expect(deltaBarPct(rows.delta.get(48_500)!, vpScale, DEFAULT_DELTA_WIDTH)).toBe(0);
   });
 
   it("is at most the Δ bar width, for every choice", () => {
@@ -156,9 +189,9 @@ describe("the delta's scale (owner, 2026-12-28: the gray bars' scale, not #396's
 });
 
 describe("#396: the lines and the header", () => {
-  it("scales to nothing when no row on screen has a delta", () => {
-    expect(largestOn(new Map([[1, 5]]), [2, 3])).toBe(0);
-    expect(largestOn(new Map(), [])).toBe(0);
+  it("scales to nothing when the profile has no delta, and by size whatever the sign", () => {
+    expect(largest(new Map())).toBe(0);
+    expect(largest(new Map([[1, 5], [2, -8], [3, 0]]))).toBe(8);
   });
 
   it("puts VAH at its row's top, the POC through the middle, VAL at the bottom", () => {

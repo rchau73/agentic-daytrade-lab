@@ -29,7 +29,7 @@ import {
   DELTA_MIN_PX,
   DELTA_WIDTHS,
   deltaBarPct,
-  largestOn,
+  largest,
   LINE_EDGE,
   loadDeltaWidth,
   profileCellLabel,
@@ -101,8 +101,8 @@ interface LadderRowData {
   /** #390: the profile's gray bar (% of the cell), null when no bin covers the row. #396: the
    * profile the header picks (Swing or Day). */
   vpPct: number | null;
-  /** The same profile's delta bar (% of the cell, on the gray bars' scale, at most the "Δ bar
-   * width"), null when no bin covers the row. */
+  /** The same profile's delta bar (% of the cell, against the profile's largest |delta|, which
+   * fills the "Δ bar width"), null when no bin covers the row. */
   deltaPct: number | null;
   /** The delta's sign: buyers (+) or sellers (−) dominated. */
   deltaUp: boolean;
@@ -462,7 +462,7 @@ interface LadderView {
 function vpTitle(span: DomSpan): string {
   return (
     `VP · Δ ${SPAN_LABEL[span]}: gray, the volume profile ${SPAN_WORDS[span]}, its POC (red line), VAH (pink) and VAL (orange); ` +
-    `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did, on the gray bars' scale, at most the Δ bar width. ` +
+    `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did; the profile's most one-sided price fills the Δ bar width, the others in proportion. ` +
     `Switch to ${SPAN_LABEL[otherSpan(span)]} (${SPAN_WORDS[otherSpan(span)]}) above the ladder`
   );
 }
@@ -875,11 +875,11 @@ export function BookColumn({
   // #390: the profiles on the rows (the whole profile, so a bar's width keeps its scale as the
   // ladder moves), and the 5-minute added − pulled on the 10 rows each side of the price
   // #396: one profile, the header's pick (Swing or Day, saved per DOM): its gray bars, its lines
-  // and its delta together, both against the profile's busiest price. Owner, 2026-12-28: this
-  // replaces #396's delta scale (the biggest |delta| on screen): on a breakout into a price not
-  // yet traded, every row's one-sided delta filled the column while its gray bar was small. On
-  // the shared scale |delta| ≤ volume, so a little-traded region shows small delta bars; the
-  // "Δ bar width" (saved per DOM) is the delta's full width, the gray bar keeping 100 %.
+  // and its delta together. The gray bars are against the profile's busiest price; the delta
+  // against the profile's largest |delta| over all its rows, so its most one-sided price fills the
+  // "Δ bar width" (saved per DOM). Not #396's largest |delta| on screen (a breakout into a fresh,
+  // lightly traded region filled the column on every row), nor #421's largest volume (net delta is
+  // about 1.5 % of gross volume, so every bar sat at the 2 px minimum whatever the setting).
   const [span, setSpan] = useState<{ instance: string; span: DomSpan }>(() => ({ instance, span: loadDomSpan(window.localStorage, instance) }));
   if (span.instance !== instance) setSpan({ instance, span: loadDomSpan(window.localStorage, instance) });
   const onSpan = (next: DomSpan) => {
@@ -888,7 +888,8 @@ export function BookColumn({
   };
   const shownProfile = span.span === "day" ? dayProfile : profile;
   const vp = useMemo(() => binsToRows(shownProfile?.found ? shownProfile.bins : [], group, tick), [shownProfile, group, tick]);
-  const vpScale = useMemo(() => largestOn(vp.volume, [...vp.volume.keys()]), [vp]);
+  const vpScale = useMemo(() => largest(vp.volume), [vp]);
+  const deltaScale = useMemo(() => largest(vp.delta), [vp]);
   const marks = useMemo(() => profileMarks(shownProfile, group, tick), [shownProfile, group, tick]);
   const [deltaWidth, setDeltaWidth] = useState<{ instance: string; pct: number }>(() => ({ instance, pct: loadDeltaWidth(window.localStorage, instance) }));
   if (deltaWidth.instance !== instance) setDeltaWidth({ instance, pct: loadDeltaWidth(window.localStorage, instance) });
@@ -932,7 +933,7 @@ export function BookColumn({
       markColor: newest ? KIND_STYLE[newest.kind].color : "",
       markLabel: newest ? markLabel(price, decimals, events, asOf) : "",
       vpPct: volume === undefined ? null : barPct(volume, vpScale),
-      deltaPct: delta === undefined ? null : deltaBarPct(delta, vpScale, deltaWidth.pct),
+      deltaPct: delta === undefined ? null : deltaBarPct(delta, deltaScale, deltaWidth.pct),
       deltaUp: (delta ?? 0) > 0,
       vpMarks: rowMarks.join(" "),
       vpLabel: profileCellLabel(volume, delta, rowMarks, span.span),
@@ -1085,7 +1086,7 @@ export function BookColumn({
         ))}
         <label
           className="ml-auto flex items-center gap-1 text-[12px] text-muted"
-          title="The delta bar's full width, as a share of the VP · Δ column: the delta shares the gray bars' scale, so a lower width keeps the volume profile readable under it"
+          title="The delta bar's full width, as a share of the VP · Δ column: the profile's most one-sided price fills it and every other price is in proportion, so a lower width keeps the volume profile readable under it"
         >
           Δ bar width
           <select
