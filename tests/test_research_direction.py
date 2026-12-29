@@ -317,3 +317,18 @@ def test_the_cli_parses_and_needs_the_cache_for_report_only(tmp_path: Path) -> N
         ["--root", str(tmp_path), "direction", "--no-live", "--report-only", "--no-report"]
     )
     assert code == 1
+
+
+def test_wrong_lately_is_found_on_the_held_out_days_and_is_never_a_candidate() -> None:
+    back = [*many(60, 40, False), *many(10, 30, True)]  # fine in sample, wrong held out
+    vs, _ = di.verdicts(back, [])
+    lately = di.wrong_lately(vs)
+    assert lately and all(v.verdict != "candidate" for v in lately)
+    assert all(v.oos.ci is not None and v.oos.ci[1] < 0.5 for v in lately)
+
+
+def test_the_month_table_has_a_row_per_month_and_side() -> None:
+    rows = [*many(6, 4, False), *many(3, 7, True, direction="buy")]
+    table = di.month_table(rows)
+    assert len(table) == 2 + 2  # the head, 2026-11 sells, 2026-12 buys
+    assert "| 2026-11 | look to sell | 6 | 4 |" in table[2]

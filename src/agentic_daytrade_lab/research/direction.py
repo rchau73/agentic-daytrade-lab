@@ -353,7 +353,7 @@ class Sma200:
         j = k - self.slope_bars
         slope = None
         if j >= 0 and math.isfinite(self.avg[j]):
-            slope = (self.avg[k] - self.avg[j]) / self.close[k] * 1e4
+            slope = float((self.avg[k] - self.avg[j]) / self.close[k] * 1e4)
         return float(self.avg[k]), slope, crossings(self.close, self.avg, k, self.slope_bars)
 
 
@@ -1391,6 +1391,45 @@ def horizon_table(rows: Sequence[DecisionRow]) -> list[str]:
     return out
 
 
+def month_table(rows: Sequence[DecisionRow]) -> list[str]:
+    """The hit rate by calendar month: does the direction follow the market's trend?"""
+    out = [
+        "| month | decision | right | wrong | neither | hit rate (Wilson) | by-day 95 % | "
+        "median 60-min move bp | barrier bp |",
+        "|---|---|---:|---:|---:|---|---|---:|---:|",
+    ]
+    for month in sorted({r.day[:7] for r in rows}):
+        for d in ("buy", "sell"):
+            mine = [r for r in rows if r.day[:7] == month and r.direction == d]
+            if not mine:
+                continue
+            b = bucket(month, mine)
+            moves = [max(r.up_60_bp, r.down_60_bp) for r in mine
+                     if r.up_60_bp is not None and r.down_60_bp is not None]  # fmt: skip
+            widths = [r.width / r.close * 1e4 for r in mine if r.width]
+            out.append(
+                f"| {month} | look to {d} | {b.right} | {b.wrong} | {b.neither} | "
+                f"{_pct(b.p)} ({_ci(b.ci)}) | {_ci(b.day_ci)} | "
+                f"{np.median(moves) if moves else math.nan:.0f} | "
+                f"{np.median(widths) if widths else math.nan:.0f} |"
+            )
+    return out
+
+
+def wrong_lately(vs: Sequence[Verdict]) -> list[Verdict]:
+    """Buckets wrong in the held-out days (n >= 30, upper bound < 50 %) that were not wrong in
+    sample: chosen on the held-out days, so a lead to test again on new days, never a candidate."""
+    keep = [
+        v
+        for v in vs
+        if v.verdict != "candidate"
+        and v.oos.resolved >= MIN_N
+        and v.oos.ci is not None
+        and v.oos.ci[1] < 0.5
+    ]
+    return sorted(keep, key=lambda v: v.oos.ci[1] if v.oos.ci else 1.0)
+
+
 def baseline_lines(back: Sequence[DecisionRow]) -> list[str]:
     none = [r for r in back if r.kind == NONE]
     lines = [
@@ -1530,6 +1569,23 @@ def render(
         *V_HEAD,
         *(verdict_row(v) for v in wrong[:25]),
         "",
+        "### Wrong lately: held out only, not confirmed",
+        "",
+        f"Buckets wrong in the held-out days (n ≥ {MIN_N}, interval under 50 %) that were not "
+        "wrong in sample. They were found by looking at the held-out days, so they are leads to "
+        "test on the next live weeks, never candidates.",
+        "",
+        *V_HEAD,
+        *(verdict_row(v) for v in wrong_lately(vs)[:15]),
+        "",
+        "### Month by month",
+        "",
+        "The barrier is the range's width (20, 40 and 60 bp on quiet, normal and high days; "
+        "the median is in the last column), while the market's 60-minute move grew from "
+        'October to December: the share of "neither" falls as the volatility rises.',
+        "",
+        *month_table(dec),
+        "",
         "### Baselines",
         "",
         "Random direction at the same times: "
@@ -1600,7 +1656,8 @@ def render(
                 "buy": asdict(l_buy),
                 "sell": asdict(l_sell),
             },
-            "guess_wrong": [_verdict_json(v) for v in wrong],
+            "guess_wrong": [v.name for v in wrong],
+            "wrong_lately": [v.name for v in wrong_lately(vs)],
             "splits": [_verdict_json(v) for v in vs],
             "rows_schema": ROWS_SCHEMA,
             "columns": list(COLUMNS),
@@ -1609,14 +1666,29 @@ def render(
     return "\n".join(lines)
 
 
+def _bucket_json(b: Bucket) -> dict[str, Any]:
+    """A bucket's figures for the JSON, rounded (the name is the verdict's)."""
+
+    def r(x: Any) -> Any:
+        if isinstance(x, float):
+            return round(x, 4)
+        if isinstance(x, tuple):
+            return [r(v) for v in x]
+        return x
+
+    keep = ("right", "wrong", "neither", "p", "ci", "day_ci", "pb_n", "pb_bp", "pb_opp_bp",
+            "pb_diff_ci")  # fmt: skip
+    return {k: r(getattr(b, k)) for k in keep}
+
+
 def _verdict_json(v: Verdict) -> dict[str, Any]:
     return {
         "bucket": v.name,
         "split": v.split,
         "verdict": v.verdict,
-        "in_sample": asdict(v.ins),
-        "held_out": asdict(v.oos),
-        "live": None if v.live is None else asdict(v.live),
+        "in_sample": _bucket_json(v.ins),
+        "held_out": _bucket_json(v.oos),
+        "live": None if v.live is None else _bucket_json(v.live),
     }
 
 
