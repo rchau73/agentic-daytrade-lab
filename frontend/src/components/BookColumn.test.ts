@@ -66,7 +66,7 @@ describe("a ladder row (#390)", () => {
   });
 
   it("draws a thin delta over the gray bar with a 2 px floor, and nothing where the row has no data", () => {
-    // owner, 2026-12-28: 1.5 % of the column (30 % × a small delta on the gray bars' scale)
+    // 1.5 % of the column: a delta far below the profile's largest |delta|, at the 30 % width
     const vp = cell(render({ vpPct: 5, deltaPct: 1.5, deltaUp: true, vpLabel: "VP 50 USD · Δ day +50 USD (buyers)" }), "ladder-vp");
     expect(vp).toMatch(/data-testid="delta-bar"/);
     expect(vp).toMatch(/bg-up" style="width:1.5%;min-width:2px"/);

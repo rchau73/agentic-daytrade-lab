@@ -3,12 +3,18 @@
 // #396: the profile is the owner's pick in the column's header, Swing (the chart's anchored VPVR,
 // #247, `GET /api/volume-profile`) or Day (since 00:00 UTC, `GET /api/volume-profile/day`); the
 // gray bars, the lines and the delta all follow it.
-// Owner, 2026-12-28: the delta shares the gray bars' scale (the profile's busiest price), no longer
-// #396's biggest |delta| on screen. On a breakout into a price not yet traded today every row on
-// screen had a similar one-sided delta, so every delta bar filled the column while the gray bars
-// were small: a small delta looked full. A row's |delta| is never more than its volume, so on the
-// shared scale a little-traded region shows small bars. The "Δ bar width" setting (20–100 %, 30 %
-// by default, saved per DOM) is the delta bar's full width: delta = maxPct × |delta| / scale.
+// The delta's scale is the largest |delta| of the whole shown profile, every row of it, not only
+// the rows on screen: the profile's most one-sided price fills the "Δ bar width" setting (20–100 %,
+// 30 % by default, saved per DOM) and every other row is in proportion, maxPct × |delta| / scale.
+// Two earlier scales failed:
+// - #396, the biggest |delta| on screen: on a breakout into a price not yet traded today every row
+//   on screen had a similar one-sided delta, so every delta bar filled the column and a small delta
+//   looked full. The whole profile's largest keeps such a region small unless its delta really
+//   rivals the profile's biggest.
+// - #421, the gray bars' scale (the profile's busiest volume): net delta is tiny against gross
+//   volume. Live on 2026-12-29 the largest |delta| was 1.4 % of the largest volume on Day and
+//   1.6 % on Swing, so even at 100 % every bar stayed under 2 % of the column, the 2 px minimum
+//   always won and the setting changed nothing.
 //
 // The server's bins (0.02 % of the price, about 9.5 USD) are not the DOM's rows (5 USD and up):
 // each bin's volume and delta go to the rows it overlaps, in proportion to the overlap (a bin is
@@ -81,16 +87,6 @@ export function largest(values: Map<number, number>): number {
   return max;
 }
 
-/** #396: the largest |value| among the rows on screen (`prices`), or 0 when none has one. */
-export function largestOn(values: Map<number, number>, prices: readonly number[]): number {
-  let max = 0;
-  for (const price of prices) {
-    const v = values.get(price);
-    if (v !== undefined) max = Math.max(max, Math.abs(v));
-  }
-  return max;
-}
-
 /** #396: where a mark's line sits in its row (the ladder runs high prices first): the value
  * area's high at the top of its row (its upper edge), its low at the bottom, the POC across the
  * middle. */
@@ -102,15 +98,15 @@ export function barPct(value: number, scale: number): number {
   return scale > 0 ? Math.min(100, (100 * Math.abs(value)) / scale) : 0;
 }
 
-/** Owner, 2026-12-28: the delta bar's width in percent of its cell, on the gray bars' scale
- * (`vpScale`, the shown profile's largest volume) and at most `maxPct` (the "Δ bar width"
- * setting): maxPct × |delta| / vpScale. */
-export function deltaBarPct(delta: number, vpScale: number, maxPct: number): number {
-  return (barPct(delta, vpScale) * maxPct) / 100;
+/** The delta bar's width in percent of its cell: maxPct × |delta| / deltaScale, where
+ * `deltaScale` is the shown profile's largest |delta| over all its rows (`largest(vp.delta)`, not
+ * #396's rows on screen nor #421's largest volume) and `maxPct` the "Δ bar width" setting. */
+export function deltaBarPct(delta: number, deltaScale: number, maxPct: number): number {
+  return (barPct(delta, deltaScale) * maxPct) / 100;
 }
 
-/** A non-zero delta's bar is never thinner than this (px), so a delta is never invisible on the
- * shared scale; a row with no data still draws nothing. */
+/** A non-zero delta's bar is never thinner than this (px), so a small delta is never invisible;
+ * a row with no data still draws nothing. */
 export const DELTA_MIN_PX = 2;
 
 /** The "Δ bar width" choices (% of the column) and the default (the owner's). */
