@@ -91,9 +91,11 @@ Pick the span with "VP · Δ Swing | Day" above the ladder. Each DOM keeps its o
 - Swing: the anchored volume profile (VPVR), from the swing where the move started. It is the same one the 5 min chart draws.
 - Day: from 00:00 UTC (21:00 BRT) to now.
 - Gray bar: the volume at that price, against the span's busiest price.
-- Over it, a thin bar: the aggression delta (buy − sell) of the same span. Green: buyers dominated. Red: sellers did. The biggest buy or sell imbalance on screen fills the column; the others are in proportion.
+- Over it, a thin bar: the aggression delta (buy − sell) of the same span. Green: buyers dominated. Red: sellers did. It uses the gray bars' scale (the span's busiest price), so a price that traded little shows a small delta even when it was all one-sided, as on a breakout into prices not yet traded. A delta is never more than its price's volume.
+- "Δ bar width" (beside the span): how wide the delta bar may get, as a share of the column, 20 to 100 % (30 % by default). The gray bar keeps the whole column. Lower it to keep the volume profile readable under the delta; raise it to see small deltas better. Each DOM keeps its own choice on this device.
+- A delta that is not zero is always at least 2 px wide, so it never disappears.
 - Lines in this column only: POC red (through the middle of its row), VAH pink (at the top of its row), VAL orange (at the bottom of its row). The names POC, VAH and VAL are written too.
-- A price with no data has no bar. Hover a cell for its figures.
+- A price with no data has no bar. Hover a cell for its exact figures (USD).
 
 ### +/− 5m {#dom-net}
 

@@ -23,7 +23,22 @@ import { heartbeat, liveLaneMarks, type LiveState } from "../lib/shadowLive";
 import { levelPrice } from "../lib/shadow";
 import { laneMarks, offLadder, placeLane, type LaneCell, type Seen, type StripEntry } from "../lib/shadowMarks";
 import type { ShadowDay, VolumeProfileData } from "../schema";
-import { barPct, binsToRows, largestOn, LINE_EDGE, profileCellLabel, profileMarks, spanHead, SPAN_HEADS, type ProfileMark } from "../lib/domProfile";
+import {
+  barPct,
+  binsToRows,
+  DELTA_MIN_PX,
+  DELTA_WIDTHS,
+  deltaBarPct,
+  largestOn,
+  LINE_EDGE,
+  loadDeltaWidth,
+  profileCellLabel,
+  profileMarks,
+  saveDeltaWidth,
+  spanHead,
+  SPAN_HEADS,
+  type ProfileMark,
+} from "../lib/domProfile";
 import { DOM_SPANS, loadDomSpan, otherSpan, saveDomSpan, SPAN_LABEL, SPAN_WORDS, type DomSpan } from "../lib/profileSpan";
 import { columnAt, formatNet, netByRow, placeNet, rowsAbove, WINDOW_MS, type NetColumn } from "../lib/netLiquidity";
 import { backStep, dragRows, keyRows, pxToRows, scrollChip, secondsLeft, wheelPx } from "../lib/ladderScroll";
@@ -86,8 +101,8 @@ interface LadderRowData {
   /** #390: the profile's gray bar (% of the cell), null when no bin covers the row. #396: the
    * profile the header picks (Swing or Day). */
   vpPct: number | null;
-  /** The same profile's delta bar (% of the cell, against the biggest |delta| on screen), null
-   * when no bin covers the row. */
+  /** The same profile's delta bar (% of the cell, on the gray bars' scale, at most the "Δ bar
+   * width"), null when no bin covers the row. */
   deltaPct: number | null;
   /** The delta's sign: buyers (+) or sellers (−) dominated. */
   deltaUp: boolean;
@@ -256,7 +271,8 @@ function VpCell({ row }: { row: LadderRowData }) {
         <span
           aria-hidden
           className={`absolute top-[5px] bottom-[5px] left-0 ${row.deltaUp ? "bg-up" : "bg-down"}`}
-          style={{ width: `${row.deltaPct}%` }}
+          // a non-zero delta keeps DELTA_MIN_PX, however thin its share of the scale
+          style={{ width: `${row.deltaPct}%`, minWidth: DELTA_MIN_PX }}
           data-testid="delta-bar"
         />
       )}
@@ -446,7 +462,7 @@ interface LadderView {
 function vpTitle(span: DomSpan): string {
   return (
     `VP · Δ ${SPAN_LABEL[span]}: gray, the volume profile ${SPAN_WORDS[span]}, its POC (red line), VAH (pink) and VAL (orange); ` +
-    `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did, scaled to the biggest on screen. ` +
+    `over it, the same span's aggression delta per price, green where buyers dominated, red where sellers did, on the gray bars' scale, at most the Δ bar width. ` +
     `Switch to ${SPAN_LABEL[otherSpan(span)]} (${SPAN_WORDS[otherSpan(span)]}) above the ladder`
   );
 }
@@ -859,8 +875,11 @@ export function BookColumn({
   // #390: the profiles on the rows (the whole profile, so a bar's width keeps its scale as the
   // ladder moves), and the 5-minute added − pulled on the 10 rows each side of the price
   // #396: one profile, the header's pick (Swing or Day, saved per DOM): its gray bars, its lines
-  // and its delta together. The gray against the profile's busiest price; the delta against the
-  // biggest |delta| on screen, so the most one-sided price in view fills the column.
+  // and its delta together, both against the profile's busiest price. Owner, 2026-12-28: this
+  // replaces #396's delta scale (the biggest |delta| on screen): on a breakout into a price not
+  // yet traded, every row's one-sided delta filled the column while its gray bar was small. On
+  // the shared scale |delta| ≤ volume, so a little-traded region shows small delta bars; the
+  // "Δ bar width" (saved per DOM) is the delta's full width, the gray bar keeping 100 %.
   const [span, setSpan] = useState<{ instance: string; span: DomSpan }>(() => ({ instance, span: loadDomSpan(window.localStorage, instance) }));
   if (span.instance !== instance) setSpan({ instance, span: loadDomSpan(window.localStorage, instance) });
   const onSpan = (next: DomSpan) => {
@@ -871,7 +890,12 @@ export function BookColumn({
   const vp = useMemo(() => binsToRows(shownProfile?.found ? shownProfile.bins : [], group, tick), [shownProfile, group, tick]);
   const vpScale = useMemo(() => largestOn(vp.volume, [...vp.volume.keys()]), [vp]);
   const marks = useMemo(() => profileMarks(shownProfile, group, tick), [shownProfile, group, tick]);
-  const deltaScale = largestOn(vp.delta, prices);
+  const [deltaWidth, setDeltaWidth] = useState<{ instance: string; pct: number }>(() => ({ instance, pct: loadDeltaWidth(window.localStorage, instance) }));
+  if (deltaWidth.instance !== instance) setDeltaWidth({ instance, pct: loadDeltaWidth(window.localStorage, instance) });
+  const onDeltaWidth = (pct: number) => {
+    saveDeltaWidth(window.localStorage, instance, pct);
+    setDeltaWidth({ instance, pct });
+  };
   const step = ladder.step();
   const net = placeNet(netByRow(store.net, group, tick), prices, lastRow, last?.side ?? null, step);
   // #390: the ⚑ flag's column, on any row: above the price Right 2, below it Right 1; with no
@@ -908,7 +932,7 @@ export function BookColumn({
       markColor: newest ? KIND_STYLE[newest.kind].color : "",
       markLabel: newest ? markLabel(price, decimals, events, asOf) : "",
       vpPct: volume === undefined ? null : barPct(volume, vpScale),
-      deltaPct: delta === undefined ? null : barPct(delta, deltaScale),
+      deltaPct: delta === undefined ? null : deltaBarPct(delta, vpScale, deltaWidth.pct),
       deltaUp: (delta ?? 0) > 0,
       vpMarks: rowMarks.join(" "),
       vpLabel: profileCellLabel(volume, delta, rowMarks, span.span),
@@ -1059,6 +1083,24 @@ export function BookColumn({
             {SPAN_LABEL[option]}
           </button>
         ))}
+        <label
+          className="ml-auto flex items-center gap-1 text-[12px] text-muted"
+          title="The delta bar's full width, as a share of the VP · Δ column: the delta shares the gray bars' scale, so a lower width keeps the volume profile readable under it"
+        >
+          Δ bar width
+          <select
+            className="rounded border border-line bg-surface px-0.5 text-text"
+            value={deltaWidth.pct}
+            onChange={(event) => onDeltaWidth(Number(event.target.value))}
+            data-testid="delta-width"
+          >
+            {DELTA_WIDTHS.map((w) => (
+              <option key={w} value={w}>
+                {w} %
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       {belowTick(group, tick) && (
         <p className="mt-1 text-[12px] text-muted" data-testid="below-tick">

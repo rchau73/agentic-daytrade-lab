@@ -64,4 +64,19 @@ describe("a ladder row (#390)", () => {
     expect(depthPct(10, 0)).toBe(0);
     expect(depthPct(20, 40)).toBe(50);
   });
+
+  it("draws a thin delta over the gray bar with a 2 px floor, and nothing where the row has no data", () => {
+    // owner, 2026-12-28: 1.5 % of the column (30 % × a small delta on the gray bars' scale)
+    const vp = cell(render({ vpPct: 5, deltaPct: 1.5, deltaUp: true, vpLabel: "VP 50 USD · Δ day +50 USD (buyers)" }), "ladder-vp");
+    expect(vp).toMatch(/data-testid="delta-bar"/);
+    expect(vp).toMatch(/bg-up" style="width:1.5%;min-width:2px"/);
+    expect(vp).toContain('data-delta="+2"');
+    // the hover text keeps the exact values
+    expect(vp).toContain('title="VP 50 USD · Δ day +50 USD (buyers)"');
+    // no data: no gray bar, no delta bar, not a zero one
+    const empty = cell(render({ vpPct: null, deltaPct: null }), "ladder-vp");
+    expect(empty).not.toContain("delta-bar");
+    expect(empty).not.toContain("vp-bar");
+    expect(empty).not.toContain("data-delta");
+  });
 });
