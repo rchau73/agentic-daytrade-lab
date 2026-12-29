@@ -194,7 +194,8 @@ def test_the_first_live_row_comes_at_once_with_a_large_history(tmp_path: Path) -
     history_cvd = sum(t.amount if t.side is Side.BUY else -t.amount for t in history)
     live_cvd = sum(r.delta for r in rows[: rows.index(warmed[0]) + 1])
     assert warmed[0].cvd == pytest.approx(history_cvd + live_cvd)
-    assert store.age(INSTRUMENT, now[0]) is not None
+    # Trades only, no book: the recorder never confirmed it was up to date (C10, PRD v3.47).
+    assert store.age(INSTRUMENT, now[0]) is None
 
 
 def test_a_failed_history_keeps_the_live_rows_and_leaves_the_cvd_empty(

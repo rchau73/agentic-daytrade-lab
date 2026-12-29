@@ -1228,9 +1228,9 @@ class Bot:
         walls = self.stores.walls_at(now)
         if walls is not None:
             ages["walls"] = now - walls.time
-        flow_end = self.stores.flow_end()
-        if flow_end is not None:
-            ages["flow"] = max(now - flow_end, timedelta(0))
+        flow_confirmed = self.stores.flow_confirmed()  # C10 since the confirmation (v3.47)
+        if flow_confirmed is not None:
+            ages["flow"] = max(now - flow_confirmed, timedelta(0))
         trade = self.trade
         fresh = self.reading is not None and now - self.reading.as_of <= ACCOUNT_STALE
         return AccountState(

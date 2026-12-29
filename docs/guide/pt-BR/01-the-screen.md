@@ -59,7 +59,8 @@ O nome do chip vira "Bot trade · manual open" enquanto você tem uma operação
 ### Data · C10 {#data}
 
 "✓ All fresh · oldest 0.4 s", ou o dado atrasado em vermelho, por exemplo "× Walls 3 min".
-Os limites: candles de 30 s, 45 s; paredes, 2 min; fluxo, 1 s. Com um dado atrasado o bot não entra (C10).
+Os limites: candles de 30 s, 45 s; paredes, 2 min; fluxo, 1,5 s. Com um dado atrasado o bot não entra (C10).
+A idade do fluxo é o tempo desde a última vez que o gravador confirmou estar em dia com a Deribit, várias vezes por segundo: um mercado parado continua em dia; uma conexão perdida, uma falha na sequência do book ou um gravador atrasado ficam atrasados em até 1,5 s.
 
 ### Layers ▾ {#layers}
 

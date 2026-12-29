@@ -10,7 +10,7 @@ back here, so the two cannot drift apart unnoticed.
 
     python -m agentic_daytrade_lab.data.health candles BTC-PERPETUAL   # last closed 30 s candle
     python -m agentic_daytrade_lab.data.health walls BTC               # last wall row
-    python -m agentic_daytrade_lab.data.health flow BTC-PERPETUAL      # last flow row (C10: 1.5 s)
+    python -m agentic_daytrade_lab.data.health flow BTC-PERPETUAL      # flow confirmed (C10: 1.5 s)
     python -m agentic_daytrade_lab.data.health bot BTC --root /app/bot  # order client connected
     python -m agentic_daytrade_lab.data.health xmarkets QQQUSDT    # newest live 1 min bar (#328)
     python -m agentic_daytrade_lab.data.health xmarkets all        # every cross-asset symbol
@@ -26,9 +26,11 @@ while connected. A lost connection, or a hung process, leaves the stamp to age.
 
 import argparse
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 from agentic_daytrade_lab.data import atomic
 
@@ -40,8 +42,10 @@ MAX_AGE_S = {
     # A wall row is stamped with the minute it was fetched at: under two minutes when healthy,
     # three allows the one failed fetch the recorder skips on purpose.
     "walls": 180.0,
-    # The flow's own limit, C10.
-    "flow": 1.0,
+    # The flow's own limit, C10: `ConstitutionConfig.max_data_age["flow"]` (1.5 s since
+    # 2026-12-28), repeated here because this module must not load pydantic; a test keeps them
+    # equal.
+    "flow": 1.5,
     # The bot's order client (#242): not connected for five minutes is a failure to look at.
     "bot": 300.0,
     # The cross-asset recorder (#328): a live 1-minute bar is written ~3 s after its minute
@@ -114,6 +118,28 @@ def flow_last_end(root: Path, instrument: str) -> datetime | None:
     if not path.exists():
         return None
     return datetime.fromisoformat(json.loads(path.read_text())["end"])
+
+
+def flow_confirmed(root: Path, instrument: str) -> datetime | None:
+    """When the flow recorder last confirmed it was up to date with the exchange: C10's flow
+    age counts from it (PRD v3.47). None when nothing was recorded or confirmed yet."""
+    path = root / "flow" / "features" / f"instrument={instrument}" / "latest.json"
+    if not path.exists():
+        return None
+    return latest_confirmed(json.loads(path.read_text()))
+
+
+def latest_confirmed(latest: Mapping[str, Any]) -> datetime | None:
+    """The time C10's flow age counts from, in a flow `latest.json` (PRD v3.47).
+
+    `confirmed` when the file has it, None while the recorder has not confirmed (written as
+    null, never read as the end). A file from before v3.47 has only `end`, the last row's end:
+    the old measure, until the recorder is deployed again.
+    """
+    if "confirmed" not in latest:
+        return datetime.fromisoformat(latest["end"])
+    confirmed = latest["confirmed"]
+    return None if confirmed is None else datetime.fromisoformat(confirmed)
 
 
 def bot_health_path(root: Path, asset: str) -> Path:
@@ -207,7 +233,7 @@ def check(kind: str, root: Path, name: str, now: datetime, max_age_s: float | No
             return report("xmarkets live 1m bars", None, now, limit)
         codes = [report(f"{s} live 1m bars", e, now, limit) for s, e in sorted(ends.items())]
         return max(codes)
-    return report(f"{name} flow", flow_last_end(root, name), now, limit)
+    return report(f"{name} flow", flow_confirmed(root, name), now, limit)
 
 
 def main(argv: list[str] | None = None) -> int:

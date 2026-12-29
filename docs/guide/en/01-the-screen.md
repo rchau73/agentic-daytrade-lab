@@ -59,7 +59,8 @@ The chip's name becomes "Bot trade · manual open" while you hold a manual trade
 ### Data · C10 {#data}
 
 "✓ All fresh · oldest 0.4 s", or the stale feed named in red, for example "× Walls 3 min".
-The limits: 30 s candles 45 s, walls 2 min, flow 1 s. With a stale feed the bot takes no entry (C10).
+The limits: 30 s candles 45 s, walls 2 min, flow 1.5 s. With a stale feed the bot takes no entry (C10).
+The flow's age is the time since its recorder last confirmed it was up to date with Deribit, several times a second: a quiet market stays fresh; a lost connection, a book gap or a recorder behind goes stale within 1.5 s.
 
 ### Layers ▾ {#layers}
 

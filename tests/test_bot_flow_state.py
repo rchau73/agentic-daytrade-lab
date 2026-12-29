@@ -105,7 +105,7 @@ async def a_trade(world: ShadowWorld) -> None:
             await world.close(world.candles[-1].close)
             continue
         flow.write_recent(INSTRUMENT, absorbing_rows(at))
-        flow.write_latest(INSTRUMENT, at)
+        flow.write_latest(INSTRUMENT, at, at)
         await world.tick(at + timedelta(milliseconds=200))
     assert world.client is not None
     await world.client.close()
