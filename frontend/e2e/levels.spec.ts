@@ -91,7 +91,7 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
     expect(read, `the candle of ${c.start}: on the chart`).not.toBeNull();
     expect(near(read![0]!, UP), `the candle of ${c.start}`).toBe(true);
   });
-  // and where no candle reaches the line, the σ line is drawn there (purple over the band)
+  // and where no candle reaches the line, the σ line is drawn there (mint over the band, owner 2026-12-28: no longer purple)
   const below = history("5m").candles.filter(
     (c) => c.high < level - 3 && Date.parse(c.start) / 1000 > NOW - 6 * 3600,
   );
@@ -104,8 +104,9 @@ test("Scenario: candles in front of the bands", async ({ page }) => {
     // grid line (`line`, 1 px) can fall on one side of the point, or on the level's price when the
     // scale's ticks meet it (as the late σ test below reads it)
     const sides = read!.slice(1);
-    const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
-    expect(purple, `the σ line over ${c.start}: ${sides.map(String).join(" / ")}`).toBe(true);
+    // mint (#64ECBC at 50 %): green and blue well above red, unlike the band's gray or EMA 9's green
+    const mint = sides.some(([r, g, b]) => g! > r! + 40 && b! > r! + 20);
+    expect(mint, `the σ line over ${c.start}: ${sides.map(String).join(" / ")}`).toBe(true);
   });
 });
 
@@ -278,8 +279,9 @@ test("Scenario: a restart after 00:00", async ({ page }) => {
       // one side of the bar or on the level's price when the scale's ticks meet it
       const sides = [];
       for (const dx of [2, -2]) for (const dy of [0, -1, 1]) sides.push(await pixel(page, tf, p.x + dx, p.y + dy));
-      const purple = sides.some(([r, g, b]) => r! > 50 && b! > g!);
-      expect(purple, `${tf}: the σ line over ${p.start}: ${sides.map(String).join(" / ")}`).toBe(true);
+      // mint (#64ECBC at 50 %): green and blue well above red, unlike the band's gray or EMA 9's green
+      const mint = sides.some(([r, g, b]) => g! > r! + 40 && b! > r! + 20);
+      expect(mint, `${tf}: the σ line over ${p.start}: ${sides.map(String).join(" / ")}`).toBe(true);
     }
     const badge = page.getByTestId(`late-sigma-${tf}`);
     await expect(badge).toHaveText("σ · IV at 11:04 BRT");

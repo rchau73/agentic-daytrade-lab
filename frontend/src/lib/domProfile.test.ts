@@ -1,7 +1,23 @@
 // #390: the DOM's left column: the profiles' bins on the ladder's rows, the POC / VAH / VAL rows.
 import { describe, expect, it } from "vitest";
 import type { VolumeBinData, VolumeProfileData } from "../schema";
-import { barPct, binsToRows, largest, largestOn, LINE_EDGE, profileCellLabel, profileMarks, shortUsd, spanHead } from "./domProfile";
+import {
+  barPct,
+  binsToRows,
+  DEFAULT_DELTA_WIDTH,
+  DELTA_WIDTH_KEY,
+  DELTA_WIDTHS,
+  deltaBarPct,
+  largest,
+  largestOn,
+  LINE_EDGE,
+  loadDeltaWidth,
+  profileCellLabel,
+  profileMarks,
+  saveDeltaWidth,
+  shortUsd,
+  spanHead,
+} from "./domProfile";
 
 const bin = (low: number, high: number, buy: number, sell: number): VolumeBinData => ({ low, high, buy, sell, delta: buy - sell });
 
@@ -84,18 +100,62 @@ describe("the profile on the DOM's rows", () => {
   });
 });
 
-describe("#396: the delta's scale, the lines and the header", () => {
-  it("Scenario: delta bars readable", () => {
-    // Given on screen the biggest |delta| is 40 BTC sell at 48,500 and 10 BTC buy at 48,600
-    // (and a bigger one off the screen, at 48,900, which does not count)
-    const delta = new Map([[48_500, -40], [48_600, 10], [48_900, -400]]);
-    const scale = largestOn(delta, [48_600, 48_550, 48_500]);
-    expect(scale).toBe(40);
-    // Then the 48,500 row's red bar fills the VP column and the 48,600 green bar is a quarter of it
-    expect(barPct(delta.get(48_500)!, scale)).toBe(100);
-    expect(barPct(delta.get(48_600)!, scale)).toBe(25);
+describe("the delta's scale (owner, 2026-12-28: the gray bars' scale, not #396's on-screen one)", () => {
+  it("Scenario: a breakout into a little-traded region shows small delta bars", () => {
+    // Given the shown profile's busiest price traded 1,000 USD, and on screen a region not yet
+    // visited today where each row traded about 50 USD, all of it one-sided (|delta| = volume)
+    const rows = binsToRows(
+      [bin(48_500, 48_505, 500, 500), bin(48_900, 48_905, 50, 0), bin(48_905, 48_910, 0, 48), bin(48_910, 48_915, 45, 0)],
+      5,
+      0.5,
+    );
+    const vpScale = largest(rows.volume);
+    expect(vpScale).toBe(1_000);
+    // Then their delta bars are small: 30 % × 50 / 1,000 = 1.5 % of the column, not a full column
+    // (#396 scaled them to the biggest |delta| on screen: 100 %, 96 %, 90 %)
+    expect(deltaBarPct(rows.delta.get(48_900)!, vpScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(1.5);
+    expect(deltaBarPct(rows.delta.get(48_905)!, vpScale, DEFAULT_DELTA_WIDTH)).toBeCloseTo(1.44);
+    for (const price of [48_900, 48_905, 48_910]) {
+      // and never wider than the row's gray bar's share of the same scale
+      expect(deltaBarPct(rows.delta.get(price)!, vpScale, 100)).toBeLessThanOrEqual(barPct(rows.volume.get(price)!, vpScale));
+    }
+    // the busiest price's balanced delta draws nothing wide either
+    expect(deltaBarPct(rows.delta.get(48_500)!, vpScale, DEFAULT_DELTA_WIDTH)).toBe(0);
   });
 
+  it("is at most the Δ bar width, for every choice", () => {
+    for (const maxPct of DELTA_WIDTHS) {
+      expect(deltaBarPct(1_000, 1_000, maxPct)).toBe(maxPct);
+      expect(deltaBarPct(-5_000, 1_000, maxPct)).toBe(maxPct); // clamped
+      expect(deltaBarPct(-500, 1_000, maxPct)).toBe(maxPct / 2);
+    }
+    expect(deltaBarPct(10, 0, 30)).toBe(0); // no profile, no scale
+  });
+
+  it("offers 20–100 % in steps of 10, 30 % by default", () => {
+    expect(DELTA_WIDTHS).toEqual([20, 30, 40, 50, 60, 70, 80, 90, 100]);
+    expect(DEFAULT_DELTA_WIDTH).toBe(30);
+  });
+
+  it("saves the Δ bar width per DOM, and ignores what it cannot use", () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+    expect(loadDeltaWidth(storage, "panel")).toBe(30);
+    saveDeltaWidth(storage, "panel", 60);
+    saveDeltaWidth(storage, "phone", 20);
+    expect(loadDeltaWidth(storage, "panel")).toBe(60);
+    expect(loadDeltaWidth(storage, "phone")).toBe(20);
+    expect(JSON.parse(data.get(DELTA_WIDTH_KEY)!)).toEqual({ panel: 60, phone: 20 });
+    data.set(DELTA_WIDTH_KEY, JSON.stringify({ panel: 35, phone: "50" }));
+    expect(loadDeltaWidth(storage, "panel")).toBe(30);
+    expect(loadDeltaWidth(storage, "phone")).toBe(30);
+    data.set(DELTA_WIDTH_KEY, "{oops");
+    expect(loadDeltaWidth(storage, "panel")).toBe(30);
+    expect(loadDeltaWidth(undefined, "panel")).toBe(30);
+  });
+});
+
+describe("#396: the lines and the header", () => {
   it("scales to nothing when no row on screen has a delta", () => {
     expect(largestOn(new Map([[1, 5]]), [2, 3])).toBe(0);
     expect(largestOn(new Map(), [])).toBe(0);

@@ -89,7 +89,7 @@ Every price chart (5 min, 30 s, 15 min, 1 h, and a trade's review) shows a badge
 
 Four charts: 5 min, 30 s, 15 min and 1 h. Each draws its candles with EMA 9 (green), SMA 20 (yellow), VWAP (white) and SMA200 (purple), all from its own candles.
 - SMA200: the average of the last 200 closed candles of that chart. It starts at the 200th candle. With less history it is not drawn, and the header says how many bars it still needs, for example "SMA200 · needs 50 more bars". A missing candle is skipped, never filled. On 1 h it needs about 8.3 days of history; the monitor keeps 9 days of candles.
-- Purple is only the SMA200. VAH is pink.
+- Purple is only the SMA200. VAH is pink. The day σ lines (±1σ, ±2σ) and the swing dots are mint.
 - Under every chart: volume (BTC) and RSI 14 with guides at 70, 50 and 30. The 5 min and 30 s charts also show the delta (BTC). Drag the line between two panes to change their heights.
 - In a trade playback, the averages are as they stood at the playback time.
 - The SMA200 is drawn only: no rule reads it.

@@ -2,8 +2,13 @@
 // marked, and over it the same profile's aggression delta per price (buy − sell) in green or red.
 // #396: the profile is the owner's pick in the column's header, Swing (the chart's anchored VPVR,
 // #247, `GET /api/volume-profile`) or Day (since 00:00 UTC, `GET /api/volume-profile/day`); the
-// gray bars, the lines and the delta all follow it. The delta is scaled to the biggest |delta|
-// among the rows on screen, so the most one-sided price in view fills the column.
+// gray bars, the lines and the delta all follow it.
+// Owner, 2026-12-28: the delta shares the gray bars' scale (the profile's busiest price), no longer
+// #396's biggest |delta| on screen. On a breakout into a price not yet traded today every row on
+// screen had a similar one-sided delta, so every delta bar filled the column while the gray bars
+// were small: a small delta looked full. A row's |delta| is never more than its volume, so on the
+// shared scale a little-traded region shows small bars. The "Δ bar width" setting (20–100 %, 30 %
+// by default, saved per DOM) is the delta bar's full width: delta = maxPct × |delta| / scale.
 //
 // The server's bins (0.02 % of the price, about 9.5 USD) are not the DOM's rows (5 USD and up):
 // each bin's volume and delta go to the rows it overlaps, in proportion to the overlap (a bin is
@@ -95,6 +100,47 @@ export const LINE_EDGE: Record<ProfileMark, LineEdge> = { VAH: "top", POC: "midd
 /** A bar's width in percent of its cell: `value` against the scale's largest. */
 export function barPct(value: number, scale: number): number {
   return scale > 0 ? Math.min(100, (100 * Math.abs(value)) / scale) : 0;
+}
+
+/** Owner, 2026-12-28: the delta bar's width in percent of its cell, on the gray bars' scale
+ * (`vpScale`, the shown profile's largest volume) and at most `maxPct` (the "Δ bar width"
+ * setting): maxPct × |delta| / vpScale. */
+export function deltaBarPct(delta: number, vpScale: number, maxPct: number): number {
+  return (barPct(delta, vpScale) * maxPct) / 100;
+}
+
+/** A non-zero delta's bar is never thinner than this (px), so a delta is never invisible on the
+ * shared scale; a row with no data still draws nothing. */
+export const DELTA_MIN_PX = 2;
+
+/** The "Δ bar width" choices (% of the column) and the default (the owner's). */
+export const DELTA_WIDTHS: readonly number[] = [20, 30, 40, 50, 60, 70, 80, 90, 100];
+export const DEFAULT_DELTA_WIDTH = 30;
+export const DELTA_WIDTH_KEY = "adl.monitor.deltaWidth.v1";
+
+function readWidths(storage: Pick<Storage, "getItem"> | undefined): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(storage?.getItem(DELTA_WIDTH_KEY) ?? "null");
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    // Not JSON (an old or hand-edited value): the default
+    return {};
+  }
+}
+
+/** One DOM's saved "Δ bar width" ("panel", "phone"); anything else is the default. */
+export function loadDeltaWidth(storage: Pick<Storage, "getItem"> | undefined, instance: string): number {
+  const saved = readWidths(storage)[instance];
+  return DELTA_WIDTHS.find((w) => w === saved) ?? DEFAULT_DELTA_WIDTH;
+}
+
+export function saveDeltaWidth(storage: Pick<Storage, "getItem" | "setItem"> | undefined, instance: string, pct: number): void {
+  const all = { ...readWidths(storage), [instance]: pct };
+  try {
+    storage?.setItem(DELTA_WIDTH_KEY, JSON.stringify(all));
+  } catch {
+    // Private mode or a full storage: the choice lasts until the page closes.
+  }
 }
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });

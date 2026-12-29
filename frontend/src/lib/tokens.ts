@@ -16,19 +16,28 @@ export const tokens = {
   // with the dataviz validator (dark, on the chart, surface and page backgrounds): ≥ 3.8:1 on each
   // background and 4.7:1 against white, and apart from every line drawn with it (OKLab ΔE ≥ 8
   // under protan and deutan, ≥ 15 for normal vision): EMA 9, SMA 20, VWAP, POC, VAL, VAH, the σ
-  // lines and swings (#B48CFF, ΔE 14.5), the volume profile (ΔE 9.7), shadow and test marks.
+  // lines and swings (then #B48CFF, ΔE 14.5), the volume profile (ΔE 9.7), shadow and test marks.
   sma200: "#9C40F8",
   vwap: "#F0F3F6",
   vwapBand1: "rgba(240, 243, 246, 0.40)",
   vwapBand2: "rgba(240, 243, 246, 0.25)",
-  swing: "#B48CFF",
+  // Owner, 2026-12-28: no line but the SMA200 is purple, so the swings and the day σ lines left
+  // lavender #B48CFF for mint #64ECBC (one colour for both, as before). The dataviz validator, dark,
+  // on the page, surface and chart backgrounds: 12.2–13.1:1, and 3.9:1 at the σ lines' 50 %
+  // opacity over the chart (lavender had 2.7:1). Against every line drawn with it, OKLab ΔE under
+  // protan/deutan ≥ 8 and normal ≥ 15: EMA 9 17.1/17.5, SMA 20 12.9/19.2, VWAP 8.6/17.5 (the
+  // closest), SMA200 35.9/45.1, POC 23.6/41.5, VAH 26.9/46.1, VAL 20.7/30.0, day profile gray
+  // 14.8/19.8, anchored profile 26.4/30.0, shadow 12.9/33.9, test 17.8/35.4. No colour passes
+  // against every marker too: the flip's cyan (11.4/11.9) and the case's lime (11.3/12.3) are
+  // nearer, but neither is a line beside the σ lines: the flip is labelled, the case a ★.
+  swing: "#64ECBC",
   info: "#7AB8FF",
   warn: "#FF9F43",
   // #28: the levels behind the candles (handoff "Design tokens": wall, wall-band, flip, sigma)
   wall: "#F2C94C",
   wallBand: "#8B95A3",
   flip: "#22D3EE",
-  sigma: "#B48CFF",
+  sigma: "#64ECBC",
   // The day's open (owner, 2026-12-18): a brighter yellow than the wall line and SMA 20.
   open: "#FFE14D",
   // #109: the bot's trades (handoff "Design tokens": entry / exit / stop)

@@ -89,7 +89,7 @@ Todo gráfico de preço (5 min, 30 s, 15 min, 1 h e a revisão de um trade) most
 
 Quatro gráficos: 5 min, 30 s, 15 min e 1 h. Cada um desenha os seus candles com EMA 9 (verde), SMA 20 (amarela), VWAP (branca) e SMA200 (roxa), todas dos seus próprios candles.
 - SMA200: a média dos últimos 200 candles fechados daquele gráfico. Começa no 200º candle. Com menos histórico ela não aparece, e o cabeçalho diz quantas barras ainda faltam, por exemplo "SMA200 · needs 50 more bars". Um candle que falta é pulado, nunca preenchido. No 1 h ela precisa de uns 8,3 dias de histórico; o monitor guarda 9 dias de candles.
-- Roxo é só a SMA200. A VAH é rosa.
+- Roxo é só a SMA200. A VAH é rosa. As linhas de σ do dia (±1σ, ±2σ) e os pontos de swing são verde-menta.
 - Embaixo de cada gráfico: volume (BTC) e RSI 14 com guias em 70, 50 e 30. Os gráficos de 5 min e 30 s também mostram o delta (BTC). Arraste a linha entre dois painéis para mudar as alturas.
 - Num replay (playback) de trade, as médias aparecem como estavam no momento do replay.
 - A SMA200 é só desenhada: nenhuma regra a lê.

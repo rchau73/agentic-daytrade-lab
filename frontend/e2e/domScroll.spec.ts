@@ -61,7 +61,9 @@ test("Scenario: look at other levels, then come back", async ({ page }) => {
   await expect.poll(() => middle(page)).toBe(MID + 30 * 5);
   await expect(row(page, 98_770).getByTestId("ladder-ask")).toHaveText("12.5");
   await expect(row(page, 98_770).getByTestId("ladder-vp")).toHaveAttribute("data-marks", "POC");
-  await expect(row(page, 98_770).getByTestId("ladder-vp")).toHaveAttribute("data-delta", "+100");
+  // its delta +30 of the profile's busiest 50, at the default 30 % Δ bar width: 18 % (owner,
+  // 2026-12-28: the gray bars' scale; #396's on-screen scale drew it full, +100)
+  await expect(row(page, 98_770).getByTestId("ladder-vp")).toHaveAttribute("data-delta", "+18");
   // a level with no data is empty, never invented
   await expect(row(page, 98_800).getByTestId("ladder-bid")).toHaveText("");
   await expect(row(page, 98_800).getByTestId("ladder-ask")).toHaveText("");

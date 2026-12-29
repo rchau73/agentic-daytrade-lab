@@ -91,9 +91,11 @@ Escolha o período em "VP · Δ Swing | Day", acima da escada. Cada DOM guarda a
 - Swing: o perfil de volume ancorado (VPVR), desde o swing onde o movimento começou. É o mesmo que o gráfico de 5 min desenha.
 - Day: de 00:00 UTC (21:00 BRT) até agora.
 - Barra cinza: o volume naquele preço, contra o preço mais negociado do período.
-- Sobre ela, uma barra fina: o delta de agressão (compra − venda) do mesmo período. Verde: os compradores dominaram. Vermelha: os vendedores. O maior desequilíbrio de compra ou venda na tela preenche a coluna; os outros ficam em proporção.
+- Sobre ela, uma barra fina: o delta de agressão (compra − venda) do mesmo período. Verde: os compradores dominaram. Vermelha: os vendedores. Ela usa a escala das barras cinza (o preço mais negociado do período), então um preço pouco negociado mostra um delta pequeno mesmo quando foi todo de um lado só, como num rompimento para preços ainda não negociados. O delta nunca passa do volume do seu preço.
+- "Δ bar width" (ao lado do período): até onde a barra do delta pode ir, como parte da coluna, de 20 a 100 % (30 % por padrão). A barra cinza continua com a coluna inteira. Diminua para manter o perfil de volume legível embaixo do delta; aumente para ver melhor os deltas pequenos. Cada DOM guarda a sua escolha neste aparelho.
+- Um delta diferente de zero tem sempre pelo menos 2 px de largura, então nunca some.
 - Linhas só nesta coluna: POC vermelha (no meio da sua linha), VAH rosa (no topo da sua linha), VAL laranja (na base da sua linha). Os nomes POC, VAH e VAL também aparecem escritos.
-- Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números.
+- Um preço sem dados não tem barra. Passe o mouse numa célula para ver os números exatos (USD).
 
 ### +/− 5m {#dom-net}
 

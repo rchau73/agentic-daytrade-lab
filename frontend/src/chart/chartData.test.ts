@@ -38,7 +38,7 @@ describe("chart data", () => {
     for (const key of LINE_KEYS) expect(empty.lines[key]).toEqual({ time: 30 });
   });
 
-  it("swings are purple dots, highs above and lows under", () => {
+  it("swings are mint dots (never purple: #416), highs above and lows under", () => {
     const markers = swingMarkers([
       { time: 1, indicator: indicator({ swing: "high" }) },
       { time: 2, indicator: indicator() },

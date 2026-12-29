@@ -66,10 +66,10 @@ From 768 px the owner arranges the Overview: the top bar, the banners and the Sh
   - A main wall (rank 1) and its range widen the price scale only when the wall is **near**: within the day's ±2σ when today's σ exists, otherwise within 3 % of the last price (on the limit counts as near). A far main wall, the 2nd and 3rd walls, the σ lines and the flip never widen it, so a far wall never squashes the candles; a far wall is still drawn when it is in view (zoom out and it appears).
   - **Edge marker:** a main wall off the screen gets a small pill pinned to the top of the price pane (above) or the bottom (below), in the wall's yellow at 55 %: "▲ Call 1 · 60,000 · +34.5 %" or "▼ Put 1 · 40,000 · −10.3 %" (the distance from the last price). Only with "Call/put walls" on; the 2nd and 3rd walls get none.
 - **Gamma flip:** cyan dashed line, "Gamma flip" on the axis.
-- **Day σ (implied, #85):** purple, today only. ±1σ solid 2 px, ±2σ dashed 1 px. **The day's open (00:00 UTC) is yellow `#FFE14D`, dotted 2 px, at full opacity** (owner, 2026-12-18), brighter than the wall line and SMA 20 so the two never read the same. A σ recorded late (#119, the recorder missed 00:00 UTC) labels ±1σ and ±2σ with the time of its IV, "+1σ · IV at 11:04 BRT", and the chart's header shows "σ · IV at 11:04 BRT" with a tooltip saying the IV was not taken at the open.
+- **Day σ (implied, #85):** mint `#64ECBC` (lavender until 2026-12-28: no line but the SMA200 is purple), today only. ±1σ solid 2 px, ±2σ dashed 1 px. **The day's open (00:00 UTC) is yellow `#FFE14D`, dotted 2 px, at full opacity** (owner, 2026-12-18), brighter than the wall line and SMA 20 so the two never read the same. A σ recorded late (#119, the recorder missed 00:00 UTC) labels ±1σ and ±2σ with the time of its IV, "+1σ · IV at 11:04 BRT", and the chart's header shows "σ · IV at 11:04 BRT" with a tooltip saying the IV was not taken at the open.
 - **VWAP σ bands (#85):** light gray, ±1σ dashed, ±2σ long dashes.
 - **Markers** (swings on every chart; the bot's signal, entries, exits and stop only on the **5 min and 30 s** charts, #136: the 15 min and 1 h charts keep candles, indicators, swings and levels):
-  - swings: small purple dots, the **5/5 swing on every chart** (#153: 5 candles on each side on the 30 s, 5 min, 15 min and 1 h charts, as the 5-minute rule of #149; only the monitor's map, the trading rules are unchanged);
+  - swings: small mint dots (the σ colour), the **5/5 swing on every chart** (#153: 5 candles on each side on the 30 s, 5 min, 15 min and 1 h charts, as the 5-minute rule of #149; only the monitor's map, the trading rules are unchanged);
   - signal: a blue square with its text ("Look to buy" or "Look to sell") at the decision's close price, under it for a buy, over it for a sell;
   - **every entry and exit points at its exact fill price** (#153), not at the candle's high or low: the marker sits at the price (`atPriceBottom` / `atPriceTop`), its tip on the price. A buy is a ▲ under its price, a sell a ▼ over it, so a long's entries are ▲ and its exits ▼, a short's the other way round;
   - entry slices: blue E1–E5;
@@ -349,7 +349,7 @@ Scenario: a case never changes the bot
 | `up-text` / `down-text` | `#4CC9B0` / `#FF7A76` | green and red numbers (≥ 4.5:1 on `surface`) |
 | `ema9` / `sma20` / `vwap` | `#3FB950` / `#E3B341` / `#F0F3F6` | indicator lines |
 | `vwap-band` | `#F0F3F6` at 40 % (±1σ) and 25 % (±2σ) | VWAP σ bands |
-| `sigma` | `#B48CFF` at 50 % | day σ lines; swings at 100 % |
+| `sigma` | `#64ECBC` (mint; lavender `#B48CFF` until 2026-12-28) at 50 % | day σ lines; swings at 100 % |
 | `wall` | `#F2C94C` at 55 % (rank 1), 30 % (ranks 2–3) | walls |
 | `wall-band` | `#8B95A3` at 12 % / 5 % | ranges; edges at 45 % / 25 % |
 | `flip` | `#22D3EE` at 60 % | gamma flip; positive regime |

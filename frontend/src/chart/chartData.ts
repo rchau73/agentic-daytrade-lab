@@ -72,7 +72,7 @@ function line(time: Time, ind: IndicatorData | undefined, key: LineKey): LinePoi
   return typeof value === "number" ? { time, value } : { time };
 }
 
-/** Swings as small purple dots: highs above the candle, lows under it (handoff "Markers"). */
+/** Swings as small mint dots (`tokens.swing`): highs above the candle, lows under it (handoff "Markers"). */
 export function swingMarkers(bars: readonly Bar[]): SeriesMarker<Time>[] {
   const out: SeriesMarker<Time>[] = [];
   for (const bar of bars) {
