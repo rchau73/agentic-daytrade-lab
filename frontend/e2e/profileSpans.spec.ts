@@ -1,6 +1,6 @@
 // #396: the volume profile's two spans. On the DOM's VP column, Swing | Day (saved per DOM), the
-// delta on the gray bars' scale (owner, 2026-12-28; #396 scaled it to the biggest |delta| on
-// screen) at most the "Δ bar width" (saved per DOM), and the POC (red), VAH (pink) and VAL (orange)
+// delta against the whole shown profile's largest |delta|, which fills the "Δ bar width" (saved per
+// DOM; #396 scaled it to the biggest |delta| on screen, #421 to the largest volume), and the POC (red), VAH (pink) and VAL (orange)
 // lines in that column only; on the 5 min and 30 s charts, Swing, Day or Both (saved per chart),
 // each profile with its own lines, the day's dashed. Against the mocked API (e2e/fixtures.ts); the
 // ladder starts at 5 USD rows centred on 98,620, so the issue's 48,5xx prices are 98,6xx here.
@@ -21,7 +21,7 @@ function profile(bins: VolumeBinData[], over: Partial<VolumeProfileData> = {}): 
 const bin = (low: number, buy: number, sell: number): VolumeBinData => ({ low, high: low + 5, buy, sell, delta: buy - sell });
 
 const SWING = profile(
-  [bin(98_590, 30, 30), bin(98_595, 40, 40), bin(98_600, 20, 60), bin(98_605, 50, 40), bin(98_610, 20, 10), bin(98_700, 15, 5), bin(90_000, 0, 400)],
+  [bin(98_590, 30, 30), bin(98_595, 40, 40), bin(98_600, 20, 60), bin(98_605, 50, 40), bin(98_610, 20, 10), bin(98_700, 15, 5), bin(90_000, 1_950, 2_050)],
   { poc: 98_602.5, va_low: 98_590, va_high: 98_615 },
 );
 const DAY = profile([bin(98_630, 10, 70), bin(98_635, 90, 20), bin(98_640, 30, 30)], {
@@ -41,37 +41,42 @@ async function lines(page: Page, chart: string) {
   return page.evaluate((name) => window.__adlCharts?.[name]?.volumeProfileLines() ?? null, chart);
 }
 
-test("Scenario: the delta shares the gray bars' scale, at most the Δ bar width (owner, 2026-12-28)", async ({ page }) => {
-  await open(page);
+test("Scenario: the profile's most one-sided price fills the Δ bar width; the setting changes the bars", async ({ page }) => {
+  // 1920 px: the VP · Δ column is about 23 px wide there (9 px at 1600), room to see the bars grow
+  await open(page, 1920);
   await page.goto("/");
-  // Given the swing's busiest price is the 400 USD at 90,000 (off the screen: the scale is the
-  // whole shown profile, as the gray bars'), 40 sell at 98,600 and 10 buy at 98,610.
-  // #396 drew 98,600 full (−100) and 98,610 a quarter (+25), against the biggest on screen; now
-  // at the default 30 %: 30 × 40 / 400 = 3 % and 30 × 10 / 400 = 0.75 %
+  // Given the swing's busiest price is 90,000 (off the screen), 4,000 USD nearly balanced: its
+  // −100 is the profile's largest |delta|, 2.5 % of its largest volume, as live (1.4–1.6 %).
+  // The scale is the whole shown profile, not the rows on screen: 40 sell at 98,600 and 10 buy
+  // at 98,610 are, at the default 30 %, 30 × 40 / 100 = 12 % and 30 × 10 / 100 = 3 %.
+  // #396 (on screen) drew −100 and +25; #421 (volume) −0.3 and +0.08, both at the 2 px minimum
   await expect(page.getByTestId("delta-width")).toHaveValue("30");
-  await expect(vp(page, 98_600)).toHaveAttribute("data-delta", "−3");
-  await expect(vp(page, 98_610)).toHaveAttribute("data-delta", "+1");
-  // the gray bar keeps 100 %: 80 / 400
-  await expect(vp(page, 98_600)).toHaveAttribute("data-vp", "20");
-  // a thin delta keeps 2 px, so it is never invisible, and never outgrows its row's gray bar
+  await expect(vp(page, 98_600)).toHaveAttribute("data-delta", "−12");
+  await expect(vp(page, 98_610)).toHaveAttribute("data-delta", "+3");
+  // the gray bar keeps its own scale: 80 / 4,000
+  await expect(vp(page, 98_600)).toHaveAttribute("data-vp", "2");
+  // a thin delta keeps 2 px, so it is never invisible, and none is wider than the setting
   const cell = (await vp(page, 98_600).boundingBox())!;
-  const gray = (await vp(page, 98_600).getByTestId("vp-bar").boundingBox())!;
   for (const price of [98_600, 98_610]) {
     const bar = (await vp(page, price).getByTestId("delta-bar").boundingBox())!;
     expect(bar.width).toBeGreaterThanOrEqual(2 - 0.01);
     expect(bar.width).toBeLessThanOrEqual(Math.max(2, 0.3 * cell.width) + 0.5);
-    expect(bar.width).toBeLessThanOrEqual(Math.max(2, gray.width) + 0.5);
   }
+  const at30 = (await vp(page, 98_600).getByTestId("delta-bar").boundingBox())!;
+  expect(at30.width).toBeCloseTo(Math.max(2, 0.12 * cell.width), 0);
   await expect(vp(page, 98_600).getByTestId("delta-bar")).toHaveCSS("background-color", "rgb(239, 83, 80)");
   await expect(vp(page, 98_610).getByTestId("delta-bar")).toHaveCSS("background-color", "rgb(38, 166, 154)");
   // the hover text keeps the exact values
   await expect(vp(page, 98_600)).toHaveAttribute("title", /Δ swing −40 USD \(sellers\)/);
-  // When I set the Δ bar width to 100 %: 10 % and 2.5 % of the column
+  // When I set the Δ bar width to 100 %: 40 % and 10 % of the column
   await page.getByTestId("delta-width").selectOption("100");
-  await expect(vp(page, 98_600)).toHaveAttribute("data-delta", "−10");
-  await expect(vp(page, 98_610)).toHaveAttribute("data-delta", "+3");
-  const red = (await vp(page, 98_600).getByTestId("delta-bar").boundingBox())!;
-  expect(red.width).toBeCloseTo(Math.max(2, 0.1 * cell.width), 0);
+  await expect(vp(page, 98_600)).toHaveAttribute("data-delta", "−40");
+  await expect(vp(page, 98_610)).toHaveAttribute("data-delta", "+10");
+  // Then the rendered bar visibly widens (#421's bug: it stayed at 2 px whatever the setting)
+  const at100 = (await vp(page, 98_600).getByTestId("delta-bar").boundingBox())!;
+  expect(at100.width).toBeCloseTo(0.4 * cell.width, 0);
+  expect(at100.width).toBeGreaterThan(at30.width * 3);
+  expect(at100.width - at30.width).toBeGreaterThan(5);
   // a row with no data draws nothing
   await expect(vp(page, 98_650).getByTestId("delta-bar")).toHaveCount(0);
   await expect(vp(page, 98_650).getByTestId("vp-bar")).toHaveCount(0);
@@ -118,10 +123,10 @@ test("Scenario: day profile on the DOM; the lines in the VP column only, the cho
   await expect(colour(98_635)).toHaveCSS("background-color", "rgb(229, 54, 79)");
   await expect(vp(page, 98_640)).toHaveAttribute("data-marks", "VAH");
   await expect(vp(page, 98_630)).toHaveAttribute("data-marks", "VAL");
-  // the day's delta on the day's gray scale (its busiest price, 110 at 98,635), at the default
-  // 30 %: +70 is 19 % and −60 16 % (#396's on-screen scale drew +100 and −86)
-  await expect(vp(page, 98_635)).toHaveAttribute("data-delta", "+19");
-  await expect(vp(page, 98_630)).toHaveAttribute("data-delta", "−16");
+  // the day's delta against the day's largest |delta| (+70 at 98,635), at the default 30 %: +70
+  // fills the 30 % and −60 is 26 % (#421's volume scale, 110, drew 19 % and 16 %)
+  await expect(vp(page, 98_635)).toHaveAttribute("data-delta", "+30");
+  await expect(vp(page, 98_630)).toHaveAttribute("data-delta", "−26");
   await expect(vp(page, 98_630)).toHaveAttribute("title", /Δ day −60 USD \(sellers\)/);
   // the swing's rows are empty now: no bar where the day has no bin
   await expect(vp(page, 98_600).getByTestId("vp-bar")).toHaveCount(0);

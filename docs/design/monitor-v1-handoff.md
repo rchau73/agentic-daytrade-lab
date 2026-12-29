@@ -135,6 +135,7 @@ Measured on the live feed (#113): about 54 trades a second, median 0.079 BTC; of
   - **⟳ Center** forces a recenter on the last price (the mid before any trade). The **Auto-center** switch turns auto-recentering off (kept on the device, `adl.monitor.flow.v1`).
   - Above the ladder: "Last 98,618.0 · spread 0.5".
   - "⚑ pulled" and "⚑ added" flags in yellow on the row's price last 1 s.
+  - **VP · Δ column (#390, #396):** the shown profile (Swing or Day, saved per DOM) as gray bars against its busiest price, and over them its aggression delta (buy − sell, `up` green / `down` red). The delta is scaled to the **largest |delta| of the whole shown profile** (every row of it, not only the rows on screen): that price fills the **Δ bar width** setting (20–100 %, 30 % by default, `adl.monitor.deltaWidth.v1`, per DOM) and every other row is in proportion, width = Δ bar width × |delta| / largest |delta|. A non-zero delta keeps 2 px; a row with no bin draws nothing; the hover text gives the exact USD. Two scales were dropped: #396's largest |delta| on screen (a breakout into a fresh, lightly traded region filled the column on every row) and #421's largest volume (net delta is about 1.5 % of gross volume: live on 2026-12-29 the largest |delta| was 1.4 % of the largest volume on Day, 1.6 % on Swing, so every bar sat at 2 px whatever the setting).
 
 ## Top bar
 
