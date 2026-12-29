@@ -60,6 +60,8 @@
                                  # the fast exit's runs one at a time (cached), then the report
     adl-research first-exit-target [--first 2026-10-07 --last 2026-12-19] [--variant BAND] \
         [--report-only]   # the first exit at the range's edge or a VWAP band (2026-12-28)
+    adl-research entry-places [--first 2026-10-07 --last 2026-12-19] [--report-only]
+                                 # where to enter inside the range (the owner, 2026-12-29)
     adl-research market-open [--first 2026-05-20 --last 2026-12-19] [--source perp] \
         [--stop-bp 30] [--blackout 10] [--no-replay] [--report-only]
                                  # #374: shake-outs around the Tokyo, Europe and US opens
@@ -99,6 +101,7 @@ from agentic_daytrade_lab.research import (
     cross_asset,
     cycle,
     defended_levels,
+    entry_places,
     exit_merge,
     exits_beyond_range,
     exits_per_slice,
@@ -683,6 +686,21 @@ def _parser() -> argparse.ArgumentParser:
     fe.add_argument("--report", type=Path, default=Path("docs/research/first-exit-target.md"))
     fe.add_argument("--no-report", action="store_true", help="print only, write no report")
     fe.add_argument("--report-only", action="store_true", help="from the cache, no replay")
+    ep = sub.add_parser(
+        "entry-places",
+        help="where to enter inside the range once the direction is right (2026-12-29)",
+    )
+    ep.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    ep.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    ep.add_argument("--live-first", type=date.fromisoformat, default=entry_places.LIVE_FIRST,
+                    help="the live trades' first day (the monitor's journal)")  # fmt: skip
+    ep.add_argument("--live-last", type=date.fromisoformat, default=None,
+                    help="the live trades' last day (default: yesterday)")  # fmt: skip
+    ep.add_argument("--cache", type=Path, default=None,
+                    help="the cached run (default: <root>/entry-places/)")  # fmt: skip
+    ep.add_argument("--report", type=Path, default=Path("docs/research/entry-places.md"))
+    ep.add_argument("--no-report", action="store_true", help="print only, write no report")
+    ep.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mo = sub.add_parser(
         "market-open",
         help="#374: shake-outs around the Tokyo, Europe and US opens, and an entry blackout",
@@ -1122,6 +1140,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.cache or store.root / first_exit_target.KEY,
             args.variant or tuple(first_exit_target.BY_ID),
             args.report_only,
+        )
+    if args.command == "entry-places":
+        return entry_places.study(
+            store,
+            args.first,
+            args.last,
+            None if args.no_report else args.report,
+            args.cache or store.root / entry_places.KEY,
+            args.report_only,
+            live_first=args.live_first,
+            live_last=args.live_last,
         )
     if args.command == "market-open":
         try:
