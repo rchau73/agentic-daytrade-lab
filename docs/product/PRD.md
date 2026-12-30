@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.47 (draft) · 2026-12-28 · owner: PM · status: approved on merge
+Version 3.48 (draft) · 2026-12-30 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -207,6 +207,12 @@ Win rate is reported for context only.
   - **Stronger:** a sell at the call range near a 15-minute or 1-hour swing high or SMA 20 (mirrored: a buy at the put range near a swing low or SMA 20).
   - **Weaker:** price has been inside the call range for a while, and on 15 minutes it pulls back to the SMA 20 or the swing high on **very low volume**: that is a test, and price tends to return to the main trend. The 5-minute sell is less likely to work even though it is at a call wall, so it needs more volume and flow to confirm (mirrored for buys).
   - Until M11 has evidence, the bot only records these levels and the volume with every decision; it changes nothing (decided 2026-12-17).
+
+**Direction shadows: walls near σ, and Wyckoff phase A** (decided 2026-12-30, `decisions/2026-12-30-sigma-and-phase-a-shadows.md`; tier 2, **record and shadow**, no live change):
+- **Recorded with every decision:** the distance from the wall range to the nearest daily σ level (±1σ, ±2σ from the 00:00 UTC open), in range widths and bp, and the Wyckoff phase of the range episode (A, B, C, D or E).
+- **Shadow "σ defence":** a wall range within one range width of a ±1σ or ±2σ level is defended (buy at the put range, sell at the call range), in either gamma regime. In the direction study it was right 60 % in sample and 54 % held out (`docs/research/direction-filters.md`; not proven).
+- **Shadow "phase A":** the live decision only when the range is in Wyckoff phase A (the best phase in the study: 58 % / 57 %, thin).
+- **No orders.** Both shadows use today's entries, stops and exits, and are reviewed after 40 trades each or 4 weeks.
 
 **3. Entries (only after a decision, only inside the range or its edge)** (decided 2026-12-18, replaces the pullback mechanics of 2026-12-17)
 - **The gate:** after the 5-minute decision, the **market flow is a continuous go/no-go gate**: Times & Trades aggression on our side (the decayed aggression, calibrated in E5 M3), not tied to the 30-second candles. A no-go cancels any working entry; the decision stands until the next 5-minute close.
