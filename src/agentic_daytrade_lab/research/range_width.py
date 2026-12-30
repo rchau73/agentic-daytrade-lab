@@ -737,6 +737,7 @@ class LiveDec:
     low: float
     sigma_pct: float | None
     hit: str | None  # study 1's hit at 60 minutes, at the live width
+    live_hw: float | None = None  # the half-width (%) the bot's row used
 
     @property
     def day(self) -> date:
@@ -780,8 +781,21 @@ def live_decisions(path: Path) -> list[LiveDec]:
                 r["f_c5_low"],
                 sd / so * 100 if so and sd else None,
                 r["hit_60"],
+                (r["range_high"] - r["range_low"]) / (r["range_low"] + r["range_high"]) * 100,
             )
         )
+    return out
+
+
+def live_widths(decs: Sequence[LiveDec]) -> dict[str, dict[str, int]]:
+    """The half-widths the live rows used, by day type: {type: {"0.30 %": n decisions}}."""
+    out: dict[str, dict[str, int]] = {}
+    for d in decs:
+        if d.live_hw is None:
+            continue
+        key = f"{d.live_hw:.2f} %"
+        by = out.setdefault(kind_of(d.day), {})
+        by[key] = by.get(key, 0) + 1
     return out
 
 
@@ -999,6 +1013,12 @@ def render(
         side["sigma_missing"] = sig
     if live:
         tab, lside = live_table(live)
+        widths = live_widths(live)
+        lside["live_half_widths"] = widths
+        used = "; ".join(
+            f"{t}: " + ", ".join(f"{w} ({n})" for w, n in sorted(ws.items()))
+            for t, ws in sorted(widths.items())
+        )
         days = sorted({d.day for d in live})
         lines += [
             "",
@@ -1009,6 +1029,9 @@ def render(
             "5-minute candle still decides at the variant's width around the same wall. The hit "
             "is study 1's at the live width. A wider range would also add decisions these rows "
             "cannot show.",
+            "",
+            f"The half-widths the live rows used (decisions): {used}. The bot's runtime widths "
+            "(`settings/wall_ranges.json`) were not the PRD's 0.10 / 0.20 / 0.30 % on these days.",
             "",
             *tab,
         ]
