@@ -11,7 +11,70 @@ The background is study 2 (`entry-places.md`). On the live trades, the ones whos
 <!-- entry-triggers:verdict:start -->
 ## Verdict for the owner
 
-_Written after the run._
+**No trigger beats today's entry. Verdict: REJECT the triggers with the PRD's stop (12 of 12), and ITERATE, by the rule's letter, on 11 of the 12 with the trigger candle's stop. I would not pursue those 11: they lose clearly in sample. There is no challenger, so nothing changes (tier 2, your decision).** Backtest, 2026-10-07 → 2026-12-19, 5,687 decisions. The held-out days are 2026-11-26 → 2026-12-19 (1,383 decisions). 24 variants judged, none tuned, all pre-registered before the run.
+
+**Part 1: your observation is right about the decision, not about the range.**
+- **From the 5-minute decision, the first slice is fast.** Live (testnet, 214 slices of 92 trades, 2026-12-19 → 2026-12-30), E1 fills a median of **62 s** after the decision: **47 %** within 60 s and **61 %** within 90 s. The replay is the same (62 s; 41 % and 53 %). The later slices follow at about 2-minute steps (E2 129 s, E3 232 s, live).
+- **From the price's first entry into the range, it is not fast.** E1 fills a median of **about 6 minutes** after the price entered the range (live 344–374 s, n 51; replay 358 s). Only **6 %** of the first slices fill within 60 s, and 6–8 % within 90 s. For all slices: 5–7 % and 7–8 % (live, n 122; the other 92 slices have no 30 s candle, or the price had stayed in the range over 6 h). By the 5-minute close, the price has usually been in the range for minutes already. The decision comes at that close, and the entry follows it at once.
+- **The slices fill shallow.** The median depth is **9 %** of the width (live; replay 11 %). **39 %** fill beyond the entry border, on the edge's half-width, 27 % at 0–25 %, 21 % at 25–50 % and 13 % past the wall.
+
+**Part 2: waiting deeper buys a better price, but not a better trade.**
+- **The depth improves as intended.** Armed at 25 %, the first slice fills a median of 28–31 % into the range (T1, T2, ANYa); armed at 50 %, 42–49 %. Today's entry fills at 10 %. T3a's breakout enters high, at 3–26 %, because it buys above a swing high.
+- **But the trades are worse, and most moves are missed.** Out of sample, every trigger with the PRD's stop loses more than today's entry. The difference is −1.9 to −7.5 bp a trade (today: −12.3 bp). The triggers fill only 2–25 % of the decisions (today 70 %) and miss 77–98 % of the moves that went our way (today 29 %). Their first target fills before the stop less often: 25–47 %, against 46 %. In sample, they were within ±2.5 bp of today, with every interval including 0. So the edge never appeared, in either half.
+- **Even when the direction is right (the oracle, an upper bound you cannot trade alone),** the triggers make −12.6 to +10.4 bp out of sample against today's +12.0. The maker limits of study 2 make +26 to +29 bp. A buy-stop one tick above a hammer's high gives back much of the depth the wait gained: the price has already bounced. A limit buys at the level.
+- **The tighter stop (one tick beyond the trigger candle)** turns most trades into small stop-outs. In sample the stop was 3–6 bp and the first target came first only 7–16 % of the time. Every tight variant lost 3.0–6.3 bp a trade against today, each interval below 0. Out of sample 11 of 12 show a better point estimate (+0.5 to +7.5 bp, every interval including 0). That is the rule's ITERATE, but the sign flipped between the halves, and December's wider candles widened that stop (6–11 bp). I read it as noise, not a lead.
+- **The flow gate is not what hides an edge** (a diagnostic added after the first run, not pre-registered). The gate blocks a hammer often, because a buying hammer forms right after selling aggression. Without it, ANYa fills 25–60 % of the decisions and comes out at −1.3, −1.9 and +1.6 bp against today out of sample (each interval including 0), and about 0 to +1.5 in sample.
+- **The sigma-defence decisions** (study 3, which may go live): 706 decisions, but only 90 out of sample. Every trigger has under 30 fills there out of sample, so nothing is readable. In sample, the best was D25-ANYa, +4.8 bp against today (−0.2 to +12.7).
+- **T3b and ANYb** (the 1.5× reward-to-risk reading, not your rule) are in the tables as diagnostics. They were no better.
+- **The one positive in this run is not a trigger.** Under this study's split, study 2's **F25 limit** (a maker limit 25 % into the range, the whole trade at one price) beats today by **+6.5 bp out of sample (+1.0 to +11.7)** and +5.5 in sample (+2.6 to +8.1). It is a reference here, not a pre-registered test, and study 2's caveat stands: the gain is mostly the taker fee it saves, and a real limit waits in the queue with adverse selection.
+
+**Proposal (tier 2, your decision): do not change the entry.** If you want depth, the evidence points to study 2's next step: a **paper shadow of a maker limit at F25**, next to today's entry. A deeper 30 s trigger is not it.
+
+| variant | fills out of sample | depth 1st | net bp out (95 % CI) | Δ vs TODAY out (95 % CI) | Δ vs TODAY in sample (95 % CI) | oracle (b) out: net bp | verdict |
+|---|---:|---:|---|---|---|---:|---|
+| TODAY | 972 (70%) | 10% | -12.3 (-17.6, -5.9) | — | — | +12.0 | the base |
+| F25 | 375 (27%) | 25% | -5.8 (-12.3, +1.6) | +6.5 (+1.0, +11.7) | +5.5 (+2.6, +8.1) | +25.6 | reference (study 2's place, one price) |
+| WALL | 367 (27%) | 50% | -7.3 (-14.9, +0.9) | +5.0 (-0.8, +10.7) | +5.2 (+2.3, +8.1) | +26.1 | reference (study 2's place, one price) |
+| AVERAGE | 282 (20%) | 33% | -8.8 (-17.1, +0.4) | +3.5 (-3.6, +10.8) | +4.4 (+2.2, +6.9) | +28.7 | reference (study 2's place, one price) |
+| D00-T1 | 134 (10%) | 23% | -18.2 (-27.3, -7.7) | -5.9 (-13.6, +2.4) | +1.8 (-1.2, +4.6) | +1.1 | REJECT |
+| D00-T2 | 220 (16%) | 14% | -16.1 (-23.0, -7.4) | -3.8 (-8.9, +1.4) | +1.1 (-0.8, +3.2) | +6.7 | REJECT |
+| D00-T3a | 86 (6%) | 3% | -16.3 (-26.3, -6.1) | -4.0 (-12.2, +3.8) | +1.7 (-1.4, +4.8) | +9.5 | REJECT |
+| D00-ANYa | 352 (25%) | 15% | -17.9 (-24.7, -10.3) | -5.6 (-9.4, -1.7) | +0.9 (-0.7, +2.6) | +7.0 | REJECT |
+| D25-T1 | 95 (7%) | 31% | -19.3 (-28.3, -8.9) | -7.0 (-15.8, +1.9) | +1.5 (-1.9, +4.8) | -8.3 | REJECT |
+| D25-T2 | 161 (12%) | 28% | -18.7 (-26.6, -10.9) | -6.4 (-13.7, -0.2) | +1.7 (-0.7, +4.6) | +1.9 | REJECT |
+| D25-T3a | 61 (4%) | 8% | -16.8 (-28.2, -5.5) | -4.5 (-15.3, +4.6) | -0.0 (-3.9, +3.8) | +10.4 | REJECT |
+| D25-ANYa | 251 (18%) | 28% | -19.8 (-27.2, -12.6) | -7.5 (-13.9, -2.2) | +0.8 (-1.2, +3.2) | +2.9 | REJECT |
+| D50-T1 | 51 (4%) | 49% | -14.6 (-26.8, +1.1) | -2.3 (-14.2, +12.4) | +1.2 (-5.1, +7.7) | -12.6 | REJECT |
+| D50-T2 | 83 (6%) | 43% | -14.2 (-24.4, -4.0) | -1.9 (-11.0, +7.7) | +0.3 (-4.6, +5.7) | +6.9 | REJECT |
+| D50-T3a | 30 (2%) | 26% | -18.8 (-37.5, -3.1) | -6.5 (-24.3, +9.1) | -2.3 (-9.4, +4.9) | -3.4 | REJECT |
+| D50-ANYa | 132 (10%) | 42% | -15.9 (-25.1, -6.7) | -3.6 (-11.3, +4.4) | +0.2 (-4.6, +5.4) | +4.6 | REJECT |
+| D00-T1-tight | 134 (10%) | 23% | -7.2 (-11.9, -0.1) | +5.1 (-1.0, +12.2) | -3.6 (-5.9, -1.6) | not run | ITERATE |
+| D00-T2-tight | 220 (16%) | 14% | -9.9 (-13.2, -6.3) | +2.4 (-2.1, +6.5) | -3.1 (-5.5, -0.8) | not run | ITERATE |
+| D00-T3a-tight | 86 (6%) | 3% | -11.3 (-15.8, -7.1) | +1.0 (-6.3, +6.8) | -3.5 (-5.8, -1.3) | not run | ITERATE |
+| D00-ANYa-tight | 352 (25%) | 15% | -11.2 (-13.6, -8.5) | +1.1 (-3.6, +5.3) | -3.3 (-5.6, -1.3) | not run | ITERATE |
+| D25-T1-tight | 95 (7%) | 31% | -8.3 (-13.1, -0.9) | +4.0 (-3.4, +12.0) | -3.8 (-6.0, -1.8) | not run | ITERATE |
+| D25-T2-tight | 161 (12%) | 28% | -11.0 (-15.1, -6.4) | +1.3 (-3.7, +5.8) | -3.0 (-5.5, -0.6) | not run | ITERATE |
+| D25-T3a-tight | 61 (4%) | 8% | -11.8 (-16.4, -6.5) | +0.5 (-5.6, +6.6) | -4.8 (-7.3, -2.4) | not run | ITERATE |
+| D25-ANYa-tight | 251 (18%) | 28% | -11.4 (-14.0, -8.4) | +0.9 (-4.1, +5.3) | -3.7 (-6.1, -1.5) | not run | ITERATE |
+| D50-T1-tight | 51 (4%) | 49% | -4.8 (-14.4, +9.0) | +7.5 (-3.4, +21.2) | -3.4 (-6.1, -0.9) | not run | ITERATE |
+| D50-T2-tight | 83 (6%) | 43% | -10.6 (-16.5, -3.5) | +1.7 (-4.9, +8.9) | -4.4 (-7.4, -1.4) | not run | ITERATE |
+| D50-T3a-tight | 30 (2%) | 26% | -15.3 (-18.7, -8.9) | -3.0 (-8.5, +3.1) | -6.3 (-9.5, -3.1) | not run | REJECT |
+| D50-ANYa-tight | 132 (10%) | 42% | -10.2 (-14.5, -4.6) | +2.1 (-3.5, +8.1) | -4.4 (-7.1, -1.9) | not run | ITERATE |
+| D00-ANYa-NG | 835 (60%) | 17% | -13.6 (-19.3, -7.0) | -1.3 (-3.6, +1.1) | -0.0 (-1.2, +1.2) | +11.7 | post-hoc diagnostic (no gate) |
+| D25-ANYa-NG | 614 (44%) | 29% | -14.2 (-20.1, -7.5) | -1.9 (-5.5, +1.3) | +1.0 (-1.1, +3.1) | +11.1 | post-hoc diagnostic (no gate) |
+| D50-ANYa-NG | 344 (25%) | 45% | -10.7 (-17.0, -3.0) | +1.6 (-3.0, +6.9) | +1.5 (-1.9, +5.3) | +13.4 | post-hoc diagnostic (no gate) |
+
+Backtest figures, net of fees (taker 0.05 % on the stop entries, stops, X5, the runner; maker 0 % on resting exits), bp of the filled notional. The intervals resample whole days. ⚠: under 30 trades. F25, WALL and AVERAGE are study 2's one-price places, for reference. The "-NG" rows are post-hoc diagnostics. **Multiple comparisons:** 24 variants judged (39 with the diagnostics and post-hoc rows), 3 conditions, 2 samples, 9 split buckets. A few good-looking cells are what chance gives.
+
+## What would make this wrong
+
+- **Bars, not seconds.** The triggers read closed 30 s candles, and inside a bar the worse order is assumed (a bar that fills a slice and reaches its stop stops it). That is harsher on the tight stop, whose stop often sits inside the fill bar's range.
+- **The decision's lifetime is 5 minutes.** A trigger must form and fill before the next 5-minute close, and most first slices come 2.5–3.5 minutes after the decision. Live, a build continues across later decisions. A longer arming window, a new variant, would fill more, and it could change the result.
+- **The definitions are mechanical.** The hammer (2× body, 60 % wick, upper third), the merge of 2–3 candles and the 3:2 swings over 20 minutes are simple readings. Your eye on the chart may pick other candles.
+- **The swing lookback and the inside-the-range test** (the swing low between the range's low and high, from the decision's 5-minute candle) were fixed choices. T3a fired rarely (2–6 % of decisions).
+- **Rebuilt walls and study 2's decisions.** A different wall changes the range, its depth and every trigger. The sigma match covers 5,195 of 5,687 decisions.
+- **Live timing to the 30 s bar.** The monitor keeps 30 s candles, so the entry into the range is known only to its bar, and 92 of 214 live slices have no entry time. The replay reads it to the second on the 1 s bars and agrees.
+- **One cut, 24 held-out days.** In December the losses are larger for every entry (today −12.3 bp against −6.3 in sample).
 <!-- entry-triggers:verdict:end -->
 
 ## Pre-registration (written and committed before the run)
@@ -73,7 +136,7 @@ The rule is applied to the 24 judged variants. With 24 variants (36 with the dia
 <!-- entry-triggers:results:start -->
 ### Results, 2026-10-07 → 2026-12-19 (backtest: study 2's decisions on rebuilt walls; each variant on every decision alone)
 
-**5,687 decisions** (4,304 in sample to 2026-11-25, 1,383 out of sample from 2026-11-26); right direction 1,496 (26%); sigma-defence 706 (matched to study 3's rows: 5,195 of 5,687). **Variants judged: 24**; 12 diagnostics (T3b, ANYb: not the owner's rule) and 5 baselines; none tuned.
+**5,687 decisions** (4,304 in sample to 2026-11-25, 1,383 out of sample from 2026-11-26); right direction 1,496 (26%); sigma-defence 706 (matched to study 3's rows: 5,195 of 5,687). **Variants judged: 24**; 12 diagnostics (T3b, ANYb: not the owner's rule), 3 post-hoc diagnostics (ANYa without the gate, added after the first run) and 5 baselines; none tuned.
 
 Net of fees, bp of the filled notional. depth: 0 % the border the price enters through, 50 % the wall, 100 % the far border; the first slice's and the average entry's, medians. 1st fill s: median seconds from the decision's close to the close of the first slice's bar. The intervals resample whole days. Weekly B and the drawdown: one trade at a time, in decision order. ⚠: under 30 trades.
 
@@ -132,6 +195,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 4,304 | 372 9% | 93% | 1.2 | 50% / 49% | 180 | 17 | 24 | 24 | 38% | -6.1 (-11.4, -0.5) | +0.2 (-4.6, +5.4) | +2.5 | 8.7 | -0.004 (-0.006, -0.002) | 0.03 |
 | D50-T3b (diagnostic) | 4,304 | 65 2% | 99% | 1.1 | 40% / 40% | 180 | 17 | 16 | 22 | 26% | -14.8 (-22.1, -7.1) | -8.5 (-15.8, -1.0) | -5.5 | 9.3 | -0.002 (-0.002, -0.001) | 0.01 |
 | D50-ANYb (diagnostic) | 4,304 | 356 8% | 93% | 1.2 | 51% / 50% | 180 | 16 | 23 | 23 | 36% | -6.9 (-11.6, -1.3) | -0.6 (-5.3, +4.8) | +1.8 | 8.8 | -0.004 (-0.005, -0.002) | 0.03 |
+| D00-ANYa-NG (post hoc) | 4,304 | 2,685 62% | 35% | 1.8 | 19% / 17% | 120 | 19 | 25 | 32 | 51% | -6.3 (-9.2, -3.2) | -0.0 (-1.2, +1.2) | +2.1 | 8.4 | -0.012 (-0.019, -0.004) | 0.11 |
+| D25-ANYa-NG (post hoc) | 4,304 | 1,730 40% | 57% | 1.8 | 32% / 31% | 120 | 19 | 26 | 30 | 48% | -5.3 (-8.5, -1.4) | +1.0 (-1.1, +3.1) | +3.2 | 8.5 | -0.008 (-0.013, -0.003) | 0.08 |
+| D50-ANYa-NG (post hoc) | 4,304 | 740 17% | 83% | 1.6 | 50% / 48% | 150 | 18 | 27 | 26 | 41% | -4.8 (-9.0, -0.1) | +1.5 (-1.9, +5.3) | +3.9 | 8.6 | -0.005 (-0.010, -0.001) | 0.05 |
 
 ##### (a) every decision, out of sample: the PRD's stop
 
@@ -160,6 +226,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 1,383 | 132 10% | 92% | 1.2 | 42% / 41% | 180 | 24 | 28 | 32 | 28% | -15.9 (-25.1, -6.7) | -3.6 (-11.3, +4.4) | -7.1 | 8.8 | -0.005 (-0.010, -0.000) | 0.02 |
 | D50-T3b (diagnostic) ⚠ | 1,383 | 26 2% | 97% | 1.0 | 31% / 31% | 195 | 29 | 42 | 38 | 35% | -11.7 (-32.6, +12.0) | +0.6 (-21.5, +25.8) | -3.0 | 8.6 | -0.001 (-0.004, +0.002) | 0.01 |
 | D50-ANYb (diagnostic) | 1,383 | 128 9% | 92% | 1.2 | 43% / 43% | 180 | 23 | 30 | 31 | 29% | -13.4 (-20.7, -4.7) | -1.1 (-7.4, +6.0) | -4.6 | 8.8 | -0.004 (-0.009, +0.001) | 0.02 |
+| D00-ANYa-NG (post hoc) | 1,383 | 835 60% | 40% | 1.8 | 17% / 14% | 120 | 27 | 33 | 40 | 43% | -13.6 (-19.3, -7.0) | -1.3 (-3.6, +1.1) | -5.1 | 8.5 | -0.024 (-0.038, -0.010) | 0.10 |
+| D25-ANYa-NG (post hoc) | 1,383 | 614 44% | 57% | 1.7 | 29% / 27% | 150 | 27 | 32 | 38 | 39% | -14.2 (-20.1, -7.5) | -1.9 (-5.5, +1.3) | -5.6 | 8.6 | -0.024 (-0.038, -0.009) | 0.09 |
+| D50-ANYa-NG (post hoc) | 1,383 | 344 25% | 78% | 1.6 | 45% / 42% | 180 | 24 | 34 | 31 | 35% | -10.7 (-17.0, -3.0) | +1.6 (-3.0, +6.9) | -2.0 | 8.6 | -0.015 (-0.022, -0.008) | 0.06 |
 
 ##### (b) only decisions whose direction proved right: an oracle, an upper bound that cannot be traded alone, in sample: the PRD's stop
 
@@ -188,6 +257,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 963 | 72 7% | 93% | 1.2 | 43% / 42% | 210 | 15 | 41 | 31 | 72% | +12.4 (+1.7, +22.8) | -5.6 (-15.3, +3.6) | +19.8 | 7.4 | +0.001 (+0.000, +0.003) | 0.00 |
 | D50-T3b (diagnostic) ⚠ | 963 | 9 1% | 99% | 1.0 | 28% / 28% | 180 | 15 | 28 | 29 | 67% | +4.3 (-11.6, +20.6) | -13.7 (-32.1, +5.4) | +12.6 | 8.3 | +0.000 (-0.000, +0.001) | 0.00 |
 | D50-ANYb (diagnostic) | 963 | 66 7% | 93% | 1.2 | 44% / 43% | 180 | 13 | 41 | 29 | 74% | +15.5 (+6.8, +23.6) | -2.5 (-10.8, +5.5) | +22.8 | 7.3 | +0.002 (+0.001, +0.003) | 0.00 |
+| D00-ANYa-NG (post hoc) | 963 | 625 65% | 35% | 1.9 | 16% / 11% | 120 | 13 | 45 | 38 | 89% | +18.7 (+15.0, +22.4) | +0.7 (-1.8, +2.9) | +25.9 | 7.1 | +0.018 (+0.011, +0.024) | 0.00 |
+| D25-ANYa-NG (post hoc) | 963 | 411 43% | 57% | 1.9 | 26% / 23% | 120 | 13 | 47 | 38 | 87% | +20.3 (+15.6, +24.6) | +2.2 (-1.4, +5.3) | +27.4 | 7.1 | +0.015 (+0.008, +0.021) | 0.01 |
+| D50-ANYa-NG (post hoc) | 963 | 167 17% | 83% | 1.7 | 44% / 40% | 150 | 14 | 50 | 34 | 81% | +20.3 (+12.9, +27.1) | +2.3 (-3.9, +8.4) | +27.5 | 7.2 | +0.007 (+0.004, +0.011) | 0.01 |
 
 ##### (b) only decisions whose direction proved right: an oracle, an upper bound that cannot be traded alone, out of sample: the PRD's stop
 
@@ -216,6 +288,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 533 | 41 8% | 92% | 1.1 | 34% / 31% | 180 | 19 | 39 | 33 | 56% | +4.6 (-11.2, +20.2) | -7.4 (-22.8, +7.6) | +12.3 | 7.7 | +0.001 (-0.000, +0.003) | 0.00 |
 | D50-T3b (diagnostic) ⚠ | 533 | 14 3% | 97% | 1.0 | 21% / 21% | 195 | 26 | 62 | 36 | 43% | +1.8 (-30.6, +48.2) | -10.2 (-42.3, +29.7) | +10.4 | 8.6 | +0.000 (-0.002, +0.002) | 0.00 |
 | D50-ANYb (diagnostic) | 533 | 41 8% | 92% | 1.1 | 34% / 31% | 180 | 18 | 45 | 32 | 54% | +6.9 (-5.5, +25.2) | -5.1 (-14.7, +9.0) | +14.9 | 8.0 | +0.002 (+0.000, +0.003) | 0.00 |
+| D00-ANYa-NG (post hoc) | 533 | 319 60% | 40% | 1.8 | 11% / 4% | 120 | 19 | 55 | 44 | 73% | +11.7 (+3.1, +22.1) | -0.3 (-4.6, +3.8) | +19.2 | 7.5 | +0.008 (-0.005, +0.021) | 0.01 |
+| D25-ANYa-NG (post hoc) | 533 | 228 43% | 57% | 1.8 | 23% / 17% | 135 | 19 | 54 | 40 | 71% | +11.1 (+1.8, +22.2) | -0.9 (-7.1, +5.1) | +18.7 | 7.6 | +0.004 (-0.008, +0.017) | 0.01 |
+| D50-ANYa-NG (post hoc) | 533 | 118 22% | 78% | 1.6 | 41% / 36% | 150 | 18 | 55 | 33 | 63% | +13.4 (+1.6, +28.9) | +1.4 (-8.6, +13.5) | +21.1 | 7.6 | +0.005 (+0.001, +0.009) | 0.00 |
 
 ##### (c) the sigma-defence decisions (study 3: the wall within one width of ±1/±2 sigma, in the defence direction), in sample: the PRD's stop
 
@@ -244,6 +319,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 616 | 45 7% | 92% | 1.2 | 45% / 43% | 210 | 19 | 29 | 24 | 44% | +0.9 (-16.0, +24.0) | +6.9 (-3.1, +21.6) | +9.3 | 8.4 | -0.000 (-0.001, +0.001) | 0.01 |
 | D50-T3b (diagnostic) ⚠ | 616 | 8 1% | 97% | 1.1 | 40% / 40% | 195 | 14 | 21 | 20 | 50% | -3.8 (-21.1, +26.5) | +2.2 (-21.2, +35.3) | +4.6 | 8.4 | +0.000 (-0.000, +0.001) | 0.00 |
 | D50-ANYb (diagnostic) | 616 | 41 7% | 92% | 1.1 | 46% / 46% | 210 | 17 | 26 | 21 | 41% | -2.9 (-17.3, +15.3) | +3.1 (-7.5, +17.7) | +5.7 | 8.6 | -0.000 (-0.001, +0.001) | 0.00 |
+| D00-ANYa-NG (post hoc) | 616 | 393 64% | 29% | 1.7 | 20% / 18% | 120 | 20 | 24 | 33 | 58% | -4.0 (-15.5, +7.1) | +2.0 (-1.2, +5.8) | +4.3 | 8.2 | -0.001 (-0.005, +0.003) | 0.03 |
+| D25-ANYa-NG (post hoc) | 616 | 238 39% | 53% | 1.7 | 32% / 31% | 150 | 20 | 28 | 32 | 55% | -1.4 (-13.2, +10.7) | +4.6 (-0.8, +9.9) | +7.0 | 8.4 | -0.001 (-0.004, +0.003) | 0.02 |
+| D50-ANYa-NG (post hoc) | 616 | 84 14% | 83% | 1.6 | 45% / 44% | 180 | 21 | 35 | 29 | 56% | +4.7 (-12.8, +22.1) | +10.7 (-0.8, +21.0) | +12.9 | 8.2 | -0.000 (-0.003, +0.003) | 0.02 |
 
 ##### (c) the sigma-defence decisions (study 3: the wall within one width of ±1/±2 sigma, in the defence direction), out of sample: the PRD's stop
 
@@ -272,6 +350,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa ⚠ | 90 | 7 8% | 94% | 1.0 | 16% / 16% | 300 | 38 | 31 | 49 | 29% | -25.3 (-63.3, +12.1) | -10.4 (-68.5, +5.5) | -15.3 | 10.0 | -0.001 (-0.002, +0.001) | 0.00 |
 | D50-T3b (diagnostic) ⚠ | 90 | 3 3% | 94% | 1.0 | 29% / 29% | 240 | 31 | 88 | 56 | 67% | +46.8 (-75.6, +142.6) | +61.7 (-47.7, +125.2) | +56.8 | 10.0 | +0.001 (-0.001, +0.003) | 0.00 |
 | D50-ANYb (diagnostic) ⚠ | 90 | 6 7% | 90% | 1.0 | 23% / 23% | 300 | 29 | 60 | 50 | 50% | +13.3 (-40.6, +88.1) | +28.2 (-11.2, +77.9) | +23.3 | 10.0 | +0.001 (-0.001, +0.003) | 0.00 |
+| D00-ANYa-NG (post hoc) | 90 | 59 66% | 42% | 2.0 | 25% / 21% | 120 | 31 | 33 | 45 | 39% | -16.1 (-39.0, +33.4) | -1.3 (-20.9, +2.8) | -6.9 | 9.2 | -0.003 (-0.008, +0.002) | 0.01 |
+| D25-ANYa-NG (post hoc) | 90 | 44 49% | 58% | 1.8 | 33% / 30% | 150 | 34 | 34 | 45 | 34% | -16.1 (-43.3, +44.2) | -1.2 (-24.1, +11.5) | -6.8 | 9.3 | -0.002 (-0.006, +0.002) | 0.01 |
+| D50-ANYa-NG (post hoc) ⚠ | 90 | 22 24% | 74% | 1.5 | 42% / 39% | 180 | 27 | 41 | 38 | 41% | +0.8 (-29.9, +50.6) | +15.7 (-15.8, +36.0) | +10.1 | 9.3 | -0.001 (-0.004, +0.002) | 0.01 |
 
 ##### The tighter stop (the trigger candle's), every decision, in sample
 
@@ -365,6 +446,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa-tight | ITERATE: a better point estimate out of sample (Δ +2.1 bp), the interval includes 0; better in 1 of 3 sessions |
 | D50-T3b-tight | diagnostic, not the owner's rule: not judged (Δ +1.1 bp, n 38) |
 | D50-ANYb-tight | diagnostic, not the owner's rule: not judged (Δ +3.0 bp, n 136) |
+| D00-ANYa-NG | post-hoc diagnostic (no gate): not judged (Δ -1.3 bp, n 835) |
+| D25-ANYa-NG | post-hoc diagnostic (no gate): not judged (Δ -1.9 bp, n 614) |
+| D50-ANYa-NG | post-hoc diagnostic (no gate): not judged (Δ +1.6 bp, n 344) |
 
 ##### Splits, every decision, the PRD's stop, in sample
 
@@ -393,6 +477,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 90 / -4.2 (+5.7) | 62 / -8.3 (-1.5) | 220 / -6.3 (-1.9) |
 | D50-T3b | 9⚠ / -12.0 (-2.0) | 14⚠ / -22.1 (-15.3) | 42 / -13.0 (-8.5) |
 | D50-ANYb | 86 / -3.0 (+7.0) | 61 / -11.0 (-4.2) | 209 / -7.3 (-2.9) |
+| D00-ANYa-NG | 704 / -8.6 (+1.3) | 450 / -7.9 (-1.0) | 1531 / -4.8 (-0.3) |
+| D25-ANYa-NG | 437 / -5.4 (+4.5) | 263 / -7.4 (-0.6) | 1030 / -4.7 (-0.3) |
+| D50-ANYa-NG | 174 / -3.3 (+6.6) | 119 / -7.8 (-1.0) | 447 / -4.5 (-0.1) |
 
 | Wall side: trades / net bp (Δ vs TODAY) | call | none | put |
 |---|---:|---:|---:|
@@ -419,6 +506,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 281 / -3.9 (+1.7) | 22⚠ / -4.7 (+2.6) | 69 / -15.7 (-6.9) |
 | D50-T3b | 51 / -9.8 (-4.2) | 2⚠ / -37.4 (-30.0) | 12⚠ / -32.1 (-23.3) |
 | D50-ANYb | 264 / -4.4 (+1.2) | 22⚠ / -4.8 (+2.6) | 70 / -16.9 (-8.1) |
+| D00-ANYa-NG | 2120 / -5.3 (+0.3) | 55 / -11.0 (-3.6) | 510 / -10.2 (-1.4) |
+| D25-ANYa-NG | 1370 / -3.6 (+2.0) | 54 / -11.3 (-3.9) | 306 / -11.9 (-3.1) |
+| D50-ANYa-NG | 564 / -2.9 (+2.7) | 44 / -8.3 (-0.9) | 132 / -11.6 (-2.8) |
 
 | Gamma regime: trades / net bp (Δ vs TODAY) | negative | positive |
 |---|---:|---:|
@@ -445,6 +535,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 162 / -6.5 (-2.1) | 210 / -5.9 (+1.6) |
 | D50-T3b | 28⚠ / -11.6 (-7.2) | 37 / -17.2 (-9.7) |
 | D50-ANYb | 154 / -7.7 (-3.3) | 202 / -6.3 (+1.2) |
+| D00-ANYa-NG | 1113 / -4.4 (-0.1) | 1572 / -7.7 (-0.1) |
+| D25-ANYa-NG | 721 / -3.0 (+1.4) | 1009 / -7.0 (+0.6) |
+| D50-ANYa-NG | 327 / -5.0 (-0.6) | 413 / -4.6 (+2.9) |
 
 ##### Splits, every decision, the PRD's stop, out of sample
 
@@ -473,6 +566,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 44 / -20.1 (+2.3) | 20⚠ / -17.0 (-11.0) | 68 / -12.9 (-4.8) |
 | D50-T3b | 10⚠ / -29.6 (-7.2) | 10⚠ / +2.2 (+8.1) | 6⚠ / -4.8 (+3.3) |
 | D50-ANYb | 42 / -19.0 (+3.4) | 23⚠ / -3.0 (+2.9) | 63 / -13.5 (-5.4) |
+| D00-ANYa-NG | 242 / -23.1 (-0.7) | 118 / -3.8 (+2.1) | 475 / -11.2 (-3.1) |
+| D25-ANYa-NG | 183 / -24.2 (-1.8) | 96 / +3.2 (+9.1) | 335 / -13.8 (-5.7) |
+| D50-ANYa-NG | 106 / -19.7 (+2.6) | 58 / +1.9 (+7.8) | 180 / -9.4 (-1.2) |
 
 | Wall side: trades / net bp (Δ vs TODAY) | call | none | put |
 |---|---:|---:|---:|
@@ -499,6 +595,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 109 / -13.6 (-2.6) | 6⚠ / -26.7 (+2.4) | 17⚠ / -27.2 (-7.4) |
 | D50-T3b | 20⚠ / -12.8 (-1.9) | 3⚠ / -25.9 (+3.2) | 3⚠ / +10.3 (+30.1) |
 | D50-ANYb | 105 / -10.7 (+0.2) | 6⚠ / -26.7 (+2.4) | 17⚠ / -25.4 (-5.6) |
+| D00-ANYa-NG | 730 / -12.8 (-1.9) | 14⚠ / -35.3 (-6.1) | 91 / -16.9 (+2.9) |
+| D25-ANYa-NG | 538 / -13.5 (-2.5) | 13⚠ / -28.7 (+0.4) | 63 / -17.9 (+2.0) |
+| D50-ANYa-NG | 298 / -8.9 (+2.0) | 11⚠ / -24.1 (+5.0) | 35 / -21.3 (-1.5) |
 
 | Gamma regime: trades / net bp (Δ vs TODAY) | negative | positive |
 |---|---:|---:|
@@ -525,6 +624,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | 54 / -14.3 (-10.2) | 78 / -17.1 (+1.4) |
 | D50-T3b | 13⚠ / -10.4 (-6.3) | 13⚠ / -13.0 (+5.5) |
 | D50-ANYb | 54 / -12.9 (-8.9) | 74 / -13.8 (+4.6) |
+| D00-ANYa-NG | 362 / -6.7 (-2.6) | 473 / -18.9 (-0.5) |
+| D25-ANYa-NG | 265 / -8.7 (-4.6) | 349 / -18.5 (-0.0) |
+| D50-ANYa-NG | 136 / -7.4 (-3.4) | 208 / -12.8 (+5.7) |
 
 ##### Why a variant did not fill, and what triggered its first slice
 
@@ -553,6 +655,9 @@ Net of fees, bp of the filled notional. depth: 0 % the border the price enters t
 | D50-ANYa | never armed 3,686; gate no-go 894; no trigger in the decision's lifetime 412; not reached 191 | T1 156; T2 267; T3a 81 |
 | D50-T3b | never armed 3,686; no trigger in the decision's lifetime 1,774; gate no-go 103; not reached 33 | T3b 91 |
 | D50-ANYb | never armed 3,686; gate no-go 896; no trigger in the decision's lifetime 434; not reached 187 | T1 157; T2 268; T3b 59 |
+| D00-ANYa-NG | not reached 892; never armed 729; no trigger in the decision's lifetime 546 | T1 1,354; T2 1,777; T3a 389 |
+| D25-ANYa-NG | never armed 2,094; not reached 712; no trigger in the decision's lifetime 537 | T1 910; T2 1,206; T3a 228 |
+| D50-ANYa-NG | never armed 3,686; not reached 505; no trigger in the decision's lifetime 412 | T1 440; T2 562; T3a 82 |
 
-Capture and simulation: 5 min.
+Capture and simulation: 4 min.
 <!-- entry-triggers:results:end -->
