@@ -68,6 +68,7 @@ function day(over: Partial<ShadowDay> = {}): ShadowDay {
     touch_pct: 0.03,
     delta_turn_seconds: 10,
     absorption_volume_ratio: 1.5,
+    decisions: [],
     ...over,
   };
 }

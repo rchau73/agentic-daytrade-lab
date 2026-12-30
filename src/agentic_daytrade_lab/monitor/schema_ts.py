@@ -58,6 +58,7 @@ ALIASES: dict[str, Any] = {
     "ShadowExitLabel": schema.ShadowExitLabel,
     "ShadowLiveKind": schema.ShadowLiveKind,
     "ShadowDirection": schema.ShadowDirection,
+    "ShadowVerdict": schema.ShadowVerdict,
     "VpAnchorKind": schema.VpAnchorKind,
     "VpPosition": schema.VpPosition,
     "ManualRole": schema.ManualRole,

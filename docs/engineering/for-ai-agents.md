@@ -77,6 +77,7 @@ Learned from recent pull requests. Copy them; do not invent new shapes.
 **A shadow places no orders and follows the live trade.** `shadow/` modules (`runner.py`, `flow_exits_live.py`, `flow_state.py`) hold the stores read only and the journal, never an order client (`tests/test_shadow.py` checks that nothing in `shadow/` imports one).
 The bot calls `tick(now, …)` after its own work; the shadow catches every exception and logs it (`log.exception`), so a failure never reaches the bot.
 Its lines carry `shadow: true` and a string `trade` id (`F-<trade>`, `S-…`); `live_trade` names the live trade it follows. The books, the restart and the Detail page never count them.
+A shadow that tests another *direction* rule (`direction.py`/`direction_live.py`, PRD v3.48: "sigma defence", "phase A") simulates its own trade on today's rules from the live decision's close (`SD-<n>`, `PA-<n>`), and writes a `shadow decision` line at each 5-minute close it decides; the bot imports the Wyckoff labeller from `data/wyckoff.py`, never from `research/`.
 
 **The exit levels' names** (`trading/exits.py`, PRD §5): X1 EMA 9, X2 SMA 20, X3 VWAP, X4 the previous swing; then the wall ladder (v3.42): `X5-edge` (the next range's near edge), `X5-wall` (its wall), `X5` (its far edge), then `X6-edge`, `X6-wall`, `X6` for the range after it. Use these strings, not synonyms; `reached_x5` tests the whole X5/X6 family.
 

@@ -12,6 +12,10 @@ The range edge as the first target of a continuation pullback (PRD v3.43,
 `shadow/first_exit_edge_live.py`) is a trade too, `setup` "edge first exit": the live trade's
 exits copied with the first one at the entry range's far edge, with its first exit beside the
 live one, when it filled and when its stops reached break-even.
+The direction shadows (PRD v3.48, `shadow/direction_live.py`) are trades too, `setup` "sigma
+defence" and "phase A": each its own trade on today's rules, simulated, with its gamma regime,
+sigma band and phase; and their `shadow decision` lines are the day's `decisions`, each beside
+the live decision at the same close (what it decided, why, and the trade it opened).
 
 Read only from the bot's journal: the `shadow signal`, `shadow entry`, `shadow update` and
 `shadow exit` lines `shadow/runner.py` writes (`shadow: true`). The figures are the runner's, as
@@ -32,6 +36,7 @@ from pydantic import ValidationError
 from agentic_daytrade_lab.bot.journal import BotJournal, parse_time
 from agentic_daytrade_lab.monitor.schema import (
     ShadowDay,
+    ShadowDecisionData,
     ShadowExitData,
     ShadowSetup,
     ShadowSign,
@@ -39,6 +44,8 @@ from agentic_daytrade_lab.monitor.schema import (
     ShadowSweep,
     ShadowTradeData,
 )
+from agentic_daytrade_lab.shadow.direction import PHASE_A, SIGMA_DEFENCE
+from agentic_daytrade_lab.shadow.direction_live import DECISION
 from agentic_daytrade_lab.shadow.first_exit_edge import SETUP as EDGE_FIRST_EXIT
 from agentic_daytrade_lab.shadow.flow_exits import SETUP as FLOW_EXIT
 from agentic_daytrade_lab.shadow.runner import (
@@ -83,6 +90,14 @@ class ShadowReader:
             for t in trades.values()
             if t["data"] is not None and (t["entry_day"] == day or day in t["days"])
         ]
+        decisions = []
+        for record in self.journal.lines(day):
+            if record.get("shadow") is not True or record.get("event") != DECISION:
+                continue
+            try:
+                decisions.append(decision_of(record))
+            except (KeyError, TypeError, ValueError, ValidationError) as error:
+                log.warning("shadow: skipped a decision line it cannot read (%s)", error)
         return ShadowDay(
             asset=self.asset,
             day=day.isoformat(),
@@ -90,8 +105,38 @@ class ShadowReader:
             signals=sorted(signals.values(), key=lambda s: s.time),
             trades=sorted(shown, key=lambda t: t.entry_time),
             as_of=now,
+            decisions=sorted(decisions, key=lambda d: (d.time, d.setup)),
             **settings_fields(active(self.root).settings),
         )
+
+
+def decision_of(record: dict[str, Any]) -> ShadowDecisionData:
+    """A `shadow decision` line (PRD v3.48) as the page shows it, beside the live decision."""
+    live = record.get("live") or {}
+    setup = str(record["setup"])
+    if setup not in (SIGMA_DEFENCE, PHASE_A):
+        raise ValueError(f"not a direction shadow: {setup}")
+    return ShadowDecisionData(
+        time=parse_time(record["decision_time"]),
+        setup=_setup(record),
+        side=record.get("side"),
+        verdict=record["verdict"],
+        reason=str(record["reason"]),
+        opens=record.get("opens"),
+        live_action=str(live["action"]),
+        live_rule=live.get("rule"),
+        live_reason=str(live.get("reason") or ""),
+        live_trade=live.get("trade"),
+        live_blocked=live.get("blocked"),
+        regime=record.get("regime"),
+        sigma_level=record.get("sigma_level"),
+        sigma_widths=record.get("sigma_widths"),
+        sigma_bp=record.get("sigma_bp"),
+        sigma_band=record.get("sigma_band"),
+        sigma_missing=record.get("sigma_missing"),
+        wyckoff_phase=record.get("wyckoff_phase"),
+        wyckoff_event=record.get("wyckoff_event"),
+    )
 
 
 PULLBACK_AS = {"entry": ENTRY, "update": UPDATE}
@@ -218,6 +263,11 @@ def _read(
         first_exit_at=_time_or_none(state.get("first_exit_at")),
         first_exit_fill=state.get("first_exit_fill"),
         break_even_at=_time_or_none(state.get("break_even_at")),
+        regime=state.get("regime"),
+        sigma_level=state.get("sigma_level"),
+        sigma_band=state.get("sigma_band"),
+        wyckoff_phase=state.get("wyckoff_phase"),
+        decision_reason=state.get("decision_reason"),
     )
 
 
@@ -254,4 +304,8 @@ def _setup(record: dict[str, Any]) -> ShadowSetup:
         return "flow exit"
     if setup == EDGE_FIRST_EXIT:
         return "edge first exit"
+    if setup == SIGMA_DEFENCE:
+        return "sigma defence"
+    if setup == PHASE_A:
+        return "phase A"
     return "sweep reclaim" if setup == SWEEP else "defended level"

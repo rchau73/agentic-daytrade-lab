@@ -14,10 +14,24 @@ import {
   type TradeView,
 } from "../lib/journal";
 import { navigate } from "../lib/route";
-import { entryText, exitsText, fetchShadow, formatR, resultTone, signalsSummary } from "../lib/shadow";
+import {
+  directionName,
+  directionRows,
+  entryText,
+  exitsText,
+  fetchShadow,
+  formatR,
+  isDirection,
+  liveText,
+  resultTone,
+  sigmaText,
+  signalsSummary,
+  verdictText,
+  type DirectionRow,
+} from "../lib/shadow";
 import { formatPnlBtc } from "../lib/account";
 import { clock, utcExact, ZONE_LABEL } from "../lib/time";
-import type { JournalDay, JournalEventData, JournalTradeData, ShadowDay, ShadowTradeData } from "../schema";
+import type { JournalDay, JournalEventData, JournalTradeData, ShadowDay, ShadowDecisionData, ShadowTradeData } from "../schema";
 
 /** Today's journal is read again this often; an earlier day only when asked. */
 export const REFRESH_MS = 30_000;
@@ -486,7 +500,7 @@ function ShadowSection({ day, data, failed }: { day: string; data: ShadowDay | n
     <section className={`${CARD} overflow-x-auto border-dashed border-shadow/50`} aria-labelledby="shadow-title" data-testid="shadow-section">
       <header className="flex flex-wrap items-baseline gap-x-3 px-3 py-2">
         <h2 id="shadow-title" className="text-[14px] font-semibold text-shadow">
-          Shadow trades · defended levels and sweeps
+          Shadow trades · defended levels, sweeps and direction shadows
         </h2>
         <p className="text-[12px] text-muted">
           Hypothetical: the bot placed no order. Never counted in the P&amp;L or on Performance.
@@ -513,7 +527,72 @@ function ShadowSection({ day, data, failed }: { day: string; data: ShadowDay | n
         </p>
       )}
       {data && data.trades.length > 0 && <ShadowTable trades={data.trades} />}
+      {data && data.decisions.length > 0 && <DirectionTable rows={directionRows(data)} />}
     </section>
+  );
+}
+
+/** One direction shadow's cell: its side and verdict, its reason on hover. */
+function DirectionCell({ d, testid }: { d: ShadowDecisionData | null; testid: string }) {
+  if (d === null) return <td className="px-2 py-1 text-muted">–</td>;
+  const tone = d.side === "buy" ? "text-up-text" : d.side === "sell" ? "text-down-text" : "text-muted";
+  return (
+    <td className={`whitespace-nowrap px-2 py-1 ${tone}`} title={d.reason} data-testid={testid}>
+      {verdictText(d)}
+    </td>
+  );
+}
+
+/** The direction shadows (PRD v3.48) beside each live 5-minute decision at a wall range: what
+ * "σ defence" and "phase A" decided, the σ distance and the Wyckoff phase recorded, the regime. */
+function DirectionTable({ rows }: { rows: DirectionRow[] }) {
+  return (
+    <div className="border-t border-dashed border-shadow/50" data-testid="direction-shadows">
+      <h3 className="px-3 pt-2 text-[13px] font-semibold text-shadow">
+        Direction shadows · σ defence and phase A, beside the live decision
+      </h3>
+      <p className="px-3 text-[12px] text-muted">
+        Shadow: each simulates its own trade on today&apos;s rules and places no order. σ defence takes the
+        wall&apos;s defence within one range width of ±1σ or ±2σ; phase A takes the live decision only in
+        Wyckoff phase A.
+      </p>
+      <table className="w-full min-w-[960px] border-collapse text-left">
+        <caption className="sr-only">Each 5-minute decision at a wall range: the live one and both shadows&apos;</caption>
+        <thead>
+          <tr className="border-b border-line text-[11px] text-muted">
+            <th scope="col" className="px-2 py-1 font-normal">Close {ZONE_LABEL}</th>
+            <th scope="col" className="px-2 py-1 font-normal">Live decision</th>
+            <th scope="col" className="px-2 py-1 font-normal">Shadow σ defence</th>
+            <th scope="col" className="px-2 py-1 font-normal">Shadow phase A</th>
+            <th scope="col" className="px-2 py-1 font-normal">Nearest σ</th>
+            <th scope="col" className="px-2 py-1 font-normal">Wyckoff</th>
+            <th scope="col" className="px-2 py-1 font-normal">Gamma</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.time} className="border-t border-line/60 align-top" data-testid={`direction-${row.time}`}>
+              <td className="whitespace-nowrap px-2 py-1" title={utcExact(row.time)}>
+                {clock(row.time)}
+              </td>
+              <td className="px-2 py-1" title={row.live.live_reason}>
+                {liveText(row.live)}
+              </td>
+              <DirectionCell d={row.sigma} testid="direction-sigma" />
+              <DirectionCell d={row.phaseA} testid="direction-phase-a" />
+              <td className="whitespace-nowrap px-2 py-1 text-muted" data-testid="direction-sigma-distance">
+                {sigmaText(row.live)}
+              </td>
+              <td className="whitespace-nowrap px-2 py-1 text-muted">
+                {row.live.wyckoff_phase ?? "–"}
+                {row.live.wyckoff_event ? ` · ${row.live.wyckoff_event}` : ""}
+              </td>
+              <td className="whitespace-nowrap px-2 py-1 text-muted">{row.live.regime ?? "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -551,7 +630,9 @@ function ShadowTable({ trades }: { trades: ShadowTradeData[] }) {
                     ? " · flow exits"
                     : t.setup === "edge first exit"
                       ? ` · edge first exit (live ${t.live_trade ?? "?"})`
-                      : ""}
+                      : isDirection(t)
+                        ? ` · ${directionName(t)}${t.sigma_band ? ` (${t.sigma_band}, ${t.regime ?? "?"} gamma)` : ""}`
+                        : ""}
               </td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{Math.round(t.score)}</td>
               <td className="whitespace-nowrap px-2 py-1 text-right">{price(t.entry)}</td>

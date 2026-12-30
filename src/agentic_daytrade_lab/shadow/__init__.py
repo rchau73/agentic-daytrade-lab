@@ -24,6 +24,13 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
   pullback, pure: the live trade's exits copied with `ExitSettings.first_exit_target="edge"`;
   `first_exit_edge_live.py` follows each such live trade from the bot's tick and journals
   `shadow entry`/`update`/`exit` lines with `setup` "edge first exit". Never an order.
+- `direction.py` (PRD v3.48): two other direction rules beside the live one, pure. "sigma
+  defence" takes the wall's defence when the wall range is within one width of a +-1 or +-2
+  sigma level of the day, in either gamma regime; "phase A" takes the live decision only in
+  Wyckoff phase A (`data/wyckoff.py`). Each simulates its own trade on today's entries, stops,
+  targets and exits. `direction_live.py` records the sigma distance and the phase on every
+  5-minute decision line and journals `shadow decision` lines and the trades' `shadow entry`/
+  `update`/`exit` lines (`setup` "sigma defence", "phase A"). Never an order.
 
 Shadow lines never count in the books: their `trade` is a string id, never a live trade's int
 number, and the books, the Detail page and the restart read only their own events. The AI

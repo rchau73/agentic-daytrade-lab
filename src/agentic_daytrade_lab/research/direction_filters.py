@@ -176,9 +176,9 @@ from typing import Any
 
 import numpy as np
 
+from agentic_daytrade_lab.data import wyckoff as wy
 from agentic_daytrade_lab.data.atomic import write_text
-from agentic_daytrade_lab.data.sigma import day_sigma
-from agentic_daytrade_lab.data.volume_profile import bin_width
+from agentic_daytrade_lab.data.sigma import day_sigma, sigma_distance
 from agentic_daytrade_lab.research import direction as di
 from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research.direction import DecisionRow
@@ -203,11 +203,11 @@ BIG = 0.5
 """The owner's strong candle: over 50 % of the range's width."""
 AGGRESSION = 1.2
 """Buyers' aggression: the buy volume at least this times the sell volume (the gate's margin)."""
-WY_BOX_MIN = 12
-WY_PHASE_A = 12
-WY_BEYOND = 0.1
-WY_TREND_CLOSES = 3
-WY_LEG = 0.5
+WY_BOX_MIN = wy.BOX_MIN
+WY_PHASE_A = wy.PHASE_A
+WY_BEYOND = wy.BEYOND
+WY_TREND_CLOSES = wy.TREND_CLOSES
+WY_LEG = wy.LEG
 WY_FALSE_AFTER = 3
 CHOP_WAIT = 3
 LOAD = 6.0
@@ -444,131 +444,61 @@ class SigmaDay:
 def sigma_place(
     s: SigmaDay | None, lo: float | None, hi: float | None, close: float
 ) -> tuple[int | None, float | None, float | None]:
-    """(the nearest level's k, the range's distance to it in widths, the middle's in bp)."""
-    if s is None or lo is None or hi is None or hi <= lo:
+    """(the nearest level's k, the range's distance to it in widths, the middle's in bp): the
+    bot's own measure (`data/sigma.sigma_distance`, PRD v3.48), one definition for both."""
+    found = sigma_distance(None if s is None else s.levels(), lo, hi, close)
+    if found is None:
         return None, None, None
-    mid, w = (lo + hi) / 2, hi - lo
-    best = min(s.levels().items(), key=lambda kv: abs(kv[1] - mid))
-    k, lv = best
-    d = 0.0 if lo <= lv <= hi else min(abs(lv - lo), abs(lv - hi))
-    return k, d / w, abs(mid - lv) / close * 1e4
+    return found.k, found.widths, found.bp
 
 
 # --------------------------------------------------------------------------- B5: Wyckoff
 
 
-def value_area(vol: np.ndarray, share: float = 0.70) -> tuple[int, int, int] | None:
-    """(low bin, high bin, POC bin) as `data/volume_profile.value_area` (above on a tie)."""
-    total = float(vol.sum())
-    if total <= 0:
-        return None
-    i = int(np.argmax(vol))
-    lo = hi = i
-    held = float(vol[i])
-    goal = share * total
-    n = len(vol)
-    while held < goal - 1e-12 and (lo > 0 or hi < n - 1):
-        up = float(vol[hi + 1]) if hi < n - 1 else -1.0
-        down = float(vol[lo - 1]) if lo > 0 else -1.0
-        if up >= down:
-            hi += 1
-            held += up
-        else:
-            lo -= 1
-            held += down
-    return lo, hi, i
-
-
-@dataclass
-class WyState:
-    phase: str  # "A", "B", "C", "D/E up", "D/E down", "outside", "none"
-    event: str | None  # "spring", "upthrust"
-    val: float | None
-    vah: float | None
-    poc: float | None
-    age: int | None
+value_area = wy.value_area
+"""(low bin, high bin, POC bin) as `data/volume_profile.value_area`: the labeller's own."""
+WyState = wy.WyState
 
 
 def wyckoff(bars: Bars, fives: Fives) -> tuple[dict[int, WyState], list[tuple[str, bool]]]:
-    """Each 5-minute close's phase (module docstring), keyed by the close's epoch, and the break
-    attempts in A and B: (phase, false)."""
+    """Each 5-minute close's phase, keyed by the close's epoch, and the break attempts in A and
+    B: (phase, false). The phases are the bot's labeller (`data/wyckoff.py`, PRD v3.48: one
+    causal definition for the study and the bot), fed the closed 30 s bars in order; a day with
+    fewer than 10 bars is not labelled (its closes have no state)."""
     states: dict[int, WyState] = {}
     t30 = bars.t
     day_of = fives.end // 86400 - ((fives.end % 86400) == 0)  # a close at 00:00 ends the day before
-    boxes: list[tuple[float, float] | None] = [None] * len(fives.end)
-    phases: list[str] = ["none"] * len(fives.end)
-    for d in np.unique(day_of):
-        ks = np.flatnonzero(day_of == d)
-        a, b = int(d) * 86400, int(d) * 86400 + 86400
-        i0, i1 = int(np.searchsorted(t30, a)), int(np.searchsorted(t30, b))
-        if i1 - i0 < 10:
-            continue
-        w = bin_width(float(bars.c[i0]))
-        base = math.floor(float(np.min(bars.low[i0:i1])) / w)
-        top = math.floor(float(np.max(bars.h[i0:i1])) / w)
-        vol = np.zeros(top - base + 1)
-        nxt = i0
-        episode: int | None = None
-        has_a = False
-        for j, k_ in enumerate(ks):
-            k = int(k_)
-            end = int(fives.end[k])
-            while nxt < i1 and t30[nxt] + 30 <= end:
-                v, lo_p, hi_p = float(bars.v[nxt]), float(bars.low[nxt]), float(bars.h[nxt])
-                if v > 0:
-                    lo, hi = math.floor(lo_p / w) - base, math.floor(hi_p / w) - base
-                    if lo == hi or hi_p <= lo_p:
-                        vol[lo] += v
-                    else:
-                        edges = (np.arange(lo, hi + 2) + base) * w
-                        ov = np.minimum(hi_p, edges[1:]) - np.maximum(lo_p, edges[:-1])
-                        vol[lo : hi + 1] += v * np.clip(ov, 0, None) / (hi_p - lo_p)
-                nxt += 1
-            if j + 1 < WY_BOX_MIN:
-                states[end] = WyState("none", None, None, None, None, None)
-                continue
-            va = value_area(vol)
-            if va is None:
-                states[end] = WyState("none", None, None, None, None, None)
-                continue
-            val, vah, poc = (base + va[0]) * w, (base + va[1] + 1) * w, (base + va[2] + 0.5) * w
-            boxes[k] = (val, vah)
-            width = vah - val
-            c = float(fives.c[k])
-            last3 = fives.c[max(0, k - WY_TREND_CLOSES + 1) : k + 1]
-            event = None
-            frozen = boxes[k - WY_TREND_CLOSES] if k >= WY_TREND_CLOSES else None
-            if frozen is not None and len(last3) == WY_TREND_CLOSES and np.all(last3 > frozen[1]):
-                phase, episode = "D/E up", None
-            elif frozen is not None and len(last3) == WY_TREND_CLOSES and np.all(last3 < frozen[0]):
-                phase, episode = "D/E down", None
-            elif val <= c <= vah:
-                if episode is None:
-                    episode = int(k)
-                    before = k - WY_PHASE_A
-                    has_a = bool(before >= 0 and abs(c - float(fives.c[before])) >= WY_LEG * width)
-                age = int(k) - episode
-                lows = fives.low[max(0, k - 2) : k + 1]
-                highs = fives.h[max(0, k - 2) : k + 1]
-                below = bool(np.any(lows < val - WY_BEYOND * width))
-                above = bool(np.any(highs > vah + WY_BEYOND * width))
-                if age >= WY_PHASE_A and below != above:
-                    phase, event = "C", "spring" if below else "upthrust"
-                elif age < WY_PHASE_A and has_a:
-                    phase = "A"
-                else:
-                    phase = "B"
-            else:
-                phase = "outside"
-            phases[k] = phase
-            states[end] = WyState(
-                phase, event, val, vah, poc, None if episode is None else int(k) - episode
-            )
-    breaks: list[tuple[str, bool]] = []
     n = len(fives.end)
+    boxes: list[tuple[float, float] | None] = [None] * n
+    phases: list[str] = [wy.NONE] * n
+    usable = set()
+    for d in np.unique(day_of):
+        a = int(d) * 86400
+        if int(np.searchsorted(t30, a + 86400)) - int(np.searchsorted(t30, a)) >= 10:
+            usable.add(int(d))
+    lab = wy.Labeller()
+    nxt = 0
+    for k in range(n):
+        end, d = int(fives.end[k]), int(day_of[k])
+        c, h, lo = float(fives.c[k]), float(fives.h[k]), float(fives.low[k])
+        if d not in usable:
+            lab.skip(c, h, lo)
+            continue
+        a = d * 86400
+        nxt = max(nxt, int(np.searchsorted(t30, a)))
+        while nxt < len(t30) and t30[nxt] < a + 86400 and t30[nxt] + 30 <= end:
+            lab.bar(int(t30[nxt]), float(bars.h[nxt]), float(bars.low[nxt]), float(bars.c[nxt]),
+                    float(bars.v[nxt]))  # fmt: skip
+            nxt += 1
+        st = lab.close(end, c, h, lo)
+        states[end] = st
+        phases[k] = st.phase
+        if st.val is not None and st.vah is not None:
+            boxes[k] = (st.val, st.vah)
+    breaks: list[tuple[str, bool]] = []
     for k in range(1, n - WY_FALSE_AFTER):
         box = boxes[k - 1]
-        if phases[k - 1] not in ("A", "B") or box is None:
+        if phases[k - 1] not in (wy.A, wy.B) or box is None:
             continue
         if fives.end[k + WY_FALSE_AFTER] - fives.end[k] != WY_FALSE_AFTER * 300:
             continue

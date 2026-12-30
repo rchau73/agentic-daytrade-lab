@@ -1,7 +1,7 @@
 // A day of `GET /api/shadow` (#179) around the browser tests' made-up candles (98,560–98,640 on
 // 2026-12-18): a support defended and entered (its shadow trade closed at +1.50 R), a
 // resistance skipped, a support still new. Shaped as `monitor/shadow.py` answers.
-import type { ShadowDay, ShadowSignalData, ShadowTradeData } from "../schema";
+import type { ShadowDay, ShadowDecisionData, ShadowSignalData, ShadowTradeData } from "../schema";
 
 const at = (hhmm: string) => `2026-12-18T${hhmm}:00.000Z`;
 
@@ -67,6 +67,11 @@ export function shadowTrade(over: Partial<ShadowTradeData> = {}): ShadowTradeDat
     first_exit_at: null,
     first_exit_fill: null,
     break_even_at: null,
+    regime: null,
+    sigma_level: null,
+    sigma_band: null,
+    wyckoff_phase: null,
+    decision_reason: null,
     ...over,
   };
 }
@@ -93,6 +98,7 @@ export const SHADOW_DAY: ShadowDay = {
     shadowSignal({ id: "s-3", time: at("13:55"), status: "new", level: 98_580, score: 61, test_times: [at("13:45")] }),
   ],
   trades: [shadowTrade()],
+  decisions: [],
   as_of: at("14:00"),
   touch_pct: 0.03,
   delta_turn_seconds: 10,
@@ -137,4 +143,31 @@ export function sweepSignal(over: Partial<ShadowSignalData> = {}): ShadowSignalD
     target: null,
     ...over,
   });
+}
+
+/** A direction shadow's decision (PRD v3.48) at the 13:20 close: the put range holds −1σ, negative
+ * gamma blocks the live buy, "σ defence" buys. */
+export function directionDecision(over: Partial<ShadowDecisionData> = {}): ShadowDecisionData {
+  return {
+    time: at("13:20"),
+    setup: "sigma defence",
+    side: "buy",
+    verdict: "enter",
+    reason: "Put 1 (98,500) within 0.20 width of -1σ 98,480.0 (under 0.5 width): the wall's defence, buy",
+    opens: "SD-5992000",
+    live_action: "nothing",
+    live_rule: null,
+    live_reason: "negative gamma: no buys at Put 1 (98,500)",
+    live_trade: null,
+    live_blocked: null,
+    regime: "negative",
+    sigma_level: "-1σ",
+    sigma_widths: 0.2,
+    sigma_bp: 4.6,
+    sigma_band: "under 0.5 width",
+    sigma_missing: null,
+    wyckoff_phase: "B",
+    wyckoff_event: null,
+    ...over,
+  };
 }

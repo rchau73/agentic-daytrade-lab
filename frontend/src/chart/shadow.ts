@@ -11,11 +11,22 @@
 //   its stops are dashed lines labelled "Shadow stop". A pullback slice (#222), a hypothetical
 //   slice added to the live trade, is drawn the same way, its entry labelled "Shadow PB"; the flow
 //   exits on the live trade (#248) too, labelled "Shadow FX", their exits "Shadow trailed target",
-//   "Shadow reversal exit"...
+//   "Shadow reversal exit"...; the direction shadows (PRD v3.48) "Shadow σD" and "Shadow PA".
 // Each level and mark carries its tooltip (the detector's reason, the hypothetical order).
 import type { ShadowDay, ShadowSignalData, ShadowSignalStatus, ShadowTradeData } from "../schema";
 import { toTime } from "../lib/messages";
-import { entryText, exitSide, exitText, isEdgeExit, isFlowExit, isPullback, levelBadge, levelTooltip } from "../lib/shadow";
+import {
+  entryText,
+  exitSide,
+  exitText,
+  isEdgeExit,
+  isFlowExit,
+  isPhaseA,
+  isPullback,
+  isSigmaDefence,
+  levelBadge,
+  levelTooltip,
+} from "../lib/shadow";
 import { barTime } from "./trades";
 import type { Dash } from "./levels";
 
@@ -121,7 +132,7 @@ function marks(t: ShadowTradeData, step: number, lastBar: number | null): Shadow
       time: barTime(t.entry_time, step, lastBar),
       price: t.entry,
       shape: buy ? "arrowUp" : "arrowDown",
-      text: isPullback(t) ? "Shadow PB" : isFlowExit(t) ? "Shadow FX" : isEdgeExit(t) ? "Shadow EF" : "Shadow E",
+      text: entryLabel(t),
       tooltip: entryText(t),
     },
   ];
@@ -137,6 +148,17 @@ function marks(t: ShadowTradeData, step: number, lastBar: number | null): Shadow
     }),
   );
   return out;
+}
+
+/** The entry's label: "Shadow E" (a defended level), "Shadow PB", "Shadow FX", "Shadow EF", and
+ * the direction shadows (PRD v3.48) "Shadow σD" (σ defence) and "Shadow PA" (phase A). */
+export function entryLabel(t: ShadowTradeData): string {
+  if (isPullback(t)) return "Shadow PB";
+  if (isFlowExit(t)) return "Shadow FX";
+  if (isEdgeExit(t)) return "Shadow EF";
+  if (isSigmaDefence(t)) return "Shadow σD";
+  if (isPhaseA(t)) return "Shadow PA";
+  return "Shadow E";
 }
 
 /** The initial stop from the entry; a moved stop (break-even, trail) from the last exit, both to

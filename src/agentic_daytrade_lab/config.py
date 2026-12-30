@@ -179,3 +179,7 @@ class Settings(BaseSettings):
     # The range edge as the first target of the continuation pullbacks, in shadow (PRD v3.43,
     # decision 2026-12-28): journaled beside the live trade, never an order. False: not run.
     edge_exit_shadow: bool = True
+    # The direction shadows "sigma defence" and "phase A" (PRD v3.48, decision 2026-12-30):
+    # journaled beside each live decision, never an order. False: not run (the sigma distance and
+    # the Wyckoff phase are still recorded with every decision).
+    direction_shadows: bool = True
