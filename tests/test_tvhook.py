@@ -110,5 +110,7 @@ def test_the_nasdaq_futures_alert_is_accepted_with_or_without_volume() -> None:
     bar = parse_alert(nq, TOKEN, NOW)
     assert isinstance(bar, TvBar) and (bar.symbol, bar.volume) == ("NQ1", 3_210.0)
     assert isinstance(parse_alert(dict(nq, v=None), TOKEN, NOW), TvBar)  # volume optional
+    delayed = parse_alert(dict(nq, symbol="CME_MINI_DL:NQ1!"), TOKEN, NOW)  # no CME real-time plan
+    assert isinstance(delayed, TvBar) and delayed.symbol == "NQ1"
     other = parse_alert(dict(nq, symbol="CME_MINI:ES1!"), TOKEN, NOW)
     assert isinstance(other, Refused) and "not accepted" in other.reason
