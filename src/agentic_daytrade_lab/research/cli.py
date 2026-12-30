@@ -73,6 +73,8 @@
         [--report-only]          # study 3: what tells the direction? (the owner, 2026-12-30)
     adl-research sigma-calibration [--sigma-dir /tmp/adl-sigma-cal/sigma/BTC] [--no-dvol-fetch]
                                  # is sigma calibrated by day type? (the owner, 2026-12-30)
+    adl-research range-width [--first 2026-10-07 --last 2026-12-19] [--variant N25] \
+        [--report-only]          # E5 M2: the wall ranges' width, a grid (the owner, 2026-12-30)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -130,6 +132,7 @@ from agentic_daytrade_lab.research import (
     open_ranges,
     playbook_study,
     pullback_slices,
+    range_width,
     sigma_calibration,
     stable_walls_study,
     sweep_reclaim,
@@ -825,6 +828,21 @@ def _parser() -> argparse.ArgumentParser:
                     help="no DVOL after the store's last hour (Deribit public API)")  # fmt: skip
     sc.add_argument("--report", type=Path, default=Path("docs/research/sigma-calibration.md"))
     sc.add_argument("--no-report", action="store_true", help="print only, write no report")
+    rw = sub.add_parser(
+        "range-width",
+        help="E5 M2: the wall ranges' width per day type, a grid of full replays (2026-12-30)",
+    )
+    rw.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    rw.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    rw.add_argument("--variant", action="append", choices=tuple(range_width.BY_ID),
+                    help="repeat to replay some (default: every one not cached)")  # fmt: skip
+    rw.add_argument("--cache", type=Path, default=None,
+                    help="the cached runs (default: <root>/range-width/)")  # fmt: skip
+    rw.add_argument("--live-rows", type=Path, default=None,
+                    help="study 3's live rows (default: <root>/direction-filters/)")  # fmt: skip
+    rw.add_argument("--report", type=Path, default=Path("docs/research/range-width.md"))
+    rw.add_argument("--no-report", action="store_true", help="print only, write no report")
+    rw.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1287,6 +1305,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report_only=args.report_only,
                 live=not args.no_live,
                 url=args.live_url,
+            )
+        except stable_walls_study.TooBusy as e:
+            print(f"{e}: run it again later")
+            return 3
+    if args.command == "range-width":
+        try:
+            return range_width.study(
+                store,
+                args.first,
+                args.last,
+                None if args.no_report else args.report,
+                args.cache or store.root / range_width.KEY,
+                args.live_rows or store.root / direction_filters.KEY / "rows-live.parquet",
+                args.variant,
+                args.report_only,
             )
         except stable_walls_study.TooBusy as e:
             print(f"{e}: run it again later")

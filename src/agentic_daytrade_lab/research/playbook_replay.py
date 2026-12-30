@@ -172,7 +172,7 @@ The replay only plays the exchange and the clock. **Its assumptions** (each in t
 
 import bisect
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, Protocol
@@ -184,6 +184,7 @@ from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.gexlevels import NEGATIVE
 from agentic_daytrade_lab.data.indicators import IndicatorSet, atr, indicator_set
+from agentic_daytrade_lab.data.wall_range import DEFAULT_RANGE_RULE, RangeSettings
 from agentic_daytrade_lab.data.walls import WallRow
 from agentic_daytrade_lab.research import exits_v3_23
 from agentic_daytrade_lab.research.entry_features import (
@@ -885,7 +886,10 @@ class HourlyWalls:
 
 class RepricedWalls:
     """The walls recomputed at each 5-minute close from the last snapshot's chain at the price
-    known then (`walls_history.reprice`), in the bars' terms; between closes, the last one."""
+    known then (`walls_history.reprice`), in the bars' terms; between closes, the last one.
+
+    `rules` (research, the range-width study): the range rule of each UTC day (its half-widths
+    by day type); None: the bot's defaults (`DEFAULT_RANGE_RULE`, PRD E4 §1)."""
 
     name = "repriced at each 5-minute close"
 
@@ -895,6 +899,7 @@ class RepricedWalls:
         series: "Series",
         spot_days: set[int],
         max_age: timedelta,
+        rules: Callable[[date], RangeSettings] | None = None,
     ) -> None:
         self.chains = sorted(chains, key=lambda c: c.time)
         self.times = [c.time for c in self.chains]
@@ -904,6 +909,7 @@ class RepricedWalls:
         self.max_age = max_age
         self.current: tuple[WallRow | None, bool] = (None, False)
         self.at_k = -1
+        self.rules = rules
 
     def reset(self) -> None:
         self.current = (None, False)
@@ -931,7 +937,8 @@ class RepricedWalls:
         if basis is None:
             self.current = (None, False)
             return self.current
-        row = reprice(chain, now, close + basis)
+        rule = DEFAULT_RANGE_RULE if self.rules is None else self.rules(now.astimezone(UTC).date())
+        row = reprice(chain, now, close + basis, rule=rule)
         if (int(now.timestamp()) - 1) // DAY in self.spot_days:
             row = shifted(row, -basis)
         fresh = row.reason is None and now - chain.time <= self.max_age
