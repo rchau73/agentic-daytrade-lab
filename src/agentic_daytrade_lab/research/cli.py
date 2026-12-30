@@ -62,6 +62,8 @@
         [--report-only]   # the first exit at the range's edge or a VWAP band (2026-12-28)
     adl-research entry-places [--first 2026-10-07 --last 2026-12-19] [--report-only]
                                  # where to enter inside the range (the owner, 2026-12-29)
+    adl-research entry-triggers [--first 2026-10-07 --last 2026-12-19] [--report-only]
+                                 # deeper arming, then a 30 s hammer/breakout (2026-12-30)
     adl-research market-open [--first 2026-05-20 --last 2026-12-19] [--source perp] \
         [--stop-bp 30] [--blackout 10] [--no-replay] [--report-only]
                                  # #374: shake-outs around the Tokyo, Europe and US opens
@@ -69,6 +71,8 @@
                                  # were look-to-buy and look-to-sell right? (2026-12-29)
     adl-research direction-filters [--first 2026-10-07 --last 2026-12-19] [--no-live] \
         [--report-only]          # study 3: what tells the direction? (the owner, 2026-12-30)
+    adl-research sigma-calibration [--sigma-dir /tmp/adl-sigma-cal/sigma/BTC] [--no-dvol-fetch]
+                                 # is sigma calibrated by day type? (the owner, 2026-12-30)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -108,6 +112,7 @@ from agentic_daytrade_lab.research import (
     direction,
     direction_filters,
     entry_places,
+    entry_triggers,
     exit_merge,
     exits_beyond_range,
     exits_per_slice,
@@ -125,6 +130,7 @@ from agentic_daytrade_lab.research import (
     open_ranges,
     playbook_study,
     pullback_slices,
+    sigma_calibration,
     stable_walls_study,
     sweep_reclaim,
     vol_stops,
@@ -707,6 +713,21 @@ def _parser() -> argparse.ArgumentParser:
     ep.add_argument("--report", type=Path, default=Path("docs/research/entry-places.md"))
     ep.add_argument("--no-report", action="store_true", help="print only, write no report")
     ep.add_argument("--report-only", action="store_true", help="from the cache, no replay")
+    et = sub.add_parser(
+        "entry-triggers",
+        help="arm deeper in the range, then trigger slices on 30 s hammers/breakouts (2026-12-30)",
+    )
+    et.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    et.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    et.add_argument("--live-first", type=date.fromisoformat, default=entry_triggers.LIVE_FIRST,
+                    help="the live slices' first day (the monitor's journal)")  # fmt: skip
+    et.add_argument("--live-last", type=date.fromisoformat, default=None,
+                    help="the live slices' last day (default: today)")  # fmt: skip
+    et.add_argument("--cache", type=Path, default=None,
+                    help="the cached run (default: <root>/entry-triggers/)")  # fmt: skip
+    et.add_argument("--report", type=Path, default=Path("docs/research/entry-triggers.md"))
+    et.add_argument("--no-report", action="store_true", help="print only, write no report")
+    et.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mo = sub.add_parser(
         "market-open",
         help="#374: shake-outs around the Tokyo, Europe and US opens, and an entry blackout",
@@ -790,6 +811,20 @@ def _parser() -> argparse.ArgumentParser:
     df.add_argument("--report", type=Path, default=Path("docs/research/direction-filters.md"))
     df.add_argument("--no-report", action="store_true", help="print only, write no report")
     df.add_argument("--report-only", action="store_true", help="from the cached rows")
+    sc = sub.add_parser(
+        "sigma-calibration",
+        help="2026-12-30: the daily sigma against what BTC realised, by day type; B3 recalibrated",
+    )
+    sc.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    sc.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    sc.add_argument("--sigma-dir", type=Path, default=sigma_calibration.SIGMA_COPY,
+                    help="a read-only copy of data/sigma/BTC (`docker cp`)")  # fmt: skip
+    sc.add_argument("--filters-cache", type=Path, default=None,
+                    help="study 3's rows (default: <root>/direction-filters/)")  # fmt: skip
+    sc.add_argument("--no-dvol-fetch", action="store_true",
+                    help="no DVOL after the store's last hour (Deribit public API)")  # fmt: skip
+    sc.add_argument("--report", type=Path, default=Path("docs/research/sigma-calibration.md"))
+    sc.add_argument("--no-report", action="store_true", help="print only, write no report")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1195,6 +1230,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             live_first=args.live_first,
             live_last=args.live_last,
         )
+    if args.command == "entry-triggers":
+        return entry_triggers.study(
+            store,
+            args.first,
+            args.last,
+            None if args.no_report else args.report,
+            args.cache or store.root / entry_triggers.KEY,
+            args.report_only,
+            live_first=args.live_first,
+            live_last=args.live_last,
+        )
     if args.command == "market-open":
         try:
             return market_open.study(
@@ -1241,6 +1287,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 report_only=args.report_only,
                 live=not args.no_live,
                 url=args.live_url,
+            )
+        except stable_walls_study.TooBusy as e:
+            print(f"{e}: run it again later")
+            return 3
+    if args.command == "sigma-calibration":
+        cache = args.filters_cache or store.root / direction_filters.KEY
+        try:
+            return sigma_calibration.study(
+                store,
+                None if args.no_report else args.report,
+                cache,
+                cache / "live",
+                sigma_dir=args.sigma_dir,
+                first=args.first,
+                last=args.last,
+                extend=not args.no_dvol_fetch,
             )
         except stable_walls_study.TooBusy as e:
             print(f"{e}: run it again later")
