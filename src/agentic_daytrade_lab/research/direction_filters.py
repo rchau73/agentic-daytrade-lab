@@ -1806,7 +1806,8 @@ def _boot_p(by: Mapping[str, list[int]], days: Sequence[str], idx: np.ndarray) -
     r = arr[idx, 0].sum(axis=1)
     t = r + arr[idx, 1].sum(axis=1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(t > 0, r / np.maximum(t, 1), np.nan)
+        p: np.ndarray = np.where(t > 0, r / np.maximum(t, 1), np.nan)
+    return p
 
 
 def evaluate(
