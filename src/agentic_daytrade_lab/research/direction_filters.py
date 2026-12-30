@@ -81,11 +81,13 @@ decision would be look-ahead, so it is not used.
 candles' volume since 00:00 UTC spread evenly over each high-low, bins of `volume_profile.
 bin_width`, 70 % around the POC, as `data/volume_profile.py`), rebuilt at each 5-minute close
 from the candles closed by then, from 01:00 UTC (12 candles). At each close:
-- **D/E** (markup or markdown): the last 3 closes all above the value area's high (below its
-  low); the range episode ends.
+- **D/E** (markup or markdown): the last 3 closes all above the high (below the low) of the
+  value area as it stood at the close before the first of them (the day's profile follows a
+  trend, so the box is frozen there); the range episode ends.
 - Inside the box: an episode starts at the first close inside after a D/E or the day's first
   box. **A** (stopping action): the first 12 closes (1 h) of an episode that began after a trend
-  leg (the close moved at least one box width in the 12 closes before the episode began).
+  leg (the close moved at least half the box's width in the 12 closes before the episode
+  began).
   **C** (spring / upthrust): from 12 closes into the episode, a close inside after one of the
   last 3 candles traded more than 0.1 box width below the low (a spring) or above the high (an
   upthrust), not both. **B**: the rest of the episode.
@@ -176,6 +178,7 @@ WY_BOX_MIN = 12
 WY_PHASE_A = 12
 WY_BEYOND = 0.1
 WY_TREND_CLOSES = 3
+WY_LEG = 0.5
 WY_FALSE_AFTER = 3
 CHOP_WAIT = 3
 LOAD = 6.0
@@ -505,15 +508,16 @@ def wyckoff(bars: Bars, fives: Fives) -> tuple[dict[int, WyState], list[tuple[st
             c = float(fives.c[k])
             last3 = fives.c[max(0, k - WY_TREND_CLOSES + 1) : k + 1]
             event = None
-            if len(last3) == WY_TREND_CLOSES and np.all(last3 > vah):
+            frozen = boxes[k - WY_TREND_CLOSES] if k >= WY_TREND_CLOSES else None
+            if frozen is not None and len(last3) == WY_TREND_CLOSES and np.all(last3 > frozen[1]):
                 phase, episode = "D/E up", None
-            elif len(last3) == WY_TREND_CLOSES and np.all(last3 < val):
+            elif frozen is not None and len(last3) == WY_TREND_CLOSES and np.all(last3 < frozen[0]):
                 phase, episode = "D/E down", None
             elif val <= c <= vah:
                 if episode is None:
                     episode = int(k)
                     before = k - WY_PHASE_A
-                    has_a = bool(before >= 0 and abs(c - float(fives.c[before])) >= width)
+                    has_a = bool(before >= 0 and abs(c - float(fives.c[before])) >= WY_LEG * width)
                 age = int(k) - episode
                 lows = fives.low[max(0, k - 2) : k + 1]
                 highs = fives.h[max(0, k - 2) : k + 1]
