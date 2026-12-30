@@ -35,4 +35,4 @@ TradingView has all five at 5 minutes, and the owner pays for its data. It has *
 
 - **This machine receives traffic from the internet,** on one route behind a token. A leaked token lets someone write fake bars: never orders, never the bot. The monitor marks a bar's source, and the token is rotated in `.env` and in the alerts.
 - **No history before the alerts start.** The cross-asset study counts its weeks from the first day of bars.
-- **The owner sets up 7 alerts in TradingView** (`docs/operations/tradingview-webhook.md`). An alert TradingView stops (the plan's alert limit, an expiry) shows as a stale pane, not as a flat line.
+- **The owner sets up 8 alerts in TradingView** (the Nasdaq 100 futures added 2026-12-30) (`docs/operations/tradingview-webhook.md`). An alert TradingView stops (the plan's alert limit, an expiry) shows as a stale pane, not as a flat line.

@@ -1,6 +1,6 @@
 # TradingView alerts: the 5-minute macro bars (ADR 0010)
 
-Seven alerts in your TradingView account send one bar each at every 5-minute close: US 2, 5 and 10-year yields, VIX, the DXY, and the volume of the two largest spot BTC ETFs, IBIT (BlackRock) and FBTC (Fidelity). A Cloudflare tunnel gives the receiver on this machine an HTTPS address. Your setup takes about 20 minutes; the steps that hold secrets are yours alone.
+Eight alerts in your TradingView account send one bar each at every 5-minute close: US 2, 5 and 10-year yields, VIX, the DXY, the Nasdaq 100 futures (NQ1!), and the volume of the two largest spot BTC ETFs, IBIT (BlackRock) and FBTC (Fidelity). A Cloudflare tunnel gives the receiver on this machine an HTTPS address. Your setup takes about 20 minutes; the steps that hold secrets are yours alone.
 
 ## 1. The shared token (secret: yours only)
 
@@ -38,9 +38,9 @@ if barstate.isconfirmed and timeframe.period == "5"
     alert(msg, alert.freq_once_per_bar_close)
 ```
 
-## 4. The seven alerts
+## 4. The eight alerts
 
-For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX`, `TVC:DXY`, `NASDAQ:IBIT` and `FBTC` (Cboe):
+For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX`, `TVC:DXY`, `CME_MINI:NQ1!`, `NASDAQ:IBIT` and `FBTC` (Cboe):
 
 1. Open a chart of the symbol at **5 minutes** and add the indicator. In its settings, paste the token.
 2. Create an alert:
@@ -49,9 +49,9 @@ For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX`, `TVC:DXY`, `NASDAQ
    - **Notifications:** Webhook URL `https://adl-tv.<your domain>/tv`, and nothing else checked.
 3. Check: within 5 minutes during market hours, `scripts/deploy.sh logs tvhook` shows `bar stored: US10Y …`.
 
-For IBIT and FBTC, keep the chart on the **regular session** (not extended hours): the bars are then the 11:30–18:00 BRT session. Seven alerts fit every paid plan's alert limit.
+For IBIT and FBTC, keep the chart on the **regular session** (not extended hours): the bars are then the 11:30–18:00 BRT session. Eight alerts fit every paid plan's alert limit.
 
-The yields and the DXY trade almost 24 hours on weekdays. VIX, IBIT and FBTC trade in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
+The yields, the DXY and NQ1! trade almost 24 hours on weekdays. VIX, IBIT and FBTC trade in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
 
 **On the monitor** (#350, the macro panes under the 5 min chart): nothing to switch on. A pane reads `tv/<SYMBOL>/` at each poll (once a minute), so its bars appear by themselves once its alert sends the first one. Until then the yields and ETF panes say "waiting for TradingView alerts", VIX shows UVXY labelled "UVXY (VIX proxy)", and DXY shows the synthetic DXY labelled "synthetic". Once alerts arrive, the real DXY and VIX replace their fallbacks while they are fresh; after 15 minutes without a bar in open hours, the pane goes back to the fallback.
 
@@ -60,8 +60,8 @@ The yields and the DXY trade almost 24 hours on weekdays. VIX, IBIT and FBTC tra
 | You see | Why | What to do |
 |---|---|---|
 | `alert refused: bad token` | The token in the indicator and in `.env` differ | Paste the same token in both; restart with `start-tvhook` |
-| `symbol not accepted` | Not one of the five symbols, or another exchange prefix | Use the symbols above |
+| `symbol not accepted` | Not one of the symbols above, or another exchange prefix | Use the symbols above |
 | `interval '1', not 5 minutes` | The chart was not at 5 minutes when the alert was made | Recreate the alert on a 5-minute chart |
 | Nothing in the logs | The tunnel or the alert is down | Check `status` and the alert's log in TradingView |
 
-**To rotate the token** (if it leaks): put a new one in `.env`, restart with `scripts/deploy.sh start-tvhook`, and paste the new token in each of the 7 alerts' indicators.
+**To rotate the token** (if it leaks): put a new one in `.env`, restart with `scripts/deploy.sh start-tvhook`, and paste the new token in each of the 8 alerts' indicators.
