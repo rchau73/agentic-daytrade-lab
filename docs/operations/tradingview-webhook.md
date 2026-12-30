@@ -49,7 +49,7 @@ For each of `TVC:US02Y`, `TVC:US05Y`, `TVC:US10Y`, `TVC:VIX`, `TVC:DXY`, `CME_MI
    - **Notifications:** Webhook URL `https://adl-tv.<your domain>/tv`, and nothing else checked.
 3. Check: within 5 minutes during market hours, `scripts/deploy.sh logs tvhook` shows `bar stored: US10Y …`.
 
-For IBIT and FBTC, keep the chart on the **regular session** (not extended hours): the bars are then the 11:30–18:00 BRT session. Eight alerts fit every paid plan's alert limit.
+For IBIT and FBTC, keep the chart on the **regular session** (not extended hours): the bars are then the 11:30–18:00 BRT session. Eight alerts fit every paid plan's alert limit. Without a CME real-time data subscription, TradingView sends NQ1! as `CME_MINI_DL:NQ1!`, 10 minutes late; it is accepted and stored as NQ1.
 
 The yields, the DXY and NQ1! trade almost 24 hours on weekdays. VIX, IBIT and FBTC trade in US hours. Outside them TradingView sends nothing, and the pane shows the market as closed.
 

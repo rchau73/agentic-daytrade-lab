@@ -56,6 +56,9 @@ SYMBOLS: Mapping[str, str] = {
     # The Nasdaq 100 futures, front month (the owner, 2026-12-30): the Nasdaq's 5-minute trend
     # for the direction study (#424's follow-up, insight 6.2). Nearly 24 h on weekdays.
     "CME_MINI:NQ1!": "NQ1",
+    # The same contract on a plan without CME real-time data: TradingView names the delayed feed
+    # (10 minutes behind) CME_MINI_DL. Its bars are the same bars, sent late (2026-12-30).
+    "CME_MINI_DL:NQ1!": "NQ1",
 }
 """The TradingView symbol an alert names -> the name it is stored under."""
 NEEDS_VOLUME = frozenset({"IBIT", "FBTC"})
