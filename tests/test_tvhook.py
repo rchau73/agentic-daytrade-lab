@@ -102,3 +102,13 @@ def test_a_short_token_does_not_start(tmp_path: Path, monkeypatch: pytest.Monkey
         tvhook.make_app(TvStore(tmp_path), "short")
     monkeypatch.setenv(tvhook.TOKEN_ENV, "short")
     assert tvhook.main(["--root", str(tmp_path)]) == 2
+
+
+def test_the_nasdaq_futures_alert_is_accepted_with_or_without_volume() -> None:
+    # The owner, 2026-12-30: CME_MINI:NQ1! for the Nasdaq's 5-minute trend (insight 6.2)
+    nq = alert(symbol="CME_MINI:NQ1!", o=21_450.25, h=21_462.0, l=21_441.5, c=21_455.75, v=3_210)
+    bar = parse_alert(nq, TOKEN, NOW)
+    assert isinstance(bar, TvBar) and (bar.symbol, bar.volume) == ("NQ1", 3_210.0)
+    assert isinstance(parse_alert(dict(nq, v=None), TOKEN, NOW), TvBar)  # volume optional
+    other = parse_alert(dict(nq, symbol="CME_MINI:ES1!"), TOKEN, NOW)
+    assert isinstance(other, Refused) and "not accepted" in other.reason

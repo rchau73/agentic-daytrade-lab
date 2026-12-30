@@ -13,9 +13,12 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.bench import (
     FREE_OPTIONS,
+    GUIDES_NOTE,
     Bench,
     Row,
     Task,
@@ -24,7 +27,7 @@ from agentic_daytrade_lab.orchestrator.bench import (
     resolve,
     results_table,
 )
-from agentic_daytrade_lab.orchestrator.board import Board, Card
+from agentic_daytrade_lab.orchestrator.board import Board, Card, run
 from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
@@ -34,6 +37,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     Premium,
     aider_tokens,
     allowed_tools,
+    changed_files,
     claude_report,
     premium_for,
 )
@@ -382,8 +386,8 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     assert len(shell.ran("git", "worktree", "remove")) == 4
 
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
-    assert "| claude-code | 2 | 2/2 (100%) | 1/2 | 1.0 | 2,000 |" in table
+    assert "| aider-groq | checklist | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
+    assert "| claude-code | checklist | 2 | 2/2 (100%) | 1/2 | 1.0 | 2,000 |" in table
     lines = (tmp_path / "runs.jsonl").read_text().splitlines()
     assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-groq"
 
@@ -391,7 +395,8 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     more = {"aider-ollama": coder_for("aider-ollama", s, shell, Path("/aider"), Path("/c"))}
     bench.run(tasks[:1], more)
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | 2 |" in table and "| aider-ollama | 1 | 1/1 (100%) |" in table
+    assert "| aider-groq | checklist | 2 |" in table
+    assert "| aider-ollama | checklist | 1 | 1/1 (100%) |" in table
 
 
 def test_the_benchmark_runs_claude_code_only_when_named(tmp_path, monkeypatch, capsys):
@@ -422,7 +427,7 @@ def test_skip_done_leaves_out_the_pairs_already_in_runs_jsonl(tmp_path):
     }
     bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
     bench.run(tasks[:1], {"aider-gemini": coders["aider-gemini"]})
-    assert done_pairs(tmp_path / "runs.jsonl") == {(20, "aider-gemini")}
+    assert done_pairs(tmp_path / "runs.jsonl") == {(20, "aider-gemini", "checklist")}
 
     rows = bench.run(tasks, coders, done_pairs(tmp_path / "runs.jsonl"))
     assert [(r.issue, r.option) for r in rows] == [
@@ -440,7 +445,7 @@ def test_skip_done_with_nothing_left_resolves_nothing(tmp_path, monkeypatch, cap
     monkeypatch.chdir(tmp_path)
     out = tmp_path / ".adl" / "bench"
     out.mkdir(parents=True)
-    row = Row(20, "aider-gemini", "aider x", True, None, 1, 0, 1.0)
+    row = Row(20, "aider-gemini", "aider x", True, None, 1, 0, 1.0, guides="agents")
     (out / "runs.jsonl").write_text(json.dumps(asdict(row)) + "\n")
     shell = BenchShell()
     argv = ["--issue", "20", "--option", "aider-gemini", "--skip-done", "--out", str(out)]
@@ -458,6 +463,104 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
     Bench(repo, Path("/py"), shell, tmp_path / "out").run([task], {"aider-gemini": coder})
     worktree = [c[2] for c in shell.ran("git", "worktree")]
     assert worktree == ["remove", "add", "remove"]  # the leftover first, then a clean run
+
+
+# --- #425: the guidelines in the benchmark ------------------------------------------------------
+
+
+def test_guides_agents_commits_agents_md_and_names_it_to_the_coder(tmp_path):
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
+    [row] = bench.run([task], {"aider-groq": coder})
+
+    assert row.guides == "agents"
+    order = [" ".join(c) for c, _, _ in shell.calls]
+    checkout = order.index("git checkout c0ffee -- AGENTS.md")
+    commit = next(i for i, c in enumerate(order) if " commit " in c)
+    aider = next(i for i, c in enumerate(order) if c.startswith("/aider"))
+    assert checkout < commit < aider  # committed before the coder starts
+    [command] = shell.ran("/aider", "--model")
+    assert command[command.index("--read") + 1] == "AGENTS.md"
+    assert GUIDES_NOTE in command[command.index("--message") + 1]
+
+
+def test_guides_checklist_adds_nothing(tmp_path):
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"))
+    [row] = Bench(Path("/r/main"), Path("/py"), shell, tmp_path).run([task], {"aider-groq": coder})
+    assert row.guides == "checklist"
+    assert not shell.ran("git", "checkout", "AGENTS.md") and not shell.ran("--read")
+    [command] = shell.ran("/aider", "--model")
+    assert GUIDES_NOTE not in command[command.index("--message") + 1]
+
+
+def test_unknown_guides_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="unknown guides"):
+        Bench(Path("/r"), Path("/py"), BenchShell(), tmp_path, "everything")
+
+
+def git(cwd: Path, *args: str) -> str:
+    return run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", *args], cwd=cwd)
+
+
+def test_committed_guides_are_not_the_coders_change(tmp_path):
+    """A real git repository: AGENTS.md from a later commit lands in an old worktree, committed."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "a.py").write_text("x = 1\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base: no AGENTS.md yet")
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "AGENTS.md").write_text("# rules\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "the guidelines")
+    today = git(repo, "rev-parse", "HEAD").strip()
+    tree = tmp_path / "tree"
+    git(repo, "worktree", "add", "-q", "--detach", str(tree), base)
+
+    Bench(repo, Path("/py"), run, tmp_path / "out", "agents", today).add_guides(tree)
+
+    assert (tree / "AGENTS.md").read_text() == "# rules\n"
+    assert changed_files(run, tree) == []  # only the guides: still "no file changed"
+    (tree / "a.py").write_text("x = 2\n")
+    assert changed_files(run, tree) == ["a.py"]
+    # Again on a base that already has the same AGENTS.md: an empty commit, not an error.
+    tree2 = tmp_path / "tree2"
+    git(repo, "worktree", "add", "-q", "--detach", str(tree2), today)
+    Bench(repo, Path("/py"), run, tmp_path / "out", "agents", today).add_guides(tree2)
+
+
+def test_round_one_rows_read_as_none_and_sit_beside_round_two(tmp_path):
+    old = {
+        k: v for k, v in asdict(Row(20, "aider-groq", "aider x", False, None, 1, 0, 6.0)).items()
+    }
+    del old["guides"]  # runs.jsonl as written on 18 Dec 2026, before #425
+    (tmp_path / "runs.jsonl").write_text(json.dumps(old) + "\n")
+    assert done_pairs(tmp_path / "runs.jsonl") == {(20, "aider-groq", "none")}
+
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
+    rows = bench.run([task], {"aider-groq": coder}, done_pairs(tmp_path / "runs.jsonl"))
+    assert len(rows) == 1  # round 1's row does not skip the run with the guidelines
+
+    table = (tmp_path / "results.md").read_text()
+    assert "| aider-groq | none | 1 | 0/1 (0%) |" in table
+    assert "| aider-groq | agents | 1 | 1/1 (100%) |" in table
+    assert "| #20 | aider-groq | none | `aider x` | no |" in table
+
+
+def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    bench.main(["--issue", "20", "--dry-run"], sh=BenchShell())
+    assert "guides: agents" in capsys.readouterr().out
 
 
 # --- the engineering checklist in the brief ----------------------------------------------------
