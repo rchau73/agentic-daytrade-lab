@@ -994,12 +994,17 @@ def render(
             side["variants"][v.vid]["paired_in"] = _finite(asdict(pin))
             side["variants"][v.vid]["verdict"] = verdict_
     leads = [v for v in side["leading"].values() if v and v != "BASE"]
-    vids = ["BASE", *dict.fromkeys(leads)]
+    better = [
+        k
+        for k, x in side["variants"].items()
+        if str(x.get("verdict", "")).startswith(("ITER", "CHAL"))
+    ]
+    vids = ["BASE", *dict.fromkeys([*leads, *better])]
     for sample in HALVES:
         lines += [
             "",
             f"#### Splits, every day, {'in sample' if sample == 'in' else 'out of sample'}: "
-            "BASE and the in-sample picks",
+            "BASE, the in-sample picks and the variants not rejected",
             *split_lines(results, vids, sample, None),
         ]
     sig = next((r.sigma_missing for k, r in results.items() if BY_ID[k].k is not None), None)
@@ -1031,7 +1036,9 @@ def render(
             "cannot show.",
             "",
             f"The half-widths the live rows used (decisions): {used}. The bot's runtime widths "
-            "(`settings/wall_ranges.json`) were not the PRD's 0.10 / 0.20 / 0.30 % on these days.",
+            "(`settings/wall_ranges.json`) were not the PRD's 0.10 / 0.20 / 0.30 % on these days. "
+            "The K rows use study 3's live sigma, the DVOL proxy (wider than the backtest's 0DTE "
+            "sigma; a day without it keeps today's widths): not comparable with the backtest's K.",
             "",
             *tab,
         ]
