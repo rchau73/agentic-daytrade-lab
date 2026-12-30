@@ -47,8 +47,13 @@ from agentic_daytrade_lab.research import entry_places as ep
 from agentic_daytrade_lab.research import playbook_study as ps
 from agentic_daytrade_lab.research.entry_places import TICK, Decision, Side, Tape, on_grid
 from agentic_daytrade_lab.research.first_exit_target import LIVE
-from agentic_daytrade_lab.research.playbook_replay import Replay, ReplayTrade, first_bar_at
-from agentic_daytrade_lab.research.store import ResearchStore
+from agentic_daytrade_lab.research.playbook_replay import (
+    Replay,
+    ReplayTrade,
+    RepricedWalls,
+    first_bar_at,
+)
+from agentic_daytrade_lab.research.store import DERIBIT_PERP, ResearchStore
 from agentic_daytrade_lab.trading import exits
 
 KEY = "entry-triggers"
@@ -88,11 +93,12 @@ class Variant:
     trigger: str = ""
     stop: str = "swing"
     place: str = ""  # study 2's place, for kind "place"
+    gated: bool = True
 
     @property
     def diagnostic(self) -> bool:
-        """T3b/ANYb: not the owner's rule, kept for the record, out of the verdict."""
-        return self.trigger in DIAGNOSTIC
+        """T3b/ANYb (not the owner's rule) and the post-hoc ungated runs: reported, not judged."""
+        return self.trigger in DIAGNOSTIC or not self.gated
 
     @property
     def tested(self) -> bool:
@@ -113,13 +119,19 @@ _TRIGGER_NAMES = {
 def _variants() -> tuple[Variant, ...]:
     out = [
         Variant(BASE, "today's entry, sliced: a stop at each 30 s close, moved by each", "today"),
-        Variant("TODAY-1P", "study 2's TODAY: the whole trade at its first fill", "place",
-                place="TODAY"),  # fmt: skip
-        Variant("F25", "study 2's F25: a limit 25 % into the range, one price", "place",
-                place="F25"),  # fmt: skip
+        Variant(
+            "TODAY-1P", "study 2's TODAY: the whole trade at its first fill", "place", place="TODAY"
+        ),
+        Variant(
+            "F25", "study 2's F25: a limit 25 % into the range, one price", "place", place="F25"
+        ),
         Variant("WALL", "study 2's WALL: a limit at the wall, one price", "place", place="WALL"),
-        Variant("AVERAGE", "study 2's AVERAGE: a limit at EMA 9/SMA 20/VWAP, one price", "place",
-                place="AVERAGE"),  # fmt: skip
+        Variant(
+            "AVERAGE",
+            "study 2's AVERAGE: a limit at EMA 9/SMA 20/VWAP, one price",
+            "place",
+            place="AVERAGE",
+        ),
     ]
     for stop in STOPS:
         for d in DEPTHS:
@@ -128,6 +140,10 @@ def _variants() -> tuple[Variant, ...]:
                 name = (f"armed {d:.0%} deep, {_TRIGGER_NAMES[trig]}"
                         + (", the trigger candle's stop" if stop == "tight" else ""))  # fmt: skip
                 out.append(Variant(vid, name, "trigger", d, trig, stop))
+    for d in DEPTHS:  # added after the first run (post hoc): the gate blocked most triggers
+        out.append(Variant(f"D{round(d * 100):02d}-ANYa-NG", f"armed {d:.0%} deep, the first "
+                           "of T1, T2, T3a, without the flow gate (post hoc)", "trigger", d,
+                           "ANYa", gated=False))  # fmt: skip
     return tuple(out)
 
 
@@ -362,6 +378,11 @@ def today_fills(tape: Tape, d: Decision, gate: Callable[[int], bool]) -> list[Sl
 def trigger_fills(tape: Tape, d: Decision, v: Variant, gate: Callable[[int], bool],
                   target: Target = first_target) -> tuple[list[SliceFill], str]:  # fmt: skip
     """The variant's slices over the decision's lifetime, and, with none, why."""
+    if not v.gated:
+
+        def gate(j: int) -> bool:
+            return True
+
     bars = list(ep.window(tape, d))
     armed = armed_at(tape, d, v.depth, bars)
     if armed is None:
@@ -625,13 +646,13 @@ def simulate_all(tape: Tape, decisions: Sequence[Decision], variants: Sequence[V
     return out
 
 
-# --------------------------------------------------------------------------- σ-defence
+# --------------------------------------------------------------------------- sigma-defence
 
 
 def sigma_defence(path: Path, decisions: Sequence[Decision]) -> list[bool | None]:
-    """Study 3's σ-defence label for each decision, matched on its time and direction: the wall
-    range within one width of a ±1/±2 σ level and the decision in the wall's defence direction.
-    None: no matching row, or the row has no σ."""
+    """Study 3's sigma-defence label for each decision, matched on its time and direction: the wall
+    range within one width of a ±1/±2 sigma level and the decision in the wall's defence direction.
+    None: no matching row, or the row has no sigma."""
     import pyarrow.parquet as pq
 
     table = pq.read_table(path, columns=["kind", "time", "direction", "f_sigma_widths"])
@@ -691,7 +712,13 @@ class SliceTiming:
 
     @property
     def from_governing(self) -> float | None:
-        return None if self.governing is None else self.fill - self.governing
+        """From the 5-minute decision the slice was placed under (live: its journaled candle;
+        the replay: the last 5-minute close before the fill, which renews the decision)."""
+        if self.governing is not None:
+            return self.fill - self.governing
+        if self.source == "replay":
+            return self.fill - (self.fill - 1) // 300 * 300
+        return None
 
     @property
     def from_entry_long(self) -> float | None:
@@ -787,7 +814,9 @@ def replay_timing(trades: Sequence[ReplayTrade], t: np.ndarray, h: np.ndarray, l
             secs = seconds(int(t[k]))
             if secs is not None:
                 for s in range(30):
-                    hit = secs[1][s] >= f.price - TICK if side == 1 else secs[2][s] <= f.price + TICK
+                    hit = (
+                        secs[1][s] >= f.price - TICK if side == 1 else secs[2][s] <= f.price + TICK
+                    )
                     if hit:
                         fill = min(stamp, float(t[k]) + s + 1)
                         break
@@ -823,13 +852,30 @@ def _share(xs: Sequence[float | None], limit: float) -> tuple[float, int]:
     return (sum(x <= limit for x in ok) / len(ok) if ok else math.nan, len(ok))
 
 
+BUILD = frozenset(f"E{i}" for i in range(1, SLICES + 1))
+
+
+def renumber(rows: Sequence[SliceTiming]) -> list[SliceTiming]:
+    """The replay's build slices as E1, E2... in their fill order within the trade (the replay
+    numbers its orders, filled or not: E1, E2, E4 when order 3 did not fill)."""
+    seen: dict[tuple[str, str], int] = {}
+    out = []
+    for r in sorted(rows, key=lambda r: (r.source, r.trade, r.fill)):
+        if r.source == "replay" and r.label.startswith("E") and r.label[1:].isdigit():
+            n = seen.get((r.source, r.trade), 0) + 1
+            seen[(r.source, r.trade)] = n
+            r = replace(r, label=f"E{n}")
+        out.append(r)
+    return out
+
+
 def timing_summary(rows: Sequence[SliceTiming]) -> dict[str, Any]:
     """Per slice label and all E1-E5: the medians and quartiles of the delays, the shares within
     60 and 90 s, and the depth."""
     groups: dict[str, list[SliceTiming]] = {}
     for r in rows:
         groups.setdefault(r.label, []).append(r)
-    build = [r for r in rows if r.label.startswith("E")]
+    build = [r for r in rows if r.label in BUILD]
     out: dict[str, Any] = {}
     for name, rs in [("E1-E5", build), *sorted(groups.items())]:
         if not rs:
@@ -939,8 +985,14 @@ def load(path: Path) -> Results:
         for row in os_:
             clean: dict[str, Any] = {k: math.nan if v is None else v for k, v in row.items()}
             outcomes[vid].append(TOutcome(**clean))
-    return Results(decisions, outcomes, body["sigma"], date.fromisoformat(body["first"]),
-                   date.fromisoformat(body["last"]), float(body.get("seconds") or math.nan))  # fmt: skip
+    return Results(
+        decisions,
+        outcomes,
+        body["sigma"],
+        date.fromisoformat(body["first"]),
+        date.fromisoformat(body["last"]),
+        float(body.get("seconds") or math.nan),
+    )
 
 
 # --------------------------------------------------------------------------- the figures
@@ -984,6 +1036,8 @@ def verdict(vid: str, res: Results) -> str:
     base: list[Any] = res.pairs(BASE, "out", "a")
     n = sum(o.filled for _, o in oos)
     point, lo, _ = ep.diff_boot(oos, base)
+    if not v.gated:
+        return f"post-hoc diagnostic (no gate): not judged (Δ {_f(point)} bp, n {n})"
     if v.diagnostic:
         return f"diagnostic, not the owner's rule: not judged (Δ {_f(point)} bp, n {n})"
     if v.kind == "place":
@@ -1024,7 +1078,7 @@ def table(res: Results, sample: str, cond: str,
         r = vrow(res, v.vid, sample, cond)
         b = r.base
         flag = " ⚠" if b.filled < MIN_BUCKET else ""
-        tag = " (diagnostic)" if v.diagnostic else ""
+        tag = " (post hoc)" if not v.gated else " (diagnostic)" if v.diagnostic else ""
         delta = "—" if v.vid == BASE else f"{_f(r.delta[0])} {_ci((r.delta[1], r.delta[2]))}"
         lines.append(
             f"| {v.vid}{tag}{flag} | {b.decisions:,} | {b.filled:,} {_pct(b.fill_rate)} | "
@@ -1129,16 +1183,18 @@ def render(res: Results, live: dict[str, Any] | None, replay: dict[str, Any] | N
     sig_known = sum(s is not None for s in res.sigma)
     main = [v for v in VARIANTS if v.stop == "swing"]
     tight = [BY_ID[BASE], *(v for v in VARIANTS if v.stop == "tight")]
-    diag = sum(v.diagnostic for v in VARIANTS)
+    diag = sum(v.diagnostic and v.gated for v in VARIANTS)
+    post = sum(not v.gated for v in VARIANTS)
     lines = [
         f"### Results, {res.first} → {res.last} (backtest: study 2's decisions on rebuilt walls; "
         "each variant on every decision alone)",
         "",
         f"**{n:,} decisions** ({n - oos_n:,} in sample to {OOS_FROM - timedelta(days=1)}, "
         f"{oos_n:,} out of sample from {OOS_FROM}); right direction {right:,} ({right / n:.0%}); "
-        f"σ-defence {sig:,} (matched to study 3's rows: {sig_known:,} of {n:,}). "
+        f"sigma-defence {sig:,} (matched to study 3's rows: {sig_known:,} of {n:,}). "
         f"**Variants judged: {len(TESTED)}**; {diag} diagnostics (T3b, ANYb: not the owner's "
-        f"rule) and {len(VARIANTS) - len(TESTED) - diag} baselines; none tuned.",
+        f"rule), {post} post-hoc diagnostics (ANYa without the gate, added after the first run) "
+        f"and {len(VARIANTS) - len(TESTED) - diag - post} baselines; none tuned.",
         "",
         "Net of fees, bp of the filled notional. depth: 0 % the border the price enters "
         "through, 50 % the wall, 100 % the far border; the first slice's and the average "
@@ -1149,13 +1205,15 @@ def render(res: Results, live: dict[str, Any] | None, replay: dict[str, Any] | N
         "#### Part 1: when and where the slices fill",
         "",
         *timing_lines(
-            f"Live (testnet, the journal, {live_span[0]} → {live_span[1]})", live,
+            f"Live (testnet, the journal, {live_span[0]} → {live_span[1]})",
+            live,
             "The entry into the range is read on the monitor's 30 s candles: where two values "
             "are given, the first counts from the end of the 30 s bar the price entered in, "
             "the second from its start. A slice with no candles around it has no entry time.",
         ),
         *timing_lines(
-            f"Backtest replay (the live rules, {res.first} → {res.last})", replay,
+            f"Backtest replay (the live rules, {res.first} → {res.last})",
+            replay,
             "Fill and entry read to the second on the perpetual's 1 s bars (the spot days: the "
             "30 s bars). E1-E5 are the build's slices; the other rows are the replay's other "
             "entries.",
@@ -1170,8 +1228,8 @@ def render(res: Results, live: dict[str, Any] | None, replay: dict[str, Any] | N
     conds = (("a", "(a) every decision"),
              ("b", "(b) only decisions whose direction proved right: an oracle, an upper bound "
                    "that cannot be traded alone"),
-             ("c", "(c) the σ-defence decisions (study 3: the wall within one width of ±1/±2 σ, "
-                   "in the defence direction)"))  # fmt: skip
+             ("c", "(c) the sigma-defence decisions (study 3: the wall within one width of "
+                   "±1/±2 sigma, in the defence direction)"))  # fmt: skip
     for cond, title in conds:
         for sample, sname in (("in", "in sample"), ("out", "out of sample")):
             t, s = table(res, sample, cond, main)
@@ -1210,7 +1268,7 @@ def timing_path(cache: Path, first: date, last: date) -> Path:
 
 
 def _timing_rows(path: Path) -> list[SliceTiming]:
-    return [SliceTiming(**x) for x in json.loads(path.read_text())]
+    return renumber([SliceTiming(**x) for x in json.loads(path.read_text())])
 
 
 def write_block(report: Path, text: str, key: str) -> None:
@@ -1267,7 +1325,7 @@ def study(
             if srows.exists():
                 sigma = sigma_defence(srows, decisions)
             else:
-                say(f"no σ rows at {srows}: condition (c) is empty")
+                say(f"no sigma rows at {srows}: condition (c) is empty")
                 sigma = [None] * len(decisions)
             res = Results(decisions, outcomes, sigma, first, last, time.monotonic() - t0)
             save(path, res)
@@ -1293,7 +1351,7 @@ def study(
 def _replay_timing(inputs: ps.Inputs, first: date, last: date) -> list[SliceTiming]:
     series, used = inputs.series(True)
     spot_days = {ps._epoch_day(d) for d, s in used.items() if s != "deribit-perp"}
-    walls = ep.RepricedWalls(inputs.chains, series, spot_days, ps.MAX_AGE)
+    walls = RepricedWalls(inputs.chains, series, spot_days, ps.MAX_AGE)
     rep = Replay(series, walls, inputs.dvol_t, inputs.dvol, LIVE, ps.NO_LIMITS)
     start = first_bar_at(series, ps._midnight(first))
     end = first_bar_at(series, ps._midnight(last) + timedelta(days=1))
@@ -1316,7 +1374,7 @@ def _live_summary(store: ResearchStore, cache: Path, first: date, last: date,
         return None
     journals, bars = got
     a = ps._midnight(first - timedelta(days=1))
-    stored = store.load(ps.DERIBIT_PERP, ps.THIRTY, a, ps._midnight(last + timedelta(days=1)))
+    stored = store.load(DERIBIT_PERP, ps.THIRTY, a, ps._midnight(last + timedelta(days=1)))
     by: dict[int, tuple[float, float]] = {}
     for i in range(len(stored.t)):
         by[int(stored.t[i])] = (float(stored.h[i]), float(stored.low[i]))

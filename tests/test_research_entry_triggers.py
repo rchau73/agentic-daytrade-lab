@@ -1,6 +1,6 @@
 """Study 4 (the owner, 2026-12-30): arm deeper in the range, then trigger each slice on a 30 s
 hammer, a blended hammer or an inner breakout of the 3:2 swings. The patterns, the arming, the
-slices, the trade they build, the timing of live slices, the σ match and the verdict.
+slices, the trade they build, the timing of live slices, the sigma match and the verdict.
 
 Every tape here is made up: no network, no research store."""
 
@@ -53,6 +53,7 @@ def test_the_3_2_swing_needs_strictly_lower_highs_and_is_known_after_its_second_
 def _breakout_bars() -> list[tuple[float, float, float, float]]:
     """A swing high at bar 3 (40,080), a swing low at bar 7 (40,010, in the range), then a close
     above 40,080 at bar 10."""
+
     def b(h: float, lo: float, c: float | None = None) -> tuple[float, float, float, float]:
         mid = (h + lo) / 2
         return (mid, h, lo, mid if c is None else c)
@@ -92,7 +93,11 @@ def test_t3b_is_taken_only_with_a_reward_of_one_and_a_half_times_the_risk() -> N
 
 
 def test_arming_waits_until_the_price_has_gone_d_into_the_range() -> None:
-    bars = [FLAT, (40_050.0, 40_055.0, 40_020.0, 40_030.0), (40_030.0, 40_035.0, 39_995.0, 40_000.0)]
+    bars = [
+        FLAT,
+        (40_050.0, 40_055.0, 40_020.0, 40_030.0),
+        (40_030.0, 40_035.0, 39_995.0, 40_000.0),
+    ]
     t = tape(bars)
     d = decision()  # a buy: the range 39,900-40,100, the close at 25 %
     assert et.depth(d, 40_050.0) == 0.25 and et.depth(d, 39_900.0) == 1.0
@@ -135,7 +140,11 @@ def test_a_no_go_gate_cancels_and_blocks_the_trigger() -> None:
 
 
 def test_today_sliced_takes_one_slice_per_fill_at_each_close() -> None:
-    bars = [FLAT, (40_050.0, 40_051.0, 40_040.0, 40_045.0), (40_045.0, 40_046.0, 40_030.0, 40_035.0)]
+    bars = [
+        FLAT,
+        (40_050.0, 40_051.0, 40_040.0, 40_045.0),
+        (40_045.0, 40_046.0, 40_030.0, 40_035.0),
+    ]
     fills = et.today_fills(tape(bars), decision(), GO)
     assert [(f.k, f.price) for f in fills] == [(1, 40_050.5), (2, 40_045.5)]
 
@@ -147,8 +156,11 @@ def test_slices_share_the_stop_and_the_build_ends_when_it_fires() -> None:
     bars = [FLAT, FLAT, FLAT, (40_000.0, 40_001.0, 39_840.0, 39_845.0), FLAT]
     t = tape(bars)
     d = decision()
-    fills = [et.SliceFill(1, 40_050.0, 39_850.0, 0, "T1"), et.SliceFill(2, 40_030.0, 39_850.0, 1, "T1"),
-             et.SliceFill(4, 40_050.0, 39_850.0, 3, "T1")]  # fmt: skip
+    fills = [
+        et.SliceFill(1, 40_050.0, 39_850.0, 0, "T1"),
+        et.SliceFill(2, 40_030.0, 39_850.0, 1, "T1"),
+        et.SliceFill(4, 40_050.0, 39_850.0, 3, "T1"),
+    ]
     o = et.follow_build(t, d, fills)
     assert o.slices == 2  # the third came after the stop fired: the build had ended
     assert o.ended == "exits and stops" and o.pnl_btc < 0
@@ -183,7 +195,7 @@ def test_the_variants_judged_leave_out_the_diagnostics() -> None:
     assert et.BY_ID["D50-ANYb"].diagnostic and not et.BY_ID["D50-ANYa"].diagnostic
 
 
-# --------------------------------------------------------------------------- part 1, σ
+# --------------------------------------------------------------------------- part 1, sigma
 
 
 def test_the_entry_into_the_range_is_the_first_bar_after_one_entirely_outside_it() -> None:
@@ -206,11 +218,23 @@ def test_live_slices_are_timed_from_the_decision_and_the_entry() -> None:
     def iso(s: int) -> str:
         return datetime.fromtimestamp(s, tz=UTC).isoformat().replace("+00:00", "Z")
 
-    trade = {"trade_id": "7", "side": "buy", "range_low": 39_900.0, "range_high": 40_100.0,
-             "decided_at": iso(start + 60),
-             "events": [{"kind": "signal", "time": iso(start + 60)},
-                        {"kind": "entry", "label": "E1", "time": iso(start + 100),
-                         "price": 40_050.0, "evidence": {"candle_time": iso(start + 60)}}]}  # fmt: skip
+    trade = {
+        "trade_id": "7",
+        "side": "buy",
+        "range_low": 39_900.0,
+        "range_high": 40_100.0,
+        "decided_at": iso(start + 60),
+        "events": [
+            {"kind": "signal", "time": iso(start + 60)},
+            {
+                "kind": "entry",
+                "label": "E1",
+                "time": iso(start + 100),
+                "price": 40_050.0,
+                "evidence": {"candle_time": iso(start + 60)},
+            },
+        ],
+    }
     rows = et.live_timing([{"trades": [trade]}], t, h, lo)
     assert len(rows) == 1
     r = rows[0]
@@ -226,10 +250,17 @@ def test_sigma_defence_needs_the_wall_near_sigma_and_the_defence_direction(tmp_p
     import pyarrow.parquet as pq
 
     when = T0.replace(tzinfo=None)
-    pq.write_table(pa.table({"kind": ["decision", "decision", "none"],
-                             "time": [when, when + timedelta(minutes=5), when],
-                             "direction": ["buy", "buy", "sell"],
-                             "f_sigma_widths": [0.4, 2.5, 0.1]}), tmp_path / "rows.parquet")  # fmt: skip
+    pq.write_table(
+        pa.table(
+            {
+                "kind": ["decision", "decision", "none"],
+                "time": [when, when + timedelta(minutes=5), when],
+                "direction": ["buy", "buy", "sell"],
+                "f_sigma_widths": [0.4, 2.5, 0.1],
+            }
+        ),
+        tmp_path / "rows.parquet",
+    )
     ds = [decision(), decision(time=T0 + timedelta(minutes=5)),
           decision(wall_side="call"), decision(time=T0 + timedelta(minutes=10))]  # fmt: skip
     assert et.sigma_defence(tmp_path / "rows.parquet", ds) == [True, False, False, None]
@@ -246,8 +277,15 @@ def test_results_round_trip_and_the_verdict_labels_diagnostics(tmp_path: Path) -
     bars = [FLAT, HAMMER, (40_011.0, 40_020.0, 40_005.0, 40_018.0)] + [FLAT] * 3
     t = tape(bars)
     ds = [decision(time=T0 + timedelta(days=i)) for i in range(2)]
-    outs = {v.vid: [et.simulate(t, d, v, GO, NO_TARGET) if v.kind != "place"
-                    else et.TOutcome(v.vid, False, "x") for d in ds] for v in et.VARIANTS}  # fmt: skip
+    outs = {
+        v.vid: [
+            et.simulate(t, d, v, GO, NO_TARGET)
+            if v.kind != "place"
+            else et.TOutcome(v.vid, False, "x")
+            for d in ds
+        ]
+        for v in et.VARIANTS
+    }
     res = et.Results(ds, outs, [True, None], date(2026, 12, 18), date(2026, 12, 19))
     et.save(tmp_path / "r.json", res)
     back = et.load(tmp_path / "r.json")
@@ -255,3 +293,13 @@ def test_results_round_trip_and_the_verdict_labels_diagnostics(tmp_path: Path) -
     assert len(back.pairs("TODAY", "out", "c")) == 1
     assert et.verdict("D00-ANYb", back).startswith("diagnostic, not the owner's rule")
     assert et.verdict("D00-T1", back).startswith("REJECT")  # 2 trades: under 30
+
+
+def test_the_replays_build_slices_are_renumbered_in_fill_order() -> None:
+    def row(label: str, fill: float) -> et.SliceTiming:
+        return et.SliceTiming("replay", "9", label, "buy", fill, 1.0, 0.0, 2.0, 0.0, None, None,
+                              None, "US 13-24")  # fmt: skip
+
+    got = et.renumber([row("E4", 30.0), row("E1", 10.0), row("pullback", 20.0), row("E2", 15.0)])
+    assert [r.label for r in got] == ["E1", "E2", "pullback", "E3"]
+    assert got[0].from_governing == 10.0  # the replay: from the last 5-minute close
