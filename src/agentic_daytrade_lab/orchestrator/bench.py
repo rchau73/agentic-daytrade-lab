@@ -19,6 +19,16 @@ all the runs in the folder: options run on different days add up. `--skip-done` 
 (issue, option) pairs `runs.jsonl` already holds, so a benchmark stopped at dawn
 (`scripts/bench-night.sh`, #124) resumes the next night where it stopped.
 The Claude Code option runs only when named, and is not counted in the premium daily cap.
+
+`--guides` (#425) says what the coder gets of the repo's guidelines, so rounds can be compared:
+- `checklist`: the compact checklist that ends every brief (`AGENT_CHECKLIST`), nothing else;
+- `agents` (the default): the checklist, plus today's AGENTS.md (from `origin/main`) committed in
+  the worktree before the coder starts, read by Aider (`--read`) and named in the brief. An old
+  base commit has no AGENTS.md, so without this the coder would never see it. Being committed,
+  it is not the coder's change: "no file changed" still fails a run that only has it.
+The full `docs/engineering/` guides (~23k tokens) do not fit Groq's free tier (8k a minute) or a
+local 7B model's context, so the benchmark gives AGENTS.md, which points to them.
+Rows recorded before `--guides` existed (round 1, 18 Dec 2026) read as `none`: no guidelines.
 """
 
 import argparse
@@ -44,6 +54,12 @@ log = logging.getLogger(__name__)
 
 FREE_OPTIONS = ("aider-groq", "aider-gemini", "aider-ollama")
 OPTIONS = (*FREE_OPTIONS, "claude-code")
+GUIDES = ("checklist", "agents")
+GUIDE_FILES = ("AGENTS.md",)  # what `--guides agents` puts in the worktree and Aider's context
+GUIDES_NOTE = (
+    "AGENTS.md, at the repository root, holds the rules for coding agents on this repository and "
+    "points to the engineering guides in docs/engineering/: read it before you change anything."
+)
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,7 @@ class Row:
     tokens: int
     seconds: float
     note: str = ""
+    guides: str = "none"  # none (round 1, before #425), checklist or agents: see --guides
 
 
 def resolve(sh: Shell, repo: Path, number: int) -> Task:
@@ -105,8 +122,15 @@ def resolve(sh: Shell, repo: Path, number: int) -> Task:
     return Task(number, issue["title"], issue.get("body") or "", pr_number, base, merge, tests)
 
 
-def coder_for(option: str, settings: Settings, sh: Shell, aider: Path, claude: Path) -> Coder:
-    """The coder one option names; the same classes `adl-develop` uses."""
+def coder_for(
+    option: str,
+    settings: Settings,
+    sh: Shell,
+    aider: Path,
+    claude: Path,
+    read: Sequence[str] = (),
+) -> Coder:
+    """The coder one option names; the same classes `adl-develop` uses. `read`: Aider's files."""
     rounds, env = settings.max_attempts, aider_env(settings)
     models = {
         "aider-groq": f"groq/{settings.groq_model}",
@@ -114,7 +138,7 @@ def coder_for(option: str, settings: Settings, sh: Shell, aider: Path, claude: P
         "aider-ollama": f"ollama_chat/{settings.ollama_model}",
     }
     if option in models:
-        return AiderCoder(aider, models[option], env, sh, rounds)
+        return AiderCoder(aider, models[option], env, sh, rounds, read=read)
     if option == "claude-code":
         return ClaudeCoder(claude, settings.premium_model, settings.premium_max_turns, sh)
     raise ValueError(f"unknown option {option!r}; one of {', '.join(OPTIONS)}")
@@ -123,8 +147,39 @@ def coder_for(option: str, settings: Settings, sh: Shell, aider: Path, claude: P
 class Bench:
     """Replays tasks through coders, one worktree per (task, option), and records each run."""
 
-    def __init__(self, repo: Path, python: Path, sh: Shell, out: Path) -> None:
+    def __init__(
+        self,
+        repo: Path,
+        python: Path,
+        sh: Shell,
+        out: Path,
+        guides: str = "checklist",
+        guides_ref: str = "origin/main",
+    ) -> None:
+        if guides not in GUIDES:
+            raise ValueError(f"unknown guides {guides!r}; one of {', '.join(GUIDES)}")
         self.repo, self.python, self.sh, self.out = repo, python, sh, out
+        self.guides, self.guides_ref = guides, guides_ref
+
+    def add_guides(self, tree: Path) -> None:
+        """Today's AGENTS.md, committed in the worktree: there for the coder, not its change."""
+        self.sh(["git", "checkout", self.guides_ref, "--", *GUIDE_FILES], cwd=tree)
+        self.sh(
+            [
+                "git",
+                "-c",
+                "user.name=adl-bench",
+                "-c",
+                "user.email=adl-bench@localhost",
+                "commit",
+                "-q",
+                "--no-verify",
+                "--allow-empty",  # a recent base commit may hold the same AGENTS.md already
+                "-m",
+                f"adl-bench: the guidelines of {self.guides_ref}",
+            ],
+            cwd=tree,
+        )
 
     def run_one(self, task: Task, option: str, coder: Coder) -> Row:
         tree = self.repo.parent / f"adl-bench-{task.number}-{option}"
@@ -133,8 +188,12 @@ class Bench:
         self.sh(["git", "worktree", "add", "-q", "--detach", str(tree), task.base], cwd=self.repo)
         try:
             self.sh([str(self.python), "-m", "venv", ".venv"], cwd=tree)
+            body = task.body
+            if self.guides == "agents":
+                self.add_guides(tree)
+                body = f"{body}\n\n{GUIDES_NOTE}"
             card = Card(task.number, task.title, "Done", "P1", ())
-            attempt = coder.attempt(tree, brief(card, task.body, []))
+            attempt = coder.attempt(tree, brief(card, body, []))
             reference = None
             if attempt.passed and task.tests:
                 self.sh(["git", "checkout", task.merge, "--", *task.tests], cwd=tree)
@@ -149,6 +208,7 @@ class Bench:
                 attempt.tokens,
                 round(attempt.seconds, 1),
                 "" if attempt.passed else last_line(attempt.feedback),
+                self.guides,
             )
         finally:
             self.sh(["git", "worktree", "remove", "--force", str(tree)], cwd=self.repo)
@@ -157,21 +217,32 @@ class Bench:
         self,
         tasks: Sequence[Task],
         coders: dict[str, Coder],
-        done: Collection[tuple[int, str]] = (),
+        done: Collection[tuple[int, str, str]] = (),
     ) -> list[Row]:
-        """Each task with each coder, except the (issue, option) pairs in `done`."""
+        """Each task with each coder, except the (issue, option, guides) runs in `done`."""
         self.out.mkdir(parents=True, exist_ok=True)
         rows = []
         for task in tasks:
             for option, coder in coders.items():
-                if (task.number, option) in done:
+                if (task.number, option, self.guides) in done:
                     log.info("#%d with %s: already in runs.jsonl", task.number, option)
                     continue
                 log.info("#%d with %s", task.number, option)
                 try:
                     row = self.run_one(task, option, coder)
                 except RuntimeError as err:  # the worktree or the venv failed: not the coder
-                    row = Row(task.number, option, coder.name, False, None, 0, 0, 0.0, str(err))
+                    row = Row(
+                        task.number,
+                        option,
+                        coder.name,
+                        False,
+                        None,
+                        0,
+                        0,
+                        0.0,
+                        str(err),
+                        self.guides,
+                    )
                 rows.append(row)
                 with (self.out / "runs.jsonl").open("a") as f:
                     f.write(json.dumps(asdict(row)) + "\n")
@@ -180,9 +251,12 @@ class Bench:
         return rows
 
 
-def done_pairs(path: Path) -> set[tuple[int, str]]:
-    """The (issue, option) pairs already recorded; none when there is no runs.jsonl yet."""
-    return {(r.issue, r.option) for r in load_rows(path)} if path.exists() else set()
+def done_pairs(path: Path) -> set[tuple[int, str, str]]:
+    """The (issue, option, guides) runs already recorded; none when there is no runs.jsonl yet.
+
+    Guides is part of the key, so a round with the guidelines runs next to round 1's rows.
+    """
+    return {(r.issue, r.option, r.guides) for r in load_rows(path)} if path.exists() else set()
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -200,13 +274,13 @@ def results_table(rows: Sequence[Row]) -> str:
     lines = [
         "# ADR 0005 benchmark",
         "",
-        "| Option | Issues | Pass rate | Reference tests | Mean attempts | Tokens | Mean time (s) "
-        "|",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Option | Guides | Issues | Pass rate | Reference tests | Mean attempts | Tokens "
+        "| Mean time (s) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    options = list(dict.fromkeys(r.option for r in rows))
-    for option in options:
-        mine = [r for r in rows if r.option == option]
+    groups = list(dict.fromkeys((r.option, r.guides) for r in rows))
+    for option, guides in groups:
+        mine = [r for r in rows if (r.option, r.guides) == (option, guides)]
         n = len(mine)
         passed = sum(r.passed for r in mine)
         checked = [r for r in mine if r.reference_passed is not None]
@@ -214,7 +288,7 @@ def results_table(rows: Sequence[Row]) -> str:
             f"{sum(bool(r.reference_passed) for r in checked)}/{len(checked)}" if checked else "n/a"
         )
         lines.append(
-            f"| {option} | {n} | {passed}/{n} ({passed / n:.0%}) | {reference} | "
+            f"| {option} | {guides} | {n} | {passed}/{n} ({passed / n:.0%}) | {reference} | "
             f"{sum(r.rounds for r in mine) / n:.1f} | {sum(r.tokens for r in mine):,} | "
             f"{sum(r.seconds for r in mine) / n:.0f} |"
         )
@@ -222,21 +296,24 @@ def results_table(rows: Sequence[Row]) -> str:
         "",
         "## Runs",
         "",
-        "| Issue | Option | Agent | Passed | Reference tests | Attempts | Tokens | Time (s) "
-        "| Note |",
-        "|---|---|---|---|---|---:|---:|---:|---|",
+        "| Issue | Option | Guides | Agent | Passed | Reference tests | Attempts | Tokens "
+        "| Time (s) | Note |",
+        "|---|---|---|---|---|---|---:|---:|---:|---|",
     ]
     for r in rows:
         ref = "n/a" if r.reference_passed is None else ("yes" if r.reference_passed else "no")
         note = r.note.replace("|", "\\|")
         lines.append(
-            f"| #{r.issue} | {r.option} | `{r.agent}` | {'yes' if r.passed else 'no'} | {ref} | "
+            f"| #{r.issue} | {r.option} | {r.guides} | `{r.agent}` | "
+            f"{'yes' if r.passed else 'no'} | {ref} | "
             f"{r.rounds} | {r.tokens:,} | {r.seconds:.0f} | {note} |"
         )
     lines += [
         "",
         "Passed: a non-empty change and ruff, mypy and pytest pass. Reference tests: the merged "
-        "PR's own test files over the change, checked again. Tokens as each tool reports them.",
+        "PR's own test files over the change, checked again. Tokens as each tool reports them. "
+        "Guides: none (no guidelines), checklist (the compact checklist in the brief), agents "
+        "(the checklist and AGENTS.md).",
     ]
     return "\n".join(lines) + "\n"
 
@@ -255,6 +332,12 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     parser.add_argument("--out", type=Path, default=Path(".adl/bench"))
     parser.add_argument("--aider", type=Path, default=DEFAULT_AIDER)
     parser.add_argument("--claude", type=Path, default=DEFAULT_CLAUDE)
+    parser.add_argument(
+        "--guides",
+        choices=GUIDES,
+        default="agents",
+        help="checklist: the brief's checklist only; agents (default): plus today's AGENTS.md",
+    )
     parser.add_argument("--dry-run", action="store_true", help="resolve the tasks, run nothing")
     parser.add_argument(
         "--skip-done",
@@ -268,7 +351,7 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     repo = Path.cwd()
     options = args.option or list(FREE_OPTIONS)
     done = done_pairs(args.out / "runs.jsonl") if args.skip_done else set()
-    issues = [n for n in args.issue if any((n, o) not in done for o in options)]
+    issues = [n for n in args.issue if any((n, o, args.guides) not in done for o in options)]
     if not issues:
         print("nothing left: every (issue, option) pair is in runs.jsonl")
         return
@@ -277,10 +360,14 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     for t in tasks:
         print(f"#{t.number} ← PR #{t.pr}, base {t.base[:9]}, {len(t.tests)} test file(s)")
     if args.dry_run:
-        print(f"options: {', '.join(options)}; nothing run")
+        print(f"options: {', '.join(options)}; guides: {args.guides}; nothing run")
         return
-    coders = {o: coder_for(o, settings, sh, args.aider, args.claude) for o in options}
-    Bench(repo, Path(sys.executable), sh, args.out).run(tasks, coders, done)
+    read = GUIDE_FILES if args.guides == "agents" else ()
+    coders = {o: coder_for(o, settings, sh, args.aider, args.claude, read) for o in options}
+    # The guidelines as main has them now, pinned for the whole run (main may move overnight).
+    guides_ref = sh(["git", "rev-parse", "origin/main"], cwd=repo).strip()
+    bench = Bench(repo, Path(sys.executable), sh, args.out, args.guides, guides_ref)
+    bench.run(tasks, coders, done)
     print(f"results: {args.out / 'results.md'}")
 
 

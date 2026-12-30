@@ -19,7 +19,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -177,9 +177,11 @@ class AiderCoder:
         shell: Shell,
         rounds: int = 3,
         clock: Callable[[], float] = time.monotonic,
+        read: Sequence[str] = (),
     ) -> None:
         self.aider, self.model, self.env, self.sh = aider, model, env, shell
         self.rounds, self.clock = rounds, clock
+        self.read = tuple(read)  # files in Aider's context, read-only (`--read`), e.g. AGENTS.md
         self.name = f"aider {model}"
 
     def attempt(self, tree: Path, message: str) -> Attempt:
@@ -221,6 +223,7 @@ class AiderCoder:
             # Groq's free tier: 8,000 tokens a minute, so a smaller repo map than the default 4k.
             "--map-tokens",
             "1024" if self.model.startswith("groq/") else "4096",
+            *(arg for path in self.read for arg in ("--read", path)),
             "--message",
             message,
         ]
