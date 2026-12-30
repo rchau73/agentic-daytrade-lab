@@ -53,6 +53,9 @@ SYMBOLS: Mapping[str, str] = {
     "CBOE:FBTC": "FBTC",
     "BATS:FBTC": "FBTC",  # Cboe BZX's other names on TradingView
     "AMEX:FBTC": "FBTC",
+    # The Nasdaq 100 futures, front month (the owner, 2026-12-30): the Nasdaq's 5-minute trend
+    # for the direction study (#424's follow-up, insight 6.2). Nearly 24 h on weekdays.
+    "CME_MINI:NQ1!": "NQ1",
 }
 """The TradingView symbol an alert names -> the name it is stored under."""
 NEEDS_VOLUME = frozenset({"IBIT", "FBTC"})
