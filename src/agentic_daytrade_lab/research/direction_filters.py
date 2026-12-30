@@ -121,6 +121,35 @@ the mean true range) against its median over the day before in the lowest third.
 is the number of flags (0-5); **wait** when it is 3 or more. Tested: the hit rate and the share
 of "neither" in wait vs the rest; the variant skips wait (`dec`). 1 variant, 6 + 2 buckets.
 
+**B7. The VIX leads BTC at its major turns** (the owner, added 2026-12-30, pre-registered before
+any held-out figure of it was read). The VIX's 5-minute closes in its trading hours (a missing
+bar is missing); BTC's 5-minute candles are the decisions' (`Fives`). Source: TradingView's
+`TVC:VIX` (`research-data/xmarkets-tv/TVC_VIX-5m.json`: per 2 h bar `t`, fields `p0..p7`, each 3
+closes in hundredths, `a * 1e8 + b * 1e4 + c`, the oldest first, 0 missing) when it arrives; until
+then the only intraday VIX on this machine is the cross-asset recorder's **UVXY** (a leveraged
+ETF on VIX futures, Binance's index, US cash session, from 2026-12-27): a proxy, live and thin.
+The tvbars store has no VIX bar yet (the monitor's macro pane still waits for its alerts).
+- **7a lead-lag:** the Pearson correlation of the VIX's 5-minute log return at a close with
+  BTC's 5-minute log return L bars later, L from -6 to +6 (-30 to +30 min; L > 0: the VIX leads),
+  over the VIX's bars only, no return across a missing bar. The peak lag is the most negative
+  correlation; its interval and the correlation's from a by-day bootstrap. Overall, then calm
+  and volatile closes (BTC's realised volatility, the standard deviation of its last 12
+  five-minute returns, under or over its median).
+- **7b the turns:** a VIX pivot is a 5-minute close above (a peak) or below (a trough) the 2
+  closes on each side, **confirmed** 2 bars later (10 min). Its size: the % move from the
+  previous opposite pivot. Major, mid and secondary: the terciles of the sizes (the in-sample
+  pivots; live-only: the live pivots, labelled). Also bucketed by whether its 15-minute bucket is
+  a 15-minute pivot of the same kind (2 on each side, the 15-minute closes). BTC's turns: 5-minute
+  swing lows and highs, 2 bars each side (the outcome, read with hindsight). Per bucket: the share
+  of VIX pivots followed by the opposite BTC turn (a peak by a BTC low) within 15 minutes of the
+  **confirmation** (tradable); within 15 minutes of the pivot bar (descriptive); the share where
+  BTC turned in the 15 minutes **before** the VIX's pivot bar (the VIX late); the median lag of the
+  nearest opposite BTC turn within ±15 min (BTC - VIX, minutes: > 0 the VIX led); and the base rate
+  of the same shares at random in-hours times (200 seeded draws of the same counts).
+- **7c the filter:** at a decision, the last major VIX pivot confirmed in the 15 minutes before
+  it: a peak -> buy, a trough -> sell. Alone on `range`; drop the decisions against it; flip
+  against it (`dec`). 3 variants; the usual intervals and candidate rule.
+
 **The comparison.** For every variant, in sample, held out and live apart: the hit rate (Wilson,
 by-day bootstrap), n, the share of its universe kept, the hit of a seeded coin on the same kept
 rows, the one-slice playbook outcome net of fees (study 1's), and the difference to the plain
@@ -694,6 +723,266 @@ def fetch_xmarkets(
     return out
 
 
+# --------------------------------------------------------------------------- B7: the VIX
+
+
+TV_VIX = "TVC_VIX-5m.json"
+VIX_N = 2
+"""A VIX or BTC 5-minute pivot needs this many bars on each side (confirmed 10 min later)."""
+VIX_WINDOW = 15 * 60
+VIX_LAGS = tuple(range(-6, 7))
+VIX_DRAWS = 200
+
+
+def decode_vix(body: Any) -> tuple[list[int], list[float | None]]:
+    """The PM's VIX format: per 2 h bar `t`, `p0..p7` each 3 closes in hundredths (`a * 1e8 +
+    b * 1e4 + c`, the oldest first; 0 is no bar). Returns 5-minute slot starts and closes."""
+    bars = body.get("bars", []) if isinstance(body, dict) else body
+    by: dict[int, float | None] = {}
+    for b in bars:
+        t0 = int(b["t"])
+        for k in range(8):
+            p = int(b[f"p{k}"])
+            if p < 0 or p >= 10**12:
+                raise ValueError(f"p{k} {p}: not three 4-digit closes")
+            for j, v in enumerate((p // 10**8, (p // 10**4) % 10**4, p % 10**4)):
+                by[t0 + 300 * (3 * k + j)] = v / 100 if v else None
+    starts = sorted(by)
+    return starts, [by[s] for s in starts]
+
+
+@dataclass(frozen=True)
+class Pivot:
+    kind: str  # "peak" or "trough"
+    at: int  # the pivot bar's close (epoch s)
+    confirmed: int  # its close plus VIX_N bars
+    size_pct: float | None  # the move from the previous opposite pivot, %
+    is15: bool | None
+
+
+def _swings(x: np.ndarray, n: int, high: bool) -> list[int]:
+    out = []
+    for i in range(n, len(x) - n):
+        w = x[i - n : i + n + 1]
+        if not np.all(np.isfinite(w)):
+            continue
+        others = np.r_[w[:n], w[n + 1 :]]
+        if (high and x[i] > others.max()) or (not high and x[i] < others.min()):
+            out.append(i)
+    return out
+
+
+def vix_pivots(starts: Sequence[int], closes: Sequence[float | None]) -> list[Pivot]:
+    """The VIX's causal 5-minute pivots on a regular grid (missing closes break a pivot)."""
+    if not starts:
+        return []
+    t0 = starts[0] - starts[0] % 300
+    n = (starts[-1] - t0) // 300 + 1
+    x = np.full(n, np.nan)
+    for s, c in zip(starts, closes, strict=True):
+        if c is not None:
+            x[(s - t0) // 300] = c
+    ends = t0 + 300 * (np.arange(n) + 1)
+    # 15 minutes: the close of each bucket's last 5-minute bar
+    q0 = t0 - t0 % 900
+    m = (int(ends[-1]) - q0) // 900 + 1
+    x15 = np.full(m, np.nan)
+    for i in range(n):
+        if (int(ends[i]) - q0) % 900 == 0:
+            x15[(int(ends[i]) - q0) // 900 - 1] = x[i]
+    p15 = {("peak", i) for i in _swings(x15, VIX_N, True)}
+    p15 |= {("trough", i) for i in _swings(x15, VIX_N, False)}
+    marks = sorted(
+        [(i, "peak") for i in _swings(x, VIX_N, True)]
+        + [(i, "trough") for i in _swings(x, VIX_N, False)]
+    )
+    out = []
+    last: dict[str, float] = {}
+    for i, kind in marks:
+        other = "trough" if kind == "peak" else "peak"
+        prev = last.get(other)
+        size = None if prev is None else abs(x[i] - prev) / prev * 100
+        b15 = (int(ends[i]) - q0 - 1) // 900
+        out.append(Pivot(kind, int(ends[i]), int(ends[i]) + VIX_N * 300, size, (kind, b15) in p15))
+        last[kind] = float(x[i])
+    return out
+
+
+def btc_turns(f: "Fives") -> tuple[np.ndarray, np.ndarray]:
+    """BTC's 5-minute swing highs and lows (VIX_N bars each side), their close times."""
+    hi = _swings(f.h.astype(np.float64), VIX_N, True)
+    lo = _swings(f.low.astype(np.float64), VIX_N, False)
+    return f.end[hi].astype(np.int64), f.end[lo].astype(np.int64)
+
+
+def _any_in(ts: np.ndarray, a: int, b: int) -> bool:
+    i = int(np.searchsorted(ts, a))
+    return i < len(ts) and ts[i] < b
+
+
+def _nearest_lag(ts: np.ndarray, at: int) -> float | None:
+    i = int(np.searchsorted(ts, at - VIX_WINDOW))
+    best = None
+    while i < len(ts) and ts[i] <= at + VIX_WINDOW:
+        d = int(ts[i]) - at
+        if best is None or abs(d) < abs(best):
+            best = d
+        i += 1
+    return None if best is None else best / 60
+
+
+@dataclass
+class TurnStat:
+    n: int
+    after_confirm: float | None
+    after_pivot: float | None
+    before: float | None
+    median_lag_min: float | None
+    base_after_confirm: float | None
+    base_after_pivot: float | None
+    base_before: float | None
+
+
+def turn_shares(
+    pivots: Sequence[Pivot], highs: np.ndarray, lows: np.ndarray
+) -> tuple[float | None, float | None, float | None, float | None]:
+    if not pivots:
+        return None, None, None, None
+    ac = ap = bf = 0
+    lags = []
+    for p in pivots:
+        ts = lows if p.kind == "peak" else highs
+        ac += _any_in(ts, p.confirmed, p.confirmed + VIX_WINDOW + 1)
+        ap += _any_in(ts, p.at, p.at + VIX_WINDOW + 1)
+        bf += _any_in(ts, p.at - VIX_WINDOW, p.at)
+        lag = _nearest_lag(ts, p.at)
+        if lag is not None:
+            lags.append(lag)
+    n = len(pivots)
+    return ac / n, ap / n, bf / n, (float(np.median(lags)) if lags else None)
+
+
+def turn_stat(
+    pivots: Sequence[Pivot], highs: np.ndarray, lows: np.ndarray, grid: np.ndarray, seed: int
+) -> TurnStat:
+    ac, ap, bf, med = turn_shares(pivots, highs, lows)
+    base: list[tuple[float, float, float]] = []
+    rng = np.random.default_rng(seed)
+    if pivots and len(grid):
+        for _ in range(VIX_DRAWS):
+            at = rng.choice(grid, size=len(pivots))
+            fake = [
+                Pivot(p.kind, int(t), int(t) + VIX_N * 300, None, None)
+                for p, t in zip(pivots, at, strict=True)
+            ]
+            a, b, c, _ = turn_shares(fake, highs, lows)
+            base.append((a or 0.0, b or 0.0, c or 0.0))
+    mb = np.mean(base, axis=0) if base else (None, None, None)
+    return TurnStat(len(pivots), ac, ap, bf, med, *(None if v is None else float(v) for v in mb))
+
+
+def lead_lag(
+    starts: Sequence[int],
+    closes: Sequence[float | None],
+    f: "Fives",
+    vol_cut: float | None,
+    seed: int = SEED,
+) -> dict[str, Any]:
+    """7a: corr(VIX return at a close, BTC return L bars later), overall, calm and volatile."""
+    btc = {int(e): float(c) for e, c in zip(f.end, f.c, strict=True)}
+    vix = {s + 300: c for s, c in zip(starts, closes, strict=True) if c is not None}
+
+    def ret(m: Mapping[int, float], e: int) -> float | None:
+        a, b = m.get(e - 300), m.get(e)
+        return None if a is None or b is None or a <= 0 or b <= 0 else math.log(b / a)
+
+    rb = {e: ret(btc, e) for e in btc}
+    vol: dict[int, float] = {}
+    for e in btc:
+        xs = [rb.get(e - 300 * k) for k in range(12)]
+        if all(x is not None for x in xs):
+            vol[e] = float(np.std([x for x in xs if x is not None], ddof=1))
+    pairs: dict[int, list[tuple[str, int, float, float]]] = {lag: [] for lag in VIX_LAGS}
+    for e in sorted(vix):
+        v = ret(vix, e)
+        if v is None:
+            continue
+        for lag in VIX_LAGS:
+            b = rb.get(e + 300 * lag)
+            if b is not None:
+                pairs[lag].append((datetime.fromtimestamp(e - 1, UTC).date().isoformat(), e, v, b))
+    cut = (
+        vol_cut if vol_cut is not None else (float(np.median(list(vol.values()))) if vol else None)
+    )
+    out: dict[str, Any] = {"vol_cut": cut}
+    parts: list[tuple[str, Callable[[int], bool]]] = [
+        ("all", lambda e: True),
+        ("calm", lambda e: cut is not None and e in vol and vol[e] < cut),
+        ("volatile", lambda e: cut is not None and e in vol and vol[e] >= cut),
+    ]
+    for name, keep in parts:
+        sel = {lag: [p for p in ps_ if keep(p[1])] for lag, ps_ in pairs.items()}
+        out[name] = _lag_peak(sel, seed)
+    return out
+
+
+def _corr(xs: Sequence[tuple[float, float]]) -> float | None:
+    if len(xs) < 10:
+        return None
+    a = np.array(xs)
+    if np.std(a[:, 0]) == 0 or np.std(a[:, 1]) == 0:
+        return None
+    return float(np.corrcoef(a[:, 0], a[:, 1])[0, 1])
+
+
+def _lag_peak(sel: Mapping[int, list[tuple[str, int, float, float]]], seed: int) -> dict[str, Any]:
+    corr = {lag: _corr([(v, b) for _, _, v, b in xs]) for lag, xs in sel.items()}
+    have = {k: v for k, v in corr.items() if v is not None}
+    if not have:
+        return {"n": 0, "corr": corr, "peak_lag_min": None}
+    peak = min(have, key=lambda k: have[k])
+    days = sorted({d for xs in sel.values() for d, _, _, _ in xs})
+    lags_b, peaks_b = [], []
+    if len(days) >= 2:
+        rng = np.random.default_rng(seed)
+        by: dict[int, dict[str, list[tuple[float, float]]]] = {
+            lag: defaultdict(list) for lag in sel
+        }
+        for lag, xs in sel.items():
+            for d, _, v, b in xs:
+                by[lag][d].append((v, b))
+        for _ in range(BOOT // 2):
+            pick = rng.choice(days, size=len(days))
+            cs = {lag: _corr([p for d in pick for p in by[lag].get(d, [])]) for lag in sel}
+            ok = {k: v for k, v in cs.items() if v is not None}
+            if ok:
+                k = min(ok, key=lambda k: ok[k])
+                lags_b.append(k * 5)
+                peaks_b.append(ok[k])
+    return {
+        "n": len(sel.get(0, [])),
+        "days": len(days),
+        "corr": {lag * 5: v for lag, v in corr.items()},
+        "peak_lag_min": peak * 5,
+        "peak_corr": have[peak],
+        "peak_lag_ci": None
+        if not lags_b
+        else (float(np.percentile(lags_b, 2.5)), float(np.percentile(lags_b, 97.5))),
+        "peak_corr_ci": None
+        if not peaks_b
+        else (float(np.percentile(peaks_b, 2.5)), float(np.percentile(peaks_b, 97.5))),
+    }
+
+
+def vix_at(pivots: Sequence[Pivot], now: int) -> Pivot | None:
+    """The last pivot confirmed in the 15 minutes up to `now` (its size judged later)."""
+    best = None
+    for p in pivots:
+        if now - VIX_WINDOW < p.confirmed <= now:
+            best = p
+    return best
+
+
 # --------------------------------------------------------------------------- memories
 
 
@@ -799,6 +1088,10 @@ class Features:
     gap_ema_sma_bp: float | None = None
     vol_ratio: float | None = None
     atr_ratio: float | None = None
+    vix_kind: str | None = None  # the last VIX pivot confirmed in the 15 min before: peak, trough
+    vix_size_pct: float | None = None
+    vix_major: bool | None = None
+    vix_source: str | None = None
 
 
 FEATURES = tuple(f.name for f in fields(Features))
@@ -820,6 +1113,7 @@ class Inputs:
     refills: list[Refill] | None = None  # None: no book recorded
     dxy: Slots | None = None
     nq: Slots | None = None
+    vix: tuple[list[int], list[float | None], str] | None = None
 
 
 def featurize(rows: Sequence[DecisionRow], inp: Inputs) -> tuple[list[Row], dict[str, Any]]:
@@ -884,8 +1178,78 @@ def featurize(rows: Sequence[DecisionRow], inp: Inputs) -> tuple[list[Row], dict
             f.nq_stacked = inp.nq.at(now)[0]
             f.nq_source = inp.nq.source if f.nq_stacked is not None else None
         out.append(Row(r, f))
-    side = {"breaks": breaks}
+    side: dict[str, Any] = {"breaks": breaks}
+    if inp.vix is not None:
+        side["vix"] = vix_side(out, inp.vix, fives)
     return out, side
+
+
+def vix_side(
+    rows: Sequence[Row], vix: tuple[list[int], list[float | None], str], fives: "Fives"
+) -> dict[str, Any]:
+    """B7: the pivots' cuts, each row's last confirmed pivot, 7a and 7b per sample."""
+    starts, closes, source = vix
+    piv = vix_pivots(starts, closes)
+    live = bool(rows) and rows[0].d.source == "live"
+
+    def oos(t: int) -> bool:
+        return datetime.fromtimestamp(t - 1, UTC).date() >= ps.OOS_FROM
+
+    sizes = [p.size_pct for p in piv if p.size_pct is not None and (live or not oos(p.at))]
+    q1, q2 = (
+        (float(np.percentile(sizes, 100 / 3)), float(np.percentile(sizes, 200 / 3)))
+        if (len(sizes) >= 3)
+        else (math.nan, math.nan)
+    )
+
+    def band(p: Pivot) -> str | None:
+        if p.size_pct is None or not math.isfinite(q1):
+            return None
+        return "major" if p.size_pct >= q2 else "mid" if p.size_pct >= q1 else "secondary"
+
+    for r in rows:
+        now = int(datetime.fromisoformat(r.d.time).timestamp())
+        p = vix_at(piv, now)
+        if p is not None:
+            r.f.vix_kind, r.f.vix_size_pct, r.f.vix_source = p.kind, p.size_pct, source
+            b = band(p)
+            r.f.vix_major = None if b is None else b == "major"
+    highs, lows = btc_turns(fives)
+    grid = np.array(
+        [s + 300 for s, c in zip(starts, closes, strict=True) if c is not None], dtype=np.int64
+    )
+    samples: dict[str, Callable[[int], bool]] = (
+        {"live": lambda t: True}
+        if live
+        else {"in sample": lambda t: not oos(t), "held out": lambda t: oos(t)}
+    )
+    turns: dict[str, dict[str, Any]] = {}
+    lags: dict[str, Any] = {}
+    cut = None
+    for name, keep in samples.items():
+        mine = [p for p in piv if keep(p.at)]
+        g = grid[[keep(int(t)) for t in grid]] if len(grid) else grid
+        tab: dict[str, Any] = {}
+        for key, sel in (
+            ("all", mine),
+            *((b, [p for p in mine if band(p) == b]) for b in ("major", "mid", "secondary")),
+            ("15 min swing too", [p for p in mine if p.is15]),
+            ("5 min only", [p for p in mine if p.is15 is False]),
+        ):
+            tab[key] = asdict(turn_stat(sel, highs, lows, g, SEED + len(sel)))
+        turns[name] = tab
+        sel_s = [(s, c) for s, c in zip(starts, closes, strict=True) if keep(s + 300)]
+        ll = lead_lag([s for s, _ in sel_s], [c for _, c in sel_s], fives, cut)
+        cut = cut if cut is not None else ll.get("vol_cut")
+        lags[name] = ll
+    return {
+        "source": source,
+        "pivots": len(piv),
+        "cuts_pct": [q1, q2],
+        "cuts_from": "the live pivots" if live else "the in-sample pivots",
+        "turns": turns,
+        "lead_lag": lags,
+    }
 
 
 # --------------------------------------------------------------------------- the thresholds
@@ -1293,8 +1657,37 @@ def variants(cuts: Cuts) -> list[Variant]:
             _keep(lambda r: (lambda s: None if s is None else s < CHOP_WAIT)(chop_score(r, cuts))),
             keep_drop=True,
         ),
+        Variant(
+            "B7-vix-alone",
+            "B7",
+            "range",
+            "a major VIX pivot confirmed in the last 15 min: a peak buys, a trough sells",
+            vix_dir,
+        ),
+        Variant(
+            "B7-dec-drop-against",
+            "B7",
+            "dec",
+            "drop the decisions against a major VIX pivot",
+            _keep(lambda r: None if vix_dir(r) is None else vix_dir(r) == r.d.direction),
+            keep_drop=True,
+        ),
+        Variant(
+            "B7-dec-flip",
+            "B7",
+            "dec",
+            "against a major VIX pivot, take the VIX's side",
+            lambda r: vix_dir(r) or r.d.direction,
+            flip=True,
+        ),
     ]
     return vs
+
+
+def vix_dir(r: Row) -> str | None:
+    if not r.f.vix_major:
+        return None
+    return BUY if r.f.vix_kind == "peak" else SELL if r.f.vix_kind == "trough" else None
 
 
 def combinations(vs: Sequence[Variant], ins: Mapping[str, "Stat"]) -> list[Variant]:
@@ -1643,6 +2036,73 @@ def coverage(rows: Sequence[Row], attr: str) -> str:
     return ", ".join(out)
 
 
+def vix_lines(vix: Mapping[str, Any]) -> list[str]:
+    """B7's 7a and 7b tables, per source and sample."""
+    out = ["### B7. The VIX: lead-lag (7a)", ""]
+    if not vix:
+        return [*out, "No intraday VIX: the TradingView history is pending.", ""]
+    out += [
+        "Correlation of the VIX's 5-minute return with BTC's L minutes later (L > 0: the VIX "
+        "leads). The peak is the most negative; its interval a by-day bootstrap.",
+        "",
+        "| source, sample | closes | n | days | peak lag (95 %) | corr at peak (95 %) | "
+        "corr at -10 / -5 / 0 / +5 / +10 / +15 min |",
+        "|---|---|---:|---:|---|---|---|",
+    ]
+    for src, v in vix.items():
+        for sample, ll in v["lead_lag"].items():
+            for part in ("all", "calm", "volatile"):
+                x = ll.get(part) or {}
+                c = x.get("corr") or {}
+                ci = x.get("peak_lag_ci")
+                cc = x.get("peak_corr_ci")
+                pk = x.get("peak_corr")
+                vals = " / ".join(
+                    "-" if c.get(k, c.get(str(k))) is None else f"{c.get(k, c.get(str(k))):+.2f}"
+                    for k in (-10, -5, 0, 5, 10, 15)
+                )
+                out.append(
+                    f"| {src} ({v['source']}), {sample} | {part} | {x.get('n', 0)} | "
+                    f"{x.get('days', 0)} | {x.get('peak_lag_min')} min "
+                    f"({'-' if not ci else f'{ci[0]:.0f}, {ci[1]:.0f}'}) | "
+                    f"{'-' if pk is None else f'{pk:+.2f}'} "
+                    f"({'-' if not cc else f'{cc[0]:+.2f}, {cc[1]:+.2f}'}) | {vals} |"
+                )
+    out += [
+        "",
+        "### B7. The VIX's turns and BTC's (7b)",
+        "",
+        "A VIX peak is matched with a BTC 5-minute swing low, a trough with a swing high. "
+        "After confirmation: the BTC turn within 15 min after the VIX pivot is confirmed "
+        "(tradable). After the pivot: within 15 min after the pivot bar (descriptive). Before: "
+        "BTC turned in the 15 min before the VIX's pivot bar (the VIX late). Base: the same "
+        "shares at random in-hours times. Lag: the nearest opposite BTC turn within ±15 min, "
+        "BTC - VIX in minutes (> 0: the VIX led).",
+        "",
+        "| source, sample | bucket | pivots | after confirmation (base) | after the pivot (base) | "
+        "before: VIX late (base) | median lag min |",
+        "|---|---|---:|---|---|---|---:|",
+    ]
+    for src, v in vix.items():
+        for sample, tab in v["turns"].items():
+            for key, t in tab.items():
+                thin = " **thin**" if (t["n"] or 0) < MIN_N else ""
+                med = t["median_lag_min"]
+                out.append(
+                    f"| {src}, {sample} | {key} | {t['n']}{thin} | {_pct(t['after_confirm'])} "
+                    f"({_pct(t['base_after_confirm'])}) | {_pct(t['after_pivot'])} "
+                    f"({_pct(t['base_after_pivot'])}) | {_pct(t['before'])} "
+                    f"({_pct(t['base_before'])}) | {'-' if med is None else f'{med:+.1f}'} |"
+                )
+        q = v["cuts_pct"]
+        out.append("")
+        out.append(
+            f"{src}: {v['pivots']} pivots; major >= {q[1]:.2f} %, mid >= {q[0]:.2f} % "
+            f"(the terciles of {v['cuts_from']})."
+        )
+    return out
+
+
 def render(
     rows: Sequence[Row],
     results: Sequence[Result],
@@ -1652,6 +2112,7 @@ def render(
     cuts: Cuts,
     looked: int,
     notes: Mapping[str, str],
+    vix: Mapping[str, Any],
     first: date,
     last: date,
 ) -> str:
@@ -1763,6 +2224,7 @@ def render(
             )
 
         lines.append(f"| {s} | {fr(a)} | {fr(b)} |")
+    lines += ["", *vix_lines(vix)]
     lines += [
         "",
         "### Coverage (decisions with the input)",
@@ -1967,11 +2429,13 @@ def backtest_rows(
     htf = store.load(BINANCE_SPOT, THIRTY, ps._midnight(first) - timedelta(days=HTF_WARM_DAYS), b)
     sig = sigma_backtest(store, series.bars, first, last)
     dxy, nq = tv_slots(store.root)
+    vp = store.root / TV_DIR / TV_VIX
+    vix = (*decode_vix(json.loads(vp.read_text())), "tradingview TVC:VIX") if vp.exists() else None
     say(
         f"loaded in {time.monotonic() - t0:.0f} s ({sum(s == BINANCE_SPOT for s in used.values())}"
         f" spot days); {len(sig)} sigma days; TradingView: {'yes' if dxy or nq else 'not yet'}"
     )
-    rows, side = featurize(base, Inputs(series.bars, htf, sig, None, dxy, nq))
+    rows, side = featurize(base, Inputs(series.bars, htf, sig, None, dxy, nq, vix))
     side["spot_days"] = sorted(str(d) for d, s in used.items() if s == BINANCE_SPOT)
     return rows, side
 
@@ -2018,7 +2482,12 @@ def live_rows(
     if refills is not None:
         refills += icebergs
     dxy, nq = live_slots(cache, LIVE_XM_FIRST, date.today(), url, say)
-    rows, side = featurize(base, Inputs(bars, htf, sig, refills, dxy, nq))
+    uvxy = fetch_xmarkets(cache, "UVXYUSDT", LIVE_XM_FIRST, date.today(), url, say)
+    vix = None
+    if uvxy:
+        vs_, vc = bucket_closes(uvxy, 300, False, "us_cash")
+        vix = (vs_, vc, "live: UVXY index (Binance, recorder), a VIX-futures proxy")
+    rows, side = featurize(base, Inputs(bars, htf, sig, refills, dxy, nq, vix))
     side["refills"] = 0 if refills is None else len(refills)
     side["icebergs"] = len(icebergs)
     side["memory_since"] = None if memory is None else memory.get("since")
@@ -2167,12 +2636,25 @@ def finish(
         "Wyckoff phase": coverage(rows, "wy_phase"),
         "DXY state": coverage(rows, "dxy_ema_up"),
         "Nasdaq state": coverage(rows, "nq_stacked"),
+        "VIX pivot (confirmed in the 15 min before)": coverage(rows, "vix_kind")
+        + "; source: "
+        + (
+            ", ".join(
+                f"{k}: {v['source']}"
+                for k, v in ((k, (side.get(k) or {}).get("vix")) for k in ("backtest", "live"))
+                if v
+            )
+            or "none"
+        ),
         "chop score": ", ".join(
             f"{s} {sum(chop_score(r, cuts) is not None for r in universe(parts[s], 'dec'))}"
             for s in SAMPLES
         ),
     }
-    text = render(rows, results, combos, tables, brk, cuts, looked, notes, first, last)
+    vix = {k: (side.get(k) or {}).get("vix") for k in ("backtest", "live")}
+    vix = {k: v for k, v in vix.items() if v}
+    looked += sum(2 * 6 for v in vix.values()) + sum(3 for v in vix.values())
+    text = render(rows, results, combos, tables, brk, cuts, looked, notes, vix, first, last)
     say(text)
     if report is not None:
         ps.write_single(report, text, KEY)

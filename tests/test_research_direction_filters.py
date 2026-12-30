@@ -367,3 +367,76 @@ def test_the_aggressor_columns_stay_missing_on_bars_without_them() -> None:
     b = bars(flat(100.0, 20))
     f = df.Fives.of(b)
     assert np.all(np.isnan(f.buy))
+
+
+# --- B7: the VIX ---------------------------------------------------------------------------------
+
+
+def test_the_vix_format_packs_three_closes_per_field_oldest_first_and_0_is_missing() -> None:
+    p0 = 1650 * 10**8 + 1662 * 10**4 + 0  # 16.50, 16.62, no bar
+    row = {"t": T0, "p0": p0, **{f"p{k}": 1700 * 10**8 + 1701 * 10**4 + 1702 for k in range(1, 8)}}
+    starts, closes = df.decode_vix([row])
+    assert starts[:4] == [T0, T0 + 300, T0 + 600, T0 + 900]
+    assert closes[:5] == [16.50, 16.62, None, 17.00, 17.01]
+    assert len(starts) == 24 and starts[-1] == T0 + 23 * 300 and closes[-1] == 17.02
+
+
+def test_a_field_beyond_three_closes_is_refused() -> None:
+    row = {"t": T0, **{f"p{k}": 0 for k in range(8)}}
+    row["p3"] = 10**12
+    try:
+        df.decode_vix([row])
+    except ValueError:
+        return
+    raise AssertionError("a field over 12 digits must be refused")
+
+
+def test_vix_pivots_are_confirmed_two_bars_later_and_sized_from_the_last_opposite_one() -> None:
+    xs = [20.0, 20.2, 20.6, 21.0, 20.5, 20.1, 19.8, 20.3, 20.4, 20.5]
+    starts = [T0 + 300 * i for i in range(len(xs))]
+    piv = df.vix_pivots(starts, list(xs))
+    assert [(p.kind, p.at) for p in piv] == [("peak", T0 + 4 * 300), ("trough", T0 + 7 * 300)]
+    assert piv[0].confirmed == piv[0].at + 600 and piv[0].size_pct is None
+    assert piv[1].size_pct is not None and abs(piv[1].size_pct - 1.2 / 21.0 * 100) < 1e-9
+    gap: list[float | None] = list(xs)
+    gap[4] = None
+    assert all(p.kind != "peak" or p.at != T0 + 4 * 300 for p in df.vix_pivots(starts, gap))
+
+
+def test_a_vix_peak_followed_by_a_btc_low_counts_after_confirmation_and_before_counts_late() -> (
+    None
+):
+    peak = df.Pivot("peak", T0 + 3000, T0 + 3600, 1.0, False)
+    lows = np.array([T0 + 3900], dtype=np.int64)
+    highs = np.array([], dtype=np.int64)
+    ac, ap, bf, med = df.turn_shares([peak], highs, lows)
+    assert ac == 1.0 and ap == 1.0 and bf == 0.0 and med == 15.0
+    early = np.array([T0 + 2700], dtype=np.int64)
+    ac, ap, bf, med = df.turn_shares([peak], highs, early)
+    assert ac == 0.0 and bf == 1.0 and med == -5.0
+
+
+def test_lead_lag_finds_the_vix_leading_by_two_bars() -> None:
+    rng = np.random.default_rng(3)
+    n = 600
+    rv = rng.normal(0, 0.002, n)
+    vix = 20.0 * np.exp(np.cumsum(rv))
+    rb = np.r_[np.zeros(2), -rv[:-2]] * 5 + rng.normal(0, 0.0002, n)
+    btc = 45_000 * np.exp(np.cumsum(rb))
+    rows = []
+    for i in range(n):  # 30 s bars: ten per 5-minute candle, the close at the last
+        for _ in range(10):
+            rows.append((btc[i], btc[i], btc[i], btc[i], 1.0))
+    f = df.Fives.of(bars(rows))
+    starts = [T0 + 300 * i for i in range(n)]
+    out = df.lead_lag(starts, [float(v) for v in vix], f, None)
+    assert out["all"]["peak_lag_min"] == 10 and out["all"]["peak_corr"] < -0.9
+
+
+def test_the_vix_filter_reads_only_a_major_pivot() -> None:
+    r = df.Row(row(direction="sell"), df.Features(vix_kind="peak", vix_major=True))
+    assert df.vix_dir(r) == "buy"
+    assert df.vix_dir(df.Row(row(), df.Features(vix_kind="peak", vix_major=False))) is None
+    p = df.Pivot("trough", T0, T0 + 600, 2.0, True)
+    assert df.vix_at([p], T0 + 600) is p and df.vix_at([p], T0 + 600 + 900) is None
+    assert df.vix_at([p], T0 + 599) is None  # not yet confirmed
