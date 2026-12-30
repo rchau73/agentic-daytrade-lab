@@ -16,7 +16,7 @@ _Written after the run._
 
 ## Pre-registration (written and committed before the run)
 
-Everything in this section was fixed before any trigger was simulated on any day, in sample or held out. Nothing was tuned afterwards.
+Everything in this section was fixed before any trigger was simulated on any day, in sample or held out. Nothing was tuned afterwards. One amendment, also before the run: the owner's clarification of the 3:2 rule (T3a below).
 
 ### Part 1: measure the claim
 
@@ -36,10 +36,10 @@ Everything in this section was fixed before any trigger was simulated on any day
 **Triggers,** on closed 30 s candles, mirrored for a short:
 - **T1 hammer:** the lower wick (min(open, close) − low) is ≥ 2 × the body and ≥ 60 % of the high–low, and the close is in the upper third of the high–low.
 - **T2 blended hammer:** the last 2, else the last 3, consecutive 30 s candles merged (first open, max high, min low, last close) pass T1's test. The merged candle is the trigger candle.
-- **T3 inner breakout:** a confirmed 30 s swing low inside the range (its low between the range's low and high), from the decision's 5-minute candle onwards, then the first 30 s close above the last confirmed 30 s swing high (the close before it was not above it). Swings: a low strictly below the `left` bars before it and no higher than the `right` bars after it; highs mirrored; looked for over the last 40 bars (20 min). The trigger candle is the breakout candle. The "3:2 rule" is ambiguous, so it has two readings, two variants:
-  - **T3a:** swings confirmed by **3 bars on the left and 2 on the right**;
-  - **T3b:** swings of 2 and 2, and the trigger is taken only when the **reward to the first target is at least 1.5 × the risk to the stop** (3:2). The first target is the bot's first resting exit (`exits.resting_exits`) for a one-slice position at the entry price, with the walls row and the last 5-minute market at the trigger's close; no target known, no trigger.
-- **ANYa** and **ANYb:** the first of T1, T2 and T3a (ANYa) or T3b (ANYb) on each close: what the owner described, under either reading.
+- **T3 inner breakout:** a confirmed 30 s swing low inside the range (its low between the range's low and high), from the decision's 5-minute candle onwards, then the first 30 s close above the last confirmed 30 s swing high (the close before it was not above it). Swings are looked for over the last 40 bars (20 min). The trigger candle is the breakout candle.
+  - **T3a, the owner's 3:2 rule** (clarified 2026-12-30, before the run): a **swing high** is a 30 s candle with **3 candles on its left and 2 on its right that all have lower highs**; a **swing low** is the mirror (3 left and 2 right, all with higher lows). A swing is **known only once its 2nd right-hand candle has closed**, never at the swing candle itself.
+  - **T3b (a diagnostic, not the owner's rule):** the other reading first pre-registered: swings of 2 and 2, and the trigger taken only when the reward to the first target (the bot's first resting exit, `exits.resting_exits`, for a one-slice position at the entry price) is at least 1.5 × the risk to the stop. The owner's clarification dropped it; it is reported, labelled, and left out of the verdict and the variant count.
+- **ANYa:** the first of T1, T2 and T3a on each close: what the owner described. (**ANYb**, the same with T3b, is a diagnostic too.)
 
 **The order.** At the trigger candle's close, with the flow gate go (the replay's: our side's decayed aggression ≥ 1.2 × the other's; go on the spot days with no aggressor side), a **buy-stop one tick above the trigger candle's high** (a sell-stop one tick below its low). It is placed only inside the range and its edge and short of the stop. It fills at its trigger plus a tick (the open plus a tick on a gap), never past the 10-point slip cap, taker. A later trigger replaces an unfilled order; a 30 s close with the gate no-go cancels it; it expires with the decision.
 
@@ -50,7 +50,7 @@ Everything in this section was fixed before any trigger was simulated on any day
 - **The exits:** the replay's, through the bot's `trading/exits` (study 2's `follow`, extended to slices that fill at different bars): the first exit at EMA 9 or SMA 20 paying the slice's fees, one exit per slice, the break-even that pays its fees, the wall ladder, X5's 30 s signal, the runner, a 24 h horizon.
 - **Fees:** taker 0.05 % on the stop entries, the stops, X5, the runner and the horizon close; maker 0 % on resting exits. Inside a 30 s bar the worse order: a bar that fills a slice and reaches its stop stops it.
 
-**The variants: 36,** 3 depths × 6 triggers × 2 stops, named `D<depth>-<trigger>[-tight]` (`D25-T1`, `D50-ANYa-tight`).
+**The variants judged: 24,** 3 depths × 4 triggers (T1, T2, T3a, ANYa) × 2 stops, named `D<depth>-<trigger>[-tight]` (`D25-T1`, `D50-ANYa-tight`). Plus 12 diagnostics (T3b, ANYb), not judged.
 
 **The baselines:**
 - **TODAY** (sliced): today's entry, D = 0, a stop at each 30 s close inside the range and its edge, moved by every new close, gated, one slice per fill. It is the base every variant is compared with.
@@ -68,7 +68,7 @@ Everything in this section was fixed before any trigger was simulated on any day
 - **ITERATE:** a better point estimate out of sample, but the interval includes 0 or the sessions disagree.
 - **REJECT:** no better than TODAY out of sample, or under 30 trades.
 
-The rule is applied to all 36 variants. With 36 variants, 3 conditions, 2 samples and 9 split buckets, a handful of "good" cells is what chance alone gives; only a variant that passes the rule, or that agrees in sample and out of sample, is worth reading.
+The rule is applied to the 24 judged variants. With 24 variants (36 with the diagnostics), 3 conditions, 2 samples and 9 split buckets, a handful of "good" cells is what chance alone gives; only a variant that passes the rule, or that agrees in sample and out of sample, is worth reading.
 
 <!-- entry-triggers:results:start -->
 <!-- entry-triggers:results:end -->
