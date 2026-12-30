@@ -2,6 +2,7 @@
 per day reaching the repriced walls, the decisions measured from their close, the verdict rule,
 the cache and the live relabel. Hand-made bars and walls only: no network, no real exports."""
 
+import itertools
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -28,7 +29,7 @@ from agentic_daytrade_lab.research.playbook_replay import (
 from agentic_daytrade_lab.research.playbook_replay import Run as ReplayRun
 from agentic_daytrade_lab.research.store import ResearchStore
 from agentic_daytrade_lab.research.walls_history import Chain
-from tests.research_bars import START, bars
+from tests.research_bars import START
 from tests.test_research_playbook_replay import DVOL, DVOL_T, scenario, series_of, walls_row
 
 MONDAY, FRIDAY, SATURDAY = date(2026, 12, 14), date(2026, 12, 18), date(2026, 12, 19)
@@ -51,7 +52,7 @@ def test_base_is_today_and_the_grid_is_the_pre_registered_one() -> None:
     }.items():
         g = rw.GRID[t]  # type: ignore[index]
         assert (g[0], g[-1]) == (lo, hi)
-        assert all(math.isclose(b - a, rw.STEP) for a, b in zip(g, g[1:], strict=False))
+        assert all(math.isclose(b - a, rw.STEP) for a, b in itertools.pairwise(g))
     assert len(rw.VARIANTS) == 1 + 4 + 6 + 7 + 4 + 5 == 27
     assert len(rw.BY_ID) == 27
 
@@ -206,8 +207,9 @@ def a_result(vid: str, bp_shift: float) -> rw.Result:
         ]
         t.closed_at = at + timedelta(minutes=30)
         trades.append(t)
+        hit = RIGHT if i % 2 else WRONG
         decs.append(rw.Dec(at, "buy", "close inside", "POSITIVE/PINNING", 40_000.0, 39_920.0,
-                           40_080.0, True, RIGHT if i % 2 else WRONG, RIGHT, "reversal"))  # fmt: skip
+                           40_080.0, True, hit, RIGHT, "reversal"))  # fmt: skip
     days = [
         DayBook(int(datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp()) // 86400,
                 50_000.0, 0.5, 50.0, 1.0)
