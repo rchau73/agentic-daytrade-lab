@@ -62,6 +62,8 @@
         [--report-only]   # the first exit at the range's edge or a VWAP band (2026-12-28)
     adl-research entry-places [--first 2026-10-07 --last 2026-12-19] [--report-only]
                                  # where to enter inside the range (the owner, 2026-12-29)
+    adl-research entry-triggers [--first 2026-10-07 --last 2026-12-19] [--report-only]
+                                 # deeper arming, then a 30 s hammer/breakout (2026-12-30)
     adl-research market-open [--first 2026-05-20 --last 2026-12-19] [--source perp] \
         [--stop-bp 30] [--blackout 10] [--no-replay] [--report-only]
                                  # #374: shake-outs around the Tokyo, Europe and US opens
@@ -110,6 +112,7 @@ from agentic_daytrade_lab.research import (
     direction,
     direction_filters,
     entry_places,
+    entry_triggers,
     exit_merge,
     exits_beyond_range,
     exits_per_slice,
@@ -710,6 +713,21 @@ def _parser() -> argparse.ArgumentParser:
     ep.add_argument("--report", type=Path, default=Path("docs/research/entry-places.md"))
     ep.add_argument("--no-report", action="store_true", help="print only, write no report")
     ep.add_argument("--report-only", action="store_true", help="from the cache, no replay")
+    et = sub.add_parser(
+        "entry-triggers",
+        help="arm deeper in the range, then trigger slices on 30 s hammers/breakouts (2026-12-30)",
+    )
+    et.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    et.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    et.add_argument("--live-first", type=date.fromisoformat, default=entry_triggers.LIVE_FIRST,
+                    help="the live slices' first day (the monitor's journal)")  # fmt: skip
+    et.add_argument("--live-last", type=date.fromisoformat, default=None,
+                    help="the live slices' last day (default: today)")  # fmt: skip
+    et.add_argument("--cache", type=Path, default=None,
+                    help="the cached run (default: <root>/entry-triggers/)")  # fmt: skip
+    et.add_argument("--report", type=Path, default=Path("docs/research/entry-triggers.md"))
+    et.add_argument("--no-report", action="store_true", help="print only, write no report")
+    et.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mo = sub.add_parser(
         "market-open",
         help="#374: shake-outs around the Tokyo, Europe and US opens, and an entry blackout",
@@ -1208,6 +1226,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.last,
             None if args.no_report else args.report,
             args.cache or store.root / entry_places.KEY,
+            args.report_only,
+            live_first=args.live_first,
+            live_last=args.live_last,
+        )
+    if args.command == "entry-triggers":
+        return entry_triggers.study(
+            store,
+            args.first,
+            args.last,
+            None if args.no_report else args.report,
+            args.cache or store.root / entry_triggers.KEY,
             args.report_only,
             live_first=args.live_first,
             live_last=args.live_last,
