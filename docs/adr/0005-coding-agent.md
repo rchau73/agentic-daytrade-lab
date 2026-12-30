@@ -56,4 +56,10 @@ Options: `aider-groq`, `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--
 Results go to `.adl/bench/` (`--out`): `runs.jsonl`, one line per run as it ends, and `results.md`, the table per option (pass rate, reference tests, mean attempts, tokens, mean time) and every run, rebuilt from all the runs in the folder after each invocation, so options run on different days add up (start a new folder for a fresh benchmark).
 Ten issues × three free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
 
+**Guidelines (#425).** `--guides` says what the coder gets of the repository's guidelines, recorded per run so rounds sit side by side in one table:
+`checklist` gives the compact checklist that ends every brief; `agents` (the default) adds today's `AGENTS.md`, taken from `origin/main` and committed in the worktree before the coder starts (an old base commit has none), read by Aider with `--read` and named in the brief.
+The full `docs/engineering/` guides (~23k tokens) do not fit Groq's free tier or a local 7B model, so the benchmark gives `AGENTS.md`, which points to them.
+Rows recorded before `--guides` read as `none`: round 1 (18 Dec 2026), before the guidelines existed.
+A resumed run (`--skip-done`) skips only the runs with the same issue, option and guides, so round 2 can run in round 1's folder.
+
 To accept this ADR: paste the table from `results.md` under a "Results" heading here, choose the routing it supports, and change the status to Accepted.
