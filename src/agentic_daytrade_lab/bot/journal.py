@@ -74,7 +74,19 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | trade in `live_trade`; and "bot path after takeover", PRD E9:            |
 |                | `shadow/takeover_path_live.py`, a taken-over trade managed as the bot    |
 |                | would have, `trade` "T-<trade>", the comparison's figures in             |
-|                | `state.path`)                                                            |
+|                | `state.path`; and "sigma defence" / "phase A", PRD v3.48:                |
+|                | `shadow/direction_live.py`, its own simulated trade from a 5-minute      |
+|                | decision, `trade` "SD-<n>" / "PA-<n>", `state` with the sigma band and   |
+|                | the gamma regime)                                                        |
+| `shadow decision` | PRD v3.48 (`shadow/direction_live.py`): a direction shadow's decision |
+|                | at a 5-minute close at a wall range, beside the live one: `setup`,       |
+|                | `side`, `verdict`, `opens` (the trade id it opens), `live`, the regime,  |
+|                | and the reading below. `shadow: true`; never an order                    |
+|                | The 5-minute decision line itself (no `event`) carries the reading when  |
+|                | the direction shadows are on: `sigma_level`, `sigma_k`, `sigma_price`,   |
+|                | `sigma_widths`, `sigma_bp`, `sigma_band` or `sigma_missing` (never a     |
+|                | zero), and `wyckoff_phase`, `wyckoff_event`, `wyckoff_age`, `wyckoff_val`,|
+|                | `wyckoff_vah`. Recorded only: no rule reads them                         |
 | `shadow pullback slice` / `shadow pullback exit` | pullback slices in shadow mode (#222,  |
 |                | `trading/pullback.py`): the signal, the hypothetical fill, its stop move or |
 |                | expiry, then its exit; `shadow: true`, `trade` "P-<trade>-<n>", the live |

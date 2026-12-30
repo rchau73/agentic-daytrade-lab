@@ -7,7 +7,14 @@
 //
 // Nothing here feeds the top bar's P&L or the Performance page: they read the account stream
 // and `/api/performance`, which skip the shadow lines.
-import type { ShadowDay, ShadowExitData, ShadowSignalData, ShadowSignalStatus, ShadowTradeData } from "../schema";
+import type {
+  ShadowDay,
+  ShadowDecisionData,
+  ShadowExitData,
+  ShadowSignalData,
+  ShadowSignalStatus,
+  ShadowTradeData,
+} from "../schema";
 import { formatPnlBtc, signed } from "./account";
 import { price } from "./journal";
 import { hhmm, ZONE_LABEL } from "./time";
@@ -110,8 +117,86 @@ export function edgeText(t: ShadowTradeData): string {
 
 const at = (iso: string) => `${hhmm(iso)} ${ZONE_LABEL}`;
 
+// --- the direction shadows (PRD v3.48): walls near σ, and Wyckoff phase A ------------------------
+
+/** The two direction shadows: each its own trade on today's rules, simulated, never an order. */
+export const isSigmaDefence = (t: { setup: string }) => t.setup === "sigma defence";
+export const isPhaseA = (t: { setup: string }) => t.setup === "phase A";
+export const isDirection = (t: { setup: string }) => isSigmaDefence(t) || isPhaseA(t);
+
+/** A direction shadow's name on the page: "σ defence", "phase A". */
+export function directionName(t: { setup: string }): string {
+  return isSigmaDefence(t) ? "σ defence" : "phase A";
+}
+
+/** "−1σ" as journaled ("-1σ"), with a true minus sign. */
+export function sigmaLevel(level: string | null): string {
+  return level === null ? "–" : level.replace("-", "−");
+}
+
+type SigmaFields = Pick<ShadowDecisionData, "sigma_level" | "sigma_widths" | "sigma_bp" | "sigma_missing">;
+
+/** The σ distance in words: "−1σ · 0.00 width · 4.6 bp"; why it is missing otherwise. */
+export function sigmaText(d: SigmaFields): string {
+  if (d.sigma_level === null || d.sigma_widths === null) return d.sigma_missing ?? "no sigma";
+  const bp = d.sigma_bp === null ? "" : ` · ${d.sigma_bp.toLocaleString("en-US", { maximumFractionDigits: 1 })} bp`;
+  return `${sigmaLevel(d.sigma_level)} · ${d.sigma_widths.toFixed(2)} width${bp}`;
+}
+
+/** What one direction shadow did at a close: "▲ buy · enter SD-5991984", "stand aside". */
+export function verdictText(d: ShadowDecisionData): string {
+  if (d.side === null) return "stand aside";
+  const side = d.side === "buy" ? "▲ buy" : "▼ sell";
+  const opened = d.verdict === "enter" && d.opens !== null ? ` ${d.opens}` : "";
+  return `${side} · ${d.verdict}${opened}`;
+}
+
+/** The live decision at the same close: "look to buy (close inside) · trade 5991984". */
+export function liveText(d: ShadowDecisionData): string {
+  const rule = d.live_rule === null ? "" : ` (${d.live_rule})`;
+  const trade = d.live_trade === null ? "" : ` · trade ${d.live_trade}`;
+  const blocked = d.live_blocked === null ? "" : ` · not opened: ${d.live_blocked}`;
+  return `${d.live_action}${rule}${trade}${blocked}`;
+}
+
+/** One live decision with both shadows beside it. */
+export interface DirectionRow {
+  time: string;
+  live: ShadowDecisionData;
+  sigma: ShadowDecisionData | null;
+  phaseA: ShadowDecisionData | null;
+}
+
+/** The day's direction-shadow decisions, one row per 5-minute close, by time. */
+export function directionRows(day: ShadowDay): DirectionRow[] {
+  const byTime = new Map<string, DirectionRow>();
+  for (const d of day.decisions) {
+    const row = byTime.get(d.time) ?? { time: d.time, live: d, sigma: null, phaseA: null };
+    if (isSigmaDefence(d)) row.sigma = d;
+    else if (isPhaseA(d)) row.phaseA = d;
+    byTime.set(d.time, row);
+  }
+  return [...byTime.values()].sort((a, b) => a.time.localeCompare(b.time));
+}
+
+/** A direction shadow's trade in words, with the split the review reads (σ band, gamma). */
+export function directionText(t: ShadowTradeData): string {
+  const side = t.side === "buy" ? "buy" : "sell";
+  const usd = t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const band = t.sigma_band === null ? "" : `, ${t.sigma_band}`;
+  const split = [
+    t.sigma_level === null ? null : `${sigmaLevel(t.sigma_level)}${band}`,
+    t.regime === null ? null : `${t.regime} gamma`,
+    isPhaseA(t) && t.wyckoff_phase !== null ? `phase ${t.wyckoff_phase}` : null,
+  ].filter((part) => part !== null);
+  const parts = split.length > 0 ? ` · ${split.join(" · ")}` : "";
+  const live = t.live_trade === null ? "" : ` · live trade ${t.live_trade} from the same decision`;
+  return `Shadow ${directionName(t)} · ${side} ${usd} USD at ${price(t.entry)} · stop ${price(t.initial_stop)}${parts}${live} · today's rules, simulated · not an order`;
+}
+
 export function entryText(t: ShadowTradeData): string {
   const side = t.side === "buy" ? "buy" : "sell";
+  if (isDirection(t)) return directionText(t);
   if (isEdgeExit(t))
     return `Shadow edge first exit · live trade ${t.live_trade ?? "?"}'s ${side} slices, ${t.amount_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} USD at ${price(t.entry)} · ${edgeText(t)} · then today's exits · not an order`;
   if (isFlowExit(t))

@@ -49,6 +49,7 @@ from agentic_daytrade_lab.bot.trader import Bot
 from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
+from agentic_daytrade_lab.shadow.direction_live import DirectionSettings, DirectionShadows
 from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
@@ -168,6 +169,7 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
     pullback = PullbackSettings(mode=settings.pullback_slices)
     log.info("pullback slices: %s", pullback.mode)
     log.info("edge first exit shadow: %s", "on" if settings.edge_exit_shadow else "off")
+    log.info("direction shadows: %s", "on" if settings.direction_shadows else "off")
     bot = Bot(
         made,
         stores,
@@ -183,6 +185,12 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         edge_exit=EdgeExitShadow(stores, journal) if settings.edge_exit_shadow else None,
         # The bot's own path after the owner takes a trade over (PRD E9): shadow, journal only.
         takeover_path=BotPathShadow(stores, journal),
+        # The sigma distance and the Wyckoff phase on every decision, and the direction shadows
+        # "sigma defence" and "phase A" (PRD v3.48): journal only; ADL_DIRECTION_SHADOWS=false
+        # switches the shadows off (the recording stays).
+        direction=DirectionShadows(
+            stores, journal, DirectionSettings(enabled=settings.direction_shadows)
+        ),
         # The open trade's flow state (#325): shadow, a `flow state` line per change.
         flow_state=FlowStateShadow(journal),
         manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands

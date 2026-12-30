@@ -46,8 +46,10 @@ Every line has `time` (UTC ISO 8601), `asset` and `event`. A test trade's lines 
 | `entry filter` | each 5-minute close (recorded only) | `decision`, rule, side, features, per-variant `keep`/`reason` |
 | `error` | an order refused or not sent | label, reason |
 | `shadow …` | hypothetical strategies, never orders | `shadow: true`, `trade` as a string id |
+| `shadow decision` | a direction shadow's decision at a 5-minute close (PRD v3.48), beside the live one | `setup`, `side`, `verdict`, `opens`, `live`, `sigma_*`, `wyckoff_*` |
 
 The rules also write their own lines (`playbook.journal_line`, `entries.journal_line`, `exits.journal_lines`): one per 5-minute close, "nothing" included.
+With the direction shadows on (PRD v3.48), the 5-minute decision line also carries the sigma distance (`sigma_level`, `sigma_widths`, `sigma_bp`, `sigma_band`, or `sigma_missing` with its reason, never a zero) and the Wyckoff phase (`wyckoff_phase`, `wyckoff_event`, …), blocked closes included.
 
 ### The journal's rules
 

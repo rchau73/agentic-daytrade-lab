@@ -2246,13 +2246,26 @@ slices that followed the live exits; then the edge first exit's (PRD v3.43): its
 exit, the later ones, X5's 30 s exception, the runner, and the live trade's close-all (with
 "stop" at full risk and "break-even" after the first exit)."""
 ShadowSetup = Literal[
-    "defended level", "sweep reclaim", "pullback slice", "flow exit", "edge first exit"
+    "defended level",
+    "sweep reclaim",
+    "pullback slice",
+    "flow exit",
+    "edge first exit",
+    "sigma defence",
+    "phase A",
 ]
 """Which shadow hypothesis made the signal: a defended level (#178), a sweep reclaim (#204), a
 pullback slice added to the live trade (#222: trades only, no signal listed), the flow exits
-on the live trade (#248: the flow-trailed last target and the exit on reversal; trades only), or
+on the live trade (#248: the flow-trailed last target and the exit on reversal; trades only),
 the range edge as the first target of a continuation pullback (PRD v3.43: the live trade's exits
-with the first one at the entry range's far edge; trades only)."""
+with the first one at the entry range's far edge; trades only), or the direction shadows (PRD
+v3.48): "sigma defence" (the wall's defence when its range is within one width of a ±1 or ±2
+sigma level) and "phase A" (the live decision only in Wyckoff phase A), each its own trade on
+today's rules, simulated (trades, and their decisions in `ShadowDay.decisions`)."""
+ShadowVerdict = Literal["enter", "build goes on", "stand aside", "shadow trade open"]
+"""What a direction shadow did at a decision (PRD v3.48): opened its trade, kept its build
+going (the same side again), stood aside, or decided a side while its own trade still held
+slices (one trade at a time, as the live bot)."""
 ShadowExtremeType = Literal["day extreme", "open %", "sigma", "wall edge", "previous day"]
 """The extremes a sweep may take (#204, `shadow/sweep.py`)."""
 
@@ -2386,6 +2399,44 @@ class ShadowTradeData(_Model):
     first_exit_fill: float | None = None
     break_even_at: UtcTime | None = None
     """When the shadow's stops reached the break-even that pays the fees."""
+    regime: str | None = None
+    """The direction shadows (PRD v3.48): the gamma regime at the decision, and the decision's
+    sigma level, its band (the review's split) and its Wyckoff phase."""
+    sigma_level: str | None = None
+    sigma_band: str | None = None
+    wyckoff_phase: str | None = None
+    decision_reason: str | None = None
+
+
+class ShadowDecisionData(_Model):
+    """One direction shadow's decision beside the live one at a 5-minute close (PRD v3.48).
+
+    Written at a close at a wall range or a live look-to. `side` null: it stood aside; `opens` the
+    shadow trade it opened (its `ShadowTradeData.id`). `live_*` the live decision at the same close
+    (`live_trade` the trade it opened, `live_blocked` why it did not). The sigma distance from the
+    decision's wall range to the day's nearest ±1 / ±2 sigma level (`sigma_level` +1 sigma...,
+    `sigma_widths` in range widths, 0 inside, `sigma_bp` from the range's middle) and the Wyckoff
+    phase; null when not known (`sigma_missing` says why), never a zero."""
+
+    time: UtcTime
+    setup: ShadowSetup
+    side: TradeSide | None
+    verdict: ShadowVerdict
+    reason: str
+    opens: str | None
+    live_action: str
+    live_rule: str | None
+    live_reason: str
+    live_trade: int | None
+    live_blocked: str | None
+    regime: str | None
+    sigma_level: str | None
+    sigma_widths: float | None
+    sigma_bp: float | None
+    sigma_band: str | None
+    sigma_missing: str | None
+    wyckoff_phase: str | None
+    wyckoff_event: str | None
 
 
 class ShadowDay(_Model):
@@ -2408,6 +2459,8 @@ class ShadowDay(_Model):
     touch_pct: float
     delta_turn_seconds: int
     absorption_volume_ratio: float
+    decisions: list[ShadowDecisionData] = []
+    """The direction shadows' decisions of the day (PRD v3.48), by time, both setups."""
 
 
 SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (
@@ -2416,6 +2469,7 @@ SHADOW_EXPORTED: tuple[type[BaseModel], ...] = (
     ShadowSignalData,
     ShadowExitData,
     ShadowTradeData,
+    ShadowDecisionData,
     ShadowDay,
 )
 """The shadow signals and trades (#178, the monitor's #179), declared after `ANALYST_EXPORTED`."""

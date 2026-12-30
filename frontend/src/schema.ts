@@ -39,6 +39,7 @@ export type ShadowSignName = "absorption" | "dom refill" | "delta turning";
 export type ShadowExitLabel = "stop" | "break-even" | "trail" | "partial" | "no breakout" | "target" | "time stop" | "max time" | "exit 1" | "exit 2" | "exit 3" | "exit 4" | "trailed target" | "reversal exit" | "live exit" | "first exit" | "exit" | "X5 signal" | "runner exit" | "live close";
 export type ShadowLiveKind = "iceberg" | "absorption" | "breakout area" | "level test";
 export type ShadowDirection = "up" | "down";
+export type ShadowVerdict = "enter" | "build goes on" | "stand aside" | "shadow trade open";
 export type VpAnchorKind = "swing high" | "swing low" | "day open";
 export type VpPosition = "inside" | "above" | "below";
 export type ManualRole = "entry" | "stop" | "target";
@@ -1316,7 +1317,7 @@ export interface ShadowSignalData {
   time: string;
   status: ShadowSignalStatus;
   why: string | null;
-  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit" | "sigma defence" | "phase A";
   sweep: ShadowSweep | null;
   side: TradeSide;
   kind: LevelKind;
@@ -1352,7 +1353,7 @@ export interface ShadowExitData {
 /** A hypothetical trade of a shadow setup (`setup`), never in the books (shadow mode). */
 export interface ShadowTradeData {
   id: string;
-  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit";
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit" | "sigma defence" | "phase A";
   side: TradeSide;
   status: TradeStatus;
   signal_time: string;
@@ -1377,6 +1378,34 @@ export interface ShadowTradeData {
   first_exit_at: string | null;
   first_exit_fill: number | null;
   break_even_at: string | null;
+  regime: string | null;
+  sigma_level: string | null;
+  sigma_band: string | null;
+  wyckoff_phase: string | null;
+  decision_reason: string | null;
+}
+
+/** One direction shadow's decision beside the live one at a 5-minute close (PRD v3.48). */
+export interface ShadowDecisionData {
+  time: string;
+  setup: "defended level" | "sweep reclaim" | "pullback slice" | "flow exit" | "edge first exit" | "sigma defence" | "phase A";
+  side: TradeSide | null;
+  verdict: ShadowVerdict;
+  reason: string;
+  opens: string | null;
+  live_action: string;
+  live_rule: string | null;
+  live_reason: string;
+  live_trade: number | null;
+  live_blocked: string | null;
+  regime: string | null;
+  sigma_level: string | null;
+  sigma_widths: number | null;
+  sigma_bp: number | null;
+  sigma_band: string | null;
+  sigma_missing: string | null;
+  wyckoff_phase: string | null;
+  wyckoff_event: string | null;
 }
 
 /** `GET /api/shadow?date=YYYY-MM-DD`: the day's defended-level signals and shadow trades. */
@@ -1390,6 +1419,7 @@ export interface ShadowDay {
   touch_pct: number;
   delta_turn_seconds: number;
   absorption_volume_ratio: number;
+  decisions: ShadowDecisionData[];
 }
 
 /** One price bin of the volume profile: its bounds, the aggressors' buy and sell volume */

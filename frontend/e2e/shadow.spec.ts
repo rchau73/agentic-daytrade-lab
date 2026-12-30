@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { account, fakeServer, LEVELS, regime } from "./fixtures";
-import { SHADOW_DAY } from "../src/lib/shadow.fixture";
+import { directionDecision, SHADOW_DAY, shadowTrade } from "../src/lib/shadow.fixture";
 
 const journal: unknown = JSON.parse(readFileSync(new URL("../src/lib/journal.fixture.json", import.meta.url), "utf8"));
 
@@ -98,4 +98,35 @@ test("Scenario: defended levels and a shadow trade, the Shadow switch, never in 
   await expect(page.getByTestId("journal-table")).toBeVisible();
   await expect(page.getByTestId("shadow-section")).toHaveCount(0);
   await expect(page.getByTestId("detail-source-live")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Scenario: the direction shadows beside the live decision on the Detail page (PRD v3.48)", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await fakeServer(page, [], LEVELS, undefined, { welcome: [account(DAY), regime()] });
+  const trade = shadowTrade({
+    id: "SD-5992000",
+    setup: "sigma defence",
+    regime: "negative",
+    sigma_level: "-1σ",
+    sigma_band: "under 0.5 width",
+    result_r: -1,
+    result_btc: -0.000005,
+  });
+  const aside = directionDecision({ setup: "phase A", side: null, verdict: "stand aside", opens: null });
+  const day = { ...SHADOW_DAY, trades: [trade], decisions: [directionDecision(), aside] };
+  await page.route("**/api/shadow?*", (route) => route.fulfill({ json: day }));
+  await page.route("**/api/journal?*", (route) => route.fulfill({ json: journal as object }));
+  await page.goto("/detail?date=2026-12-18&source=shadow");
+
+  // The shadow trade, labelled shadow, with the split the review reads
+  const row = page.getByTestId("shadow-trade-SD-5992000");
+  await expect(row).toContainText("Shadow ▲ Long · σ defence (under 0.5 width, negative gamma)");
+  await expect(row.getByTestId("shadow-btc")).toHaveText("−0.000005 BTC");
+  // Both shadows' decisions beside the live one, at the same close
+  const close = page.getByTestId("direction-2026-12-18T13:20:00.000Z");
+  await expect(page.getByTestId("direction-shadows")).toContainText("places no order");
+  await expect(close).toContainText("nothing");
+  await expect(close.getByTestId("direction-sigma")).toHaveText("▲ buy · enter SD-5992000");
+  await expect(close.getByTestId("direction-phase-a")).toHaveText("stand aside");
+  await expect(close.getByTestId("direction-sigma-distance")).toHaveText("−1σ · 0.20 width · 4.6 bp");
 });

@@ -13,7 +13,7 @@ is the one at the moment of recording, and the row says so (`late`, `iv_at`).
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -194,3 +194,66 @@ def late_sigma_at(
         return None, f"{NO_ATM_IV} ({strike})"
     row = SigmaRow(day, midnight_of(day), asset, found.open, strike, found.iv, found.sd, True, now)
     return row, None
+
+
+# --- the distance from a wall range to the nearest level (PRD v3.48) ----------------------------
+
+SIGMA_KS = (-2, -1, 1, 2)
+"""The levels a wall range is measured to: ±1 and ±2 sigma (not the open)."""
+NEAR_WIDTHS = 1.0
+"""A wall range is near a level within one range width (decision 2026-12-30, shadow "sigma
+defence")."""
+HALF_WIDTH = 0.5
+
+
+def sigma_name(k: int) -> str:
+    """A level's name in the journal and on the page: 1 -> "+1\u03c3" (+1 sigma), -2 ->
+    "-2\u03c3"."""
+    return f"{k:+d}\u03c3"
+
+
+@dataclass(frozen=True)
+class SigmaDistance:
+    """A wall range against the day's nearest sigma level (study 3, B3; PRD v3.48).
+
+    `k` the level (-2, -1, 1, 2) and `level` its price; `widths` the range's distance to it in
+    range widths (0 when the level lies inside the range); `bp` the range's middle's distance to
+    it, in bp of the close."""
+
+    k: int
+    level: float
+    widths: float
+    bp: float
+
+    @property
+    def name(self) -> str:
+        return sigma_name(self.k)
+
+    @property
+    def near(self) -> bool:
+        """Within one range width of the level (the shadow "sigma defence")."""
+        return self.widths < NEAR_WIDTHS
+
+    @property
+    def band(self) -> str | None:
+        """The decision's split: "under 0.5 width", "0.5-1 width", or None beyond one width."""
+        if self.widths < HALF_WIDTH:
+            return "under 0.5 width"
+        return "0.5-1 width" if self.widths < NEAR_WIDTHS else None
+
+
+def sigma_distance(
+    levels: Mapping[int, float] | None, low: float | None, high: float | None, close: float
+) -> SigmaDistance | None:
+    """The nearest of the ±1 and ±2 sigma levels to the range [low, high], by its middle (the
+    first of -2, -1, 1, 2 on a tie). None without a sigma (`levels` None: no sigma for the day,
+    never a zero) or without a range. Pure."""
+    if levels is None or low is None or high is None or high <= low or close <= 0:
+        return None
+    found = [(k, levels[k]) for k in SIGMA_KS if k in levels]
+    if not found:
+        return None
+    mid, width = (low + high) / 2, high - low
+    k, level = min(found, key=lambda kv: abs(kv[1] - mid))
+    distance = 0.0 if low <= level <= high else min(abs(level - low), abs(level - high))
+    return SigmaDistance(k, level, distance / width, abs(mid - level) / close * 1e4)

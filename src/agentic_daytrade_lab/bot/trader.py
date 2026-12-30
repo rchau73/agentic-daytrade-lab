@@ -147,6 +147,15 @@ the live one; after it, today's exits. It reads the trade, its position and `exi
 journals `shadow entry`/`update`/`exit` lines (`setup` "edge first exit"). Never an order, and
 no rule reads it (`ADL_EDGE_EXIT_SHADOW`, on by default).
 
+**Two direction rules in shadow (PRD v3.48, `shadow/direction.py`).** Each 5-minute decision line
+also records the sigma distance from the wall range to the day's nearest +-1/+-2 sigma level
+(widths, bp, which level; missing when the day has none) and the Wyckoff phase
+(`data/wyckoff.py`), blocked closes included. Beside the live decision, "sigma defence" takes the
+wall's defence near sigma in either gamma regime, and "phase A" takes the live decision only in
+phase A; each simulates its own trade on today's rules at the end of the tick and journals
+`shadow decision` and `shadow entry`/`update`/`exit` lines. Never an order, and no rule reads
+them (`ADL_DIRECTION_SHADOWS`, on by default).
+
 **The bot's own path after a takeover, in shadow (PRD E9, `shadow/takeover_path.py`).** Once the
 owner takes a trade over, a copy of it, from the position the bot held at the takeover, is
 managed by today's exit rules as the bot would have managed it: `shadow entry`/`update`/`exit`
@@ -273,6 +282,7 @@ from agentic_daytrade_lab.monitor.account import AccountReading, index_now
 from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.shadow.budget import SLOW_S as SHADOW_SLOW_S
+from agentic_daytrade_lab.shadow.direction_live import DirectionShadows, merged_line
 from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
@@ -497,6 +507,7 @@ class Bot:
         entry_filter_shadow: bool = True,
         edge_exit: EdgeExitShadow | None = None,
         takeover_path: BotPathShadow | None = None,
+        direction: DirectionShadows | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -559,6 +570,9 @@ class Bot:
         """The bot's own path after a takeover (PRD E9, item 6): shadow, journal only."""
         """The range edge as the first target of the continuation pullbacks, in shadow (PRD
         v3.43): the live trade's exits copied with `first_exit_target="edge"`, journal only."""
+        self.direction = direction
+        """The sigma distance and the Wyckoff phase on every decision, and the direction shadows
+        "sigma defence" and "phase A" (PRD v3.48): recorded and journal only, never an order."""
         self.flow_state = flow_state
         """The open trade's flow state in shadow (#325): `flow state` lines only, from the rows
         the tick already read (`read_rows`), never a read of its own."""
@@ -1068,6 +1082,10 @@ class Bot:
             began = perf_counter()
             self.takeover_path.tick(now, self.trade, self.position, self.exit_rules)
             spent["bot path after takeover"] = perf_counter() - began
+        if self.direction is not None:
+            began = perf_counter()
+            self.direction.tick(now, self.last_30s, lambda _at: self._context(now), self.exit_rules)
+            spent["direction"] = perf_counter() - began
         if self.flow_state is not None:
             began = perf_counter()
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
@@ -1434,7 +1452,12 @@ class Bot:
         )
         self.continuation = step.watch
         decision = continuation.apply(decision, step)
-        self.journal.write_line(now, playbook.journal_line(decision))
+        direction = self.direction
+        reading = None if direction is None else direction.record(now, candle, decision)
+        line = playbook.journal_line(decision)  # PRD v3.48: the sigma distance and the phase on it
+        self.journal.write_line(
+            now, line if reading is None else merged_line(line, reading.fields())
+        )
         self.manual.last_decision = {  # #269: the manual lines' context
             "time": decision.time,
             "action": str(decision.action),
@@ -1466,7 +1489,13 @@ class Bot:
             )
         before, block = self.trade, self._entry_block(decision)
         self.entry_refusal = None
+        live_build = None if direction is None else self._decision_build(decision, ind.swings)
         await self._on_decision(decision, ind.swings, now)
+        if direction is not None and reading is not None:
+            trade = self.trade
+            opened = trade.trade if trade is not None and trade is not before else None
+            direction.decide(now, decision, reading, swings=ind.swings, live_build=live_build,
+                             live_trade=opened, market=self.market, blocked=block)  # fmt: skip
         if self.entry_filter_shadow:
             opened = self.trade is not None and self.trade is not before
             self._entry_filter(decision, ind, thirty, flow, opened, block, now)
@@ -1622,6 +1651,22 @@ class Bot:
             **f.fields(),
             **entry_filter.verdicts(f),
         }
+
+    def _decision_build(self, decision: Decision, swings: Sequence[Swing]) -> Build | None:
+        """The build a look-to decision opens, as `_on_decision` makes it (pure, nothing sent):
+        the direction shadows' copy of the live decision (PRD v3.48). None for no look-to, a
+        confirmed continuation (its entry waits for the pullback), or no range."""
+        if decision.action is Action.NOTHING or decision.rule is Rule.CONTINUATION:
+            return None
+        number = trade_number(decision.time)
+        try:
+            watch = self.continuation
+            if decision.rule is Rule.PULLBACK and watch is not None:
+                return continuation.start_build(watch, decision, number)
+            return entries.start_build(decision, number, swings=swings)
+        except ValueError as error:
+            log.warning("direction shadows: no build for the decision (%s)", error)
+            return None
 
     async def _on_decision(
         self, decision: Decision, swings: Sequence[Swing], now: datetime

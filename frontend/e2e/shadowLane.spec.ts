@@ -55,6 +55,7 @@ function day(signals = [RESISTANCE, SUPPORT]): ShadowDay {
     touch_pct: 0.03,
     delta_turn_seconds: 10,
     absorption_volume_ratio: 1.5,
+    decisions: [],
   };
 }
 
