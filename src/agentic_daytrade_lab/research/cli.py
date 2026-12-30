@@ -67,6 +67,8 @@
                                  # #374: shake-outs around the Tokyo, Europe and US opens
     adl-research direction [--first 2026-10-07 --last 2026-12-19] [--no-live] [--report-only]
                                  # were look-to-buy and look-to-sell right? (2026-12-29)
+    adl-research direction-filters [--first 2026-10-07 --last 2026-12-19] [--no-live] \
+        [--report-only]          # study 3: what tells the direction? (the owner, 2026-12-30)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -104,6 +106,7 @@ from agentic_daytrade_lab.research import (
     cycle,
     defended_levels,
     direction,
+    direction_filters,
     entry_places,
     exit_merge,
     exits_beyond_range,
@@ -771,6 +774,22 @@ def _parser() -> argparse.ArgumentParser:
     di.add_argument("--report", type=Path, default=Path("docs/research/direction.md"))
     di.add_argument("--no-report", action="store_true", help="print only, write no report")
     di.add_argument("--report-only", action="store_true", help="from the cached rows")
+    df = sub.add_parser(
+        "direction-filters",
+        help="2026-12-30: what tells the direction? trend, sigma, candles, Wyckoff, DXY, Nasdaq",
+    )
+    df.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    df.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    df.add_argument("--no-live", action="store_true", help="the backtest alone")
+    df.add_argument("--live-url", default=direction.LIVE_URL,
+                    help="the monitor's read-only API (GET only)")  # fmt: skip
+    df.add_argument("--cache", type=Path, default=None,
+                    help="the rows (default: <root>/direction-filters/)")  # fmt: skip
+    df.add_argument("--direction-cache", type=Path, default=None,
+                    help="study 1's rows (default: <root>/direction/)")  # fmt: skip
+    df.add_argument("--report", type=Path, default=Path("docs/research/direction-filters.md"))
+    df.add_argument("--no-report", action="store_true", help="print only, write no report")
+    df.add_argument("--report-only", action="store_true", help="from the cached rows")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1205,6 +1224,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                 last=args.last,
                 live=not args.no_live,
                 report_only=args.report_only,
+                url=args.live_url,
+            )
+        except stable_walls_study.TooBusy as e:
+            print(f"{e}: run it again later")
+            return 3
+    if args.command == "direction-filters":
+        try:
+            return direction_filters.study(
+                store,
+                None if args.no_report else args.report,
+                args.cache or store.root / direction_filters.KEY,
+                args.direction_cache or store.root / direction.KEY,
+                first=args.first,
+                last=args.last,
+                report_only=args.report_only,
+                live=not args.no_live,
                 url=args.live_url,
             )
         except stable_walls_study.TooBusy as e:
