@@ -216,15 +216,29 @@ class Chain:
     underlying: float
 
 
-def chains(rows: Sequence[Mapping[str, Any]]) -> list[Chain]:
-    """The day's snapshots, each cut to its nearest expiry after the snapshot."""
+def next_expiry(at: datetime) -> datetime:
+    """The first 08:00 UTC strictly after `at`: the live bot's 0DTE expiry (`data.zero_dte`)."""
+    eight = at.astimezone(UTC).replace(hour=8, minute=0, second=0, microsecond=0)
+    return eight if eight > at else eight + timedelta(days=1)
+
+
+def chains(rows: Sequence[Mapping[str, Any]], dte: int = 0) -> list[Chain]:
+    """The day's snapshots, each cut to one expiry.
+
+    `dte=0`: the nearest expiry after the snapshot (the walls the replay has always used; before
+    08:00 UTC that is already the next day's, the module docstring's "no same-day expiry").
+    `dte=1` (research, the 1DTE study): exactly the live bot's 0DTE expiry + 1 day
+    (`next_expiry(at) + 1 day`); a snapshot without it is skipped.
+    """
+    if dte not in (0, 1):
+        raise ValueError(f"dte must be 0 or 1, not {dte}")
     out = []
     for at, snap in snapshots(rows).items():
         payload = book_summary(snap)["result"]
         expiries = [r["expiry"] for r in snap if r["expiry"] > at]
         if not payload or not expiries:
             continue
-        nearest = min(expiries)
+        nearest = min(expiries) if dte == 0 else next_expiry(at) + timedelta(days=1)
         names = {r["instrument"] for r in snap if r["expiry"] == nearest}
         kept = tuple(p for p in payload if p["instrument_name"] in names)
         if kept:
@@ -232,10 +246,10 @@ def chains(rows: Sequence[Mapping[str, Any]]) -> list[Chain]:
     return out
 
 
-def load_chains(root: Path, asset: str = "BTC") -> list[Chain]:
+def load_chains(root: Path, asset: str = "BTC", dte: int = 0) -> list[Chain]:
     out: list[Chain] = []
     for day in chain_days(root, asset):
-        out += chains(read_chain(chain_path(root, asset, day)))
+        out += chains(read_chain(chain_path(root, asset, day)), dte)
     return sorted(out, key=lambda c: c.time)
 
 
