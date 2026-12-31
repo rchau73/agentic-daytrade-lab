@@ -14,7 +14,7 @@ The 2026-12-27 decision put the touch inside the forming candle live after its r
 | Pullback slices | 29, +3.3 bp, 62 % | 68, −7.9 bp, 47 % |
 | Touches that repainted | – | 55 % |
 
-> "Sim, suba a U1 com o toque desligado." (Yes, ship U1 with the touch off.)
+> "Yes, ship U1 with the touch off." (translated from Portuguese)
 
 ## Decision
 
