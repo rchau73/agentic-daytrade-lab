@@ -1,7 +1,7 @@
 """`adl-bench`: the ADR 0005 benchmark. Replay closed issues through each coding option.
 
     adl-bench --issue 20 --issue 22 ... --dry-run          # the tasks it found, nothing run
-    adl-bench --issue 20 --issue 22 ...                    # Aider on Groq, Gemini and Ollama
+    adl-bench --issue 20 --issue 22 ...                    # Aider on Gemini and Ollama
     adl-bench --issue 20 ... --option claude-code          # Claude Code too (the subscription)
     adl-bench --issue 20 ... --skip-done                   # only the pairs not in runs.jsonl yet
 
@@ -26,9 +26,12 @@ The Claude Code option runs only when named, and is not counted in the premium d
   the worktree before the coder starts, read by Aider (`--read`) and named in the brief. An old
   base commit has no AGENTS.md, so without this the coder would never see it. Being committed,
   it is not the coder's change: "no file changed" still fails a run that only has it.
-The full `docs/engineering/` guides (~23k tokens) do not fit Groq's free tier (8k a minute) or a
-local 7B model's context, so the benchmark gives AGENTS.md, which points to them.
+The full `docs/engineering/` guides (~23k tokens) do not fit a local 7B model's context, so the
+benchmark gives AGENTS.md, which points to them.
 Rows recorded before `--guides` existed (round 1, 18 Dec 2026) read as `none`: no guidelines.
+
+Free tiers only (ADR 0011): `aider-groq` was removed on 2026-12-31. It can no longer run, but its
+round 1 rows in `runs.jsonl` stay in `results.md` as history, labelled as removed.
 """
 
 import argparse
@@ -52,8 +55,10 @@ from agentic_daytrade_lab.orchestrator.develop import DEFAULT_AIDER, aider_env, 
 
 log = logging.getLogger(__name__)
 
-FREE_OPTIONS = ("aider-groq", "aider-gemini", "aider-ollama")
+FREE_OPTIONS = ("aider-gemini", "aider-ollama")
 OPTIONS = (*FREE_OPTIONS, "claude-code")
+# Options that can no longer run, and the day they went (ADR 0011). Their old rows are history.
+REMOVED_OPTIONS = {"aider-groq": "2026-12-31"}
 GUIDES = ("checklist", "agents")
 GUIDE_FILES = ("AGENTS.md",)  # what `--guides agents` puts in the worktree and Aider's context
 GUIDES_NOTE = (
@@ -133,7 +138,6 @@ def coder_for(
     """The coder one option names; the same classes `adl-develop` uses. `read`: Aider's files."""
     rounds, env = settings.max_attempts, aider_env(settings)
     models = {
-        "aider-groq": f"groq/{settings.groq_model}",
         "aider-gemini": f"gemini/{settings.gemini_model}",
         "aider-ollama": f"ollama_chat/{settings.ollama_model}",
     }
@@ -141,6 +145,8 @@ def coder_for(
         return AiderCoder(aider, models[option], env, sh, rounds, read=read)
     if option == "claude-code":
         return ClaudeCoder(claude, settings.premium_model, settings.premium_max_turns, sh)
+    if option in REMOVED_OPTIONS:
+        raise ValueError(removed_message(option))
     raise ValueError(f"unknown option {option!r}; one of {', '.join(OPTIONS)}")
 
 
@@ -269,6 +275,19 @@ def last_line(text: str) -> str:
     return lines[-1].strip()[:120] if lines else ""
 
 
+def removed_message(option: str) -> str:
+    return (
+        f"{option} was removed on {REMOVED_OPTIONS[option]} (ADR 0011: free tiers only); "
+        f"its old rows stay in results.md as history. Options: {', '.join(OPTIONS)}"
+    )
+
+
+def option_label(option: str) -> str:
+    """The option as the table shows it: a removed one says so, e.g. `aider-groq (removed …)`."""
+    removed = REMOVED_OPTIONS.get(option)
+    return f"{option} (removed {removed})" if removed else option
+
+
 def results_table(rows: Sequence[Row]) -> str:
     """The summary per option, then every run, as Markdown for ADR 0005."""
     lines = [
@@ -288,7 +307,8 @@ def results_table(rows: Sequence[Row]) -> str:
             f"{sum(bool(r.reference_passed) for r in checked)}/{len(checked)}" if checked else "n/a"
         )
         lines.append(
-            f"| {option} | {guides} | {n} | {passed}/{n} ({passed / n:.0%}) | {reference} | "
+            f"| {option_label(option)} | {guides} | {n} | {passed}/{n} ({passed / n:.0%}) | "
+            f"{reference} | "
             f"{sum(r.rounds for r in mine) / n:.1f} | {sum(r.tokens for r in mine):,} | "
             f"{sum(r.seconds for r in mine) / n:.0f} |"
         )
@@ -304,7 +324,7 @@ def results_table(rows: Sequence[Row]) -> str:
         ref = "n/a" if r.reference_passed is None else ("yes" if r.reference_passed else "no")
         note = r.note.replace("|", "\\|")
         lines.append(
-            f"| #{r.issue} | {r.option} | {r.guides} | `{r.agent}` | "
+            f"| #{r.issue} | {option_label(r.option)} | {r.guides} | `{r.agent}` | "
             f"{'yes' if r.passed else 'no'} | {ref} | "
             f"{r.rounds} | {r.tokens:,} | {r.seconds:.0f} | {note} |"
         )
@@ -326,7 +346,7 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     parser.add_argument(
         "--option",
         action="append",
-        choices=OPTIONS,
+        choices=(*OPTIONS, *REMOVED_OPTIONS),  # a removed one is refused below, with the reason
         help=f"repeat for several (default: {', '.join(FREE_OPTIONS)}; claude-code only if named)",
     )
     parser.add_argument("--out", type=Path, default=Path(".adl/bench"))
@@ -345,6 +365,9 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
         help="leave out the (issue, option) pairs runs.jsonl already holds (resume)",
     )
     args = parser.parse_args(argv)
+    for option in args.option or ():
+        if option in REMOVED_OPTIONS:
+            parser.error(removed_message(option))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
     settings = Settings()

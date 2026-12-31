@@ -199,7 +199,7 @@ def test_the_corpus_covers_the_prd_adrs_and_decisions():
     files = {c.file for c in load_corpus(ROOT)}
     assert "docs/product/PRD.md" in files
     assert DAY_BOUNDARY in files
-    assert "docs/adr/0004-llm-providers-ollama-groq-gemini.md" in files
+    assert "docs/adr/0011-free-tier-providers-only.md" in files
     assert all(f.startswith(("docs/product/", "docs/adr/")) for f in files)
 
 

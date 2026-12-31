@@ -30,6 +30,7 @@ DEPLOY = ROOT / "scripts" / "deploy.sh"
 FIXTURE = Path(__file__).parent / "fixtures" / "gex" / "deribit_book_summary_btc_0dte.json"
 NOW = datetime(2026, 12, 18, 12, 0, 40, tzinfo=UTC)
 THIRTY_S = timedelta(seconds=30)
+# GROQ_API_KEY stays though Groq is gone (ADR 0011): an old .env may still hold the key.
 SECRET_NAMES = ("GROQ_API_KEY", "GOOGLE_API_KEY", "GITHUB_TOKEN", "GH_TOKEN")
 
 

@@ -170,7 +170,7 @@ def total(spend: Mapping[str, int]) -> int:
 
 
 def describe(spend: Mapping[str, int]) -> str:
-    """`51,200 tokens (groq 40,000 · ollama 11,200)`."""
+    """`51,200 tokens (gemini 40,000 · ollama 11,200)`."""
     parts = " · ".join(f"{p} {t:,}" for p, t in sorted(spend.items()))
     return f"{total(spend):,} tokens" + (f" ({parts})" if parts else "")
 
