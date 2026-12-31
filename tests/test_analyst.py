@@ -587,9 +587,9 @@ def test_no_model_gives_the_statistics_only_report(
         "the model did not answer (ConnectionError)",
     )
     # no provider configured at all
-    for name in ("GROQ_API_KEY", "ADL_GROQ_API_KEY"):
+    for name in ("GOOGLE_API_KEY", "ADL_GOOGLE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    settings = Settings(_env_file=None, light_providers=["groq"])  # type: ignore[call-arg]
+    settings = Settings(_env_file=None, light_providers=["gemini"])  # type: ignore[call-arg]
     narrate = analyst_cli.llm_narrator(settings)
     assert narrate(week(root)).check == "no_llm"
     # and `--no-llm`

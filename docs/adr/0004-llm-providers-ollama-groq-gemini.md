@@ -1,7 +1,10 @@
 # 0004. Free LLMs: local Ollama, Groq and Gemini free tiers, routed by tier
 
-- Status: Accepted
+- Status: Accepted; superseded in part by [0011](0011-free-tier-providers-only.md) (Groq)
 - Date: 2026-12-16
+
+> **2026-12-31:** Groq was removed ([ADR 0011](0011-free-tier-providers-only.md)): its free tier now asks for a paid plan.
+> The tiers today are light `ollama` and heavy `gemini → ollama`. The text below is the decision as it was taken.
 
 ## Context
 

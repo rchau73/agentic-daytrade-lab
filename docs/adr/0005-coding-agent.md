@@ -1,7 +1,12 @@
 # 0005. Which agent writes the code
 
-- Status: Proposed
+- Status: Proposed; the Groq parts superseded by [0011](0011-free-tier-providers-only.md)
 - Date: 2026-12-16
+
+> **2026-12-31:** Groq was removed ([ADR 0011](0011-free-tier-providers-only.md)): free tiers only.
+> Aider now codes on Gemini, then Gemini Lite, then local Ollama, and the benchmark's free options are `aider-gemini` and `aider-ollama`.
+> `aider-groq` can no longer run; round 1's rows (1/10 passed) stay in `results.md` as "aider-groq (removed 2026-12-31)".
+> The text below keeps its history.
 
 ## Context
 
@@ -46,19 +51,20 @@ The owner runs it from the clone, with Aider installed, the free keys in `.env`,
 # 1. Pick ten closed stories, small to medium, each closed by one merged PR with tests.
 # 2. Check what it found (nothing is run):
 .venv/bin/adl-bench --issue 20 --issue 22 ... --dry-run
-# 3. The free options (Aider on Groq, Gemini and Ollama):
+# 3. The free options (Aider on Gemini and Ollama):
 .venv/bin/adl-bench --issue 20 --issue 22 ...
 # 4. Claude Code, only when named (it uses the subscription; not counted in ADL_PREMIUM_RUNS_PER_DAY):
 .venv/bin/adl-bench --issue 20 --issue 22 ... --option claude-code
 ```
 
-Options: `aider-groq`, `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--option`; default: the three Aider ones).
+Options: `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--option`; default: the two Aider ones).
+`aider-groq` (round 1) was removed on 2026-12-31 (ADR 0011): `--option aider-groq` is refused, and its rows show in `results.md` as "aider-groq (removed 2026-12-31)".
 Results go to `.adl/bench/` (`--out`): `runs.jsonl`, one line per run as it ends, and `results.md`, the table per option (pass rate, reference tests, mean attempts, tokens, mean time) and every run, rebuilt from all the runs in the folder after each invocation, so options run on different days add up (start a new folder for a fresh benchmark).
-Ten issues × three free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
+Ten issues × two free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
 
 **Guidelines (#425).** `--guides` says what the coder gets of the repository's guidelines, recorded per run so rounds sit side by side in one table:
 `checklist` gives the compact checklist that ends every brief; `agents` (the default) adds today's `AGENTS.md`, taken from `origin/main` and committed in the worktree before the coder starts (an old base commit has none), read by Aider with `--read` and named in the brief.
-The full `docs/engineering/` guides (~23k tokens) do not fit Groq's free tier or a local 7B model, so the benchmark gives `AGENTS.md`, which points to them.
+The full `docs/engineering/` guides (~23k tokens) do not fit a local 7B model (nor, in round 1, Groq's free tier), so the benchmark gives `AGENTS.md`, which points to them.
 Rows recorded before `--guides` read as `none`: round 1 (18 Dec 2026), before the guidelines existed.
 A resumed run (`--skip-done`) skips only the runs with the same issue, option and guides, so round 2 can run in round 1's folder.
 
