@@ -75,6 +75,8 @@
                                  # is sigma calibrated by day type? (the owner, 2026-12-30)
     adl-research range-width [--first 2026-10-07 --last 2026-12-19] [--variant N25] \
         [--report-only]          # E5 M2: the wall ranges' width, a grid (the owner, 2026-12-30)
+    adl-research dte1-walls [--first 2026-10-07 --last 2026-12-19] [--variant DTE1] \
+        [--report-only]          # walls from the 1DTE chain against 0DTE (the owner, 2026-12-31)
     adl-research sweep-reclaim --report docs/research/sweep-reclaim.md       # #204
     adl-research markets --data-root data      # #217: BTC and the traditional markets, daily
     adl-research cycle --report docs/research/halving-cycle.md               # #232
@@ -113,6 +115,7 @@ from agentic_daytrade_lab.research import (
     defended_levels,
     direction,
     direction_filters,
+    dte1_walls,
     entry_places,
     entry_triggers,
     exit_merge,
@@ -843,6 +846,19 @@ def _parser() -> argparse.ArgumentParser:
     rw.add_argument("--report", type=Path, default=Path("docs/research/range-width.md"))
     rw.add_argument("--no-report", action="store_true", help="print only, write no report")
     rw.add_argument("--report-only", action="store_true", help="from the cache, no replay")
+    d1 = sub.add_parser(
+        "dte1-walls",
+        help="the walls from the 1DTE chain instead of 0DTE, two full replays (2026-12-31)",
+    )
+    d1.add_argument("--first", type=date.fromisoformat, default=playbook_study.FIRST)
+    d1.add_argument("--last", type=date.fromisoformat, default=playbook_study.LAST)
+    d1.add_argument("--variant", action="append", choices=dte1_walls.VIDS,
+                    help="repeat to replay some (default: both, when not cached)")  # fmt: skip
+    d1.add_argument("--cache", type=Path, default=None,
+                    help="the cached runs (default: <root>/dte1-walls/)")  # fmt: skip
+    d1.add_argument("--report", type=Path, default=Path("docs/research/dte1-walls.md"))
+    d1.add_argument("--no-report", action="store_true", help="print only, write no report")
+    d1.add_argument("--report-only", action="store_true", help="from the cache, no replay")
     mk = sub.add_parser(
         "markets",
         help="#217: FRED (else Yahoo, #235) and gold closes, BTC's closes, correlations, regime",
@@ -1318,6 +1334,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 None if args.no_report else args.report,
                 args.cache or store.root / range_width.KEY,
                 args.live_rows or store.root / direction_filters.KEY / "rows-live.parquet",
+                args.variant,
+                args.report_only,
+            )
+        except stable_walls_study.TooBusy as e:
+            print(f"{e}: run it again later")
+            return 3
+    if args.command == "dte1-walls":
+        try:
+            return dte1_walls.study(
+                store,
+                args.first,
+                args.last,
+                None if args.no_report else args.report,
+                args.cache or store.root / dte1_walls.KEY,
+                store.root / range_width.KEY,
                 args.variant,
                 args.report_only,
             )
