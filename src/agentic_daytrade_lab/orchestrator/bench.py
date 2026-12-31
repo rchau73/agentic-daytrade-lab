@@ -148,7 +148,9 @@ def coder_for(
         "aider-ollama": f"ollama_chat/{settings.ollama_model}",
     }
     if option in models:
-        return AiderCoder(aider, models[option], env, sh, rounds, read=read)
+        # Ollama's 7B answers in ``` fences whatever Aider asks (#425): see THREE_BACKTICKS.
+        three = option == "aider-ollama"
+        return AiderCoder(aider, models[option], env, sh, rounds, read=read, three_backticks=three)
     if option == "claude-code":
         return ClaudeCoder(claude, settings.premium_model, settings.premium_max_turns, sh)
     if option in REMOVED_OPTIONS:

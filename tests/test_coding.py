@@ -39,9 +39,11 @@ from agentic_daytrade_lab.orchestrator.coding import (
     FORMAT_HINT,
     FRONTEND_CHECK,
     SCHEMA_CHECK,
+    THREE_BACKTICKS,
     AiderCoder,
     ClaudeCoder,
     Premium,
+    aider_python,
     aider_tokens,
     allowed_tools,
     changed_files,
@@ -93,7 +95,10 @@ class FakeShell:
             if self.claude_changed is not None:
                 self.changed = self.claude_changed
             return self.claude_out
-        if cmd[0].endswith("aider"):
+        if cmd[0].endswith("aider") or cmd[1:3] == [
+            "-c",
+            THREE_BACKTICKS,
+        ]:  # Aider, or its launcher
             return "Tokens: 4.2k sent, 300 received. Cost: $0.00 message\n"
         if cmd[:3] == ["git", "diff", "--name-only"]:
             return self.changed
@@ -400,7 +405,9 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-gemini"
 
     # Another option on another day: the table adds it to the runs already in the folder.
-    more = {"aider-ollama": coder_for("aider-ollama", s, shell, Path("/aider"), Path("/c"))}
+    aider = tmp_path / "aider"  # Ollama's launcher reads Aider's #! line
+    aider.write_text("#!/opt/aider/bin/python\n")
+    more = {"aider-ollama": coder_for("aider-ollama", s, shell, aider, Path("/c"))}
     bench.run(tasks[:1], more)
     table = (tmp_path / "results.md").read_text()
     assert "| aider-gemini | checklist | 2 |" in table
@@ -783,3 +790,23 @@ def test_repeated_guides_run_in_turn(tmp_path, monkeypatch, capsys):
         ("aider-gemini-lite", "agents"),
         ("aider-gemini-lite", "none"),
     ]
+
+
+def test_ollama_runs_aider_with_the_three_backtick_fence(tmp_path):
+    aider = tmp_path / "aider"
+    aider.write_text("#!/opt/aider/bin/python\nimport aider\n")
+    shell = BenchShell()
+    coder = coder_for("aider-ollama", settings(), shell, aider, Path("/c"))
+    cmd = coder.command("b")
+    assert cmd[:3] == ["/opt/aider/bin/python", "-c", THREE_BACKTICKS]
+    assert cmd[cmd.index("--model") + 1].startswith("ollama_chat/")
+    gemini = coder_for("aider-gemini-lite", settings(), shell, aider, Path("/c"))
+    assert gemini.command("b")[0] == str(aider)  # Gemini reads Aider's fences: unchanged
+
+
+def test_the_launcher_forces_the_fence_and_needs_a_plain_interpreter(tmp_path):
+    assert "('```', '```')" in THREE_BACKTICKS and "main(sys.argv[1:])" in THREE_BACKTICKS
+    odd = tmp_path / "aider"
+    odd.write_text("#!/usr/bin/env python3\n")
+    with pytest.raises(RuntimeError, match="plain #! interpreter"):
+        aider_python(odd)
