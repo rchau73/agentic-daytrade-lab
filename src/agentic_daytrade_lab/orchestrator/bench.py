@@ -46,6 +46,7 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.board import REPO, Card, Shell, run
 from agentic_daytrade_lab.orchestrator.coding import (
     DEFAULT_CLAUDE,
+    RATE_LIMITED,
     AiderCoder,
     ClaudeCoder,
     Coder,
@@ -213,7 +214,7 @@ class Bench:
                 attempt.rounds,
                 attempt.tokens,
                 round(attempt.seconds, 1),
-                "" if attempt.passed else last_line(attempt.feedback),
+                "" if attempt.passed else note_for(attempt.feedback),
                 self.guides,
             )
         finally:
@@ -228,10 +229,19 @@ class Bench:
         """Each task with each coder, except the (issue, option, guides) runs in `done`."""
         self.out.mkdir(parents=True, exist_ok=True)
         rows = []
+        limited: set[str] = set()  # options the provider refused for quota in this run
         for task in tasks:
             for option, coder in coders.items():
                 if (task.number, option, self.guides) in done:
                     log.info("#%d with %s: already in runs.jsonl", task.number, option)
+                    continue
+                if option in limited:  # the quota is spent: the next night runs it
+                    log.info(
+                        "#%d with %s: skipped, %s earlier in this run",
+                        task.number,
+                        option,
+                        RATE_LIMITED,
+                    )
                     continue
                 log.info("#%d with %s", task.number, option)
                 try:
@@ -249,6 +259,8 @@ class Bench:
                         str(err),
                         self.guides,
                     )
+                if is_rate_limited(row):
+                    limited.add(option)
                 rows.append(row)
                 with (self.out / "runs.jsonl").open("a") as f:
                     f.write(json.dumps(asdict(row)) + "\n")
@@ -257,12 +269,36 @@ class Bench:
         return rows
 
 
+def is_rate_limited(row: Row) -> bool:
+    """The provider refused for quota: no result about the model, so it is run again."""
+    return row.note.startswith(RATE_LIMITED)
+
+
+def note_for(feedback: str) -> str:
+    """The table's note: the failure's last line, or "rate limited: …" kept whole and short."""
+    if feedback.startswith(RATE_LIMITED):
+        return feedback.splitlines()[0][:120]
+    return last_line(feedback)
+
+
 def done_pairs(path: Path) -> set[tuple[int, str, str]]:
     """The (issue, option, guides) runs already recorded; none when there is no runs.jsonl yet.
 
     Guides is part of the key, so a round with the guidelines runs next to round 1's rows.
+    A rate-limited row is not done: the provider refused, the model did no work.
     """
-    return {(r.issue, r.option, r.guides) for r in load_rows(path)} if path.exists() else set()
+    if not path.exists():
+        return set()
+    return {(r.issue, r.option, r.guides) for r in load_rows(path) if not is_rate_limited(r)}
+
+
+def scored(rows: Sequence[Row]) -> list[Row]:
+    """The rows the summary counts: the last run per (issue, option, guides), rate limits out.
+
+    A rate-limited run is not the model's result, and a later run of the same pair replaces it.
+    """
+    last = {(r.issue, r.option, r.guides): r for r in rows if not is_rate_limited(r)}
+    return list(last.values())
 
 
 def load_rows(path: Path) -> list[Row]:
@@ -297,9 +333,10 @@ def results_table(rows: Sequence[Row]) -> str:
         "| Mean time (s) |",
         "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
-    groups = list(dict.fromkeys((r.option, r.guides) for r in rows))
+    counted = scored(rows)
+    groups = list(dict.fromkeys((r.option, r.guides) for r in counted))
     for option, guides in groups:
-        mine = [r for r in rows if (r.option, r.guides) == (option, guides)]
+        mine = [r for r in counted if (r.option, r.guides) == (option, guides)]
         n = len(mine)
         passed = sum(r.passed for r in mine)
         checked = [r for r in mine if r.reference_passed is not None]
@@ -333,7 +370,8 @@ def results_table(rows: Sequence[Row]) -> str:
         "Passed: a non-empty change and ruff, mypy and pytest pass. Reference tests: the merged "
         "PR's own test files over the change, checked again. Tokens as each tool reports them. "
         "Guides: none (no guidelines), checklist (the compact checklist in the brief), agents "
-        "(the checklist and AGENTS.md).",
+        '(the checklist and AGENTS.md). A "rate limited" run (the provider refused for its '
+        "free quota) is listed but not counted, and the next night runs that pair again.",
     ]
     return "\n".join(lines) + "\n"
 

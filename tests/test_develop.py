@@ -174,7 +174,9 @@ def test_api_keys_go_through_the_environment_never_the_command_line():
     shell = FakeShell()
     developer(shell).build(card(20))
     aider_calls = [(c, env) for c, env in shell.calls if c[0] == "/aider"]
-    assert aider_calls and all(env == {"GEMINI_API_KEY": "s3"} for _, env in aider_calls)
+    # The key, and BROWSER=true so a quota error never opens a browser tab (#425).
+    expected = {"GEMINI_API_KEY": "s3", "BROWSER": "true"}
+    assert aider_calls and all(env == expected for _, env in aider_calls)
     assert not any("s3" in " ".join(c) for c, _ in shell.calls)
 
 

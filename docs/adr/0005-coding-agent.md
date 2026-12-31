@@ -62,6 +62,12 @@ Options: `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--option`; defau
 Results go to `.adl/bench/` (`--out`): `runs.jsonl`, one line per run as it ends, and `results.md`, the table per option (pass rate, reference tests, mean attempts, tokens, mean time) and every run, rebuilt from all the runs in the folder after each invocation, so options run on different days add up (start a new folder for a fresh benchmark).
 Ten issues × two free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
 
+**Rate limits (2026-12-31, #425).** Gemini 3.8 Flash's free tier is 5 requests a minute and 20 a day (Flash-Lite: 15 and 500), read in AI Studio by the owner; one Aider run spends several requests.
+Round 2's first night spent the day's quota in two issues: the next seven Gemini runs reported 0 tokens and "no file changed".
+- **A refusal for quota is recorded as `rate limited`**, never as the model's failure: Aider's output names it (`RateLimitError`, `RESOURCE_EXHAUSTED`, 429).
+- **That option then stops for the night**, and the pair is run again the next night. The summary does not count rate-limited rows.
+- **No browser tabs:** on such an error Aider offers to open the provider's quota page, and `--yes-always` accepts it. Aider now runs with `BROWSER=true`, so nothing opens.
+
 **Guidelines (#425).** `--guides` says what the coder gets of the repository's guidelines, recorded per run so rounds sit side by side in one table:
 `checklist` gives the compact checklist that ends every brief; `agents` (the default) adds today's `AGENTS.md`, taken from `origin/main` and committed in the worktree before the coder starts (an old base commit has none), read by Aider with `--read` and named in the brief.
 The full `docs/engineering/` guides (~23k tokens) do not fit a local 7B model (nor, in round 1, Groq's free tier), so the benchmark gives `AGENTS.md`, which points to them.
