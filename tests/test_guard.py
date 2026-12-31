@@ -228,8 +228,8 @@ def test_a_row_without_walls_is_busy(tmp_path: Path, capsys: pytest.CaptureFixtu
 
 
 # The walls while the bot is paused and flat (the owner, 2026-12-27: "being on the range does not
-# add any risk as no trade will be raised"; 2026-12-30: "não precisa nem se preocupar se o preço
-# está num range, pois não temos trade ativo").
+# add any risk as no trade will be raised"; 2026-12-30, translated: "you don't even need to worry
+# whether the price is at a range, as we have no trade open").
 
 
 def pause(root: Path, mode: Mode = "pause") -> None:
