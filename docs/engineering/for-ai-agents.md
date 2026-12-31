@@ -136,9 +136,9 @@ Sessions and sub-agents work in `git worktree`s (`.claude/worktrees/…`); the f
 | Provider | Strength here | Watch out for |
 |---|---|---|
 | Ollama (local, 7–14B) | Triage, summaries, small single-file changes; nothing leaves the machine | Wrapping JSON in prose; multi-file changes; forgetting the checklist: it is in every brief for this reason |
-| Groq (free tier) | Fast, 70B-class | 8,000 tokens a minute: keep the context small (Aider's repo map is 1,024 tokens for Groq) |
 | Gemini (free tier) | Long context: whole files, long logs | Free-tier prompts may be used for training: public code only |
 | Claude Code (premium, opt-in) | Multi-file changes | Capped runs a day; tools limited to the worktree |
 
 Provider order and limits are settings (`ADL_LIGHT_PROVIDERS`, `ADL_HEAVY_PROVIDERS`, `.env.example`), not code (ADR 0004).
+Free tiers only (ADR 0011): a provider whose free tier stops working is removed, as Groq was on 2026-12-31; Claude Code is the only paid step, behind `ADL_PREMIUM_ENABLED`.
 Adding a provider (for example OpenAI) is a change to `llm.py` and `config.py`, an update to ADR 0004, and a test with a fake model. It is not part of a feature PR.

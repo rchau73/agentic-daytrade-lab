@@ -11,7 +11,6 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.0",
     "langchain-core>=1.9",
     "langchain-ollama>=1.2",
-    "langchain-groq>=1.2",
     "langchain-google-genai>=4.6",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",

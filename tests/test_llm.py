@@ -2,7 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from pydantic import SecretStr
 
-from agentic_daytrade_lab.config import Settings
+from agentic_daytrade_lab.config import Provider, Settings
 from agentic_daytrade_lab.llm import build_tier, is_configured
 from agentic_daytrade_lab.orchestrator.nodes import parse_reply
 from agentic_daytrade_lab.orchestrator.state import Plan
@@ -13,29 +13,48 @@ def settings(**keys: str) -> Settings:
 
 
 def test_cloud_providers_without_a_key_are_left_out(monkeypatch):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     s = settings()
     assert is_configured("ollama", s)
-    assert not is_configured("groq", s)
-    tier = build_tier(["groq", "gemini", "ollama"], s)
+    assert not is_configured("gemini", s)
+    tier = build_tier(["gemini", "ollama"], s)
     assert type(tier).__name__ == "ChatOllama"  # the only one left: no fallback wrapper
 
 
 def test_configured_providers_become_fallbacks():
-    s = settings(groq_api_key="k", google_api_key="k")
-    tier = build_tier(["groq", "gemini", "ollama"], s)
+    s = settings(google_api_key="k")
+    tier = build_tier(["gemini", "ollama"], s)
     assert type(tier).__name__ == "RunnableWithFallbacks"
-    assert [type(m.bound).__name__ for m in tier.fallbacks] == [
-        "ChatGoogleGenerativeAI",
-        "ChatOllama",
-    ]
+    assert type(tier.runnable.bound).__name__ == "ChatGoogleGenerativeAI"
+    assert [type(m.bound).__name__ for m in tier.fallbacks] == ["ChatOllama"]
 
 
 def test_a_tier_with_no_usable_provider_fails_loudly(monkeypatch):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     with pytest.raises(ValueError, match="no configured provider"):
-        build_tier(["groq"], settings())
+        build_tier(["gemini"], settings())
+
+
+def test_the_default_tiers_are_free_tiers_only():
+    # ADR 0011: Ollama (local) and Gemini's free tier; Claude Code is the premium step, not a tier.
+    s = settings()
+    assert s.light_providers == ["ollama"]
+    assert s.heavy_providers == ["gemini", "ollama"]
+    assert s.provider_day_tokens == {}
+    assert set(Provider.__args__) == {"ollama", "gemini"}
+
+
+def test_an_old_env_naming_a_removed_provider_still_loads(monkeypatch, caplog):
+    # An .env copied from the old .env.example: the bot and the CLIs must still read their settings.
+    monkeypatch.setenv("ADL_LIGHT_PROVIDERS", '["ollama","groq"]')
+    monkeypatch.setenv("ADL_HEAVY_PROVIDERS", '["groq","gemini","ollama"]')
+    monkeypatch.setenv("ADL_PROVIDER_DAY_TOKENS", '{"groq":200000}')
+    with caplog.at_level("WARNING"):
+        s = settings()
+    assert s.light_providers == ["ollama"]
+    assert s.heavy_providers == ["gemini", "ollama"]
+    assert s.provider_day_tokens == {}
+    assert "removed (ADR 0011)" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -52,7 +71,7 @@ def test_parse_reply_accepts_what_small_models_write(text):
 
 
 def test_parse_reply_keeps_a_code_block_inside_a_step():
-    # gpt-oss-120b on Groq (2026-12-17): a step held ```python, and the inner fence was taken
+    # gpt-oss-120b (2026-12-17): a step held ```python, and the inner fence was taken
     # for the answer, failing 3 of 4 valid plans.
     text = (
         '{"steps": ["Add a guard:", "```python", "if not trades:", "    continue", "```",'
@@ -86,15 +105,11 @@ def test_a_failing_provider_is_logged_before_the_fallback_answers(caplog):
         def _call(self, *args: object, **kwargs: object) -> str:
             raise ValueError("model_not_found")
 
-    primary = Retired(responses=[""]).with_config(callbacks=[LogFailure("groq")])
+    primary = Retired(responses=[""]).with_config(callbacks=[LogFailure("gemini")])
     tier = primary.with_fallbacks([FakeListChatModel(responses=["ok"])])
     with caplog.at_level("WARNING"):
         assert tier.invoke("hi").content == "ok"
-    assert "groq failed, trying the next provider: model_not_found" in caplog.text
-
-
-def test_the_default_groq_model_is_one_groq_still_serves():
-    assert settings().groq_model == "openai/gpt-oss-120b"
+    assert "gemini failed, trying the next provider: model_not_found" in caplog.text
 
 
 def test_the_default_gemini_model_is_the_moving_alias():

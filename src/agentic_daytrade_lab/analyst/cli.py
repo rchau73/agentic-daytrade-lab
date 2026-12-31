@@ -27,7 +27,7 @@ The week's report also has "BTC and markets" (#217): the regime and the flags of
 the summary `adl-research markets` keeps in the same research store (`cross_asset/`), read only,
 and the halving-cycle label (#232: the phase, the halving clock, the ETF era) from `cycle/`.
 
-The model is the light tier (ADR 0004: Ollama first, local and free, then Groq with a key), read
+The model is the light tier (ADR 0004 and 0011: Ollama, local and free), read
 from the usual settings. No model reachable: the report is the statistics only.
 """
 
@@ -154,7 +154,6 @@ def llm_narrator(settings: Settings) -> Callable[..., AnalystNarrative]:
     providers = [p for p in settings.light_providers if is_configured(p, settings)]
     names = {
         "ollama": settings.ollama_model,
-        "groq": settings.groq_model,
         "gemini": settings.gemini_model,
     }
     name = ", ".join(f"{p} {names[p]}" for p in providers) or None

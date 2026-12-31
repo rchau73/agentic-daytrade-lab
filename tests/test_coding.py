@@ -19,6 +19,8 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.bench import (
     FREE_OPTIONS,
     GUIDES_NOTE,
+    OPTIONS,
+    REMOVED_OPTIONS,
     Bench,
     Row,
     Task,
@@ -369,9 +371,9 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     rows = bench.run(tasks, coders)
 
     assert [(r.issue, r.option) for r in rows] == [
-        (20, "aider-groq"),
+        (20, "aider-gemini"),
         (20, "claude-code"),
-        (22, "aider-groq"),
+        (22, "aider-gemini"),
         (22, "claude-code"),
     ]
     # #20 with Aider: the change passes, then the PR's own tests over it pass too.
@@ -386,16 +388,16 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     assert len(shell.ran("git", "worktree", "remove")) == 4
 
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | checklist | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
+    assert "| aider-gemini | checklist | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
     assert "| claude-code | checklist | 2 | 2/2 (100%) | 1/2 | 1.0 | 2,000 |" in table
     lines = (tmp_path / "runs.jsonl").read_text().splitlines()
-    assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-groq"
+    assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-gemini"
 
     # Another option on another day: the table adds it to the runs already in the folder.
     more = {"aider-ollama": coder_for("aider-ollama", s, shell, Path("/aider"), Path("/c"))}
     bench.run(tasks[:1], more)
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | checklist | 2 |" in table
+    assert "| aider-gemini | checklist | 2 |" in table
     assert "| aider-ollama | checklist | 1 | 1/1 (100%) |" in table
 
 
@@ -412,7 +414,7 @@ def test_the_benchmark_runs_claude_code_only_when_named(tmp_path, monkeypatch, c
 
 
 def test_the_results_table_escapes_notes():
-    row = Row(1, "aider-groq", "aider x", False, None, 3, 0, 12.0, "a | b")
+    row = Row(1, "aider-gemini", "aider x", False, None, 3, 0, 12.0, "a | b")
     assert "a \\| b" in results_table([row])
 
 
@@ -471,9 +473,9 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
 def test_guides_agents_commits_agents_md_and_names_it_to_the_coder(tmp_path):
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
     bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
-    [row] = bench.run([task], {"aider-groq": coder})
+    [row] = bench.run([task], {"aider-gemini": coder})
 
     assert row.guides == "agents"
     order = [" ".join(c) for c, _, _ in shell.calls]
@@ -489,8 +491,9 @@ def test_guides_agents_commits_agents_md_and_names_it_to_the_coder(tmp_path):
 def test_guides_checklist_adds_nothing(tmp_path):
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"))
-    [row] = Bench(Path("/r/main"), Path("/py"), shell, tmp_path).run([task], {"aider-groq": coder})
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    [row] = bench.run([task], {"aider-gemini": coder})
     assert row.guides == "checklist"
     assert not shell.ran("git", "checkout", "AGENTS.md") and not shell.ran("--read")
     [command] = shell.ran("/aider", "--model")
@@ -535,6 +538,8 @@ def test_committed_guides_are_not_the_coders_change(tmp_path):
 
 
 def test_round_one_rows_read_as_none_and_sit_beside_round_two(tmp_path):
+    # The history row: round 1 ran aider-groq, removed on 2026-12-31 (ADR 0011). Its rows still
+    # load and show in the table, labelled as removed.
     old = {
         k: v for k, v in asdict(Row(20, "aider-groq", "aider x", False, None, 1, 0, 6.0)).items()
     }
@@ -544,15 +549,35 @@ def test_round_one_rows_read_as_none_and_sit_beside_round_two(tmp_path):
 
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
     bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
-    rows = bench.run([task], {"aider-groq": coder}, done_pairs(tmp_path / "runs.jsonl"))
+    rows = bench.run([task], {"aider-gemini": coder}, done_pairs(tmp_path / "runs.jsonl"))
     assert len(rows) == 1  # round 1's row does not skip the run with the guidelines
 
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | none | 1 | 0/1 (0%) |" in table
-    assert "| aider-groq | agents | 1 | 1/1 (100%) |" in table
-    assert "| #20 | aider-groq | none | `aider x` | no |" in table
+    assert "| aider-groq (removed 2026-12-31) | none | 1 | 0/1 (0%) |" in table
+    assert "| aider-gemini | agents | 1 | 1/1 (100%) |" in table
+    assert "| #20 | aider-groq (removed 2026-12-31) | none | `aider x` | no |" in table
+
+
+def test_a_removed_option_is_refused_with_the_reason(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    shell = BenchShell()
+    with pytest.raises(SystemExit) as stop:
+        bench.main(["--issue", "20", "--option", "aider-groq", "--dry-run"], sh=shell)
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "aider-groq was removed on 2026-12-31 (ADR 0011: free tiers only)" in err
+    assert shell.calls == []  # refused before any fetch or gh call
+    assert "aider-groq" in REMOVED_OPTIONS and "aider-groq" not in OPTIONS
+    with pytest.raises(ValueError, match="aider-groq was removed on 2026-12-31"):
+        coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"))
+
+
+def test_the_free_options_are_free_tiers_only():
+    assert FREE_OPTIONS == ("aider-gemini", "aider-ollama")
 
 
 def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):
@@ -588,5 +613,5 @@ def test_the_checklist_in_the_brief_is_the_one_in_the_engineering_guide():
 
 
 def test_the_checklist_stays_small_enough_for_a_local_model():
-    # ~4 characters a token: under ~1,200 tokens, with room in Groq's 8,000 tokens a minute.
+    # ~4 characters a token: under ~1,200 tokens, with room in a local 7B model's context.
     assert len(AGENT_CHECKLIST) <= 4_800
