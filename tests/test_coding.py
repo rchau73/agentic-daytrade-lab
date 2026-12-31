@@ -7,6 +7,7 @@ checks, and records every command with its working directory.
 import json
 import re
 import sqlite3
+import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
@@ -34,6 +35,8 @@ from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
     CHECKS,
+    FRONTEND_CHECK,
+    SCHEMA_CHECK,
     AiderCoder,
     ClaudeCoder,
     Premium,
@@ -615,3 +618,31 @@ def test_the_checklist_in_the_brief_is_the_one_in_the_engineering_guide():
 def test_the_checklist_stays_small_enough_for_a_local_model():
     # ~4 characters a token: under ~1,200 tokens, with room in a local 7B model's context.
     assert len(AGENT_CHECKLIST) <= 4_800
+
+
+# --- #425: the checks on an old commit -----------------------------------------------------------
+
+
+def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True)
+
+
+def test_a_tree_without_frontend_or_the_schema_generator_skips_those_checks(tmp_path):
+    """The benchmark replays from commits older than frontend/ and schema_ts.py: nothing to check
+    there, so those steps pass instead of failing every run on `cd frontend`."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    for script in (FRONTEND_CHECK, SCHEMA_CHECK):
+        done = _bash(script, tmp_path)
+        assert done.returncode == 0, done.stderr
+        assert "frontend" not in done.stderr and "No module" not in done.stderr
+
+
+def test_with_frontend_or_the_schema_generator_the_checks_still_run(tmp_path):
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "src/agentic_daytrade_lab/monitor").mkdir(parents=True)
+    (tmp_path / "src/agentic_daytrade_lab/monitor/schema_ts.py").write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    # No origin/main here: the diff fails, so the frontend step runs (and npm ci fails: no
+    # package.json); the schema step runs the generator (no .venv here: it fails).
+    assert _bash(FRONTEND_CHECK, tmp_path).returncode != 0
+    assert _bash(SCHEMA_CHECK, tmp_path).returncode != 0
