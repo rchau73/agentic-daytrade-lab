@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.48 (draft) · 2026-12-30 · owner: PM · status: approved on merge
+Version 3.49 (draft) · 2026-12-31 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -371,7 +371,7 @@ Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), a
 - **Coding agent:** ADR 0005.
 - **Merge-conflict and CI-doctor agents.**
 - **Tools over MCP:** GitHub and our own tools.
-- **Free LLMs routed by tier:** Ollama, Groq and Gemini (ADR 0004).
+- **Free LLMs routed by tier:** Ollama and Gemini, free tiers only (ADR 0004, ADR 0011; Groq removed 2026-12-31).
 - **Tracing:** Langfuse.
 - **Agent evals:** in CI.
 
