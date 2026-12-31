@@ -121,7 +121,7 @@ def test_a_run_over_budget():
     heavy = Model(PLAN, tokens=30_000)
     m = meter(run=50_000)
     models = Models(
-        light=m.tier([("groq", light.runnable())]), heavy=m.tier([("groq", heavy.runnable())])
+        light=m.tier([("gemini", light.runnable())]), heavy=m.tier([("gemini", heavy.runnable())])
     )
     graph = build_graph(models, checkpointer=InMemorySaver())
     board = FakeBoard([card(31)])
@@ -131,7 +131,7 @@ def test_a_run_over_budget():
         shell_calls.append(list(cmd))
         return ""
 
-    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), ("groq/x",))
+    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), ("gemini/x",))
     # When a run reaches it (triage 30k + plan 30k = 60k, before the review's call)
     result = Developer(setup, board, graph, shell).build(card(31))
     # Then it stops, the card goes to Blocked with the spend, and no further call is made
@@ -149,42 +149,42 @@ def test_a_run_over_budget():
 
 
 def test_a_provider_over_its_daily_quota_is_skipped():
-    m = meter(quotas={"groq": 5_000})
-    m.ledger.record("earlier-run", "groq", 5_000, NOON)
-    groq, ollama = Model("from groq"), Model("from ollama")
-    tier = m.tier([("groq", groq.runnable()), ("ollama", ollama.runnable())])
+    m = meter(quotas={"gemini": 5_000})
+    m.ledger.record("earlier-run", "gemini", 5_000, NOON)
+    gemini, ollama = Model("from gemini"), Model("from ollama")
+    tier = m.tier([("gemini", gemini.runnable()), ("ollama", ollama.runnable())])
     reply = tier.invoke("hi", {"configurable": {"thread_id": "run-1"}})
     assert reply.content == "from ollama"
-    assert groq.calls == 0  # skipped before the call, not after an error
+    assert gemini.calls == 0  # skipped before the call, not after an error
     assert m.ledger.run_spend("run-1") == {"ollama": 1_000}  # Ollama has no quota
 
 
 def test_every_provider_over_its_quota_fails_the_call():
-    m = meter(quotas={"groq": 1})
-    m.ledger.record("earlier-run", "groq", 1, NOON)
+    m = meter(quotas={"gemini": 1})
+    m.ledger.record("earlier-run", "gemini", 1, NOON)
     with pytest.raises(QuotaExhausted):
-        m.tier([("groq", Model("x").runnable())]).invoke("hi")
+        m.tier([("gemini", Model("x").runnable())]).invoke("hi")
 
 
 def test_the_day_rolls_over_at_midnight_utc():
     now = [datetime(2026, 12, 18, 23, 59, tzinfo=UTC)]
-    m = meter(quotas={"groq": 5_000}, day=5_000, now=now)
-    m.ledger.record("late-run", "groq", 5_000, now[0])
+    m = meter(quotas={"gemini": 5_000}, day=5_000, now=now)
+    m.ledger.record("late-run", "gemini", 5_000, now[0])
     with pytest.raises(QuotaExhausted):
-        m.check_provider("groq")
+        m.check_provider("gemini")
     assert m.day_left() == 0
 
     # 19:30 in New York on the 18th is 00:30 UTC on the 19th: a new day.
     now[0] = datetime(2026, 12, 18, 19, 30, tzinfo=timezone(timedelta(hours=-5)))
-    m.check_provider("groq")
+    m.check_provider("gemini")
     m.check_run("next-run")
     assert m.day_left() == 5_000
-    assert m.ledger.day_spend(date(2026, 12, 18)) == {"groq": 5_000}
+    assert m.ledger.day_spend(date(2026, 12, 18)) == {"gemini": 5_000}
 
 
 def test_the_day_budget_stops_a_run_that_has_spent_nothing():
     m = meter(day=10_000)
-    m.ledger.record("other-run", "groq", 10_000, NOON)
+    m.ledger.record("other-run", "gemini", 10_000, NOON)
     with pytest.raises(BudgetExceeded, match="daily 10,000 budget"):
         m.check_run("fresh-run")
 
@@ -192,13 +192,15 @@ def test_the_day_budget_stops_a_run_that_has_spent_nothing():
 def test_tokens_are_counted_per_run_from_the_graph_thread(make_graph):
     m = meter()
     light, heavy = Model(TRIAGE, APPROVE, tokens=700), Model(PLAN, tokens=2_000)
-    graph = make_graph(m.tier([("ollama", light.runnable())]), m.tier([("groq", heavy.runnable())]))
+    graph = make_graph(
+        m.tier([("ollama", light.runnable())]), m.tier([("gemini", heavy.runnable())])
+    )
     graph.invoke(
         {"event": {"kind": "issue_opened", "repo": "o/r", "number": 1, "title": "t", "body": "b"}},
         {"configurable": {"thread_id": "issue-1"}},
     )
-    assert m.ledger.run_spend("issue-1") == {"groq": 2_000, "ollama": 1_400}
-    assert m.ledger.day_spend(NOON.date()) == {"groq": 2_000, "ollama": 1_400}
+    assert m.ledger.run_spend("issue-1") == {"gemini": 2_000, "ollama": 1_400}
+    assert m.ledger.day_spend(NOON.date()) == {"gemini": 2_000, "ollama": 1_400}
 
 
 def test_the_scheduler_starts_only_the_top_ready_card_in_a_free_slot():
@@ -274,13 +276,13 @@ def test_a_busy_load_skips_the_guard():
 
 def test_the_weekly_summary_adds_up_the_spend_and_the_stops():
     m = meter(run=1)
-    m.ledger.record("dev-31-1", "groq", 30_000, NOON)
+    m.ledger.record("dev-31-1", "gemini", 30_000, NOON)
     m.ledger.record("dev-31-1", "ollama", 2_000, NOON)
-    m.ledger.record("too-old", "groq", 99_000, NOON - timedelta(days=8))
+    m.ledger.record("too-old", "gemini", 99_000, NOON - timedelta(days=8))
     with pytest.raises(BudgetExceeded):
         m.check_run("dev-31-1")
     text = weekly_summary(m.ledger, NOON.date(), budget=1_000_000)
-    assert "| 2026-12-18 | groq | 30,000 | 1 |" in text
+    assert "| 2026-12-18 | gemini | 30,000 | 1 |" in text
     assert "Total: 32,000 tokens" in text and "Runs stopped by a budget: 1." in text
     assert text.startswith(AGENT_MARKS) and text.endswith(ORCHESTRATOR_TAG)
 

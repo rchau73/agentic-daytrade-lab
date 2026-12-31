@@ -79,18 +79,17 @@ def settings(**keys: str) -> Settings:
 
 
 def test_models_follow_the_heavy_tier_and_skip_providers_without_a_key(monkeypatch):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    s = settings(groq_api_key="g", google_api_key="k")
+    s = settings(google_api_key="k")
     assert aider_models(s) == (
         "gemini/gemini-flash-latest",
         "gemini/gemini-flash-lite-latest",
-        "groq/openai/gpt-oss-120b",
         "ollama_chat/qwen2.5-coder:7b",
     )
     assert aider_models(settings()) == ("ollama_chat/qwen2.5-coder:7b",)
     env = aider_env(s)
-    assert env["GROQ_API_KEY"] == "g" and env["GEMINI_API_KEY"] == "k"
+    # Free tiers only (ADR 0011): Ollama's address and the Gemini key, nothing else.
+    assert env == {"OLLAMA_API_BASE": s.ollama_base_url, "GEMINI_API_KEY": "k"}
 
 
 def test_slug():
@@ -144,12 +143,12 @@ class FakeGraph:
 
 
 PLANNED = {"plan": Plan(steps=["add the function", "add a test"], confidence=0.9)}
-MODELS = ("groq/openai/gpt-oss-120b", "ollama_chat/qwen2.5-coder:7b")
+MODELS = ("gemini/gemini-flash-latest", "ollama_chat/qwen2.5-coder:7b")
 
 
 def developer(shell: FakeShell, result: dict[str, Any] = PLANNED, rounds: int = 1) -> Developer:
     setup = Setup(
-        Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {"GROQ_API_KEY": "s3"}, rounds
+        Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {"GEMINI_API_KEY": "s3"}, rounds
     )
     return Developer(setup, Board(shell), FakeGraph(result), shell)
 
@@ -175,7 +174,9 @@ def test_api_keys_go_through_the_environment_never_the_command_line():
     shell = FakeShell()
     developer(shell).build(card(20))
     aider_calls = [(c, env) for c, env in shell.calls if c[0] == "/aider"]
-    assert aider_calls and all(env == {"GROQ_API_KEY": "s3"} for _, env in aider_calls)
+    # The key, and BROWSER=true so a quota error never opens a browser tab (#425).
+    expected = {"GEMINI_API_KEY": "s3", "BROWSER": "true"}
+    assert aider_calls and all(env == expected for _, env in aider_calls)
     assert not any("s3" in " ".join(c) for c, _ in shell.calls)
 
 
@@ -266,7 +267,7 @@ def test_tick_fills_only_the_free_slots(held, started):
 
 
 def test_aider_files_alone_are_no_change_and_the_next_model_tries():
-    # The first real run: Groq rate-limited, Aider wrote only its history, and a PR opened.
+    # The first real run: the model was rate-limited, Aider wrote only its history, and a PR opened.
     shell = FakeShell(changed=".aider.chat.history.md\n.aider.input.history\n")
     result = developer(shell).build(card(14))
     assert result.status == "Blocked"
@@ -274,9 +275,8 @@ def test_aider_files_alone_are_no_change_and_the_next_model_tries():
     assert not shell.ran("gh", "pr", "create")
 
 
-def test_groq_gets_a_smaller_repo_map():
+def test_every_model_gets_the_default_repo_map():
     shell = FakeShell()
-    groq = AiderCoder(Path("/aider"), "groq/openai/gpt-oss-120b", {}, shell).command("m")
-    assert groq[groq.index("--map-tokens") + 1] == "1024"
-    gemini = AiderCoder(Path("/aider"), "gemini/gemini-flash-latest", {}, shell).command("m")
-    assert gemini[gemini.index("--map-tokens") + 1] == "4096"
+    for model in ("gemini/gemini-flash-latest", "ollama_chat/qwen2.5-coder:7b"):
+        command = AiderCoder(Path("/aider"), model, {}, shell).command("m")
+        assert command[command.index("--map-tokens") + 1] == "4096"

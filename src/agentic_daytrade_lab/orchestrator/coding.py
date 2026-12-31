@@ -36,21 +36,30 @@ Tier = Literal["free", "premium"]
 # What CI's check and frontend jobs run, in the agent's own copy and environment. The install
 # comes first (CI's extras) so a story that adds a dependency is checked with it. The frontend
 # checks run when frontend/ differs from main; Playwright (e2e) and the ml job stay CI-only.
-CHECKS = (
-    ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
-    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
-    ".venv/bin/python -m agentic_daytrade_lab.monitor.schema_ts --check && "
-    '{ { [ -z "$(git status --porcelain -- frontend/)" ] && '
+# A tree without frontend/ or without the schema generator (an old commit the benchmark replays
+# from, #425) skips that check: it has nothing to check, and `cd frontend` would fail every run.
+SCHEMA_CHECK = (
+    "{ [ ! -f src/agentic_daytrade_lab/monitor/schema_ts.py ] || "
+    ".venv/bin/python -m agentic_daytrade_lab.monitor.schema_ts --check; }"
+)
+FRONTEND_CHECK = (
+    "{ [ ! -d frontend ] || "
+    '{ [ -z "$(git status --porcelain -- frontend/)" ] && '
     "git diff --quiet origin/main -- frontend/; } || "
     "(cd frontend && npm ci --no-audit --no-fund && npm run typecheck && npm run lint && "
     "npm test); }"
+)
+CHECKS = (
+    ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
+    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
+    f"{SCHEMA_CHECK} && {FRONTEND_CHECK}"
 )
 FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round
 
 # The compact engineering checklist (docs/engineering/checklist.md), sent in every coder's brief
 # so a small local model has the repository's rules in its context. A test keeps it identical to
-# the doc's compact block: change both together. About 800 tokens (~40 lines): Groq's free tier
-# allows 8,000 a minute, so keep it short.
+# the doc's compact block: change both together. About 800 tokens (~40 lines): a local 7B
+# model's context is small, so keep it short.
 AGENT_CHECKLIST = """\
 ENGINEERING CHECKLIST (AGENTS.md, docs/engineering/). Most important first. All must hold.
 STOP: write the question on the issue and change nothing more when the change needs a new
@@ -164,6 +173,44 @@ def aider_tokens(output: str) -> int:
     return round(total)
 
 
+# Aider's words when the provider refuses for quota (`aider/exceptions.py`, RateLimitError) and
+# the provider's own: Gemini's RESOURCE_EXHAUSTED, an HTTP 429. Aider retries for about a minute,
+# then gives up and writes nothing: that is the free quota, not the model's work.
+RATE_LIMITED = "rate limited"
+_RATE_LIMIT = re.compile(
+    r"rate limited you|RateLimitError|RESOURCE_EXHAUSTED|\b429\b|exceeded your current quota",
+    re.IGNORECASE,
+)
+
+
+def rate_limited(output: str) -> bool:
+    """True when Aider's output says the provider refused for its rate limit or quota."""
+    return bool(_RATE_LIMIT.search(output))
+
+
+# Aider's "whole" format fences each file listing with the first fence no file in the chat holds:
+# a file with a ``` line in it (AGENTS.md, a docstring with an example) makes it ````. A 7B model
+# often answers with ``` anyway; Aider then finds no listing, applies nothing and says nothing
+# (#425: every Ollama run "no file changed"). Such a reply holds code, so the next round says why.
+_FENCED = re.compile(r"^```", re.MULTILINE)
+FORMAT_HINT = (
+    "Your previous reply changed no file: Aider could not read its file listings. Reply again "
+    "with every file you change as a file listing exactly as the instructions say: the file's "
+    "path alone on one line, then the opening fence the instructions name (four backticks "
+    "```` when they say so, three are then not read), the entire file, and the closing fence."
+)
+
+
+def with_format_hint(message: str) -> str:
+    return f"{message}\n\n{FORMAT_HINT}"
+
+
+# On an error with a URL in it (a quota page asking to pay), Aider offers to open the URL, and
+# `--yes-always` accepts: a browser tab per error. Python's `webbrowser` runs $BROWSER instead,
+# and `true` opens nothing.
+NO_BROWSER = {"BROWSER": "true"}
+
+
 class AiderCoder:
     """Aider on one free model, up to `rounds` rounds with the test output as feedback."""
 
@@ -178,10 +225,14 @@ class AiderCoder:
         rounds: int = 3,
         clock: Callable[[], float] = time.monotonic,
         read: Sequence[str] = (),
+        history: Path | None = None,
     ) -> None:
         self.aider, self.model, self.env, self.sh = aider, model, env, shell
         self.rounds, self.clock = rounds, clock
         self.read = tuple(read)  # files in Aider's context, read-only (`--read`), e.g. AGENTS.md
+        # Aider's chat transcript, kept outside the worktree (the benchmark sets one per run);
+        # None: Aider's default, inside the tree.
+        self.history = history
         self.name = f"aider {model}"
 
     def attempt(self, tree: Path, message: str) -> Attempt:
@@ -190,13 +241,22 @@ class AiderCoder:
         for used in range(1, self.rounds + 1):
             log.info("%s: round %d of %d", self.name, used, self.rounds)
             try:
-                tokens += aider_tokens(self.sh(self.command(prompt), cwd=tree, env=self.env))
+                output = self.sh(self.command(prompt), cwd=tree, env={**self.env, **NO_BROWSER})
             except RuntimeError as err:  # Aider itself failed: a rate limit, a crash
                 feedback = str(err)[-FEEDBACK_CHARS:]
+                if rate_limited(feedback):
+                    feedback = f"{RATE_LIMITED}: {feedback}"
                 break
+            tokens += aider_tokens(output)
             if not changed_files(self.sh, tree):  # a refusal or a rate limit writes nothing
+                if rate_limited(output):
+                    feedback = f"{RATE_LIMITED}: the provider's quota, no file changed"
+                    break
                 feedback = "no file changed"
-                break
+                if not _FENCED.search(output) or used == self.rounds:
+                    break  # a refusal or an empty reply: another round would say the same
+                prompt = with_format_hint(message)  # code it wrote but Aider could not read
+                continue
             failure = run_checks(self.sh, tree)
             if failure is None:
                 return Attempt(self.name, "free", True, used, tokens, self.clock() - start)
@@ -217,12 +277,15 @@ class AiderCoder:
             "--no-check-update",
             "--no-analytics",
             "--no-gitignore",
+            "--no-pretty",  # plain output: the fences stay visible to the check above
+            "--chat-language",
+            "English",  # else Aider follows the machine's locale (pt-BR here)
+            *(("--chat-history-file", str(self.history)) if self.history else ()),
             "--auto-test",
             "--test-cmd",
             CHECKS,
-            # Groq's free tier: 8,000 tokens a minute, so a smaller repo map than the default 4k.
             "--map-tokens",
-            "1024" if self.model.startswith("groq/") else "4096",
+            "4096",
             *(arg for path in self.read for arg in ("--read", path)),
             "--message",
             message,

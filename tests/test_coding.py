@@ -7,6 +7,7 @@ checks, and records every command with its working directory.
 import json
 import re
 import sqlite3
+import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
@@ -19,11 +20,14 @@ from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.bench import (
     FREE_OPTIONS,
     GUIDES_NOTE,
+    OPTIONS,
+    REMOVED_OPTIONS,
     Bench,
     Row,
     Task,
     coder_for,
     done_pairs,
+    load_rows,
     resolve,
     results_table,
 )
@@ -32,6 +36,9 @@ from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
     CHECKS,
+    FORMAT_HINT,
+    FRONTEND_CHECK,
+    SCHEMA_CHECK,
     AiderCoder,
     ClaudeCoder,
     Premium,
@@ -40,6 +47,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     changed_files,
     claude_report,
     premium_for,
+    rate_limited,
 )
 from agentic_daytrade_lab.orchestrator.develop import Developer, Setup, brief
 from agentic_daytrade_lab.orchestrator.state import Plan
@@ -369,9 +377,9 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     rows = bench.run(tasks, coders)
 
     assert [(r.issue, r.option) for r in rows] == [
-        (20, "aider-groq"),
+        (20, "aider-gemini"),
         (20, "claude-code"),
-        (22, "aider-groq"),
+        (22, "aider-gemini"),
         (22, "claude-code"),
     ]
     # #20 with Aider: the change passes, then the PR's own tests over it pass too.
@@ -386,16 +394,16 @@ def test_the_benchmark_replays_issues_per_option_and_writes_the_table(tmp_path):
     assert len(shell.ran("git", "worktree", "remove")) == 4
 
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | checklist | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
+    assert "| aider-gemini | checklist | 2 | 1/2 (50%) | 1/1 | 2.0 | 18,000 |" in table
     assert "| claude-code | checklist | 2 | 2/2 (100%) | 1/2 | 1.0 | 2,000 |" in table
     lines = (tmp_path / "runs.jsonl").read_text().splitlines()
-    assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-groq"
+    assert len(lines) == 4 and json.loads(lines[0])["option"] == "aider-gemini"
 
     # Another option on another day: the table adds it to the runs already in the folder.
     more = {"aider-ollama": coder_for("aider-ollama", s, shell, Path("/aider"), Path("/c"))}
     bench.run(tasks[:1], more)
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | checklist | 2 |" in table
+    assert "| aider-gemini | checklist | 2 |" in table
     assert "| aider-ollama | checklist | 1 | 1/1 (100%) |" in table
 
 
@@ -412,7 +420,7 @@ def test_the_benchmark_runs_claude_code_only_when_named(tmp_path, monkeypatch, c
 
 
 def test_the_results_table_escapes_notes():
-    row = Row(1, "aider-groq", "aider x", False, None, 3, 0, 12.0, "a | b")
+    row = Row(1, "aider-gemini", "aider x", False, None, 3, 0, 12.0, "a | b")
     assert "a \\| b" in results_table([row])
 
 
@@ -461,7 +469,8 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
     (tmp_path / "adl-bench-20-aider-gemini").mkdir(parents=True)
     coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
     Bench(repo, Path("/py"), shell, tmp_path / "out").run([task], {"aider-gemini": coder})
-    worktree = [c[2] for c in shell.ran("git", "worktree")]
+    # Only git's own worktree commands: Aider's transcript path holds this test's name.
+    worktree = [c[2] for c, _, _ in shell.calls if c[:2] == ["git", "worktree"]]
     assert worktree == ["remove", "add", "remove"]  # the leftover first, then a clean run
 
 
@@ -471,9 +480,9 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
 def test_guides_agents_commits_agents_md_and_names_it_to_the_coder(tmp_path):
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
     bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
-    [row] = bench.run([task], {"aider-groq": coder})
+    [row] = bench.run([task], {"aider-gemini": coder})
 
     assert row.guides == "agents"
     order = [" ".join(c) for c, _, _ in shell.calls]
@@ -489,8 +498,9 @@ def test_guides_agents_commits_agents_md_and_names_it_to_the_coder(tmp_path):
 def test_guides_checklist_adds_nothing(tmp_path):
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"))
-    [row] = Bench(Path("/r/main"), Path("/py"), shell, tmp_path).run([task], {"aider-groq": coder})
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    [row] = bench.run([task], {"aider-gemini": coder})
     assert row.guides == "checklist"
     assert not shell.ran("git", "checkout", "AGENTS.md") and not shell.ran("--read")
     [command] = shell.ran("/aider", "--model")
@@ -535,6 +545,8 @@ def test_committed_guides_are_not_the_coders_change(tmp_path):
 
 
 def test_round_one_rows_read_as_none_and_sit_beside_round_two(tmp_path):
+    # The history row: round 1 ran aider-groq, removed on 2026-12-31 (ADR 0011). Its rows still
+    # load and show in the table, labelled as removed.
     old = {
         k: v for k, v in asdict(Row(20, "aider-groq", "aider x", False, None, 1, 0, 6.0)).items()
     }
@@ -544,15 +556,35 @@ def test_round_one_rows_read_as_none_and_sit_beside_round_two(tmp_path):
 
     shell = BenchShell()
     task = resolve(shell, Path("/r"), 20)
-    coder = coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"), ("AGENTS.md",))
     bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "agents", "c0ffee")
-    rows = bench.run([task], {"aider-groq": coder}, done_pairs(tmp_path / "runs.jsonl"))
+    rows = bench.run([task], {"aider-gemini": coder}, done_pairs(tmp_path / "runs.jsonl"))
     assert len(rows) == 1  # round 1's row does not skip the run with the guidelines
 
     table = (tmp_path / "results.md").read_text()
-    assert "| aider-groq | none | 1 | 0/1 (0%) |" in table
-    assert "| aider-groq | agents | 1 | 1/1 (100%) |" in table
-    assert "| #20 | aider-groq | none | `aider x` | no |" in table
+    assert "| aider-groq (removed 2026-12-31) | none | 1 | 0/1 (0%) |" in table
+    assert "| aider-gemini | agents | 1 | 1/1 (100%) |" in table
+    assert "| #20 | aider-groq (removed 2026-12-31) | none | `aider x` | no |" in table
+
+
+def test_a_removed_option_is_refused_with_the_reason(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    shell = BenchShell()
+    with pytest.raises(SystemExit) as stop:
+        bench.main(["--issue", "20", "--option", "aider-groq", "--dry-run"], sh=shell)
+    assert stop.value.code == 2
+    err = capsys.readouterr().err
+    assert "aider-groq was removed on 2026-12-31 (ADR 0011: free tiers only)" in err
+    assert shell.calls == []  # refused before any fetch or gh call
+    assert "aider-groq" in REMOVED_OPTIONS and "aider-groq" not in OPTIONS
+    with pytest.raises(ValueError, match="aider-groq was removed on 2026-12-31"):
+        coder_for("aider-groq", settings(), shell, Path("/aider"), Path("/c"))
+
+
+def test_the_free_options_are_free_tiers_only():
+    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite", "aider-ollama")
 
 
 def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):
@@ -588,5 +620,166 @@ def test_the_checklist_in_the_brief_is_the_one_in_the_engineering_guide():
 
 
 def test_the_checklist_stays_small_enough_for_a_local_model():
-    # ~4 characters a token: under ~1,200 tokens, with room in Groq's 8,000 tokens a minute.
+    # ~4 characters a token: under ~1,200 tokens, with room in a local 7B model's context.
     assert len(AGENT_CHECKLIST) <= 4_800
+
+
+# --- #425: the checks on an old commit -----------------------------------------------------------
+
+
+def _bash(script: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True)
+
+
+def test_a_tree_without_frontend_or_the_schema_generator_skips_those_checks(tmp_path):
+    """The benchmark replays from commits older than frontend/ and schema_ts.py: nothing to check
+    there, so those steps pass instead of failing every run on `cd frontend`."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    for script in (FRONTEND_CHECK, SCHEMA_CHECK):
+        done = _bash(script, tmp_path)
+        assert done.returncode == 0, done.stderr
+        assert "frontend" not in done.stderr and "No module" not in done.stderr
+
+
+def test_with_frontend_or_the_schema_generator_the_checks_still_run(tmp_path):
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "src/agentic_daytrade_lab/monitor").mkdir(parents=True)
+    (tmp_path / "src/agentic_daytrade_lab/monitor/schema_ts.py").write_text("")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    # No origin/main here: the diff fails, so the frontend step runs (and npm ci fails: no
+    # package.json); the schema step runs the generator (no .venv here: it fails).
+    assert _bash(FRONTEND_CHECK, tmp_path).returncode != 0
+    assert _bash(SCHEMA_CHECK, tmp_path).returncode != 0
+
+
+# --- rate limits (#425: Gemini's free tier, 20 requests a day) ---------------------------------
+
+RATE_LIMIT_OUT = (
+    "litellm.RateLimitError: GeminiException - RESOURCE_EXHAUSTED, see https://ai.dev/rate-limit\n"
+    "The API provider has rate limited you. Try again later or check your quotas.\n"
+)
+
+
+class LimitedShell(BenchShell):
+    """Aider answers with the provider's quota refusal and writes nothing."""
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[0].endswith("aider"):
+            self.calls.append((list(cmd), cwd, env))
+            self.changed = ""
+            return RATE_LIMIT_OUT
+        return super().__call__(cmd, cwd, env)
+
+
+def test_aider_never_opens_a_browser():
+    shell = FakeShell()
+    AiderCoder(Path("/aider"), MODELS[0], {"GEMINI_API_KEY": "k"}, shell).attempt(Path("/t"), "b")
+    [(_, _, env)] = [c for c in shell.calls if c[0][0] == "/aider"]
+    assert env == {"GEMINI_API_KEY": "k", "BROWSER": "true"}
+
+
+def test_a_quota_refusal_is_rate_limited_not_no_file_changed():
+    assert rate_limited(RATE_LIMIT_OUT)
+    assert not rate_limited("Tokens: 4.2k sent, 300 received.")
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, LimitedShell()).attempt(Path("/t"), "b")
+    assert not attempt.passed and attempt.feedback.startswith("rate limited")
+
+
+def test_a_rate_limited_option_stops_for_the_night_and_runs_again(tmp_path):
+    shell = LimitedShell()
+    tasks = [resolve(shell, Path("/r"), n) for n in (20, 22)]
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    rows = bench.run(tasks, {"aider-gemini": coder})
+    assert [(r.issue, r.note[:12]) for r in rows] == [(20, "rate limited")]  # #22 not tried
+    assert done_pairs(tmp_path / "runs.jsonl") == set()  # the next night runs #20 again
+    table = (tmp_path / "results.md").read_text()
+    summary = table.split("## Runs")[0]
+    assert "aider-gemini" not in summary  # listed in the runs, not counted
+    assert "| #20 | aider-gemini |" in table
+
+
+def test_a_later_run_replaces_the_rate_limited_one_in_the_summary():
+    limited = Row(20, "aider-gemini", "aider x", False, None, 1, 0, 90.0, "rate limited: quota")
+    real = Row(20, "aider-gemini", "aider x", True, True, 1, 9_000, 300.0)
+    assert "| aider-gemini | none | 1 | 1/1 (100%) |" in results_table([limited, real])
+
+
+# --- #425: Ollama's fences, the transcripts, the brief without guidelines -----------------------
+
+
+class FencedShell(BenchShell):
+    """Aider's first reply holds code in ``` fences Aider could not read: no file changes."""
+
+    def __init__(self) -> None:
+        super().__init__(changed="")
+        self.aider_runs = 0
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[0].endswith("aider"):
+            self.calls.append((list(cmd), cwd, env))
+            self.aider_runs += 1
+            self.changed = "" if self.aider_runs == 1 else "src/x.py\n"
+            return "src/x.py\n```python\nx = 1\n```\nTokens: 1k sent, 100 received.\n"
+        return super().__call__(cmd, cwd, env)
+
+
+def test_code_aider_could_not_read_gets_a_second_round_that_says_why():
+    shell = FencedShell()
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(Path("/t"), "b")
+    assert attempt.passed and attempt.rounds == 2
+    first, second = (c[c.index("--message") + 1] for c in shell.ran("/aider"))
+    assert first == "b" and second == f"b\n\n{FORMAT_HINT}"
+
+
+def test_an_empty_reply_ends_at_once():
+    shell = FakeShell(changed="")
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(Path("/t"), "b")
+    assert not attempt.passed and attempt.rounds == 1 and attempt.feedback == "no file changed"
+
+
+def test_aider_answers_in_english_in_plain_output():
+    cmd = AiderCoder(Path("/aider"), MODELS[0], {}, FakeShell()).command("b")
+    assert "--no-pretty" in cmd and cmd[cmd.index("--chat-language") + 1] == "English"
+    assert "--chat-history-file" not in cmd
+
+
+def test_the_bench_keeps_each_runs_transcript(tmp_path):
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-gemini-lite", settings(), shell, Path("/aider"), Path("/c"))
+    Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "none").run([task], {"x": coder})
+    [cmd] = shell.ran("/aider")
+    assert cmd[cmd.index("--model") + 1] == "gemini/gemini-flash-lite-latest"
+    history = cmd[cmd.index("--chat-history-file") + 1]
+    assert history == str((tmp_path / "logs" / "20-x-none.md").absolute())
+
+
+def test_guides_none_is_the_brief_without_the_checklist(tmp_path):
+    card = Card(20, "t", "Done", "P1", ())
+    assert AGENT_CHECKLIST in brief(card, "body", [])
+    assert AGENT_CHECKLIST not in brief(card, "body", [], checklist=False)
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    [row] = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "none").run([task], {"g": coder})
+    [cmd] = shell.ran("/aider")
+    assert row.guides == "none" and AGENT_CHECKLIST not in cmd[cmd.index("--message") + 1]
+
+
+def test_repeated_guides_run_in_turn(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    shell = BenchShell()
+    argv = ["--issue", "20", "--option", "aider-gemini-lite", "--guides", "agents"]
+    bench.main([*argv, "--guides", "none", "--out", str(tmp_path / "o")], sh=shell)
+    rows = load_rows(tmp_path / "o" / "runs.jsonl")
+    assert [(r.option, r.guides) for r in rows] == [
+        ("aider-gemini-lite", "agents"),
+        ("aider-gemini-lite", "none"),
+    ]

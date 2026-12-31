@@ -5,7 +5,7 @@ One card, start to finish:
 2. the LangGraph orchestrator triages, gates, plans and reviews it on the free tiers;
    an escalation becomes a question on the issue and the card goes to Blocked;
 3. the coding step (`orchestrator/coding.py`): Aider writes the change in its own git worktree
-   from the plan, trying each free model in turn (Gemini, Groq, then local Ollama), up to
+   from the plan, trying each free model in turn (Gemini, Gemini Lite, then local Ollama), up to
    `ADL_MAX_ATTEMPTS` rounds each with the test output as feedback, until the repo's checks pass;
    all free models failing: the premium step, Claude Code headless, if the owner turned it on
    (`ADL_PREMIUM_ENABLED`) and today's cap (`ADL_PREMIUM_RUNS_PER_DAY`) is not used up; else
@@ -89,24 +89,20 @@ class Setup:
     rounds: int = 3  # Aider rounds per model, the test output fed back (ADL_MAX_ATTEMPTS)
 
 
-# Coding sends the repo map and whole files: Gemini's free tier takes that in one request,
-# Groq's free tier caps a minute at 8,000 tokens (a first run asked for ~9,000 and wrote nothing),
-# and the local model is the last resort. So Aider's order differs from the planning tier's.
-CODING_ORDER = ("gemini", "gemini-lite", "groq", "ollama")
+# Coding sends the repo map and whole files: Gemini's free tier takes that in one request, and
+# the local model is the last resort. Free tiers only (ADR 0011: Groq removed 2026-12-31).
+CODING_ORDER = ("gemini", "gemini-lite", "ollama")
 
 
 def aider_models(settings: Settings) -> tuple[str, ...]:
     """The free models Aider tries, in CODING_ORDER, skipping providers without a key."""
     names = {
-        "groq": f"groq/{settings.groq_model}",
         "gemini": f"gemini/{settings.gemini_model}",
         "gemini-lite": f"gemini/{settings.gemini_lite_model}",
         "ollama": f"ollama_chat/{settings.ollama_model}",
     }
     usable = []
     for provider in CODING_ORDER:
-        if provider == "groq" and settings.groq_api_key is None:
-            continue
         if provider.startswith("gemini") and settings.google_api_key is None:
             continue
         usable.append(names[provider])
@@ -115,8 +111,6 @@ def aider_models(settings: Settings) -> tuple[str, ...]:
 
 def aider_env(settings: Settings) -> dict[str, str]:
     env = {"OLLAMA_API_BASE": settings.ollama_base_url}
-    if settings.groq_api_key:
-        env["GROQ_API_KEY"] = settings.groq_api_key.get_secret_value()
     if settings.google_api_key:
         env["GEMINI_API_KEY"] = settings.google_api_key.get_secret_value()
     return env
@@ -307,9 +301,10 @@ class Developer:
         return Result(number, "Blocked", reason)
 
 
-def brief(card: Card, body: str, steps: list[str]) -> str:
+def brief(card: Card, body: str, steps: list[str], checklist: bool = True) -> str:
     """The coder's message, ending with the compact engineering checklist (`AGENT_CHECKLIST`,
-    docs/engineering/checklist.md). The benchmark passes no steps: it measures the coder alone."""
+    docs/engineering/checklist.md). The benchmark passes no steps: it measures the coder alone,
+    and `checklist=False` for its `--guides none` (the brief round 1 had, before the guides)."""
     plan = "Reviewed plan:\n" + "\n".join(f"- {s}" for s in steps) + "\n\n" if steps else ""
     return (
         f"Implement GitHub issue #{card.number}: {card.title}\n\n{body}\n\n"
@@ -317,8 +312,8 @@ def brief(card: Card, body: str, steps: list[str]) -> str:
         "Repository rules: Python 3.12+, ruff (line length 100), mypy strict on src/, tests in "
         "tests/ with pytest and no network (use fakes). Pure functions take `now` instead of "
         "calling the clock. Never change files under src/agentic_daytrade_lab/trading/ or "
-        "docs/product/. Code a junior developer can read, with docstrings that say why.\n\n"
-        f"{AGENT_CHECKLIST}"
+        "docs/product/. Code a junior developer can read, with docstrings that say why."
+        + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
     )
 
 
