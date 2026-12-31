@@ -68,10 +68,15 @@ Round 2's first night spent the day's quota in two issues: the next seven Gemini
 - **That option then stops for the night**, and the pair is run again the next night. The summary does not count rate-limited rows.
 - **No browser tabs:** on such an error Aider offers to open the provider's quota page, and `--yes-always` accepts it. Aider now runs with `BROWSER=true`, so nothing opens.
 
-**Guidelines (#425).** `--guides` says what the coder gets of the repository's guidelines, recorded per run so rounds sit side by side in one table:
-`checklist` gives the compact checklist that ends every brief; `agents` (the default) adds today's `AGENTS.md`, taken from `origin/main` and committed in the worktree before the coder starts (an old base commit has none), read by Aider with `--read` and named in the brief.
-The full `docs/engineering/` guides (~23k tokens) do not fit a local 7B model (nor, in round 1, Groq's free tier), so the benchmark gives `AGENTS.md`, which points to them.
-Rows recorded before `--guides` read as `none`: round 1 (18 Dec 2026), before the guidelines existed.
-A resumed run (`--skip-done`) skips only the runs with the same issue, option and guides, so round 2 can run in round 1's folder.
+**Why Ollama changed no file (2026-12-31, #425).** Its replies held code, but Aider applied none of it and said nothing.
+- **The cause:** Aider's "whole" format fences each file listing with the first fence that no file in the chat contains. AGENTS.md (read-only) and `tests/conftest.py` contain ``` lines, so Aider asks for four backticks. qwen2.5-coder 7B answers with three, and Aider finds no listing.
+- **The fix:** when a round changes no file but the reply holds fenced code, the next round repeats the brief with a hint naming the fence (`FORMAT_HINT`). On #53 the second round's edits were applied.
+- **Also:**
+  - Aider answers in English (`--chat-language`; it followed the machine's pt-BR locale);
+  - its output is plain (`--no-pretty`);
+  - each run's transcript is kept in `.adl/bench/logs/`.
 
-To accept this ADR: paste the table from `results.md` under a "Results" heading here, choose the routing it supports, and change the status to Accepted.
+**More options (2026-12-31):**
+- `aider-gemini-lite` (Flash-Lite: 15 requests a minute, 500 a day on the free tier);
+- `--guides none`: the brief without the checklist, as round 1 had it;
+- `--guides` can be repeated, and `bench-night.sh` reads `GUIDES="agents none"` from `night.conf`.

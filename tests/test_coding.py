@@ -27,6 +27,7 @@ from agentic_daytrade_lab.orchestrator.bench import (
     Task,
     coder_for,
     done_pairs,
+    load_rows,
     resolve,
     results_table,
 )
@@ -35,6 +36,7 @@ from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
     CHECKS,
+    FORMAT_HINT,
     FRONTEND_CHECK,
     SCHEMA_CHECK,
     AiderCoder,
@@ -467,7 +469,8 @@ def test_a_worktree_left_by_a_stopped_run_is_removed_first(tmp_path):
     (tmp_path / "adl-bench-20-aider-gemini").mkdir(parents=True)
     coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
     Bench(repo, Path("/py"), shell, tmp_path / "out").run([task], {"aider-gemini": coder})
-    worktree = [c[2] for c in shell.ran("git", "worktree")]
+    # Only git's own worktree commands: Aider's transcript path holds this test's name.
+    worktree = [c[2] for c, _, _ in shell.calls if c[:2] == ["git", "worktree"]]
     assert worktree == ["remove", "add", "remove"]  # the leftover first, then a clean run
 
 
@@ -581,7 +584,7 @@ def test_a_removed_option_is_refused_with_the_reason(tmp_path, monkeypatch, caps
 
 
 def test_the_free_options_are_free_tiers_only():
-    assert FREE_OPTIONS == ("aider-gemini", "aider-ollama")
+    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite", "aider-ollama")
 
 
 def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):
@@ -702,3 +705,81 @@ def test_a_later_run_replaces_the_rate_limited_one_in_the_summary():
     limited = Row(20, "aider-gemini", "aider x", False, None, 1, 0, 90.0, "rate limited: quota")
     real = Row(20, "aider-gemini", "aider x", True, True, 1, 9_000, 300.0)
     assert "| aider-gemini | none | 1 | 1/1 (100%) |" in results_table([limited, real])
+
+
+# --- #425: Ollama's fences, the transcripts, the brief without guidelines -----------------------
+
+
+class FencedShell(BenchShell):
+    """Aider's first reply holds code in ``` fences Aider could not read: no file changes."""
+
+    def __init__(self) -> None:
+        super().__init__(changed="")
+        self.aider_runs = 0
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[0].endswith("aider"):
+            self.calls.append((list(cmd), cwd, env))
+            self.aider_runs += 1
+            self.changed = "" if self.aider_runs == 1 else "src/x.py\n"
+            return "src/x.py\n```python\nx = 1\n```\nTokens: 1k sent, 100 received.\n"
+        return super().__call__(cmd, cwd, env)
+
+
+def test_code_aider_could_not_read_gets_a_second_round_that_says_why():
+    shell = FencedShell()
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(Path("/t"), "b")
+    assert attempt.passed and attempt.rounds == 2
+    first, second = (c[c.index("--message") + 1] for c in shell.ran("/aider"))
+    assert first == "b" and second == f"b\n\n{FORMAT_HINT}"
+
+
+def test_an_empty_reply_ends_at_once():
+    shell = FakeShell(changed="")
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(Path("/t"), "b")
+    assert not attempt.passed and attempt.rounds == 1 and attempt.feedback == "no file changed"
+
+
+def test_aider_answers_in_english_in_plain_output():
+    cmd = AiderCoder(Path("/aider"), MODELS[0], {}, FakeShell()).command("b")
+    assert "--no-pretty" in cmd and cmd[cmd.index("--chat-language") + 1] == "English"
+    assert "--chat-history-file" not in cmd
+
+
+def test_the_bench_keeps_each_runs_transcript(tmp_path):
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-gemini-lite", settings(), shell, Path("/aider"), Path("/c"))
+    Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "none").run([task], {"x": coder})
+    [cmd] = shell.ran("/aider")
+    assert cmd[cmd.index("--model") + 1] == "gemini/gemini-flash-lite-latest"
+    history = cmd[cmd.index("--chat-history-file") + 1]
+    assert history == str((tmp_path / "logs" / "20-x-none.md").absolute())
+
+
+def test_guides_none_is_the_brief_without_the_checklist(tmp_path):
+    card = Card(20, "t", "Done", "P1", ())
+    assert AGENT_CHECKLIST in brief(card, "body", [])
+    assert AGENT_CHECKLIST not in brief(card, "body", [], checklist=False)
+    shell = BenchShell()
+    task = resolve(shell, Path("/r"), 20)
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    [row] = Bench(Path("/r/main"), Path("/py"), shell, tmp_path, "none").run([task], {"g": coder})
+    [cmd] = shell.ran("/aider")
+    assert row.guides == "none" and AGENT_CHECKLIST not in cmd[cmd.index("--message") + 1]
+
+
+def test_repeated_guides_run_in_turn(tmp_path, monkeypatch, capsys):
+    from agentic_daytrade_lab.orchestrator import bench
+
+    monkeypatch.chdir(tmp_path)
+    shell = BenchShell()
+    argv = ["--issue", "20", "--option", "aider-gemini-lite", "--guides", "agents"]
+    bench.main([*argv, "--guides", "none", "--out", str(tmp_path / "o")], sh=shell)
+    rows = load_rows(tmp_path / "o" / "runs.jsonl")
+    assert [(r.option, r.guides) for r in rows] == [
+        ("aider-gemini-lite", "agents"),
+        ("aider-gemini-lite", "none"),
+    ]

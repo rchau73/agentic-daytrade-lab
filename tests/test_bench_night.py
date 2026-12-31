@@ -255,6 +255,14 @@ def test_the_issues_and_options_come_from_the_config_file(night: Night) -> None:
     assert night.lines("bench_args")[0].endswith("--issue 99 --option aider-gemini")
 
 
+def test_the_guides_come_from_the_config_file(night: Night) -> None:
+    night.set("night.conf", 'ISSUES="20"\nOPTIONS="aider-gemini-lite"\nGUIDES="agents none"\n')
+    env = {**night.env, "BENCH_TICKS_MAX": "1"}
+    subprocess.run(["bash", str(SCRIPT), "run"], env=env, capture_output=True, timeout=30)
+    args = night.lines("bench_args")[0]
+    assert args.endswith("--issue 20 --option aider-gemini-lite --guides agents --guides none")
+
+
 def test_one_run_at_a_time(night: Night) -> None:
     (night.file("out") / "night.lock").mkdir(parents=True)
     code, out = night.run("run")

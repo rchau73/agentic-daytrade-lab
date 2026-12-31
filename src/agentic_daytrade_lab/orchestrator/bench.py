@@ -20,7 +20,9 @@ all the runs in the folder: options run on different days add up. `--skip-done` 
 (`scripts/bench-night.sh`, #124) resumes the next night where it stopped.
 The Claude Code option runs only when named, and is not counted in the premium daily cap.
 
-`--guides` (#425) says what the coder gets of the repo's guidelines, so rounds can be compared:
+`--guides` (#425, repeat it to run several) says what the coder gets of the repo's guidelines,
+so rounds can be compared:
+- `none`: the brief alone, without the checklist: what round 1's brief was;
 - `checklist`: the compact checklist that ends every brief (`AGENT_CHECKLIST`), nothing else;
 - `agents` (the default): the checklist, plus today's AGENTS.md (from `origin/main`) committed in
   the worktree before the coder starts, read by Aider (`--read`) and named in the brief. An old
@@ -29,6 +31,7 @@ The Claude Code option runs only when named, and is not counted in the premium d
 The full `docs/engineering/` guides (~23k tokens) do not fit a local 7B model's context, so the
 benchmark gives AGENTS.md, which points to them.
 Rows recorded before `--guides` existed (round 1, 18 Dec 2026) read as `none`: no guidelines.
+Aider's chat transcript of each run is kept in `logs/` (`<issue>-<option>-<guides>.md`).
 
 Free tiers only (ADR 0011): `aider-groq` was removed on 2026-12-31. It can no longer run, but its
 round 1 rows in `runs.jsonl` stay in `results.md` as history, labelled as removed.
@@ -56,11 +59,12 @@ from agentic_daytrade_lab.orchestrator.develop import DEFAULT_AIDER, aider_env, 
 
 log = logging.getLogger(__name__)
 
-FREE_OPTIONS = ("aider-gemini", "aider-ollama")
+# Flash-Lite: 15 requests a minute and 500 a day on the free tier, against Flash's 5 and 20.
+FREE_OPTIONS = ("aider-gemini", "aider-gemini-lite", "aider-ollama")
 OPTIONS = (*FREE_OPTIONS, "claude-code")
 # Options that can no longer run, and the day they went (ADR 0011). Their old rows are history.
 REMOVED_OPTIONS = {"aider-groq": "2026-12-31"}
-GUIDES = ("checklist", "agents")
+GUIDES = ("none", "checklist", "agents")
 GUIDE_FILES = ("AGENTS.md",)  # what `--guides agents` puts in the worktree and Aider's context
 GUIDES_NOTE = (
     "AGENTS.md, at the repository root, holds the rules for coding agents on this repository and "
@@ -140,6 +144,7 @@ def coder_for(
     rounds, env = settings.max_attempts, aider_env(settings)
     models = {
         "aider-gemini": f"gemini/{settings.gemini_model}",
+        "aider-gemini-lite": f"gemini/{settings.gemini_lite_model}",
         "aider-ollama": f"ollama_chat/{settings.ollama_model}",
     }
     if option in models:
@@ -200,7 +205,12 @@ class Bench:
                 self.add_guides(tree)
                 body = f"{body}\n\n{GUIDES_NOTE}"
             card = Card(task.number, task.title, "Done", "P1", ())
-            attempt = coder.attempt(tree, brief(card, body, []))
+            if isinstance(coder, AiderCoder):  # the transcript, kept after the worktree goes
+                logs = self.out / "logs"
+                logs.mkdir(parents=True, exist_ok=True)
+                coder.history = (logs / f"{task.number}-{option}-{self.guides}.md").absolute()
+            message = brief(card, body, [], checklist=self.guides != "none")
+            attempt = coder.attempt(tree, message)
             reference = None
             if attempt.passed and task.tests:
                 self.sh(["git", "checkout", task.merge, "--", *task.tests], cwd=tree)
@@ -369,7 +379,8 @@ def results_table(rows: Sequence[Row]) -> str:
         "",
         "Passed: a non-empty change and ruff, mypy and pytest pass. Reference tests: the merged "
         "PR's own test files over the change, checked again. Tokens as each tool reports them. "
-        "Guides: none (no guidelines), checklist (the compact checklist in the brief), agents "
+        "Guides: none (no guidelines: the brief alone), checklist (the compact checklist in the "
+        "brief), agents "
         '(the checklist and AGENTS.md). A "rate limited" run (the provider refused for its '
         "free quota) is listed but not counted, and the next night runs that pair again.",
     ]
@@ -392,9 +403,10 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     parser.add_argument("--claude", type=Path, default=DEFAULT_CLAUDE)
     parser.add_argument(
         "--guides",
+        action="append",
         choices=GUIDES,
-        default="agents",
-        help="checklist: the brief's checklist only; agents (default): plus today's AGENTS.md",
+        help="repeat for several, run in turn. none: the brief alone; checklist: plus the "
+        "compact checklist; agents (default): plus today's AGENTS.md",
     )
     parser.add_argument("--dry-run", action="store_true", help="resolve the tasks, run nothing")
     parser.add_argument(
@@ -411,24 +423,32 @@ def main(argv: list[str] | None = None, sh: Shell = run) -> None:
     settings = Settings()
     repo = Path.cwd()
     options = args.option or list(FREE_OPTIONS)
+    guides_list = list(dict.fromkeys(args.guides or ["agents"]))
     done = done_pairs(args.out / "runs.jsonl") if args.skip_done else set()
-    issues = [n for n in args.issue if any((n, o, args.guides) not in done for o in options)]
-    if not issues:
+    left = {
+        g: [n for n in args.issue if any((n, o, g) not in done for o in options)]
+        for g in guides_list
+    }
+    if not any(left.values()):
         print("nothing left: every (issue, option) pair is in runs.jsonl")
         return
     sh(["git", "fetch", "-q", "origin"], cwd=repo)
-    tasks = [resolve(sh, repo, n) for n in issues]
-    for t in tasks:
+    resolved: dict[int, Task] = {}
+    for n in dict.fromkeys(n for issues in left.values() for n in issues):
+        resolved[n] = t = resolve(sh, repo, n)
         print(f"#{t.number} ← PR #{t.pr}, base {t.base[:9]}, {len(t.tests)} test file(s)")
     if args.dry_run:
-        print(f"options: {', '.join(options)}; guides: {args.guides}; nothing run")
+        print(f"options: {', '.join(options)}; guides: {', '.join(guides_list)}; nothing run")
         return
-    read = GUIDE_FILES if args.guides == "agents" else ()
-    coders = {o: coder_for(o, settings, sh, args.aider, args.claude, read) for o in options}
     # The guidelines as main has them now, pinned for the whole run (main may move overnight).
     guides_ref = sh(["git", "rev-parse", "origin/main"], cwd=repo).strip()
-    bench = Bench(repo, Path(sys.executable), sh, args.out, args.guides, guides_ref)
-    bench.run(tasks, coders, done)
+    for guides in guides_list:
+        if not left[guides]:
+            continue
+        read = GUIDE_FILES if guides == "agents" else ()
+        coders = {o: coder_for(o, settings, sh, args.aider, args.claude, read) for o in options}
+        bench = Bench(repo, Path(sys.executable), sh, args.out, guides, guides_ref)
+        bench.run([resolved[n] for n in left[guides]], coders, done)
     print(f"results: {args.out / 'results.md'}")
 
 
