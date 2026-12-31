@@ -6,6 +6,13 @@ build) can slow the host until the stack stops answering. Neither may happen whi
 - **busy** when the last price is within one range width of any ranked wall range (ranks 1-3 a
   side, all traded since #164): inside the range, or within its half-width either side of it
   (call 45,272.5-45,727.5, half-width 227.5: busy from 45,045 to 45,955);
+- **not busy for a wall while the bot is paused and flat** (the owner, 2026-12-27: "being on the
+  range does not add any risk as no trade will be raised"; 2026-12-30): the bot's switch
+  (`control/<ASSET>/stop`, `pause` or `flatten`, as `adl-bot status` shows), no trade open (the
+  bot's or the owner's manual one) and no order in flight: the wall is a quiet line, "price at
+  ...: ignored, the bot is paused and flat". Not paused (manual trading included: the owner may
+  trade by hand), a trade open or an order in flight: the walls count. A stop file that cannot
+  be read counts as not paused (logged);
 - **busy** while the bot has an order request in flight (`health/<ASSET>-orders.json`, at most
   `IN_FLIGHT_MAX_AGE_S` old): sent and not yet answered (#393);
 - **not busy for a trade open** (#393, decision 2026-12-28 "the exchange is the truth": deploys
@@ -17,16 +24,19 @@ build) can slow the host until the stack stops answering. Neither may happen whi
     adl-guard --root /app/data --journal-root /app/bot   # in the stack, on the monitor's mounts
 
 It only reads the stores: the 30-second candles (the last close is the price), the newest wall
-row and the bot's journal. `scripts/deploy.sh guard` runs it in the stack; `deploy.sh up` and
-`scripts/bench-night.sh` ask it before they load the machine.
+row, the bot's journal and its stop file. `scripts/deploy.sh guard` runs it in the stack;
+`deploy.sh up`, `scripts/bench-night.sh` and the scheduler (`orchestrator/schedule.py`) ask it
+before they load the machine.
 """
 
 import argparse
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from agentic_daytrade_lab.bot.control import Control
 from agentic_daytrade_lab.bot.journal import BotJournal, default_roots, read_open_trade
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
@@ -35,6 +45,7 @@ from agentic_daytrade_lab.trading.playbook import ranked_walls
 
 THIRTY_S = timedelta(seconds=30)
 QUIET, BUSY = 0, 1
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -106,6 +117,7 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
 
     # The walls: the newest row, if fresh and with walls.
     row = newest_wall_row(root, asset, now)
+    at_wall: list[str] = []
     if row is None:
         busy.append(f"data stale: no {asset} wall row (cannot tell)")
     elif (now - row.time).total_seconds() > health.MAX_AGE_S["walls"]:
@@ -115,21 +127,23 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
         busy.append(f"no walls: {row.reason} (cannot tell)")
     elif price is not None:
         at_wall, away = wall_reasons(price, row)
-        busy += at_wall
         quiet += away
 
     # The bot: an order request in flight holds a deploy (#393), a trade open does not: a restart
     # resumes it from the journal and the exchange. Read by the same function as `adl-bot
     # status` (#135), and named.
+    in_flight = False
     try:
         flight = health.orders_in_flight(journal_root, asset)
     except (OSError, ValueError, KeyError) as error:
         flight = None
+        in_flight = True  # cannot tell: as if one were in flight
         busy.append(f"the bot's in-flight flag cannot be read ({error}): cannot tell")
     if flight is not None and flight[0] > 0:
         count, at = flight
         age = (now - at).total_seconds()
         if age <= health.IN_FLIGHT_MAX_AGE_S:
+            in_flight = True
             busy.append(f"the bot has {count} order request(s) in flight (since {age:.0f} s)")
         else:
             quiet.append(f"an in-flight flag {age:.0f} s old: the bot stopped mid-request")
@@ -141,7 +155,36 @@ def check(root: Path, journal_root: Path, asset: str, now: datetime) -> Verdict:
     manual = BotJournal(journal_root, asset).open_manual_trade(now)  # #269: the owner's
     if manual is not None:
         quiet.append(f"the owner has manual trade {manual} open: a restart resumes it (#393)")
+
+    # The walls hold the machine only while a trade may be raised at them (the owner, 2026-12-27
+    # and 2026-12-30): with the bot paused or stopped, no trade open (the bot's or the owner's)
+    # and no order in flight, they are named and ignored. Not paused (manual trading included:
+    # the owner may trade by hand) or with a trade open, they count.
+    if at_wall:
+        flat = report.trade is None and manual is None and not in_flight
+        state, note = bot_stopped(journal_root, asset)
+        if note:
+            quiet.append(note)
+        if state is not None and flat:
+            quiet[:0] = [f"{reason}: ignored, the bot is {state} and flat" for reason in at_wall]
+        else:
+            busy[:0] = at_wall  # first, as before: no stale-data reason can precede them
     return Verdict(busy, quiet)
+
+
+def bot_stopped(journal_root: Path, asset: str) -> tuple[str | None, str | None]:
+    """("paused" or "stopped", None) from the owner's switch (`bot/control.py`, the file `adl-bot
+    status` reads), or (None, None) when the bot trades. A switch that cannot be read counts as
+    not paused, so the walls count: (None, the reason), and logged."""
+    control = Control(journal_root, asset)
+    try:
+        stop = control.read_stop_or_raise()
+    except OSError as error:
+        log.warning("guard: the stop file %s cannot be read: %s", control.path, error)
+        return None, f"the bot's stop file cannot be read ({error}): counted as not paused"
+    if stop is None:
+        return None, None
+    return ("stopped" if stop.mode == "flatten" else "paused"), None
 
 
 def newest_wall_row(root: Path, asset: str, now: datetime) -> WallRow | None:

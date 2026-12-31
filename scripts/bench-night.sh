@@ -7,8 +7,8 @@
 #
 # `run` does nothing outside the window. Inside it, it starts adl-bench under `nice -n 19` in its
 # own process group, asks the guard every 30 s and pauses the whole group (SIGSTOP) while the
-# guard says busy (the price at a wall range, a trade open, stale data), continuing it (SIGCONT)
-# when quiet. At 06:00 BRT it stops the group; the next night resumes from runs.jsonl
+# guard says busy (the price at a wall range unless the bot is paused and flat, an order in
+# flight, stale data), continuing it (SIGCONT) when quiet. At 06:00 BRT it stops the group; the next night resumes from runs.jsonl
 # (`adl-bench --skip-done`: the pairs already recorded are not run again). At the end the Ollama
 # model is unloaded (`ollama stop`). One `run` at a time (a lock in the output folder).
 #

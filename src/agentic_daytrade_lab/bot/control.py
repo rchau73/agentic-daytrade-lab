@@ -58,11 +58,17 @@ class Control:
     def read_stop(self) -> Stop | None:
         """The switch with who set it and when; None to trade. Unreadable counts as `pause`."""
         try:
+            return self.read_stop_or_raise()
+        except OSError:
+            return Stop("pause")
+
+    def read_stop_or_raise(self) -> Stop | None:
+        """`read_stop` for a reader that decides itself what an unreadable file means: no file is
+        None, any other `OSError` is raised (the guard counts it as not paused)."""
+        try:
             lines = self.path.read_text().strip().splitlines()
         except FileNotFoundError:
             return None
-        except OSError:
-            return Stop("pause")
         first = lines[0].strip() if lines else ""
         mode: Mode = "flatten" if first == "flatten" else "pause"
         fields = dict(

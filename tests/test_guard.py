@@ -6,12 +6,14 @@ recorders and the bot use, so the guard reads exactly what they write.
 """
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from agentic_daytrade_lab import guard
+from agentic_daytrade_lab.bot.control import Control, Mode
 from agentic_daytrade_lab.data import health
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.store import CandleStore, WallStore
@@ -223,3 +225,110 @@ def test_a_row_without_walls_is_busy(tmp_path: Path, capsys: pytest.CaptureFixtu
     write_walls(tmp_path, reason="no 0DTE chain")
     code, out = run(tmp_path, capsys)
     assert code == 1 and "no walls: no 0DTE chain" in out
+
+
+# The walls while the bot is paused and flat (the owner, 2026-12-27: "being on the range does not
+# add any risk as no trade will be raised"; 2026-12-30: "não precisa nem se preocupar se o preço
+# está num range, pois não temos trade ativo").
+
+
+def pause(root: Path, mode: Mode = "pause") -> None:
+    Control(root, "BTC").stop(mode, by="monitor", at=NOW)
+
+
+def test_paused_and_flat_ignores_the_wall(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Given the bot paused (control/BTC/stop holds `pause`), no trade open, nothing in flight
+    and the price inside the call range, then quiet: the wall is named and ignored."""
+    root = market(tmp_path, 45_300.0)
+    pause(root)
+    code, out = run(root, capsys)
+    assert code == 0 and out.startswith("quiet:")
+    assert (
+        "price 45,300.0 inside the call range 45,272.5-45,727.5 (Call 1): ignored, "
+        "the bot is paused and flat"
+    ) in out
+
+
+def test_stopped_and_flat_ignores_the_wall(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 42_600.0)
+    pause(root, "flatten")
+    code, out = run(root, capsys)
+    assert code == 0 and "ignored, the bot is stopped and flat" in out
+
+
+def test_paused_with_a_trade_open_counts_the_wall(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 45_300.0)
+    pause(root)
+    write_journal(root, trade_line())
+    code, out = run(root, capsys)
+    assert code == 1 and "busy: price 45,300.0 inside the call range" in out
+    assert "ignored" not in out
+
+
+def test_paused_with_a_manual_trade_open_counts_the_wall(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Auto off is when the owner trades by hand (#269): their open trade counts the walls."""
+    root = market(tmp_path, 45_300.0)
+    pause(root)
+    opened = {"time": NOW.isoformat(), "asset": "BTC", "event": "manual", "action": "opened"}
+    write_journal(root, {**opened, "trade": 3})
+    code, out = run(root, capsys)
+    assert code == 1 and "busy: price 45,300.0 inside the call range" in out
+    assert "the owner has manual trade 3 open" in out
+
+
+def test_not_paused_counts_the_wall(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = market(tmp_path, 45_300.0)
+    Control(root, "BTC").start()
+    code, out = run(root, capsys)
+    assert code == 1 and "busy: price 45,300.0 inside the call range" in out
+
+
+def test_paused_on_stale_data_is_busy(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_price(tmp_path, 45_300.0, closed=MINUTE - timedelta(minutes=5))
+    write_walls(tmp_path)
+    pause(tmp_path)
+    code, out = run(tmp_path, capsys)
+    assert code == 1 and "busy: data stale: the last BTC-PERPETUAL candle is" in out
+
+
+def test_paused_with_an_order_in_flight_is_busy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = market(tmp_path, 45_300.0)
+    pause(root)
+    health.write_orders_in_flight(root, "BTC", 1, NOW - timedelta(seconds=2))
+    code, out = run(root, capsys)
+    assert code == 1
+    assert "busy: price 45,300.0 inside the call range" in out
+    assert "busy: the bot has 1 order request(s) in flight" in out
+
+
+def test_an_unreadable_stop_file_counts_as_not_paused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A stop file that cannot be read (here a directory in its place) is not a pause to the
+    guard: the wall counts, and the error is named and logged, not swallowed."""
+    root = market(tmp_path, 45_300.0)
+    Control(root, "BTC").path.mkdir(parents=True)
+    with caplog.at_level(logging.WARNING, logger="agentic_daytrade_lab.guard"):
+        code, out = run(root, capsys)
+    assert code == 1 and "busy: price 45,300.0 inside the call range" in out
+    assert "the bot's stop file cannot be read" in out and "counted as not paused" in out
+    assert "cannot be read" in caplog.text
+
+
+def test_the_bot_still_reads_an_unreadable_stop_file_as_a_pause(tmp_path: Path) -> None:
+    """Only the guard reads it as not paused: the bot itself stays safe (`Control.read`)."""
+    control = Control(tmp_path, "BTC")
+    control.path.mkdir(parents=True)
+    assert control.read() == "pause"
+    with pytest.raises(OSError):
+        control.read_stop_or_raise()

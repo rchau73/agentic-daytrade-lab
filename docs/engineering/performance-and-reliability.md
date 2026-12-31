@@ -176,7 +176,7 @@ while True:
 
 - Heavy jobs (the coding benchmark, Ollama, big replays, image builds with the stack busy) run at night or on weekends: `scripts/bench-night.sh` asks `adl-guard` first.
 - Run checks and tests under `nice -n 19` on the owner's machine.
-- Never deploy or restart while `scripts/deploy.sh guard` says busy (price at a wall, an order in flight, stale data; a trade open no longer holds it, #393). A coding agent never deploys at all (see [for-ai-agents.md](for-ai-agents.md)).
+- Never deploy or restart while `scripts/deploy.sh guard` says busy (price at a wall, an order in flight, stale data; a trade open no longer holds it, #393; a wall does not hold it while the bot is paused and flat, the owner 2026-12-30). A coding agent never deploys at all (see [for-ai-agents.md](for-ai-agents.md)).
 
 ## 6. Runbook: power cut, outage, or a deploy with a trade open (#393)
 
