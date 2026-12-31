@@ -29,7 +29,8 @@
 # bot; a running bot is recreated on the new image with the rest (#133).
 # Before `up` restarts a running stack it asks adl-guard (#124): busy near any ranked wall range
 # (#164), while the bot has an order request in flight, or when the data is stale; then it
-# refuses. A trade open no longer holds it (#393): the bot resumes it from the journal and the
+# refuses. A wall does not count while the bot is paused or stopped and flat (no trade open, no
+# order in flight): the owner, 2026-12-30. A trade open no longer holds it (#393): the bot resumes it from the journal and the
 # exchange, and its start line journals how long it was down.
 # A stack that is down has nothing at risk: quiet. ADL_GUARD_EVERY / ADL_GUARD_MAX_WAIT (seconds,
 # 30 / 1800) set the --wait loop.
