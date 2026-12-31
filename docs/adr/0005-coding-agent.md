@@ -71,6 +71,11 @@ Round 2's first night spent the day's quota in two issues: the next seven Gemini
 **Why Ollama changed no file (2026-12-31, #425).** Its replies held code, but Aider applied none of it and said nothing.
 - **The cause:** Aider's "whole" format fences each file listing with the first fence that no file in the chat contains. AGENTS.md (read-only) and `tests/conftest.py` contain ``` lines, so Aider asks for four backticks. qwen2.5-coder 7B answers with three, and Aider finds no listing.
 - **The fix:** when a round changes no file but the reply holds fenced code, the next round repeats the brief with a hint naming the fence (`FORMAT_HINT`). On #53 the second round's edits were applied.
+- **The hint was not enough** (#56: three rounds of ``` replies, each asked for ````). So in the benchmark Aider runs Ollama through a launcher, `THREE_BACKTICKS`, that keeps the ``` fence whatever the chat files hold.
+  - Aider's code is unchanged; only its fence choice is.
+  - The cost: a file whose own lines start with ``` cannot be rewritten whole, and the checks then fail on it, visibly.
+  - On #56 the edits were applied; the checks then failed on the model's own ruff errors, a real result.
+  - Gemini keeps Aider's fences.
 - **Also:**
   - Aider answers in English (`--chat-language`; it followed the machine's pt-BR locale);
   - its output is plain (`--no-pretty`);

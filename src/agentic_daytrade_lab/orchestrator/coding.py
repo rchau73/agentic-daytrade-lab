@@ -205,6 +205,27 @@ def with_format_hint(message: str) -> str:
     return f"{message}\n\n{FORMAT_HINT}"
 
 
+# The hint is not enough for a 7B model (#56: three rounds, ``` every time), so for Ollama Aider
+# runs through this launcher, which keeps the ``` fence whatever the chat files hold. The cost: a
+# file whose own lines start with ``` cannot be rewritten whole; its listing ends early, and the
+# checks fail on it, visibly. Aider's own code is unchanged; only its fence choice is.
+THREE_BACKTICKS = (
+    "import sys\n"
+    "from aider.coders.base_coder import Coder\n"
+    "Coder.choose_fence = lambda self: setattr(self, 'fence', ('```', '```'))\n"
+    "from aider.main import main\n"
+    "sys.exit(main(sys.argv[1:]))\n"
+)
+
+
+def aider_python(aider: Path) -> str:
+    """The interpreter of Aider's own install (its script's #! line), for the launcher."""
+    first = aider.read_text().splitlines()[0] if aider.exists() else ""
+    if not first.startswith("#!") or " " in first.strip():
+        raise RuntimeError(f"{aider}: not a script with a plain #! interpreter line")
+    return first[2:].strip()
+
+
 # On an error with a URL in it (a quota page asking to pay), Aider offers to open the URL, and
 # `--yes-always` accepts: a browser tab per error. Python's `webbrowser` runs $BROWSER instead,
 # and `true` opens nothing.
@@ -226,6 +247,7 @@ class AiderCoder:
         clock: Callable[[], float] = time.monotonic,
         read: Sequence[str] = (),
         history: Path | None = None,
+        three_backticks: bool = False,
     ) -> None:
         self.aider, self.model, self.env, self.sh = aider, model, env, shell
         self.rounds, self.clock = rounds, clock
@@ -233,6 +255,7 @@ class AiderCoder:
         # Aider's chat transcript, kept outside the worktree (the benchmark sets one per run);
         # None: Aider's default, inside the tree.
         self.history = history
+        self.three_backticks = three_backticks  # THREE_BACKTICKS: for a small local model
         self.name = f"aider {model}"
 
     def attempt(self, tree: Path, message: str) -> Attempt:
@@ -267,8 +290,13 @@ class AiderCoder:
         return Attempt(self.name, "free", False, used, tokens, self.clock() - start, feedback)
 
     def command(self, message: str) -> list[str]:
+        start = (
+            [aider_python(self.aider), "-c", THREE_BACKTICKS]
+            if self.three_backticks
+            else [str(self.aider)]
+        )
         return [
-            str(self.aider),
+            *start,
             "--model",
             self.model,
             "--yes-always",
