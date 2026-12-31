@@ -31,7 +31,7 @@ flowchart LR
     H -- answer --> D
 ```
 
-- **Free LLMs routed by tier** ([ADR 0004](docs/adr/0004-llm-providers-ollama-groq-gemini.md)): local Ollama for frequent light work, Groq and Gemini free tiers for heavy work, with fallbacks.
+- **Free LLMs routed by tier** ([ADR 0004](docs/adr/0004-llm-providers-ollama-groq-gemini.md), [ADR 0011](docs/adr/0011-free-tier-providers-only.md)): local Ollama for frequent light work, Gemini's free tier for heavy work with Ollama as the fallback; free tiers only.
 - **Two kinds of retry** and **human-in-the-loop** pauses with durable SQLite checkpoints ([ADR 0003](docs/adr/0003-langgraph-for-orchestration.md)).
 - **Run controls** ([process](docs/process.md#run-controls-32)): a WIP limit on the board, token budgets per run, per UTC day and per provider, a scheduler, optional Langfuse traces.
 - **Rules before model judgement** ([ADR 0006](docs/adr/0006-rules-before-model-judgement.md)): a change to a trading parameter goes to a person, whatever a model's confidence.
@@ -42,7 +42,7 @@ flowchart LR
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 brew install ollama && ollama serve &
 ollama pull qwen2.5-coder:7b
-cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
+cp .env.example .env            # optional: free GOOGLE_API_KEY (Gemini)
 
 .venv/bin/adl-orchestrate examples/issue_opened.json         # a bug: triaged, planned, reviewed
 .venv/bin/adl-orchestrate examples/rule_change.json          # pauses if the plan changes a stop-loss rule
@@ -51,7 +51,7 @@ cp .env.example .env            # optional: free GROQ_API_KEY / GOOGLE_API_KEY
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
 
 # Free developer agents (E7, #31): the top 2 Ready stories, planned by the orchestrator and
-# coded by Aider on Groq → Gemini → Ollama; needs Aider (https://aider.chat/docs/install.html)
+# coded by Aider on Gemini → Ollama; needs Aider (https://aider.chat/docs/install.html)
 .venv/bin/adl-develop --dry-run            # what would start
 .venv/bin/adl-develop --parallel 2         # build the top 2 Ready cards, once
 .venv/bin/adl-develop --watch 30           # keep 2 slots busy, checking every 30 minutes
@@ -176,7 +176,7 @@ The repository ships its own [Claude Code skills](.claude/skills/), so any agent
 
 ## Tech stack
 
-Python 3.12 · LangGraph · LangChain · Ollama · Groq · Gemini · Pydantic · DuckDB · sentence-transformers · Qdrant · Ragas · FastAPI · pytest · ruff · mypy · GitHub Actions — planned: NautilusTrader · PyTorch models · MLflow · Evidently · Prefect · Langfuse · MCP
+Python 3.12 · LangGraph · LangChain · Ollama · Gemini · Pydantic · DuckDB · sentence-transformers · Qdrant · Ragas · FastAPI · pytest · ruff · mypy · GitHub Actions — planned: NautilusTrader · PyTorch models · MLflow · Evidently · Prefect · Langfuse · MCP
 
 ## License
 

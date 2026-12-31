@@ -21,8 +21,8 @@ The keys can move money; the repository is read by strangers and by cloud LLMs.
 ✅ Right: keys are `SecretStr`, under the provider's own variable names (`src/agentic_daytrade_lab/config.py`):
 
 ```python
-groq_api_key: SecretStr | None = Field(
-    default=None, validation_alias=AliasChoices("GROQ_API_KEY", "ADL_GROQ_API_KEY")
+google_api_key: SecretStr | None = Field(
+    default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "ADL_GOOGLE_API_KEY")
 )
 deribit_client_id: SecretStr | None = Field(default=None, validation_alias="DERIBIT_CLIENT_ID")
 ```
@@ -53,7 +53,7 @@ API_KEY = "gsk_live_..."  # committed forever
 | `DERIBIT_CLIENT_ID` / `_SECRET` | testnet `trade:read_write`, the bot's own sub-account | the execution client only | `execution/client.py`: `DERIBIT_ENV` must be `testnet` and the host test.deribit.com, else `NotTestnet` before any connection |
 | `DERIBIT_READ_CLIENT_ID` / `_SECRET` | testnet `account:read` | the monitor's top bar | `monitor/account.py`: a token with any `read_write` scope is refused |
 | `DERIBIT_MAINNET_READ_CLIENT_ID` / `_SECRET` | mainnet, read-only | the monitor's raw flow (`ADL_FLOW_RAW=true`) | `read_write` refused; never the testnet key |
-| `GROQ_API_KEY`, `GOOGLE_API_KEY` | LLM free tiers | the orchestrator (`llm.py`), Aider through the environment | a provider without a key is left out (ADR 0004) |
+| `GOOGLE_API_KEY` | Gemini's free tier | the orchestrator (`llm.py`), Aider through the environment (`GEMINI_API_KEY`) | a provider without a key is left out (ADR 0004); free tiers only (ADR 0011) |
 | `ADL_LANGFUSE_*` | traces | `orchestrator/tracing.py` | unset: nothing is sent |
 
 There is no mainnet trading key, and no code path should need one. Anything that would trade real money is the owner's decision (docs/process.md, "Deploying").

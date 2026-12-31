@@ -1,16 +1,23 @@
 """Settings, read from the environment and `.env` (pydantic-settings)."""
 
+import logging
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from agentic_daytrade_lab.trading.quiet_days import YearEndWindow
 
-Provider = Literal["ollama", "groq", "gemini"]
+# Free tiers only (ADR 0011): Groq was removed on 2026-12-31, its free tier asking for a paid plan.
+Provider = Literal["ollama", "gemini"]
+# Providers that are gone: an old `.env` that still names one loses it, with a warning, rather
+# than failing every command that reads the settings (the bot included).
+REMOVED_PROVIDERS = frozenset({"groq"})
 Embedder = Literal["model", "hashing"]
+
+log = logging.getLogger(__name__)
 
 # The half-widths of a wall's range, in percent, by type of day (#99; narrowed by the owner on
 # 2026-12-18, #139), until the volatility study (E5 M2) calibrates them. See `data.wall_range`;
@@ -54,8 +61,6 @@ class Settings(BaseSettings):
 
     ollama_model: str = "qwen2.5-coder:7b"
     ollama_base_url: str = "http://localhost:11434"
-    # Groq retired Llama 3.3 70B in 2026; gpt-oss-120b is its strongest open model now.
-    groq_model: str = "openai/gpt-oss-120b"
     # An alias Google moves to its current free Flash model: gemini-2.5-flash was closed to new
     # users in 2026 ("no longer available"), which broke the coding agents' first runs.
     gemini_model: str = "gemini-flash-latest"
@@ -64,16 +69,13 @@ class Settings(BaseSettings):
     gemini_lite_model: str = "gemini-flash-lite-latest"
 
     # The providers' own variable names, so the keys work with their other tools too.
-    groq_api_key: SecretStr | None = Field(
-        default=None, validation_alias=AliasChoices("GROQ_API_KEY", "ADL_GROQ_API_KEY")
-    )
     google_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "ADL_GOOGLE_API_KEY")
     )
 
     # ADR 0004: cheap, frequent work runs locally; code-shaped work goes to the larger free models.
-    light_providers: list[Provider] = ["ollama", "groq"]
-    heavy_providers: list[Provider] = ["groq", "gemini", "ollama"]
+    light_providers: list[Provider] = ["ollama"]
+    heavy_providers: list[Provider] = ["gemini", "ollama"]
 
     max_attempts: int = Field(default=3, ge=1, le=10)
 
@@ -87,10 +89,25 @@ class Settings(BaseSettings):
     # and all runs together in one UTC day. A run at its budget stops before its next call.
     run_token_budget: int = Field(default=50_000, ge=0)
     day_token_budget: int = Field(default=1_000_000, ge=0)
-    # Each provider's own daily quota, as JSON: {"groq": 200000}. A provider at its quota is
-    # skipped in its tier until 00:00 UTC; one left out (Ollama, local) has none. Groq's free
-    # tier allowed openai/gpt-oss-120b 200,000 tokens a day (2026-12); recheck before relying.
-    provider_day_tokens: dict[Provider, int] = {"groq": 200_000}
+    # Each provider's own daily quota, as JSON: {"gemini": 200000}. A provider at its quota is
+    # skipped in its tier until 00:00 UTC; one left out (Ollama, local) has none.
+    provider_day_tokens: dict[Provider, int] = {}
+
+    @field_validator("light_providers", "heavy_providers", "provider_day_tokens", mode="before")
+    @classmethod
+    def _drop_removed_providers(cls, value: Any) -> Any:
+        """Leave out a removed provider (Groq, ADR 0011) an old `.env` still names, and say so."""
+        if isinstance(value, list):
+            gone = [p for p in value if p in REMOVED_PROVIDERS]
+            value = [p for p in value if p not in REMOVED_PROVIDERS]
+        elif isinstance(value, dict):
+            gone = [p for p in value if p in REMOVED_PROVIDERS]
+            value = {p: v for p, v in value.items() if p not in REMOVED_PROVIDERS}
+        else:
+            return value
+        if gone:
+            log.warning("%s removed (ADR 0011): left out of the settings", ", ".join(gone))
+        return value
 
     # The monitor's top bar (#30): its OWN read-only testnet key (scope account:read), under these
     # exact names (no ADL_ prefix). Never the trading key (DERIBIT_CLIENT_ID/SECRET): the monitor
