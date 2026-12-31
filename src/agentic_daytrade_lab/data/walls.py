@@ -37,6 +37,7 @@ if TYPE_CHECKING:  # stable_walls imports this module
     from agentic_daytrade_lab.data.stable_walls import StableShadow
 
 NO_CHAIN = "no 0DTE chain"
+NO_CHAIN_1DTE = "no 1DTE chain"
 
 log = logging.getLogger(__name__)
 
@@ -220,8 +221,10 @@ def snapshot(
     get: Get,
     rule: RangeSettings | PerSide = DEFAULT_RANGE_RULE,
     stable: "StableShadow | None" = None,
+    dte: int = 0,
 ) -> WallRow:
-    """The asset's walls at `now`. Pure apart from `get`, which fetches the chain.
+    """The asset's walls at `now` (`dte=1`: the 1DTE walls, PRD v3.50). Pure apart from `get`,
+    which fetches the chain.
 
     The ranges' half-width comes from the type of `now`'s UTC day (`rule`: the settings, the
     defaults, or the runtime file's widths per side, #166), and the row records the day type and
@@ -241,7 +244,7 @@ def snapshot(
     call_width, put_width = half_width_pct(day, call_rule), half_width_pct(day, put_rule)
     shared = call_width if call_width == put_width else None
     try:
-        expiry, spot, chain = zero_dte_chain(asset, now, get)
+        expiry, spot, chain = zero_dte_chain(asset, now, get, dte)
     except ValueError:
         return WallRow(
             time=now,
@@ -257,7 +260,7 @@ def snapshot(
             flip=None,
             regime=None,
             score=None,
-            reason=NO_CHAIN,
+            reason=NO_CHAIN if dte == 0 else NO_CHAIN_1DTE,
             day_type=kind,
             half_width_pct=shared,
             call_half_width_pct=call_width,

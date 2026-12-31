@@ -32,6 +32,11 @@ here, beside the playbook and outside `trading/`: nothing in this package can pl
   5-minute decision line and journals `shadow decision` lines and the trades' `shadow entry`/
   `update`/`exit` lines (`setup` "sigma defence", "phase A"). Never an order.
 
+- `dte1_live.py` (PRD v3.50): the 1DTE walls (`data/walls_1dte/`, recorded beside the 0DTE
+  ones from the same response) traded in shadow: the playbook's decision on them at each
+  5-minute close and the direction shadows' simulated trade on their ranges, `setup` "1DTE
+  walls", `trade` "1D-<n>". Never an order.
+
 Shadow lines never count in the books: their `trade` is a string id, never a live trade's int
 number, and the books, the Detail page and the restart read only their own events. The AI
 analyst (#180) reads them as shadow trades.

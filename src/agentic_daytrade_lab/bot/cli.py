@@ -50,6 +50,7 @@ from agentic_daytrade_lab.bot.trading_mode import RuntimeMode
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.execution.client import StartupRefused, order_client
 from agentic_daytrade_lab.shadow.direction_live import DirectionSettings, DirectionShadows
+from agentic_daytrade_lab.shadow.dte1_live import Dte1Shadow
 from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
@@ -191,6 +192,9 @@ async def run(settings: Settings, root: Path, journal: BotJournal, control: Cont
         direction=DirectionShadows(
             stores, journal, DirectionSettings(enabled=settings.direction_shadows)
         ),
+        # The 1DTE walls (PRD v3.50): the playbook on the next day's expiry's walls, its own
+        # simulated trade, journal only; ADL_DTE1_SHADOW=false switches it off.
+        dte1=Dte1Shadow(stores, journal, DirectionSettings(enabled=settings.dte1_shadow)),
         # The open trade's flow state (#325): shadow, a `flow state` line per change.
         flow_state=FlowStateShadow(journal),
         manual_channel=Channel(journal.root, asset),  # #269: the monitor's manual commands

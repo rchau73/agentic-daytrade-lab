@@ -3,12 +3,16 @@
 "0DTE" here means the nearest expiry strictly after `now`. Deribit options expire at 08:00 UTC,
 so in the evening the chain that matters is the one expiring the next morning. The parser is
 pure (it takes `now`); only `zero_dte_chain` touches the network, and tests pass a fake `get`.
+
+"1DTE" (`dte=1`, PRD v3.50, the 1DTE walls in shadow) is the expiry exactly one day after the
+0DTE one, as the study `research/dte1_walls.py` defined it. It comes from the same response: the
+request is for every option of the currency.
 """
 
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -46,9 +50,11 @@ def _parse_name(name: str) -> tuple[datetime, float, bool]:
 
 
 def parse_book_summary(
-    payload: Mapping[str, Any], now: datetime
+    payload: Mapping[str, Any], now: datetime, dte: int = 0
 ) -> tuple[datetime, float, list[ChainRow]]:
-    """(expiry, spot, rows) of the nearest expiry after `now`.
+    """(expiry, spot, rows) of the nearest expiry after `now` (`dte=1`: the one a day after it).
+
+    A missing 1DTE expiry is a ValueError, as a missing 0DTE one is: no chain, never another one.
 
     Deribit gives `mark_iv` in percent; it is divided by 100 here so every IV in the lab is a
     fraction. The spot is the `underlying_price` of the kept rows (the last one wins).
@@ -58,10 +64,14 @@ def parse_book_summary(
         expiry, strike, is_call = _parse_name(raw["instrument_name"])
         if expiry > now:
             parsed.append((expiry, strike, is_call, raw))
+    if dte not in (0, 1):
+        raise ValueError(f"dte must be 0 or 1, not {dte}")
     if not parsed:
         raise ValueError("no option expires after now")
-    nearest = min(item[0] for item in parsed)
+    nearest = min(item[0] for item in parsed) + timedelta(days=dte)
     kept = [item for item in parsed if item[0] == nearest]
+    if not kept:
+        raise ValueError(f"no option expires at {nearest.isoformat()} (the {dte}DTE)")
     spot = float(kept[-1][3]["underlying_price"])
     rows = [
         ChainRow(
@@ -86,11 +96,11 @@ def http_get(url: str) -> Mapping[str, Any]:
 
 
 def zero_dte_chain(
-    asset: str, now: datetime, get: Get = http_get
+    asset: str, now: datetime, get: Get = http_get, dte: int = 0
 ) -> tuple[datetime, float, list[ChainRow]]:
-    """The asset's 0DTE chain from mainnet. Only that one currency is requested."""
+    """The asset's 0DTE chain (`dte=1`: the 1DTE) from mainnet. Only that currency is requested."""
     url = f"{MAINNET}/public/get_book_summary_by_currency?currency={asset}&kind=option"
     payload = get(url)
     if "error" in payload:
         raise RuntimeError(f"get_book_summary_by_currency: {payload['error']}")
-    return parse_book_summary(payload, now)
+    return parse_book_summary(payload, now, dte)

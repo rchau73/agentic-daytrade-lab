@@ -104,6 +104,9 @@ class Queued:
 class DirectionShadows:
     """One asset's direction shadows: stores and a journal in, lines out."""
 
+    SETUPS: tuple[str, ...] = dr.SETUPS
+    """The setups a restart takes back (the 1DTE shadow, a subclass, has its own)."""
+
     def __init__(
         self,
         stores: Stores,
@@ -380,7 +383,7 @@ class DirectionShadows:
             for record in self.journal.lines(on):
                 if (
                     record.get("shadow") is True
-                    and record.get("setup") in dr.SETUPS
+                    and record.get("setup") in self.SETUPS
                     and record.get("event") in (ENTRY, UPDATE, EXIT)
                 ):
                     last[str(record.get("trade"))] = record
