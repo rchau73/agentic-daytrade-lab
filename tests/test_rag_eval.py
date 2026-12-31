@@ -7,7 +7,7 @@
 
 The embeddings tests run with HF_HUB_OFFLINE=1, so they read the cache and never download;
 without the cached model they skip. The Ragas test needs the light tier reachable
-(`ollama serve`, or GROQ_API_KEY), which is why it can never be part of CI.
+(`ollama serve`), which is why it can never be part of CI.
 """
 
 import os

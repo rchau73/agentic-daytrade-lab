@@ -58,8 +58,8 @@ FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round
 
 # The compact engineering checklist (docs/engineering/checklist.md), sent in every coder's brief
 # so a small local model has the repository's rules in its context. A test keeps it identical to
-# the doc's compact block: change both together. About 800 tokens (~40 lines): Groq's free tier
-# allows 8,000 a minute, so keep it short.
+# the doc's compact block: change both together. About 800 tokens (~40 lines): a local 7B
+# model's context is small, so keep it short.
 AGENT_CHECKLIST = """\
 ENGINEERING CHECKLIST (AGENTS.md, docs/engineering/). Most important first. All must hold.
 STOP: write the question on the issue and change nothing more when the change needs a new
@@ -229,9 +229,8 @@ class AiderCoder:
             "--auto-test",
             "--test-cmd",
             CHECKS,
-            # Groq's free tier: 8,000 tokens a minute, so a smaller repo map than the default 4k.
             "--map-tokens",
-            "1024" if self.model.startswith("groq/") else "4096",
+            "4096",
             *(arg for path in self.read for arg in ("--read", path)),
             "--message",
             message,

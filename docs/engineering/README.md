@@ -2,7 +2,7 @@
 
 How code is written, tested and shipped in this repository.
 
-**Who they are for:** the AI coding agents (Aider on Ollama, Groq or Gemini; any LangChain or LangGraph agent; Claude Code) and the people who review their pull requests.
+**Who they are for:** the AI coding agents (Aider on Ollama or Gemini; any LangChain or LangGraph agent; Claude Code) and the people who review their pull requests.
 Read them as a junior developer would: every rule has a reason and a real example from this repository, a file path and a snippet, the right way and the wrong way.
 
 **Why they exist:** the owner wants the LangGraph workflow (`src/agentic_daytrade_lab/orchestrator/`) to write code again with free and local models.

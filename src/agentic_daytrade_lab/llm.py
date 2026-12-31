@@ -1,4 +1,4 @@
-"""Model routing by tier (ADR 0004).
+"""Model routing by tier (ADR 0004; free tiers only, ADR 0011).
 
 A tier is an ordered list of providers: the first configured one answers,
 the others are fallbacks (`Runnable.with_fallbacks`) when it errors, e.g. on a rate limit.
@@ -44,8 +44,6 @@ class Models:
 
 
 def is_configured(provider: Provider, settings: Settings) -> bool:
-    if provider == "groq":
-        return settings.groq_api_key is not None
     if provider == "gemini":
         return settings.google_api_key is not None
     return True  # ollama: local, no key
@@ -59,11 +57,6 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
         return ChatOllama(
             model=settings.ollama_model, base_url=settings.ollama_base_url, temperature=0
         )
-    if provider == "groq":
-        from langchain_groq import ChatGroq
-
-        assert settings.groq_api_key is not None
-        return ChatGroq(model=settings.groq_model, api_key=settings.groq_api_key, temperature=0)
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     assert settings.google_api_key is not None

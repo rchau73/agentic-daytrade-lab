@@ -61,13 +61,13 @@
   },
   {
     "question": "Which LLM providers serve the light tier and the heavy tier?",
-    "expected_file": "docs/adr/0004-llm-providers-ollama-groq-gemini.md",
-    "reference": "Light: ollama then groq. Heavy: groq, gemini, then ollama."
+    "expected_file": "docs/adr/0011-free-tier-providers-only.md",
+    "reference": "Free tiers only. Light: ollama. Heavy: gemini, then ollama."
   },
   {
     "question": "Which coding agent writes the code for the stories?",
     "expected_file": "docs/adr/0005-coding-agent.md",
-    "reference": "A hybrid routed by difficulty: Aider on the heavy tier (Groq, Gemini, Ollama) writes code changes, with escalation to a person and optionally Claude Code after max_attempts failures."
+    "reference": "A hybrid routed by difficulty: Aider on the free models (Gemini, then Ollama) writes code changes, with escalation to a person and optionally Claude Code after max_attempts failures."
   },
   {
     "question": "Why does a change to a trading parameter go to a person even when the model is confident?",
