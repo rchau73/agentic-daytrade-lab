@@ -77,11 +77,13 @@ The rules write their own lines (`playbook.journal_line`, `entries.journal_line`
 |                | `state.path`; and "sigma defence" / "phase A", PRD v3.48:                |
 |                | `shadow/direction_live.py`, its own simulated trade from a 5-minute      |
 |                | decision, `trade` "SD-<n>" / "PA-<n>", `state` with the sigma band and   |
-|                | the gamma regime)                                                        |
+|                | the gamma regime; and "1DTE walls", PRD v3.50: `shadow/dte1_live.py`,    |
+|                | the playbook on the next day's expiry's walls, `trade` "1D-<n>")          |
 | `shadow decision` | PRD v3.48 (`shadow/direction_live.py`): a direction shadow's decision |
 |                | at a 5-minute close at a wall range, beside the live one: `setup`,       |
 |                | `side`, `verdict`, `opens` (the trade id it opens), `live`, the regime,  |
 |                | and the reading below. `shadow: true`; never an order                    |
+|                | (the 1DTE shadow's, PRD v3.50: its `dte1_*` row and decision instead)    |
 |                | The 5-minute decision line itself (no `event`) carries the reading when  |
 |                | the direction shadows are on: `sigma_level`, `sigma_k`, `sigma_price`,   |
 |                | `sigma_widths`, `sigma_bp`, `sigma_band` or `sigma_missing` (never a     |

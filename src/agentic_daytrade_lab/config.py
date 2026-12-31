@@ -200,3 +200,6 @@ class Settings(BaseSettings):
     # journaled beside each live decision, never an order. False: not run (the sigma distance and
     # the Wyckoff phase are still recorded with every decision).
     direction_shadows: bool = True
+    # The 1DTE walls in shadow (PRD v3.50, decision 2026-12-31): the playbook on the next day's
+    # expiry's walls (`data/walls_1dte/`), journaled beside each live decision, never an order.
+    dte1_shadow: bool = True

@@ -283,6 +283,7 @@ from agentic_daytrade_lab.monitor.books import books_state, week_start
 from agentic_daytrade_lab.monitor.mode_ledger import LedgerReader, ModeLedger
 from agentic_daytrade_lab.shadow.budget import SLOW_S as SHADOW_SLOW_S
 from agentic_daytrade_lab.shadow.direction_live import DirectionShadows, merged_line
+from agentic_daytrade_lab.shadow.dte1_live import Dte1Shadow
 from agentic_daytrade_lab.shadow.first_exit_edge_live import EdgeExitShadow
 from agentic_daytrade_lab.shadow.flow_exits_live import FlowExitShadow
 from agentic_daytrade_lab.shadow.flow_state import FlowStateShadow
@@ -508,6 +509,7 @@ class Bot:
         edge_exit: EdgeExitShadow | None = None,
         takeover_path: BotPathShadow | None = None,
         direction: DirectionShadows | None = None,
+        dte1: Dte1Shadow | None = None,
     ) -> None:
         self.client = client
         self.stores = stores
@@ -573,6 +575,9 @@ class Bot:
         self.direction = direction
         """The sigma distance and the Wyckoff phase on every decision, and the direction shadows
         "sigma defence" and "phase A" (PRD v3.48): recorded and journal only, never an order."""
+        self.dte1 = dte1
+        """The 1DTE walls in shadow (PRD v3.50): the playbook on the next day's expiry's walls,
+        its own simulated trade, journal only, never an order."""
         self.flow_state = flow_state
         """The open trade's flow state in shadow (#325): `flow state` lines only, from the rows
         the tick already read (`read_rows`), never a read of its own."""
@@ -1086,6 +1091,10 @@ class Bot:
             began = perf_counter()
             self.direction.tick(now, self.last_30s, lambda _at: self._context(now), self.exit_rules)
             spent["direction"] = perf_counter() - began
+        if self.dte1 is not None:
+            began = perf_counter()
+            self.dte1.tick(now, self.last_30s, lambda _at: self._context(now), self.exit_rules)
+            spent["1DTE walls"] = perf_counter() - began
         if self.flow_state is not None:
             began = perf_counter()
             self.flow_state.observe(now, self.trade, self.read_rows, self._flow_levels)
@@ -1496,6 +1505,11 @@ class Bot:
             opened = trade.trade if trade is not None and trade is not before else None
             direction.decide(now, decision, reading, swings=ind.swings, live_build=live_build,
                              live_trade=opened, market=self.market, blocked=block)  # fmt: skip
+        if self.dte1 is not None:
+            trade = self.trade
+            opened = trade.trade if trade is not None and trade is not before else None
+            self.dte1.decide_dte1(now, candle, levels, swings=ind.swings, live=decision,
+                                  live_trade=opened, market=self.market)  # fmt: skip
         if self.entry_filter_shadow:
             opened = self.trade is not None and self.trade is not before
             self._entry_filter(decision, ind, thirty, flow, opened, block, now)

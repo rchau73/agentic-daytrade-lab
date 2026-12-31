@@ -62,7 +62,10 @@ SIGMA_DEFENCE = "sigma defence"
 PHASE_A = "phase A"
 """The setups' names in the journal (`setup`) and on the monitor."""
 SETUPS = (SIGMA_DEFENCE, PHASE_A)
-PREFIX = {SIGMA_DEFENCE: "SD-", PHASE_A: "PA-"}
+DTE1 = "1DTE walls"
+"""The 1DTE walls' shadow (PRD v3.50, `dte1_live.py`): its own class and journal lines, not one
+of `SETUPS` (the direction shadows' restart reads those only)."""
+PREFIX = {SIGMA_DEFENCE: "SD-", PHASE_A: "PA-", DTE1: "1D-"}
 """A shadow trade's id: the prefix and its decision's trade number (`SD-5994751`)."""
 NOT_PLAYED = (
     "the flow gate between 30 s closes",

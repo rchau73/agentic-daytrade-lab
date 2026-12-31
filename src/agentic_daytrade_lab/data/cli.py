@@ -28,7 +28,7 @@ import logging
 import sys
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -99,6 +99,7 @@ from agentic_daytrade_lab.data.sigma import (
 )
 from agentic_daytrade_lab.data.stable_walls import StableShadow
 from agentic_daytrade_lab.data.store import (
+    DTE1_WALLS,
     ONE_MINUTE,
     AccountStore,
     CandleStore,
@@ -110,6 +111,8 @@ from agentic_daytrade_lab.data.store import (
 )
 from agentic_daytrade_lab.data.touches import WallTouch, table, wall_touches
 from agentic_daytrade_lab.data.wall_range import (
+    DEFAULT_RANGE_RULE,
+    PerSide,
     RangeSettings,
     RangeSide,
     day_type,
@@ -202,11 +205,13 @@ def retain(
         _log_plan(instrument, plan)
         if not dry_run:
             apply(store, instrument, plan)
-    for asset in walls.assets():
-        plan = retention_plan(walls.days(asset), today, WALL_LADDER)
-        _log_plan(f"{asset} walls", plan)
-        if not dry_run:
-            apply_walls(walls, asset, plan)
+    dte1 = WallStore(walls.root, DTE1_WALLS)  # PRD v3.50: the 1DTE walls, the same ladder
+    for store_walls, label in ((walls, "walls"), (dte1, "1DTE walls")):
+        for asset in store_walls.assets():
+            plan = retention_plan(store_walls.days(asset), today, WALL_LADDER)
+            _log_plan(f"{asset} {label}", plan)
+            if not dry_run:
+                apply_walls(store_walls, asset, plan)
     return 0
 
 
@@ -361,7 +366,8 @@ def walls_main(argv: list[str] | None = None) -> int:
     migrate_legacy(root)  # a #139 file in <root>/settings moves to ADL_SETTINGS_DIR (#166)
     sigmas, candles = SigmaStore(root), CandleStore(root)
     rule = RuntimeRanges(root, settings)
-    record_walls(WallStore(root), settings.asset, rule, sigmas=sigmas, candles=candles)
+    dte1 = WallStore(root, DTE1_WALLS)  # PRD v3.50: the 1DTE walls in shadow
+    record_walls(WallStore(root), settings.asset, rule, sigmas=sigmas, candles=candles, dte1=dte1)
     return 0
 
 
@@ -449,6 +455,19 @@ def show_ranges(
     return "\n".join(lines)
 
 
+def once(get: Get) -> Get:
+    """`get` with each URL fetched once: one minute's walls, 1DTE walls and sigma share a
+    response. A failed fetch is not kept, so the next caller tries again."""
+    seen: dict[str, Mapping[str, Any]] = {}
+
+    def cached(url: str) -> Mapping[str, Any]:
+        if url not in seen:
+            seen[url] = get(url)
+        return seen[url]
+
+    return cached
+
+
 def record_walls(
     store: WallStore,
     asset: str,
@@ -459,6 +478,7 @@ def record_walls(
     ticks: int | None = None,
     sigmas: SigmaStore | None = None,
     candles: CandleStore | None = None,
+    dte1: WallStore | None = None,
 ) -> None:
     """Once a minute, store one row; `ticks` limits the loop (tests), None runs until stopped.
 
@@ -474,20 +494,30 @@ def record_walls(
     Beside today's walls each row carries the stable walls in shadow (#249, `StableShadow`: the
     `strong` and `safe` rules fed every strike of the chain). Their rankers live in this loop's
     memory only: after a restart they start fresh and take each side's leader at once.
+
+    With `dte1` (PRD v3.50), the 1DTE walls are stored there too, from the same response: each
+    minute's fetches go through `once`, so the chain is requested once. No stable walls for them.
     """
     stable = StableShadow()
     done = 0
     sigma_day: date | None = None  # the day whose sigma is settled (recorded, or known to be none)
     while ticks is None or done < ticks:
         now = clock().replace(second=0, microsecond=0)
+        minute_get = once(get)
+        minute_rule: RangeSettings | PerSide = DEFAULT_RANGE_RULE
         try:
             minute_rule = rule.current() if isinstance(rule, RuntimeRanges) else rule
-            store.append(snapshot(asset, now, get, minute_rule, stable))
+            store.append(snapshot(asset, now, minute_get, minute_rule, stable))
         except Exception:
             logging.exception("walls %s %s: fetch failed, trying again next minute", asset, now)
+        if dte1 is not None:
+            try:
+                dte1.append(snapshot(asset, now, minute_get, minute_rule, dte=1))
+            except Exception:
+                logging.exception("1DTE walls %s %s: not stored this minute", asset, now)
         if sigmas is not None and sigma_day != now.date():
             try:
-                if record_sigma(sigmas, asset, now, get, candles):
+                if record_sigma(sigmas, asset, now, minute_get, candles):
                     sigma_day = now.date()
             except Exception:
                 logging.exception("sigma %s %s: fetch failed, trying again next minute", asset, now)

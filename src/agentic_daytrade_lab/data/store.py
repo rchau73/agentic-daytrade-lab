@@ -173,6 +173,11 @@ def _table(candles: Sequence[Candle]) -> pa.Table:
 ONE_MINUTE = timedelta(minutes=1)
 
 
+DTE1_WALLS = "walls_1dte"
+"""The 1DTE walls' folder (PRD v3.50): `<root>/walls_1dte/BTC/2026-12-31.parquet`, the same rows
+as the 0DTE walls. Only the 1DTE shadow reads them; nothing the bot trades does."""
+
+
 class WallStore:
     """Wall rows, one Parquet file per asset, interval and UTC day.
 
@@ -182,11 +187,12 @@ class WallStore:
     each other's files.
     """
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, folder: str = "walls") -> None:
         self.root = root
+        self.folder = folder  # DTE1_WALLS: the 1DTE walls in shadow (PRD v3.50), apart
 
     def path(self, asset: str, day: date, interval: timedelta = ONE_MINUTE) -> Path:
-        base = self.root / "walls" / asset
+        base = self.root / self.folder / asset
         if interval != ONE_MINUTE:
             base = base / _label(interval)
         return base / f"{day.isoformat()}.parquet"
@@ -223,11 +229,11 @@ class WallStore:
 
     def assets(self) -> list[str]:
         """Every asset with a walls folder, sorted."""
-        return sorted(p.name for p in (self.root / "walls").glob("*") if p.is_dir())
+        return sorted(p.name for p in (self.root / self.folder).glob("*") if p.is_dir())
 
     def days(self, asset: str) -> dict[timedelta, list[date]]:
         """The UTC days on disk per interval, oldest first: what retention plans from."""
-        base = self.root / "walls" / asset
+        base = self.root / self.folder / asset
         out: dict[timedelta, list[date]] = {}
         for path in base.glob("*.parquet"):
             out.setdefault(ONE_MINUTE, []).append(date.fromisoformat(path.stem))
@@ -243,7 +249,7 @@ class WallStore:
         Refuses a path that resolves outside `<root>/walls`, as the candle store does.
         """
         target = self.path(asset, day, interval).resolve()
-        base = (self.root / "walls").resolve()
+        base = (self.root / self.folder).resolve()
         if not target.is_relative_to(base) or target.parent == base:
             raise ValueError(f"{target} is outside the wall store")
         target.unlink(missing_ok=True)
