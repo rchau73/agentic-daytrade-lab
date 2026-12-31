@@ -7,6 +7,7 @@ checks, and records every command with its working directory.
 import json
 import re
 import sqlite3
+import subprocess
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta, timezone
@@ -32,6 +33,7 @@ from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
     CHECKS,
+    FRONTEND_CHECKS,
     AiderCoder,
     ClaudeCoder,
     Premium,
@@ -590,3 +592,11 @@ def test_the_checklist_in_the_brief_is_the_one_in_the_engineering_guide():
 def test_the_checklist_stays_small_enough_for_a_local_model():
     # ~4 characters a token: under ~1,200 tokens, with room in Groq's 8,000 tokens a minute.
     assert len(AGENT_CHECKLIST) <= 4_800
+
+
+def test_the_frontend_checks_pass_in_a_checkout_without_frontend(tmp_path: Path) -> None:
+    """Given a checkout from before frontend/ existed (a benchmark replay), when the frontend part
+    of the checks runs, then it passes without trying to enter frontend/."""
+    done = subprocess.run(["bash", "-c", FRONTEND_CHECKS], cwd=tmp_path, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    assert CHECKS.endswith(FRONTEND_CHECKS)

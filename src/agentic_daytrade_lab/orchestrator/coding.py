@@ -36,14 +36,19 @@ Tier = Literal["free", "premium"]
 # What CI's check and frontend jobs run, in the agent's own copy and environment. The install
 # comes first (CI's extras) so a story that adds a dependency is checked with it. The frontend
 # checks run when frontend/ differs from main; Playwright (e2e) and the ml job stay CI-only.
-CHECKS = (
-    ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
-    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
-    ".venv/bin/python -m agentic_daytrade_lab.monitor.schema_ts --check && "
-    '{ { [ -z "$(git status --porcelain -- frontend/)" ] && '
+# A checkout with no frontend/ (the benchmark replays issues from before it existed) has nothing to
+# check there: without the first test, `git diff origin/main -- frontend/` differs and the
+# `cd frontend` fails every such run (2026-12-31, round 2 of the benchmark).
+FRONTEND_CHECKS = (
+    '{ [ ! -d frontend ] || { [ -z "$(git status --porcelain -- frontend/)" ] && '
     "git diff --quiet origin/main -- frontend/; } || "
     "(cd frontend && npm ci --no-audit --no-fund && npm run typecheck && npm run lint && "
     "npm test); }"
+)
+CHECKS = (
+    ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
+    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
+    ".venv/bin/python -m agentic_daytrade_lab.monitor.schema_ts --check && " + FRONTEND_CHECKS
 )
 FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round
 
