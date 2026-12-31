@@ -301,9 +301,10 @@ class Developer:
         return Result(number, "Blocked", reason)
 
 
-def brief(card: Card, body: str, steps: list[str]) -> str:
+def brief(card: Card, body: str, steps: list[str], checklist: bool = True) -> str:
     """The coder's message, ending with the compact engineering checklist (`AGENT_CHECKLIST`,
-    docs/engineering/checklist.md). The benchmark passes no steps: it measures the coder alone."""
+    docs/engineering/checklist.md). The benchmark passes no steps: it measures the coder alone,
+    and `checklist=False` for its `--guides none` (the brief round 1 had, before the guides)."""
     plan = "Reviewed plan:\n" + "\n".join(f"- {s}" for s in steps) + "\n\n" if steps else ""
     return (
         f"Implement GitHub issue #{card.number}: {card.title}\n\n{body}\n\n"
@@ -311,8 +312,8 @@ def brief(card: Card, body: str, steps: list[str]) -> str:
         "Repository rules: Python 3.12+, ruff (line length 100), mypy strict on src/, tests in "
         "tests/ with pytest and no network (use fakes). Pure functions take `now` instead of "
         "calling the clock. Never change files under src/agentic_daytrade_lab/trading/ or "
-        "docs/product/. Code a junior developer can read, with docstrings that say why.\n\n"
-        f"{AGENT_CHECKLIST}"
+        "docs/product/. Code a junior developer can read, with docstrings that say why."
+        + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
     )
 
 

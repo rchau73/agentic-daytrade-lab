@@ -13,8 +13,8 @@
 # model is unloaded (`ollama stop`). One `run` at a time (a lock in the output folder).
 #
 # The issues and options come from the environment, else from .adl/bench/night.conf (lines
-# ISSUES="53 57" and OPTIONS="aider-gemini aider-ollama"), else the ten issues and two options
-# below. ADL_GUARD_CMD is the guard (default: scripts/deploy.sh guard, which says quiet when the
+# ISSUES="53 57", OPTIONS="aider-gemini aider-ollama" and GUIDES="agents none"), else the ten
+# issues and two options below, with adl-bench's default guides (agents). ADL_GUARD_CMD is the guard (default: scripts/deploy.sh guard, which says quiet when the
 # stack is down); ADL_BENCH_CMD the benchmark (default .venv/bin/adl-bench); ADL_BENCH_OUT its
 # folder (default .adl/bench); ADL_BENCH_EVERY the guard's period (default 30 s).
 set -euo pipefail
@@ -93,9 +93,11 @@ run_night() {
         log "outside 01:00-06:00 BRT: nothing to do"
         return 0
     fi
-    local issues out bench every args lock pid="" paused=0 reasons status=0 issue option
+    local issues options guides out bench every args lock pid="" paused=0 reasons status=0 issue
+    local option guide
     issues="$(setting ISSUES "$DEFAULT_ISSUES" "${ADL_BENCH_ISSUES:-}")"
     options="$(setting OPTIONS "$DEFAULT_OPTIONS" "${ADL_BENCH_OPTIONS:-}")"
+    guides="$(setting GUIDES "" "${ADL_BENCH_GUIDES:-}")"
     out="${ADL_BENCH_OUT:-.adl/bench}"
     every="${ADL_BENCH_EVERY:-30}"
     bench="${ADL_BENCH_CMD:-}"
@@ -106,6 +108,7 @@ run_night() {
     args=(--skip-done --out "$out")
     for issue in $issues; do args+=(--issue "$issue"); done
     for option in $options; do args+=(--option "$option"); done
+    for guide in $guides; do args+=(--guides "$guide"); done
 
     mkdir -p "$out"
     lock="$out/night.lock"

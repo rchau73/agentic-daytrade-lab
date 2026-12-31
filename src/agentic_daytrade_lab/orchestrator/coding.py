@@ -188,6 +188,23 @@ def rate_limited(output: str) -> bool:
     return bool(_RATE_LIMIT.search(output))
 
 
+# Aider's "whole" format fences each file listing with the first fence no file in the chat holds:
+# a file with a ``` line in it (AGENTS.md, a docstring with an example) makes it ````. A 7B model
+# often answers with ``` anyway; Aider then finds no listing, applies nothing and says nothing
+# (#425: every Ollama run "no file changed"). Such a reply holds code, so the next round says why.
+_FENCED = re.compile(r"^```", re.MULTILINE)
+FORMAT_HINT = (
+    "Your previous reply changed no file: Aider could not read its file listings. Reply again "
+    "with every file you change as a file listing exactly as the instructions say: the file's "
+    "path alone on one line, then the opening fence the instructions name (four backticks "
+    "```` when they say so, three are then not read), the entire file, and the closing fence."
+)
+
+
+def with_format_hint(message: str) -> str:
+    return f"{message}\n\n{FORMAT_HINT}"
+
+
 # On an error with a URL in it (a quota page asking to pay), Aider offers to open the URL, and
 # `--yes-always` accepts: a browser tab per error. Python's `webbrowser` runs $BROWSER instead,
 # and `true` opens nothing.
@@ -208,10 +225,14 @@ class AiderCoder:
         rounds: int = 3,
         clock: Callable[[], float] = time.monotonic,
         read: Sequence[str] = (),
+        history: Path | None = None,
     ) -> None:
         self.aider, self.model, self.env, self.sh = aider, model, env, shell
         self.rounds, self.clock = rounds, clock
         self.read = tuple(read)  # files in Aider's context, read-only (`--read`), e.g. AGENTS.md
+        # Aider's chat transcript, kept outside the worktree (the benchmark sets one per run);
+        # None: Aider's default, inside the tree.
+        self.history = history
         self.name = f"aider {model}"
 
     def attempt(self, tree: Path, message: str) -> Attempt:
@@ -228,12 +249,14 @@ class AiderCoder:
                 break
             tokens += aider_tokens(output)
             if not changed_files(self.sh, tree):  # a refusal or a rate limit writes nothing
-                feedback = (
-                    f"{RATE_LIMITED}: the provider's quota, no file changed"
-                    if rate_limited(output)
-                    else "no file changed"
-                )
-                break
+                if rate_limited(output):
+                    feedback = f"{RATE_LIMITED}: the provider's quota, no file changed"
+                    break
+                feedback = "no file changed"
+                if not _FENCED.search(output) or used == self.rounds:
+                    break  # a refusal or an empty reply: another round would say the same
+                prompt = with_format_hint(message)  # code it wrote but Aider could not read
+                continue
             failure = run_checks(self.sh, tree)
             if failure is None:
                 return Attempt(self.name, "free", True, used, tokens, self.clock() - start)
@@ -254,6 +277,10 @@ class AiderCoder:
             "--no-check-update",
             "--no-analytics",
             "--no-gitignore",
+            "--no-pretty",  # plain output: the fences stay visible to the check above
+            "--chat-language",
+            "English",  # else Aider follows the machine's locale (pt-BR here)
+            *(("--chat-history-file", str(self.history)) if self.history else ()),
             "--auto-test",
             "--test-cmd",
             CHECKS,
