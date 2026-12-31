@@ -39,5 +39,7 @@ In a git worktree, prefix the Python commands with `PYTHONPATH=src`: the shared 
 14. **Never widen the sandbox or the testnet guard**: `ALLOWED_COMMANDS`, `DENIED_TOOLS` (`orchestrator/coding.py`), `PROTECTED` (`orchestrator/develop.py`), `NotTestnet` (`execution/client.py`). The bot trades testnet only.
 15. **Never finish without running the checks** above.
 
+**English is the project's language:** code, comments, docs, issues, pull requests and commits. The owner sometimes writes in Portuguese: quote them in English, marked "translated from Portuguese". Only the Help guide's Portuguese edition is in Portuguese (`docs/guide/pt-BR/` and its strings in the monitor).
+
 When two documents disagree, follow the stricter rule and say so on the issue.
 When in doubt, stop and write the question on the issue ([for-ai-agents.md](docs/engineering/for-ai-agents.md), "When to stop and ask").

@@ -6,7 +6,7 @@ Research only. The live bot is unchanged: the touch stays off (`ReentrySettings.
 
 ## The question
 
-The owner: "Teste o toque com o candle de 30 s fechando a favor" (test the touch with the 30 s candle closing in favour). Unconfirmed, the touch (v3.37, #311/#312) ran re-entries from 121 to 348 at −8.3 bp, and 55 % of the touches repainted (the 5-minute candle closed back across the average).
+The owner (translated from Portuguese): "test the touch with the 30 s candle closing in favour". Unconfirmed, the touch (v3.37, #311/#312) ran re-entries from 121 to 348 at −8.3 bp, and 55 % of the touches repainted (the 5-minute candle closed back across the average).
 
 ## The variants (`ReplayConfig.intra_confirm`, `--intra-confirm`)
 
