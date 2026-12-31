@@ -45,6 +45,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     changed_files,
     claude_report,
     premium_for,
+    rate_limited,
 )
 from agentic_daytrade_lab.orchestrator.develop import Developer, Setup, brief
 from agentic_daytrade_lab.orchestrator.state import Plan
@@ -646,3 +647,58 @@ def test_with_frontend_or_the_schema_generator_the_checks_still_run(tmp_path):
     # package.json); the schema step runs the generator (no .venv here: it fails).
     assert _bash(FRONTEND_CHECK, tmp_path).returncode != 0
     assert _bash(SCHEMA_CHECK, tmp_path).returncode != 0
+
+
+# --- rate limits (#425: Gemini's free tier, 20 requests a day) ---------------------------------
+
+RATE_LIMIT_OUT = (
+    "litellm.RateLimitError: GeminiException - RESOURCE_EXHAUSTED, see https://ai.dev/rate-limit\n"
+    "The API provider has rate limited you. Try again later or check your quotas.\n"
+)
+
+
+class LimitedShell(BenchShell):
+    """Aider answers with the provider's quota refusal and writes nothing."""
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[0].endswith("aider"):
+            self.calls.append((list(cmd), cwd, env))
+            self.changed = ""
+            return RATE_LIMIT_OUT
+        return super().__call__(cmd, cwd, env)
+
+
+def test_aider_never_opens_a_browser():
+    shell = FakeShell()
+    AiderCoder(Path("/aider"), MODELS[0], {"GEMINI_API_KEY": "k"}, shell).attempt(Path("/t"), "b")
+    [(_, _, env)] = [c for c in shell.calls if c[0][0] == "/aider"]
+    assert env == {"GEMINI_API_KEY": "k", "BROWSER": "true"}
+
+
+def test_a_quota_refusal_is_rate_limited_not_no_file_changed():
+    assert rate_limited(RATE_LIMIT_OUT)
+    assert not rate_limited("Tokens: 4.2k sent, 300 received.")
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, LimitedShell()).attempt(Path("/t"), "b")
+    assert not attempt.passed and attempt.feedback.startswith("rate limited")
+
+
+def test_a_rate_limited_option_stops_for_the_night_and_runs_again(tmp_path):
+    shell = LimitedShell()
+    tasks = [resolve(shell, Path("/r"), n) for n in (20, 22)]
+    coder = coder_for("aider-gemini", settings(), shell, Path("/aider"), Path("/c"))
+    bench = Bench(Path("/r/main"), Path("/py"), shell, tmp_path)
+    rows = bench.run(tasks, {"aider-gemini": coder})
+    assert [(r.issue, r.note[:12]) for r in rows] == [(20, "rate limited")]  # #22 not tried
+    assert done_pairs(tmp_path / "runs.jsonl") == set()  # the next night runs #20 again
+    table = (tmp_path / "results.md").read_text()
+    summary = table.split("## Runs")[0]
+    assert "aider-gemini" not in summary  # listed in the runs, not counted
+    assert "| #20 | aider-gemini |" in table
+
+
+def test_a_later_run_replaces_the_rate_limited_one_in_the_summary():
+    limited = Row(20, "aider-gemini", "aider x", False, None, 1, 0, 90.0, "rate limited: quota")
+    real = Row(20, "aider-gemini", "aider x", True, True, 1, 9_000, 300.0)
+    assert "| aider-gemini | none | 1 | 1/1 (100%) |" in results_table([limited, real])

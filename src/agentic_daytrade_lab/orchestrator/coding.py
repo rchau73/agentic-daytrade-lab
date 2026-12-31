@@ -173,6 +173,27 @@ def aider_tokens(output: str) -> int:
     return round(total)
 
 
+# Aider's words when the provider refuses for quota (`aider/exceptions.py`, RateLimitError) and
+# the provider's own: Gemini's RESOURCE_EXHAUSTED, an HTTP 429. Aider retries for about a minute,
+# then gives up and writes nothing: that is the free quota, not the model's work.
+RATE_LIMITED = "rate limited"
+_RATE_LIMIT = re.compile(
+    r"rate limited you|RateLimitError|RESOURCE_EXHAUSTED|\b429\b|exceeded your current quota",
+    re.IGNORECASE,
+)
+
+
+def rate_limited(output: str) -> bool:
+    """True when Aider's output says the provider refused for its rate limit or quota."""
+    return bool(_RATE_LIMIT.search(output))
+
+
+# On an error with a URL in it (a quota page asking to pay), Aider offers to open the URL, and
+# `--yes-always` accepts: a browser tab per error. Python's `webbrowser` runs $BROWSER instead,
+# and `true` opens nothing.
+NO_BROWSER = {"BROWSER": "true"}
+
+
 class AiderCoder:
     """Aider on one free model, up to `rounds` rounds with the test output as feedback."""
 
@@ -199,12 +220,19 @@ class AiderCoder:
         for used in range(1, self.rounds + 1):
             log.info("%s: round %d of %d", self.name, used, self.rounds)
             try:
-                tokens += aider_tokens(self.sh(self.command(prompt), cwd=tree, env=self.env))
+                output = self.sh(self.command(prompt), cwd=tree, env={**self.env, **NO_BROWSER})
             except RuntimeError as err:  # Aider itself failed: a rate limit, a crash
                 feedback = str(err)[-FEEDBACK_CHARS:]
+                if rate_limited(feedback):
+                    feedback = f"{RATE_LIMITED}: {feedback}"
                 break
+            tokens += aider_tokens(output)
             if not changed_files(self.sh, tree):  # a refusal or a rate limit writes nothing
-                feedback = "no file changed"
+                feedback = (
+                    f"{RATE_LIMITED}: the provider's quota, no file changed"
+                    if rate_limited(output)
+                    else "no file changed"
+                )
                 break
             failure = run_checks(self.sh, tree)
             if failure is None:
