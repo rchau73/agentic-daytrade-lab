@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.49 (draft) · 2026-12-31 · owner: PM · status: approved on merge
+Version 3.50 (draft) · 2026-12-31 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -213,6 +213,10 @@ Win rate is reported for context only.
 - **Shadow "σ defence":** a wall range within one range width of a ±1σ or ±2σ level is defended (buy at the put range, sell at the call range), in either gamma regime. In the direction study it was right 60 % in sample and 54 % held out (`docs/research/direction-filters.md`; not proven).
 - **Shadow "phase A":** the live decision only when the range is in Wyckoff phase A (the best phase in the study: 58 % / 57 %, thin).
 - **No orders.** Both shadows use today's entries, stops and exits, and are reviewed after 40 trades each or 4 weeks.
+
+**The 1DTE walls in shadow** (decided 2026-12-31, `decisions/2026-12-31-dte1-walls-shadow.md`; tier 2, **record and shadow**, no live change):
+- **Recorded every minute beside the 0DTE walls:** the walls of the next day's expiry, computed the same way. The study (`docs/research/dte1-walls.md`) was ITERATE, and it could not test the hours before 08:00 UTC.
+- **Shadow "1DTE walls":** the 5-minute decision on the 1DTE ranges, with today's entries, stops and exits. No orders. It is reviewed after 40 trades or 4 weeks, split before and after 08:00 UTC.
 
 **3. Entries (only after a decision, only inside the range or its edge)** (decided 2026-12-18, replaces the pullback mechanics of 2026-12-17)
 - **The gate:** after the 5-minute decision, the **market flow is a continuous go/no-go gate**: Times & Trades aggression on our side (the decayed aggression, calibrated in E5 M3), not tied to the 30-second candles. A no-go cancels any working entry; the decision stands until the next 5-minute close.
