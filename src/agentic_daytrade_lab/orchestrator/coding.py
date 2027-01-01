@@ -49,9 +49,24 @@ FRONTEND_CHECK = (
     "(cd frontend && npm ci --no-audit --no-fund && npm run typecheck && npm run lint && "
     "npm test); }"
 )
+# A coder's edit can make a test wait forever (#425: a loop that never ends held the benchmark
+# for over an hour). The tests get a time limit; a timeout is a failed check whose last line says
+# so, and `timeout` exits 124 for it. The whole suite takes a few minutes even on a busy machine.
+TEST_TIMEOUT_S = 900
+
+
+def timed(cmd: str, seconds: int) -> str:
+    """`cmd` stopped after `seconds`, failing with a last line that names the timeout."""
+    return (
+        f"( timeout {seconds} {cmd} || {{ s=$?; [ $s -ne 124 ] || "
+        f"echo 'timed out after {seconds} s: {cmd}'; exit $s; }} )"
+    )
+
+
 CHECKS = (
     ".venv/bin/pip install -q -e '.[dev,rag,monitor]' && .venv/bin/ruff check . && "
-    ".venv/bin/ruff format --check . && .venv/bin/mypy src && .venv/bin/pytest -q -x && "
+    ".venv/bin/ruff format --check . && .venv/bin/mypy src && "
+    f"{timed('.venv/bin/pytest -q -x', TEST_TIMEOUT_S)} && "
     f"{SCHEMA_CHECK} && {FRONTEND_CHECK}"
 )
 FEEDBACK_CHARS = 3_000  # the tail of a failed check fed back to the next round

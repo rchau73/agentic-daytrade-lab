@@ -39,6 +39,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     FORMAT_HINT,
     FRONTEND_CHECK,
     SCHEMA_CHECK,
+    TEST_TIMEOUT_S,
     THREE_BACKTICKS,
     AiderCoder,
     ClaudeCoder,
@@ -50,6 +51,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     claude_report,
     premium_for,
     rate_limited,
+    timed,
 )
 from agentic_daytrade_lab.orchestrator.develop import Developer, Setup, brief
 from agentic_daytrade_lab.orchestrator.state import Plan
@@ -657,6 +659,27 @@ def test_with_frontend_or_the_schema_generator_the_checks_still_run(tmp_path):
     # package.json); the schema step runs the generator (no .venv here: it fails).
     assert _bash(FRONTEND_CHECK, tmp_path).returncode != 0
     assert _bash(SCHEMA_CHECK, tmp_path).returncode != 0
+
+
+# --- #425: a test that never ends -----------------------------------------------------------
+
+
+def test_the_tests_in_the_checks_have_a_time_limit():
+    assert timed(".venv/bin/pytest -q -x", TEST_TIMEOUT_S) in CHECKS
+
+
+def test_a_command_past_its_time_limit_fails_and_says_so(tmp_path):
+    """A coder's edit that makes a test loop forever is a failed check, not a stalled bench."""
+    done = _bash(timed("sleep 30", 1), tmp_path)
+    assert done.returncode == 124
+    assert done.stdout.strip().splitlines()[-1] == "timed out after 1 s: sleep 30"
+
+
+def test_a_command_within_its_time_limit_keeps_its_exit_code(tmp_path):
+    assert _bash(timed("true", 5), tmp_path).returncode == 0
+    failed = _bash(timed("false", 5), tmp_path)
+    assert failed.returncode == 1
+    assert "timed out" not in failed.stdout
 
 
 # --- rate limits (#425: Gemini's free tier, 20 requests a day) ---------------------------------

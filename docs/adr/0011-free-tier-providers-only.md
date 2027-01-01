@@ -14,11 +14,9 @@ Two things changed:
   Groq's free tier caps a minute at 8,000 tokens, which forced a smaller repo map and a shorter checklist, and still cut runs short.
 - **Groq's free tier now asks for a paid plan:** a call sends us to Groq's site to buy one.
 
-The owner, 2026-12-31:
+The owner, 2026-12-31 (translated from Portuguese):
 
-> "Também remova a Groq da solução. Não funciona no modelo free. Ele está direcionando para o site deles pedindo para comprar um plano. A ideia é fazer AI com tier free."
-
-(Also remove Groq from the solution. It does not work on the free plan: it sends us to their site to buy a plan. The idea is to do AI on free tiers.)
+> "Also remove Groq from the solution. It does not work on the free plan: it sends us to their site to buy a plan. The idea is to do AI on free tiers."
 
 ## Decision
 
