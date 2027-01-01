@@ -76,16 +76,17 @@ describe("the big players' tiers (#349)", () => {
     }
   });
 
-  it("offers 1, 2, 5, 10 and 20 BTC (owner, 2026-12-28)", () => {
-    expect(BIG_CHOICES).toEqual([1, 2, 5, 10, 20]);
+  it("offers 0.5, 1, 2, 5, 10 and 20 BTC (owner, 2026-12-28; 0.5 added 2027-01-01)", () => {
+    expect(BIG_CHOICES).toEqual([0.5, 1, 2, 5, 10, 20]);
   });
 
-  it("takes a saved 1, 2, 5, 10 or 20 BTC, and 1 BTC for any other saved value", () => {
+  it("takes a saved 0.5, 1, 2, 5, 10 or 20 BTC, and 1 BTC for any other saved value", () => {
     expect(bigChoice(2)).toBe(2);
     expect(bigChoice(5)).toBe(5);
     expect(bigChoice(20)).toBe(20);
     expect(bigChoice(3)).toBe(1);
-    expect(bigChoice(0.5)).toBe(1);
+    expect(bigChoice(0.5)).toBe(0.5);
+    expect(bigChoice(0.2)).toBe(1);
   });
 });
 

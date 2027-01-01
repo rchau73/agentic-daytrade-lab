@@ -1,6 +1,6 @@
 // The Cockpit's two Times & Trades (#349, design option A, owner 2026-12-28): the owner reads the
 // tape by colour, not by numbers.
-// - "T&T · big players": the aggressive orders of 1, 2, 5, 10 or 20 BTC or more; the size's colour
+// - "T&T · big players": the aggressive orders of 0.5, 1, 2, 5, 10 or 20 BTC or more; the size's colour
 //   by the owner's tiers (10 / 20 / 50 / 100 BTC), bold.
 // - "T&T · flow": the noise out. Orders in the owner's band (default 0.1 to under 1 BTC; owner
 //   2026-12-28: 1 BTC fits a quiet day, but in US hours it can be too small, so both bounds are
@@ -14,12 +14,13 @@ import { formatBtc, formatPrice, formatSigned } from "./tape";
 import { formatThreshold } from "./tapeFilters";
 import { clockMs, ZONE_LABEL } from "./time";
 
-/** The big players' minimum sizes (BTC): the header's select (owner, 2026-12-28: 1 to 20). */
-export const BIG_CHOICES: readonly number[] = [1, 2, 5, 10, 20];
+/** The big players' minimum sizes (BTC): the header's select (owner, 2026-12-28: 1 to 20; 0.5
+ * added 2027-01-01: on a very quiet day there are no 1 BTC institutional orders). */
+export const BIG_CHOICES: readonly number[] = [0.5, 1, 2, 5, 10, 20];
 export const DEFAULT_BIG = 1;
 
-/** The saved big-player filter when it is one of the choices, else the default (1 BTC): a value
- * saved before #349 (0.5, a custom one) is not a choice. */
+/** The saved big-player filter when it is one of the choices, else the default (1 BTC): a custom
+ * value saved before #349 (0.2, 3) is not a choice. */
 export function bigChoice(saved: number): number {
   return BIG_CHOICES.includes(saved) ? saved : DEFAULT_BIG;
 }

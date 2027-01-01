@@ -225,7 +225,7 @@ export function AggressionMeter({
   );
 }
 
-/** The big players' size select (#349; owner 2026-12-28): 1, 2, 5, 10 or 20 BTC. */
+/** The big players' size select (#349; owner 2026-12-28): 0.5, 1, 2, 5, 10 or 20 BTC. */
 function BigPicker({ value, onChange, testId }: { value: number; onChange: (btc: number) => void; testId: string }) {
   const id = useId();
   return (
@@ -548,7 +548,7 @@ export function TapeTable({
   fill = false,
 }: {
   store: FlowStore;
-  /** 1, 5 or 10 BTC (`bigChoice`). */
+  /** One of `BIG_CHOICES`, in BTC (`bigChoice`). */
   minBtc: number;
   testId: string;
   /** The rows the box is tall where no panel sizes it (the phone). */

@@ -32,7 +32,7 @@ In the Cockpit each tape fills its panel: drag the panel taller for more rows, w
 
 ### T&T · big players {#big-players}
 
-Orders of at least your minimum: 1, 2, 5, 10 or 20 BTC, chosen in the header.
+Orders of at least your minimum: 0.5, 1, 2, 5, 10 or 20 BTC, chosen in the header. On a very quiet day, 0.5 BTC shows the biggest orders there are.
 The size's colour: orange ≥ 10, purple ≥ 20, blue ≥ 50, yellow ≥ 100 BTC. Under 10 BTC it is white.
 Block trades show on this tape only, and they count in no aggression figure.
 
