@@ -53,7 +53,7 @@ A proposal, to be confirmed: each week, in each session, review at least 3 trade
 The analyst's sessions today: Asia 21:00–05:00 BRT, Europe 05:00–10:00 BRT, US 10:00–21:00 BRT.
 The sessions behave differently, so the models need each one.
 
-> Coming with #371 (not live yet): four sessions, Asia 21–05, Europe 05–10, US 10–18 and late US 18–21 BRT, with a count of labels for each.
+The stamp bar's coverage button ("⚑ 30 days", in the bar's header) counts your labels per session over the last 30 days: Asia 21–05, Europe 05–10, US 10–18 and late US 18–21 BRT, with a target of about 30 each.
 
 ## Where they go {#where-they-go}
 
@@ -64,6 +64,4 @@ A practice mode is planned for later (not built yet): it will replay a recorded 
 
 ## Quick labels {#quick-labels}
 
-Today flow labels exist only inside a bot trade's playback.
-
-> Coming with #371 (not live yet): the quick-label stamp bar on the Overview. Press L, then 1–7 to stamp the moment: seven kinds, including "Shake-out / trap". At calm moments, at most once every 15 minutes, a random "What is this?" ask can appear; one key dismisses it, and a setting turns it off. This section will describe it when it ships.
+You can label flow in a bot trade's playback, or live with the quick-label stamp bar on the Overview. On the Overview, press L to arm the bar, then 1–7 to stamp the moment: seven kinds, including "Shake-out / trap". U undoes a stamp within 10 seconds, and N adds a reason. At calm moments, at most once every 15 minutes, a random "What is this?" ask can appear; one key dismisses it, and a checkbox in the bar turns it off.

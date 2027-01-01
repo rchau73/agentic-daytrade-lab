@@ -63,8 +63,8 @@ O chip fica vermelho: "Auto off · kill switch". O monitor não aciona nem liber
 
 ## Atenção {#watch-out}
 
-- A chave Auto do monitor e o `deploy.sh stop-bot` / `start-bot` são a mesma chave. Então o `deploy.sh start-bot`, que o PM roda depois de um deploy, religa o Auto, mesmo que você o tenha pausado.
+- A chave Auto do monitor e o `deploy.sh stop-bot` / `start-bot` são a mesma chave, mas uma pausa feita por você no monitor é mantida (veja abaixo).
 - "Turn auto on" também desfaz uma pausa feita com `stop-bot`.
 - "Test · not counted" não é paper trading: as ordens são ordens reais na testnet.
 
-> Vem com a #373 (ainda não está no ar): uma pausa feita por você no monitor vai sobreviver ao `deploy.sh start-bot` do PM. Só "Turn auto on" ou o seu próprio `start-bot --owner` vão desfazê-la.
+Uma pausa feita por você no monitor sobrevive ao `deploy.sh start-bot` do PM: ele sai com código 1 e cita a pausa, e o Auto continua desligado. Só "Turn auto on" ou o seu próprio `start-bot --owner` a desfazem.
