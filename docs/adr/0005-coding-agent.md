@@ -59,7 +59,7 @@ The owner runs it from the clone, with Aider installed, the free keys in `.env`,
 .venv/bin/adl-bench --issue 20 --issue 22 ... --option claude-code
 ```
 
-Options: `aider-gemini`, `aider-ollama`, `claude-code` (repeat `--option`; default: the two Aider ones).
+Options: `aider-gemini`, `aider-gemini-lite`, `aider-ollama`, `claude-code` (repeat `--option`; default: the two Gemini ones; `aider-ollama` and `claude-code` only when named).
 `aider-groq` (round 1) was removed on 2026-12-31 (ADR 0011): `--option aider-groq` is refused, and its rows show in `results.md` as "aider-groq (removed 2026-12-31)".
 Results go to `.adl/bench/` (`--out`): `runs.jsonl`, one line per run as it ends, and `results.md`, the table per option (pass rate, reference tests, mean attempts, tokens, mean time) and every run, rebuilt from all the runs in the folder after each invocation, so options run on different days add up (start a new folder for a fresh benchmark).
 Ten issues × two free options take hours (each run installs the worktree's environment and runs the full checks), and the free daily quotas (Gemini about 20 requests a day) may need two days: run one option per day with `--option`.
@@ -87,3 +87,34 @@ Round 2's first night spent the day's quota in two issues: the next seven Gemini
 - `aider-gemini-lite` (Flash-Lite: 15 requests a minute, 500 a day on the free tier);
 - `--guides none`: the brief without the checklist, as round 1 had it;
 - `--guides` can be repeated, and `bench-night.sh` reads `GUIDES="agents none"` from `night.conf`.
+
+## Round 2 results (closed 2027-01-01, #425)
+
+The same 10 closed issues, replayed from their base commits, with the guidelines (`agents`: AGENTS.md and the checklist) and without (`none`: the brief alone, as in round 1).
+"Reference" counts the runs whose change also passes the tests of the pull request that closed the issue.
+
+| Option | Guides | Runs | Passed | Reference | Tokens | Mean time |
+|---|---|---:|---:|---:|---:|---:|
+| claude-code (Sonnet) | agents | 10 | 6 (60%) | 3 of 6 | 2.75 M | 4 min |
+| aider-gemini-lite | agents | 10 | 6 (60%) | 3 of 6 | 0.97 M | 2 min |
+| aider-gemini-lite | none | 10 | 7 (70%) | 3 of 7 | 0.75 M | 9 min (one 74-min hang) |
+| aider-gemini (Flash) | agents | 5 | 4 (80%) | 3 of 4 | 0.10 M | 7 min |
+| aider-gemini (Flash) | none | 1 | 1 | 1 of 1 | 0.01 M | 4 min |
+| aider-ollama (qwen2.5-coder 7B) | agents | 5 | 0 | – | 0.84 M | 41 min |
+| aider-groq (round 1, removed) | none | 10 | 1 (10%) | 0 of 1 | 0.13 M | 3 min |
+
+**What it shows:**
+- **Flash-Lite matches Claude Code's pass rate on these issues**, at a third of the tokens and no cost. Half of each one's passes also pass the merged pull request's tests: the checks are necessary, not sufficient.
+- **The guidelines made no measurable difference for Flash-Lite** (6 vs 7 of 10, the same 3 reference passes); with one run per cell, one issue is noise. Two of its four failures with the guidelines were lint and format errors the checklist names: the model reads the rules and does not always apply them.
+- **Flash is closed on partial data:** its free tier (5 requests a minute, 20 a day) finished 6 of its 20 runs in two days. What ran passed 5 of 6.
+- **Ollama does not fit coding on this machine:** no pass in 5 runs, about 5 GB of memory and most of the CPU for 15–100 minutes a run. It does light work only (ADR 0011, amended 2027-01-01).
+
+**Failures that were the harness, fixed:**
+- Ollama's replies in the wrong fence (above).
+- **No time limit on the checks:** an edit that made a test loop forever held the bench for an hour (#449: 15 minutes, then a failure).
+- **"Please add these files to the chat":** the model asked for files instead of writing them (#57 without the guidelines, #99 with them, and the first real AI SDLC run, #382), and nothing changed.
+  - Each round is a new Aider process, so a file added in one round is gone in the next, and a file that does not exist yet cannot be added at all.
+  - Now a round that changes nothing because the reply asked for files is followed by one that starts with those files in the chat (the owner's files, such as `trading/`, read-only) and tells the model to create the new ones by writing them (`with_files_hint`).
+  - Every brief also says so.
+
+The round is closed: the project's coding chain is Gemini Flash → Flash-Lite → Claude Code (PRD v3.51). The benchmark stays available, to measure a harness change on the same 10 issues.

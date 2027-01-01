@@ -220,6 +220,51 @@ def with_format_hint(message: str) -> str:
     return f"{message}\n\n{FORMAT_HINT}"
 
 
+# A reply that asks for files instead of writing code (#425, #382: "Please add these files to
+# the chat"). Each round is a new Aider process, so a file Aider added in one round is gone in the
+# next, and a file that does not exist yet cannot be added at all: the model waits, nothing
+# changes. The next round starts with the existing files in the chat (owner-only ones read-only)
+# and says the new ones are created by writing them.
+_ASKS_FOR_FILES = re.compile(
+    r"add (?:these|the following|those|them|the|this|that)?\s*files? to the chat"
+    r"|Add file to the chat\?|Only \d+ reflections allowed",
+    re.IGNORECASE,
+)
+_PATH = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.(?:py|pyi|md|ts|tsx|js|json|toml|ya?ml|sh|txt|css))\b"
+)
+MAX_ADDED_FILES = 10  # the repo map plus whole files: keep the context a free model can take
+# Files the coder may read but not edit: the owner's (`develop.PROTECTED` blocks a pull request
+# that changes them anyway). Kept here too so this module does not import the developer.
+READ_ONLY = ("src/agentic_daytrade_lab/trading/", "docs/product/", ".github/", "AGENTS.md")
+
+
+def asks_for_files(output: str) -> bool:
+    """True when Aider's output shows the model asked for files instead of changing them."""
+    return bool(_ASKS_FOR_FILES.search(output))
+
+
+def requested_files(output: str, tree: Path) -> tuple[list[str], list[str]]:
+    """The paths the reply names: those in the tree (to add to the chat) and the new ones."""
+    names = list(dict.fromkeys(m.lstrip("./") for m in _PATH.findall(output)))
+    existing = [n for n in names if (tree / n).is_file()][:MAX_ADDED_FILES]
+    new = [n for n in names if "/" in n and not (tree / n).exists()][:MAX_ADDED_FILES]
+    return existing, new
+
+
+def with_files_hint(message: str, existing: Sequence[str], new: Sequence[str]) -> str:
+    hint = "Your previous reply changed no file: it asked for files instead of writing them."
+    if existing:
+        hint += f" These files are now in the chat: {', '.join(existing)}."
+    if new:
+        hint += (
+            f" These do not exist yet and cannot be added: {', '.join(new)}. Create each one "
+            "by replying with its complete file listing."
+        )
+    hint += " Do not ask for files to be added again: write the change now."
+    return f"{message}\n\n{hint}"
+
+
 # The hint is not enough for a 7B model (#56: three rounds, ``` every time), so for Ollama Aider
 # runs through this launcher, which keeps the ``` fence whatever the chat files hold. The cost: a
 # file whose own lines start with ``` cannot be rewritten whole; its listing ends early, and the
@@ -275,11 +320,14 @@ class AiderCoder:
 
     def attempt(self, tree: Path, message: str) -> Attempt:
         start, tokens, feedback, prompt = self.clock(), 0, "", message
+        files: list[str] = []  # added to the chat after a reply that asked for them
         used = 0
         for used in range(1, self.rounds + 1):
             log.info("%s: round %d of %d", self.name, used, self.rounds)
             try:
-                output = self.sh(self.command(prompt), cwd=tree, env={**self.env, **NO_BROWSER})
+                output = self.sh(
+                    self.command(prompt, files), cwd=tree, env={**self.env, **NO_BROWSER}
+                )
             except RuntimeError as err:  # Aider itself failed: a rate limit, a crash
                 feedback = str(err)[-FEEDBACK_CHARS:]
                 if rate_limited(feedback):
@@ -291,7 +339,15 @@ class AiderCoder:
                     feedback = f"{RATE_LIMITED}: the provider's quota, no file changed"
                     break
                 feedback = "no file changed"
-                if not _FENCED.search(output) or used == self.rounds:
+                if used == self.rounds:
+                    break
+                if asks_for_files(output):
+                    existing, new = requested_files(output, tree)
+                    if existing or new:
+                        files = list(dict.fromkeys([*files, *existing]))
+                        prompt = with_files_hint(message, existing, new)
+                        continue
+                if not _FENCED.search(output):
                     break  # a refusal or an empty reply: another round would say the same
                 prompt = with_format_hint(message)  # code it wrote but Aider could not read
                 continue
@@ -304,7 +360,7 @@ class AiderCoder:
         reset(self.sh, tree)
         return Attempt(self.name, "free", False, used, tokens, self.clock() - start, feedback)
 
-    def command(self, message: str) -> list[str]:
+    def command(self, message: str, files: Sequence[str] = ()) -> list[str]:
         start = (
             [aider_python(self.aider), "-c", THREE_BACKTICKS]
             if self.three_backticks
@@ -330,6 +386,11 @@ class AiderCoder:
             "--map-tokens",
             "4096",
             *(arg for path in self.read for arg in ("--read", path)),
+            *(
+                arg
+                for path in files
+                for arg in (("--read" if path.startswith(READ_ONLY) else "--file"), path)
+            ),
             "--message",
             message,
         ]

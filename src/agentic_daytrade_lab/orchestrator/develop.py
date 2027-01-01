@@ -315,8 +315,9 @@ def brief(card: Card, body: str, steps: list[str], checklist: bool = True) -> st
         "Repository rules: Python 3.12+, ruff (line length 100), mypy strict on src/, tests in "
         "tests/ with pytest and no network (use fakes). Pure functions take `now` instead of "
         "calling the clock. Never change files under src/agentic_daytrade_lab/trading/ or "
-        "docs/product/. Code a junior developer can read, with docstrings that say why."
-        + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
+        "docs/product/. Code a junior developer can read, with docstrings that say why. "
+        "Write the change now: create a new file by replying with its whole listing, and never "
+        "ask for a file to be added to the chat." + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
     )
 
 
