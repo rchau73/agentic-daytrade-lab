@@ -44,7 +44,7 @@ class Models:
 
 
 def is_configured(provider: Provider, settings: Settings) -> bool:
-    if provider == "gemini":
+    if provider.startswith("gemini"):  # gemini, gemini-lite: the same Google key
         return settings.google_api_key is not None
     return True  # ollama: local, no key
 
@@ -64,8 +64,9 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     # ignore it and the client warns on every call; that one warning is silenced. Without a
     # value, an alias such as gemini-flash-latest would get the client's default of 0.7.
     warnings.filterwarnings("ignore", message=".*uses fixed sampling defaults.*")
+    model = settings.gemini_lite_model if provider == "gemini-lite" else settings.gemini_model
     return ChatGoogleGenerativeAI(
-        model=settings.gemini_model, google_api_key=settings.google_api_key, temperature=0
+        model=model, google_api_key=settings.google_api_key, temperature=0
     )
 
 

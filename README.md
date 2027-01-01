@@ -51,12 +51,12 @@ cp .env.example .env            # optional: free GOOGLE_API_KEY (Gemini)
 .venv/bin/pytest -q && .venv/bin/ruff check . && .venv/bin/mypy src
 
 # Free developer agents (E7, #31): the top 2 Ready stories, planned by the orchestrator and
-# coded by Aider on Gemini → Ollama; needs Aider (https://aider.chat/docs/install.html)
+# coded by Aider on Gemini Flash → Flash-Lite, then Claude Code; needs Aider (https://aider.chat/docs/install.html)
 .venv/bin/adl-develop --dry-run            # what would start
 .venv/bin/adl-develop --parallel 2         # build the top 2 Ready cards, once
 .venv/bin/adl-develop --watch 30           # keep 2 slots busy, checking every 30 minutes
-# Premium step (off by default): ADL_PREMIUM_ENABLED=true lets Claude Code try a card the free
-# models failed, at most ADL_PREMIUM_RUNS_PER_DAY (2) runs a UTC day; see docs/process.md
+# Premium step (on by default; ADL_PREMIUM_ENABLED=false turns it off): Claude Code tries a card
+# the free models failed, at most ADL_PREMIUM_RUNS_PER_DAY (2) runs a UTC day; see docs/process.md
 .venv/bin/adl-bench --issue 20 --issue 22 --dry-run   # ADR 0005 benchmark: see the ADR to run it
 .venv/bin/adl-schedule once --dry-run      # run controls (#32): would the top Ready card start?
 .venv/bin/adl-schedule summary             # the week's token spend, for epic #7 (printed only)
