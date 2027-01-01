@@ -16,11 +16,14 @@ from fastapi.testclient import TestClient
 
 from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.bot.trading_mode import read_mode
+from agentic_daytrade_lab.data.range_widths import settings_path
+from agentic_daytrade_lab.data.wall_range import RangeRule
 from agentic_daytrade_lab.monitor.app import MarketService, create_app
 from agentic_daytrade_lab.monitor.case_store import CaseStore, cases_dir
 from agentic_daytrade_lab.monitor.cases import CasesPage
 from agentic_daytrade_lab.monitor.manual import GUARDED, ManualPage
 from agentic_daytrade_lab.monitor.market import Market
+from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
 from tests.test_cases import GHERKIN
 from tests.test_cases import NOW as CASES_NOW
 from tests.test_monitor import Clock, candles, quiet
@@ -40,7 +43,8 @@ def monitor(tmp_path: Path, now: datetime) -> tuple[TestClient, dict[str, str]]:
     manual = ManualPage(Channel(tmp_path / "bot", "BTC"), "BTC")
     service = MarketService(market, quiet, clock=Clock(now), manual=manual)
     cases = CasesPage(CaseStore(cases_dir(tmp_path)), "BTC")
-    app = create_app(service, cases=cases, settings_root=tmp_path)
+    ranges = RangeSettingsPage(tmp_path, "BTC", RangeRule())
+    app = create_app(service, cases=cases, settings_root=tmp_path, ranges=ranges)
     client = TestClient(app, base_url=OWN)
     token = client.get("/api/manual/session").json()["token"]
     return client, {"Origin": OWN, "X-ADL-Token": token}
@@ -53,6 +57,42 @@ def headers_for(refused: dict[str, str], good: dict[str, str]) -> dict[str, str]
 def test_both_routes_are_guarded() -> None:
     assert MODE.startswith(GUARDED) and "/api/cases".startswith(GUARDED)
     assert "/api/cases/c-1".startswith(GUARDED)
+    assert "/api/settings/ranges".startswith(GUARDED)  # #382
+    assert "/api/settings/ranges/preview".startswith(GUARDED)
+
+
+RANGES = "/api/settings/ranges"
+WIDTHS = {
+    "call": {"quiet": 0.10, "normal": 0.20, "high": 0.30},
+    "put": {"quiet": 0.15, "normal": 0.20, "high": 0.30},
+}
+
+
+def range_writes(client: TestClient, headers: dict[str, str]) -> list[Any]:
+    return [
+        client.put(RANGES, headers=headers, json=WIDTHS),
+        client.post(f"{RANGES}/preview", headers=headers, json=WIDTHS),
+        client.delete(RANGES, headers=headers),
+    ]
+
+
+@pytest.mark.parametrize("refused", REFUSED)
+def test_a_foreign_page_cannot_change_the_wall_ranges(
+    tmp_path: Path, refused: dict[str, str]
+) -> None:
+    """Given a request to PUT /api/settings/ranges with Origin https://evil.example and no
+    token, then it is refused with 403 and the ranges file is unchanged."""
+    client, good = monitor(tmp_path, datetime(2026, 12, 18, 12, 0, tzinfo=UTC))
+    for answer in range_writes(client, headers_for(refused, good)):
+        assert answer.status_code == 403, answer.text
+    assert not settings_path(tmp_path).exists()  # nothing written
+    assert client.get(RANGES).status_code == 200  # the GET needs no token
+    saved = client.put(RANGES, headers=good, json=WIDTHS)
+    assert saved.status_code == 200, saved.text
+    assert settings_path(tmp_path).exists()
+    assert client.post(f"{RANGES}/preview", headers=good, json=WIDTHS).status_code == 200
+    assert client.delete(RANGES, headers=good).status_code == 200
+    assert not settings_path(tmp_path).exists()
 
 
 @pytest.mark.parametrize("refused", REFUSED)

@@ -289,6 +289,7 @@ GUARDED = (
     "/api/flow-labels",
     "/api/settings/trading-mode",
     "/api/cases",
+    "/api/settings/ranges",  # #382: the prefix also covers /preview
 )
 """Every non-GET request under these paths passes the guard first (before its body is read);
 #326's flow labels (`flow_labels.py`) write through the same guard, and so do the test-mode
