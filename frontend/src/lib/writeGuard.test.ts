@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { deleteCase, saveCase, CaseSaveError } from "./cases";
 import { ManualApi, SESSION_API, TOKEN_HEADER, type Fetcher } from "./manualDesk";
+import { fetchPreview, resetWidths, saveWidths } from "./rangeSettings";
 import { MODE_API, saveMode } from "./tradingMode";
 import type { CaseInput } from "../schema";
 
@@ -33,6 +34,8 @@ const token = (call: Call | undefined) => (call?.init?.headers as Record<string,
 const INPUT: CaseInput = { tf: "30s", candle: "2026-12-20T03:08:30Z", side: "long", entry: 46_250, stop: 46_129, target: 46_666.5, note: "a sweep" };
 const VIEW = { mode: "test", source: "file", changed_at: "2026-12-28T12:00:00+00:00", by: "monitor top bar", problem: null, writable: true };
 
+const RANGE = { quiet: 0.1, normal: 0.2, high: 0.3 };
+
 describe("the trading mode's write (#370)", () => {
   it("posts the mode with the session token", async () => {
     const monitor = fakeMonitor([json(200, VIEW)]);
@@ -48,6 +51,31 @@ describe("the trading mode's write (#370)", () => {
     const no = () => json(403, { detail: "refused: no valid session token" });
     const monitor = fakeMonitor([no(), no()]);
     await expect(saveMode("test", monitor.api)).rejects.toThrow("refused: no valid session token");
+    expect(monitor.writes().map(token)).toEqual(["t1", "t2"]);
+  });
+});
+
+describe("the wall ranges' writes (#382)", () => {
+  it("the preview, the save and the reset carry the session token", async () => {
+    const monitor = fakeMonitor([json(200, { day: "x" }), json(200, VIEW), json(200, VIEW)]);
+    const widths = { call: RANGE, put: RANGE };
+    await fetchPreview(widths, undefined, monitor.api);
+    await saveWidths(widths, monitor.api);
+    await resetWidths(monitor.api);
+    const writes = monitor.writes();
+    expect(writes.map((c) => `${c.init?.method} ${c.url}`)).toEqual([
+      "POST /api/settings/ranges/preview",
+      "PUT /api/settings/ranges",
+      "DELETE /api/settings/ranges",
+    ]);
+    expect(writes.map(token)).toEqual(["t1", "t1", "t1"]);
+    expect(JSON.parse(String(writes[1]?.init?.body))).toEqual(widths);
+  });
+
+  it("a refusal throws the monitor's words, after one new token", async () => {
+    const no = () => json(403, { detail: "refused: no valid session token" });
+    const monitor = fakeMonitor([no(), no()]);
+    await expect(saveWidths({ call: RANGE, put: RANGE }, monitor.api)).rejects.toThrow("refused: no valid session token");
     expect(monitor.writes().map(token)).toEqual(["t1", "t2"]);
   });
 });

@@ -15,6 +15,7 @@ import type {
   SideRangeWidths,
   WidthSource,
 } from "../schema";
+import { ManualApi, type GuardedAnswer } from "./manualDesk";
 import { clock, dayTime, ZONE_LABEL } from "./time";
 
 export const SIDES: readonly RangeSide[] = ["call", "put"];
@@ -191,25 +192,37 @@ export async function fetchSettings(signal?: AbortSignal): Promise<RangeSettings
   return answer<RangeSettingsView>(await fetch(API, { signal }), `GET ${API}`);
 }
 
-export async function fetchPreview(widths: SideRangeWidths, signal?: AbortSignal): Promise<RangesPreview> {
-  const response = await fetch(`${API}/preview`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(widths),
-    signal,
-  });
-  return answer<RangesPreview>(response, `POST ${API}/preview`);
+/** The answer of a write sent through `ManualApi.request` (#382: it carries the page's session
+ * token): the body when 2xx; a `Refused` for a 422 with the server's problems, or for any other
+ * refusal with the monitor's words (a 403 included); else an Error. */
+function guardedAnswer<T>(sent: GuardedAnswer, what: string): T {
+  if (sent.http >= 200 && sent.http < 300) return sent.json as T;
+  const body = sent.json as { detail?: unknown } | null;
+  const detail = body && typeof body === "object" ? body.detail : null;
+  if (sent.http === 422 && detail && typeof detail === "object" && "problems" in detail) {
+    const refusal = detail as { message: string; problems: RangeProblem[] };
+    throw new Refused(refusal.message, refusal.problems);
+  }
+  if (sent.detail !== null) throw new Refused(sent.detail, []);
+  throw new Error(`${what}: ${sent.http === 0 ? "no answer" : sent.http}`);
 }
 
-export async function saveWidths(widths: SideRangeWidths): Promise<RangeSettingsView> {
-  const response = await fetch(API, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(widths),
-  });
-  return answer<RangeSettingsView>(response, `PUT ${API}`);
+/** The preview is a POST, so it is guarded too. `ManualApi.request` takes no signal: a preview
+ * aborted meanwhile is thrown away when its answer arrives. */
+export async function fetchPreview(
+  widths: SideRangeWidths,
+  signal?: AbortSignal,
+  api: ManualApi = new ManualApi(),
+): Promise<RangesPreview> {
+  const sent = await api.request("POST", `${API}/preview`, widths);
+  signal?.throwIfAborted();
+  return guardedAnswer<RangesPreview>(sent, `POST ${API}/preview`);
 }
 
-export async function resetWidths(): Promise<RangeSettingsView> {
-  return answer<RangeSettingsView>(await fetch(API, { method: "DELETE" }), `DELETE ${API}`);
+export async function saveWidths(widths: SideRangeWidths, api: ManualApi = new ManualApi()): Promise<RangeSettingsView> {
+  return guardedAnswer<RangeSettingsView>(await api.request("PUT", API, widths), `PUT ${API}`);
+}
+
+export async function resetWidths(api: ManualApi = new ManualApi()): Promise<RangeSettingsView> {
+  return guardedAnswer<RangeSettingsView>(await api.request("DELETE", API), `DELETE ${API}`);
 }
