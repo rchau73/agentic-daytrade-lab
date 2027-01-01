@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RangeChange, RangesPreview, SideRangeWidths } from "../schema";
+import { ManualApi, SESSION_API } from "./manualDesk";
 import {
   changeText,
   notNumbers,
@@ -73,18 +74,22 @@ describe("the refusals (Scenario: a bad value is refused)", () => {
   it("turns a 422 into a refusal with the server's problems", async () => {
     const first = problems[0]!;
     const detail = { message: first.message, problems: [first] };
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ detail }), { status: 422 }));
-    vi.stubGlobal("fetch", fetchMock);
-    const saving = saveWidths(BOTH);
+    // #382: the save goes through ManualApi, so its session call is answered first
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) =>
+      url === SESSION_API && init?.method !== "PUT"
+        ? new Response(JSON.stringify({ token: "t1" }), { status: 200 })
+        : new Response(JSON.stringify({ detail }), { status: 422 }),
+    );
+    const saving = saveWidths(BOTH, new ManualApi(fetcher));
     await expect(saving).rejects.toBeInstanceOf(Refused);
     await saving.catch((error: Refused) => {
       expect(error.message).toContain("at most 2 %");
       expect(error.problems).toEqual([first]);
     });
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [url, init] = fetcher.mock.calls[1]!;
     expect(url).toBe("/api/settings/ranges");
-    expect(init.method).toBe("PUT");
-    expect(JSON.parse(init.body as string)).toEqual(BOTH); // only the six widths
+    expect(init?.method).toBe("PUT");
+    expect(JSON.parse(init?.body as string)).toEqual(BOTH); // only the six widths
   });
 
   afterEach(() => vi.unstubAllGlobals());

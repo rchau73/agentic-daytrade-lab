@@ -421,6 +421,9 @@ def create_app(
     macro panes' bars (#350); without it, no series."""
     if flow_labels is not None and service.manual is None:
         raise ValueError("the flow labels' writes need the manual desk's guard (service.manual)")
+    if ranges is not None and service.manual is None:
+        # #382: the wall ranges' writes and preview go through the same guard
+        raise ValueError("the wall ranges' writes need the manual desk's guard (service.manual)")
     if (cases is not None or settings_root is not None) and service.manual is None:
         # #370: the cases' and the test-mode switch's writes go through the same guard
         raise ValueError("the cases' and the trading mode's writes need the manual desk's guard")

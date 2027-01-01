@@ -15,16 +15,19 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from agentic_daytrade_lab.bot.manual_channel import Channel
 from agentic_daytrade_lab.data.range_widths import active_rule, history_path, settings_path
 from agentic_daytrade_lab.data.store import WallStore
 from agentic_daytrade_lab.data.wall_range import RangeRule, half_width_pct, wall_range
 from agentic_daytrade_lab.data.walls import RankedWall, WallRow
 from agentic_daytrade_lab.monitor.app import MarketService, create_app
+from agentic_daytrade_lab.monitor.manual import ManualPage
 from agentic_daytrade_lab.monitor.market import Market
 from agentic_daytrade_lab.monitor.range_settings import RangeSettingsPage
 from tests.test_monitor import Clock, candles, quiet
 
 SATURDAY = datetime(2026, 12, 19, 14, 0, tzinfo=UTC)  # a quiet day
+OWN = "http://127.0.0.1:8000"
 ENV = RangeRule()  # 0.10 / 0.20 / 0.30 %
 DEFAULT = {"quiet": 0.10, "normal": 0.20, "high": 0.30}
 
@@ -71,9 +74,14 @@ def root(tmp_path: Path) -> Path:
 
 def client_for(root: Path, static: Path | None = None) -> TestClient:
     market = Market("BTC", candles(20, end=SATURDAY), started=SATURDAY)
-    service = MarketService(market, quiet, clock=Clock(SATURDAY))
+    manual = ManualPage(Channel(root / "bot", "BTC"), "BTC")
+    service = MarketService(market, quiet, clock=Clock(SATURDAY), manual=manual)
     page = RangeSettingsPage(root, "BTC", ENV)
-    return TestClient(create_app(service, static_dir=static, ranges=page))
+    client = TestClient(create_app(service, static_dir=static, ranges=page), base_url=OWN)
+    # #382: the writes sit behind the monitor's guard; send the page's own token and Origin
+    token = client.get("/api/manual/session").json()["token"]
+    client.headers.update({"Origin": OWN, "X-ADL-Token": token})
+    return client
 
 
 def body(call: dict[str, float] | None = None, put: dict[str, float] | None = None) -> Any:
