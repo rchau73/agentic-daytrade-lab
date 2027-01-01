@@ -63,8 +63,8 @@ The chip turns red: "Auto off · kill switch". The monitor cannot set it or clea
 
 ## Watch out {#watch-out}
 
-- The monitor's Auto switch and `deploy.sh stop-bot` / `start-bot` are the same switch. So `deploy.sh start-bot`, which the PM runs after a deploy, turns Auto back on, even if you paused it.
+- The monitor's Auto switch and `deploy.sh stop-bot` / `start-bot` are the same switch, but a pause you set from the monitor is kept (see below).
 - "Turn auto on" also clears a pause someone set with `stop-bot`.
 - "Test · not counted" is not paper trading: the orders are real testnet orders.
 
-> Coming with #373 (not live yet): a pause you set from the monitor will survive the PM's `deploy.sh start-bot`. Only "Turn auto on" or your own `start-bot --owner` will lift it.
+A pause you set from the monitor survives the PM's `deploy.sh start-bot`: it exits 1 and names the pause, and Auto stays off. Only "Turn auto on" or your own `start-bot --owner` lifts it.

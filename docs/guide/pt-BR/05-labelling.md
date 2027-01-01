@@ -53,7 +53,7 @@ Uma proposta, a confirmar: por semana, em cada sessão, reveja pelo menos 3 oper
 As sessões do analista hoje: Ásia 21:00–05:00 BRT, Europa 05:00–10:00 BRT, EUA 10:00–21:00 BRT.
 As sessões se comportam de modo diferente, então os modelos precisam de cada uma.
 
-> Vem com a #371 (ainda não está no ar): quatro sessões, Ásia 21–05, Europa 05–10, EUA 10–18 e fim dos EUA 18–21 BRT, com uma contagem de rótulos para cada uma.
+O botão de cobertura da barra de carimbos ("⚑ 30 days", no cabeçalho da barra) conta os seus rótulos por sessão nos últimos 30 dias: Ásia 21–05, Europa 05–10, EUA 10–18 e fim dos EUA 18–21 BRT, com meta de cerca de 30 cada.
 
 ## Para onde vão {#where-they-go}
 
@@ -64,6 +64,4 @@ Um modo de prática está previsto para depois (ainda não existe): ele vai repe
 
 ## Rótulos rápidos {#quick-labels}
 
-Hoje os rótulos de fluxo só existem dentro do replay de uma operação do bot.
-
-> Vem com a #371 (ainda não está no ar): a barra de carimbos (stamp bar) no Overview. Aperte L e depois 1–7 para carimbar o momento: sete tipos, incluindo "Shake-out / trap". Em momentos calmos, no máximo uma vez a cada 15 minutos, pode aparecer uma pergunta aleatória "What is this?"; uma tecla a dispensa, e um ajuste a desliga. Esta seção vai descrevê-la quando ela entrar no ar.
+Você pode rotular o fluxo no replay de uma operação do bot, ou ao vivo com a barra de carimbos (stamp bar) no Overview. No Overview, aperte L para armar a barra e depois 1–7 para carimbar o momento: sete tipos, incluindo "Shake-out / trap". U desfaz um carimbo em até 10 segundos, e N acrescenta um motivo. Em momentos calmos, no máximo uma vez a cada 15 minutos, pode aparecer uma pergunta aleatória "What is this?"; uma tecla a dispensa, e uma caixa de seleção na barra a desliga.
