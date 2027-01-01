@@ -431,7 +431,12 @@ def allowed_tools(tree: Path) -> list[str]:
 
 
 class ClaudeCoder:
-    """Claude Code headless: one run in the worktree, capped by `--max-turns`."""
+    """Claude Code headless in the worktree, each round capped by `--max-turns`.
+
+    `rounds` > 1: a change that fails the repo's checks gets another round with their output,
+    the change still in the tree, as Aider's rounds do (#382: a change blocked by one line 101
+    characters long). All rounds are one premium run. The benchmark keeps one round.
+    """
 
     tier: Tier = "premium"
 
@@ -442,6 +447,8 @@ class ClaudeCoder:
         max_turns: int,
         shell: Shell,
         clock: Callable[[], float] = time.monotonic,
+        rounds: int = 1,
+        report: Path | None = None,
     ) -> None:
         self.claude, self.model, self.max_turns, self.sh, self.clock = (
             claude,
@@ -449,6 +456,10 @@ class ClaudeCoder:
             max_turns,
             shell,
             clock,
+        )
+        self.rounds = rounds
+        self.report = (
+            report  # Claude's JSON reports appended here, one line a round; None: kept nowhere
         )
         self.name = f"claude-code {model}"
 
@@ -474,22 +485,37 @@ class ClaudeCoder:
         ]
 
     def attempt(self, tree: Path, message: str) -> Attempt:
-        start = self.clock()
-        try:
-            out = self.sh(self.command(tree, message), cwd=tree)
-        except RuntimeError as err:
-            reset(self.sh, tree)
-            return Attempt(
-                self.name, "premium", False, 1, 0, self.clock() - start, str(err)[-FEEDBACK_CHARS:]
-            )
-        tokens, error = claude_report(out)
-        if error is None and not changed_files(self.sh, tree):
-            error = "no file changed"
-        failure = error or run_checks(self.sh, tree)
-        if failure is None:
-            return Attempt(self.name, "premium", True, 1, tokens, self.clock() - start)
+        start, tokens, prompt, failure, used = self.clock(), 0, message, "", 0
+        for used in range(1, self.rounds + 1):
+            log.info("%s: round %d of %d", self.name, used, self.rounds)
+            try:
+                out = self.sh(self.command(tree, prompt), cwd=tree)
+            except RuntimeError as err:
+                failure = str(err)[-FEEDBACK_CHARS:]
+                break
+            self.keep(out)
+            spent, error = claude_report(out)
+            tokens += spent
+            if error is None and not changed_files(self.sh, tree):
+                error = "no file changed"
+            if error is not None:  # Claude stopped, or wrote nothing: another round would too
+                failure = error
+                break
+            checks = run_checks(self.sh, tree)
+            if checks is None:
+                return Attempt(self.name, "premium", True, used, tokens, self.clock() - start)
+            failure = checks
+            prompt = with_feedback(message, checks)
         reset(self.sh, tree)
-        return Attempt(self.name, "premium", False, 1, tokens, self.clock() - start, failure)
+        return Attempt(self.name, "premium", False, used, tokens, self.clock() - start, failure)
+
+    def keep(self, out: str) -> None:
+        """Append Claude's report to the report file: the run's record outside the worktree."""
+        if self.report is None:
+            return
+        self.report.parent.mkdir(parents=True, exist_ok=True)
+        with self.report.open("a") as f:
+            f.write(out.strip().replace("\n", " ") + "\n")
 
 
 def claude_report(output: str) -> tuple[int, str | None]:
@@ -554,5 +580,11 @@ def premium_for(
     """The premium step, or None while the owner has not turned it on (the default)."""
     if not settings.premium_enabled:
         return None
-    coder = ClaudeCoder(claude, settings.premium_model, settings.premium_max_turns, shell)
+    coder = ClaudeCoder(
+        claude,
+        settings.premium_model,
+        settings.premium_max_turns,
+        shell,
+        rounds=settings.premium_rounds,
+    )
     return Premium(coder, ledger, settings.premium_runs_per_day)
