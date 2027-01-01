@@ -60,8 +60,9 @@ from agentic_daytrade_lab.orchestrator.develop import DEFAULT_AIDER, aider_env, 
 log = logging.getLogger(__name__)
 
 # Flash-Lite: 15 requests a minute and 500 a day on the free tier, against Flash's 5 and 20.
-FREE_OPTIONS = ("aider-gemini", "aider-gemini-lite", "aider-ollama")
-OPTIONS = (*FREE_OPTIONS, "claude-code")
+# Ollama left the coding chain on 2027-01-01 (ADR 0011): it runs only when named, for its history.
+FREE_OPTIONS = ("aider-gemini", "aider-gemini-lite")
+OPTIONS = (*FREE_OPTIONS, "aider-ollama", "claude-code")
 # Options that can no longer run, and the day they went (ADR 0011). Their old rows are history.
 REMOVED_OPTIONS = {"aider-groq": "2026-12-31"}
 GUIDES = ("none", "checklist", "agents")

@@ -18,6 +18,10 @@ The owner, 2026-12-31 (translated from Portuguese):
 
 > "Also remove Groq from the solution. It does not work on the free plan: it sends us to their site to buy a plan. The idea is to do AI on free tiers."
 
+> **2027-01-01, amended:** Ollama left the coding chain and the heavy tier: light work only.
+> Aider codes on Gemini Flash, then Flash-Lite, then Claude Code (the premium step, on by default, capped at `ADL_PREMIUM_RUNS_PER_DAY`).
+> The heavy tier is `gemini → gemini-lite`. See "Amendment, 2027-01-01" below.
+
 ## Decision
 
 The project's AI runs on free tiers only:
@@ -44,3 +48,18 @@ An old `.env` that still names `groq` in a provider list or quota loses it with 
   Adding `gemini` to `ADL_LIGHT_PROVIDERS` is a setting, not code, if the light tier needs a fallback; it spends Gemini's small free daily quota.
 - **The benchmark keeps its history:** `adl-bench` still reads round 1's `aider-groq` rows from `runs.jsonl` and shows them in `results.md` as "aider-groq (removed 2026-12-31)"; `--option aider-groq` is refused with that reason.
 - **Another free hosted tier** (ADR 0004's reserve list: OpenRouter's free models, Cerebras, Mistral, GitHub Models) can be added the same way, after a benchmark round shows it works on the free plan.
+
+## Amendment, 2027-01-01: Ollama does light work only
+
+**Why.** Benchmark round 2 (#425), with the engineering guidelines: the local `qwen2.5-coder:7b` passed none of its 5 runs (mypy and ruff errors, or no file changed), and each run held about 5 GB of the machine's 16 GB and most of its CPU for 15–100 minutes. Flash-Lite passed 6 of 10 in 1–6 minutes a run. The owner (translated from Portuguese): "It is clear it doesn't fit for coding. Let's keep it only for light tasks", and the third slot "is now officially taken by Claude Code". No other free provider is tried: the project's aim is to study LangChain, LangGraph and Langfuse, not to rank free models.
+
+**The chain now:**
+- light: `ollama` (unchanged);
+- heavy: `gemini → gemini-lite` (was `gemini → ollama`). `gemini-lite` is a provider of its own (Flash-Lite, `ADL_GEMINI_LITE_MODEL`), with its own, larger free daily quota;
+- Aider's coding order: `gemini → gemini-lite` (was `gemini → gemini-lite → ollama`), then **Claude Code**, the premium step: on by default (`ADL_PREMIUM_ENABLED`, was off), at most `ADL_PREMIUM_RUNS_PER_DAY` (2) runs a UTC day.
+
+**Consequences.**
+- **One vendor for the free steps:** Google. A Google outage or a used-up quota sends the card to Claude Code, or, past its cap, to Blocked.
+- **The Claude subscription is spent without a switch**, within the daily cap; `ADL_PREMIUM_ENABLED=false` turns it off.
+- **With no Google key** there is no free coder: the card goes straight to the premium step.
+- **The benchmark keeps Ollama's history:** `aider-ollama` is no longer a default option, and still runs when named.

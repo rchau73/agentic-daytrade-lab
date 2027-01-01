@@ -78,15 +78,12 @@ def settings(**keys: str) -> Settings:
     return Settings(_env_file=None, **{k: SecretStr(v) for k, v in keys.items()})  # type: ignore[arg-type]
 
 
-def test_models_follow_the_heavy_tier_and_skip_providers_without_a_key(monkeypatch):
+def test_the_free_coders_are_gemini_flash_then_flash_lite(monkeypatch):
+    # Ollama left the coding chain (the owner, 2027-01-01; ADR 0011): light work only.
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     s = settings(google_api_key="k")
-    assert aider_models(s) == (
-        "gemini/gemini-flash-latest",
-        "gemini/gemini-flash-lite-latest",
-        "ollama_chat/qwen2.5-coder:7b",
-    )
-    assert aider_models(settings()) == ("ollama_chat/qwen2.5-coder:7b",)
+    assert aider_models(s) == ("gemini/gemini-flash-latest", "gemini/gemini-flash-lite-latest")
+    assert aider_models(settings()) == ()  # no Google key: no free coder
     env = aider_env(s)
     # Free tiers only (ADR 0011): Ollama's address and the Gemini key, nothing else.
     assert env == {"OLLAMA_API_BASE": s.ollama_base_url, "GEMINI_API_KEY": "k"}
@@ -143,7 +140,7 @@ class FakeGraph:
 
 
 PLANNED = {"plan": Plan(steps=["add the function", "add a test"], confidence=0.9)}
-MODELS = ("gemini/gemini-flash-latest", "ollama_chat/qwen2.5-coder:7b")
+MODELS = ("gemini/gemini-flash-latest", "gemini/gemini-flash-lite-latest")
 
 
 def developer(shell: FakeShell, result: dict[str, Any] = PLANNED, rounds: int = 1) -> Developer:

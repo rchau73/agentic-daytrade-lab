@@ -10,6 +10,7 @@ import plistlib
 import signal
 import stat
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -198,6 +199,9 @@ def test_the_benchmark_pauses_at_a_wall(night: Night) -> None:
     assert "ollama stop qwen2.5-coder:7b" in night.lines("ollama_calls")
 
 
+MAX_NICE = 20 if sys.platform == "darwin" else 19
+
+
 def test_it_runs_under_nice_19_and_resumes_with_skip_done(night: Night) -> None:
     """The defaults: the ten issues and the two options, --skip-done so the next night resumes
     from runs.jsonl; the bench runs at the lowest priority."""
@@ -211,7 +215,10 @@ def test_it_runs_under_nice_19_and_resumes_with_skip_done(night: Night) -> None:
     finally:
         if proc.poll() is None:
             proc.kill()
-    assert nice.stdout.strip() == "19"
+    # 19 above this process: under an outer `nice -n 19` (AGENTS.md: the checks on the owner's
+    # machine, and the AI SDLC agents running them) that is 38, capped at the system's maximum
+    # (20 on macOS, 19 on Linux). Plain runs and CI still expect exactly 19.
+    assert int(nice.stdout) == min(os.nice(0) + 19, MAX_NICE)
     issues = " ".join(f"--issue {n}" for n in DEFAULT_ISSUES)
     assert night.lines("bench_args") == [
         f"--skip-done --out {night.file('out')} {issues} "

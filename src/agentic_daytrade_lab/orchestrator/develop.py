@@ -5,10 +5,10 @@ One card, start to finish:
 2. the LangGraph orchestrator triages, gates, plans and reviews it on the free tiers;
    an escalation becomes a question on the issue and the card goes to Blocked;
 3. the coding step (`orchestrator/coding.py`): Aider writes the change in its own git worktree
-   from the plan, trying each free model in turn (Gemini, Gemini Lite, then local Ollama), up to
+   from the plan, trying each free model in turn (Gemini Flash, then Flash-Lite), up to
    `ADL_MAX_ATTEMPTS` rounds each with the test output as feedback, until the repo's checks pass;
-   all free models failing: the premium step, Claude Code headless, if the owner turned it on
-   (`ADL_PREMIUM_ENABLED`) and today's cap (`ADL_PREMIUM_RUNS_PER_DAY`) is not used up; else
+   both failing: the premium step, Claude Code headless (on unless `ADL_PREMIUM_ENABLED=false`),
+   if today's cap (`ADL_PREMIUM_RUNS_PER_DAY`) is not used up; else
    Blocked with the reason, and no Claude call;
 4. a change to a trading rule or the PRD goes to Blocked for the owner (tier 1/2, ADR 0006);
 5. otherwise the branch is pushed, a pull request opened (the tier in its body) and the card
@@ -89,9 +89,11 @@ class Setup:
     rounds: int = 3  # Aider rounds per model, the test output fed back (ADL_MAX_ATTEMPTS)
 
 
-# Coding sends the repo map and whole files: Gemini's free tier takes that in one request, and
-# the local model is the last resort. Free tiers only (ADR 0011: Groq removed 2026-12-31).
-CODING_ORDER = ("gemini", "gemini-lite", "ollama")
+# Coding sends the repo map and whole files: Gemini's free tier takes that in one request.
+# Google only, then Claude Code (the premium step): the local 7B model passed none of its
+# benchmark runs and held the machine for up to 100 minutes each, so Ollama stays for the light
+# tier only (the owner, 2027-01-01; ADR 0011). Groq was removed on 2026-12-31.
+CODING_ORDER = ("gemini", "gemini-lite")
 
 
 def aider_models(settings: Settings) -> tuple[str, ...]:
@@ -99,11 +101,10 @@ def aider_models(settings: Settings) -> tuple[str, ...]:
     names = {
         "gemini": f"gemini/{settings.gemini_model}",
         "gemini-lite": f"gemini/{settings.gemini_lite_model}",
-        "ollama": f"ollama_chat/{settings.ollama_model}",
     }
     usable = []
     for provider in CODING_ORDER:
-        if provider.startswith("gemini") and settings.google_api_key is None:
+        if settings.google_api_key is None:
             continue
         usable.append(names[provider])
     return tuple(usable)
@@ -226,6 +227,8 @@ class Developer:
             "No free model produced a change that passes the checks ("
             + ", ".join(f"`{a.agent}` {a.rounds} round(s)" for a in failed)
             + ")."
+            if failed
+            else "No free model is configured: the free models are Gemini's (`GOOGLE_API_KEY`)."
         )
         if failed:
             reason += f"\n\nLast failure:\n```\n{failed[-1].feedback[-800:]}\n```"
@@ -312,8 +315,9 @@ def brief(card: Card, body: str, steps: list[str], checklist: bool = True) -> st
         "Repository rules: Python 3.12+, ruff (line length 100), mypy strict on src/, tests in "
         "tests/ with pytest and no network (use fakes). Pure functions take `now` instead of "
         "calling the clock. Never change files under src/agentic_daytrade_lab/trading/ or "
-        "docs/product/. Code a junior developer can read, with docstrings that say why."
-        + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
+        "docs/product/. Code a junior developer can read, with docstrings that say why. "
+        "Write the change now: create a new file by replying with its whole listing, and never "
+        "ask for a file to be added to the chat." + (f"\n\n{AGENT_CHECKLIST}" if checklist else "")
     )
 
 

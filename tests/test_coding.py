@@ -47,10 +47,12 @@ from agentic_daytrade_lab.orchestrator.coding import (
     aider_python,
     aider_tokens,
     allowed_tools,
+    asks_for_files,
     changed_files,
     claude_report,
     premium_for,
     rate_limited,
+    requested_files,
     timed,
 )
 from agentic_daytrade_lab.orchestrator.develop import Developer, Setup, brief
@@ -199,10 +201,17 @@ def test_the_premium_cap():
 # --- the premium step --------------------------------------------------------------------------
 
 
-def test_premium_is_off_by_default_and_never_calls_claude(monkeypatch):
+def test_premium_is_on_by_default_with_a_daily_cap(monkeypatch):
+    # The third coding step after Gemini Flash and Flash-Lite (the owner, 2027-01-01).
     monkeypatch.delenv("ADL_PREMIUM_ENABLED", raising=False)
     s = settings()
-    assert s.premium_enabled is False and s.premium_runs_per_day == 2
+    assert s.premium_enabled is True and s.premium_runs_per_day == 2
+    on = premium_for(s, ledger(), FakeShell(), Path("/c"))
+    assert on is not None and on.runs_per_day == 2
+
+
+def test_premium_turned_off_never_calls_claude():
+    s = settings(premium_enabled=False)
     shell = FakeShell(checks=all_fail())
     off = premium_for(s, ledger(), shell)
     assert off is None
@@ -210,6 +219,15 @@ def test_premium_is_off_by_default_and_never_calls_claude(monkeypatch):
     assert result.status == "Blocked"
     assert "premium step is off" in result.detail and "ADL_PREMIUM_ENABLED" in result.detail
     assert not shell.claude_calls()
+
+
+def test_no_google_key_goes_straight_to_the_premium_step_and_says_why():
+    shell = FakeShell(checks=all_fail())
+    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), (), {}, 2)
+    result = Developer(setup, Board(shell), FakeGraph(), shell, None).build(story())
+    assert result.status == "Blocked"
+    assert "No free model is configured" in result.detail and "GOOGLE_API_KEY" in result.detail
+    assert not shell.ran("/aider", "--model")
 
 
 def test_the_owner_turns_premium_on_with_a_setting():
@@ -593,7 +611,8 @@ def test_a_removed_option_is_refused_with_the_reason(tmp_path, monkeypatch, caps
 
 
 def test_the_free_options_are_free_tiers_only():
-    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite", "aider-ollama")
+    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite")
+    assert "aider-ollama" in OPTIONS  # still runs when named, for its history
 
 
 def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):
@@ -764,6 +783,98 @@ def test_code_aider_could_not_read_gets_a_second_round_that_says_why():
     assert attempt.passed and attempt.rounds == 2
     first, second = (c[c.index("--message") + 1] for c in shell.ran("/aider"))
     assert first == "b" and second == f"b\n\n{FORMAT_HINT}"
+
+
+# --- #425/#382: a reply that asks for files instead of writing them ----------------------------
+
+ASKS_NEW = (
+    "The following new files need to be created:\n"
+    "1. `src/agentic_daytrade_lab/orchestrator/comment.py`\n"
+    "2. `tests/test_github_comment.py`\n"
+    "Please add these files to the chat if you'd like me to implement them.\n"
+    "Tokens: 8.3k sent, 64 received.\n"
+)
+ASKS_EXISTING = (
+    "src/agentic_daytrade_lab/data/walls.py\n"
+    "Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y\n"
+    "src/agentic_daytrade_lab/trading/constitution.py\n"
+    "Add file to the chat? (Y)es/(N)o/(D)on't ask again [Yes]: y\n"
+    "Only 3 reflections allowed, stopping.\n"
+)
+
+
+class AsksShell(BenchShell):
+    """Aider's first reply asks for files and changes none; the second writes the change."""
+
+    def __init__(self, first: str) -> None:
+        super().__init__(changed="")
+        self.first, self.aider_runs = first, 0
+
+    def __call__(
+        self, cmd: Sequence[str], cwd: Path | None = None, env: dict[str, str] | None = None
+    ) -> str:
+        if cmd[0].endswith("aider"):
+            self.calls.append((list(cmd), cwd, env))
+            self.aider_runs += 1
+            self.changed = "" if self.aider_runs == 1 else "src/x.py\n"
+            return self.first if self.aider_runs == 1 else "Tokens: 1k sent, 100 received.\n"
+        return super().__call__(cmd, cwd, env)
+
+
+def tree_with(tmp_path: Path, *files: str) -> Path:
+    for f in files:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("")
+    return tmp_path
+
+
+def test_a_reply_asking_for_new_files_gets_a_round_that_says_to_create_them(tmp_path):
+    shell = AsksShell(ASKS_NEW)
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(tmp_path, "b")
+    assert attempt.passed and attempt.rounds == 2
+    second = shell.ran("/aider")[1]
+    hint = second[second.index("--message") + 1]
+    assert "do not exist yet" in hint and "src/agentic_daytrade_lab/orchestrator/comment.py" in hint
+    assert "tests/test_github_comment.py" in hint and "--file" not in second
+
+
+def test_a_reply_asking_for_existing_files_gets_them_in_the_next_round(tmp_path):
+    tree = tree_with(
+        tmp_path,
+        "src/agentic_daytrade_lab/data/walls.py",
+        "src/agentic_daytrade_lab/trading/constitution.py",
+    )
+    shell = AsksShell(ASKS_EXISTING)
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=3).attempt(tree, "b")
+    assert attempt.passed and attempt.rounds == 2
+    first, second = shell.ran("/aider")
+    assert "--file" not in first
+    assert second[second.index("--file") + 1] == "src/agentic_daytrade_lab/data/walls.py"
+    # A trading rule stays read-only: the coder may read it, never edit it.
+    assert "src/agentic_daytrade_lab/trading/constitution.py" in second
+    i = second.index("src/agentic_daytrade_lab/trading/constitution.py")
+    assert second[i - 1] == "--read"
+
+
+def test_asking_for_files_on_the_last_round_ends_the_attempt(tmp_path):
+    shell = AsksShell(ASKS_NEW)
+    attempt = AiderCoder(Path("/aider"), MODELS[0], {}, shell, rounds=1).attempt(tmp_path, "b")
+    assert not attempt.passed and attempt.rounds == 1 and attempt.feedback == "no file changed"
+
+
+def test_what_counts_as_asking_for_files(tmp_path):
+    assert asks_for_files(ASKS_NEW) and asks_for_files(ASKS_EXISTING)
+    assert not asks_for_files("I changed nothing: the story is already done.")
+    tree = tree_with(tmp_path, "src/a.py")
+    assert requested_files("see src/a.py and make src/b.py, then README", tree) == (
+        ["src/a.py"],
+        ["src/b.py"],
+    )
+
+
+def test_the_brief_says_to_write_new_files_not_ask_for_them():
+    message = brief(Card(1, "t", "Ready", "P1", ()), "body", [])
+    assert "never ask for a file to be added to the chat" in message
 
 
 def test_an_empty_reply_ends_at_once():
