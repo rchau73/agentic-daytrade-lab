@@ -14,6 +14,5 @@
 - Keep Groq: its free tier now sends us to buy a plan, so it doesn't meet the free-tier goal. Round 1 of the benchmark (2026-12-18) had it passing 1 of 10 issues.
 - Self-host Langfuse: no prompt leaves the machine, but it adds about six containers and several GB of memory on the machine that runs the bot.
 
-## Reason (the owner's words)
-"Também remova a Groq da solução. Não funciona no modelo free. Ele está direcionando para o site deles pedindo para comprar um plano. A ideia é fazer AI com tier free."
-In English: "Also remove Groq from the solution. It doesn't work on the free model: it redirects to their site asking to buy a plan. The idea is to do AI on the free tier."
+## Reason (the owner's words, translated from Portuguese)
+"Also remove Groq from the solution. It doesn't work on the free model: it redirects to their site asking to buy a plan. The idea is to do AI on the free tier."
