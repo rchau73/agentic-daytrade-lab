@@ -124,8 +124,8 @@ describe("the flow tape (#349)", () => {
     expect(inBand(0.5, band) && inBand(4.99, band) && !inBand(5, band) && !inBand(0.49, band)).toBe(true);
   });
 
-  it("writes the time as mm:ss.s, and the side in words for a screen reader", () => {
-    expect(shortTime("2026-12-18T02:31:07.480Z")).toBe("31:07.4");
+  it("writes the time as hh:mm:ss.s in BRT, and the side in words for a screen reader", () => {
+    expect(shortTime("2026-12-18T02:31:07.480Z")).toBe("23:31:07.4");
     const [p] = aggregate([fill(0.3, { side: "sell", time: "2026-12-18T02:31:07.480Z" })]);
     expect(rowLabel(p!)).toBe("Sell 0.30 BTC at 48,700.0, 23:31:07.480 BRT");
   });

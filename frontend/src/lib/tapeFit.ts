@@ -6,14 +6,14 @@
 // which are measured from the text in the font the browser really uses (`tapeMins`, as the DOM's
 // since #392: Linux's fonts are about 10 % wider than macOS's). When the minimums do not fit
 // (`fitTape`): first the ▲ ▼ and Shadow glyphs lose their margins; then the text gets smaller,
-// to 10 px, as the DOM's does (#390), so the full time (mm:ss.s, #349) still shows in the
+// to 10 px, as the DOM's does (#390), so the full time (hh:mm:ss.s, #349; the hour added 2027-01-01) still shows in the
 // Cockpit's default narrow tapes; then the time gives way, by whole parts (`timeText`), never
-// mid-digit: its tenths ("31:07"), then its seconds ("31"); and only then every column. The
+// mid-digit: its tenths ("23:31:07"), then its seconds ("23:31"); and only then every column. The
 // price and the size stay whole as long as anything else can give.
 // Pure: the page measures and passes the numbers in.
 
 /** The tapes' columns, left to right: the Shadow lane (with the "Shadow" switch on), the side's
- * ▲ ▼, mm:ss, the price and the size in BTC. */
+ * ▲ ▼, hh:mm:ss, the price and the size in BTC. */
 export type TapeColumn = "lane" | "side" | "time" | "price" | "btc";
 
 export function tapeColumns(lane: boolean): TapeColumn[] {
@@ -26,16 +26,16 @@ export const TAPE_FONT_PX = 12;
 export const MIN_TAPE_FONT_PX = 10;
 
 /** The widest text each column usually shows, how heavy, and its cell's padding (px): a time
- * (mm:ss.s, `shortTime`), a five-digit price with its decimal, a three-digit size in bold (the big players' tiers). */
+ * (hh:mm:ss.s, `shortTime`), a five-digit price with its decimal, a three-digit size in bold (the big players' tiers). */
 export const TAPE_SAMPLES: Record<"time" | "price" | "btc", { text: string; weight: number; pad: number }> = {
-  time: { text: "88:88.8", weight: 400, pad: 4 },
+  time: { text: "88:88:88.8", weight: 400, pad: 4 },
   price: { text: "88,888.8", weight: 400, pad: 4 },
   btc: { text: "888.88", weight: 700, pad: 8 },
 };
 
 /** The time cut short (the row's title keeps the exact time): to its seconds, then its minutes. */
-const TIME_SECONDS_SAMPLE = "88:88";
-const TIME_MINUTES_SAMPLE = "88";
+const TIME_SECONDS_SAMPLE = "88:88:88";
+const TIME_MINUTES_SAMPLE = "88:88";
 
 /** The glyph columns' usual widths (px), at least their glyphs' (measured) with 4 px around. */
 const GLYPH_PX: Record<"lane" | "side", number> = { lane: 20, side: 16 };
@@ -51,7 +51,7 @@ export interface TapeMins {
   min: Record<TapeColumn, number>;
   laneGlyph: number;
   sideGlyph: number;
-  /** "31:07", the tenths cut. */
+  /** "23:31:07", the tenths cut. */
   timeSeconds: number;
   /** "31", the seconds cut too. */
   timeMinutes: number;
@@ -59,11 +59,11 @@ export interface TapeMins {
 
 /** Without a measure (tests with no layout): about macOS's system font at 12 px. */
 export const DEFAULT_MINS: TapeMins = {
-  min: { lane: 20, side: 16, time: 49, price: 57, btc: 53 },
+  min: { lane: 20, side: 16, time: 69, price: 57, btc: 53 },
   laneGlyph: 12,
   sideGlyph: 10,
-  timeSeconds: 36,
-  timeMinutes: 19,
+  timeSeconds: 56,
+  timeMinutes: 36,
 };
 
 /** The minimums measured from the text, rounded up to the pixel. */
@@ -187,7 +187,7 @@ export function drawnRows(visible: number, floor: number): number {
   return Math.max(floor, 2 * Math.max(0, Math.ceil(visible)));
 }
 
-/** How much of the time a column `px` wide shows: mm:ss.s, mm:ss or mm. */
+/** How much of the time a column `px` wide shows: hh:mm:ss.s, hh:mm:ss or hh:mm. */
 export type TimeText = "full" | "seconds" | "minutes";
 
 export function timeText(px: number, mins: TapeMins): TimeText {
@@ -195,15 +195,15 @@ export function timeText(px: number, mins: TapeMins): TimeText {
   return px >= mins.timeSeconds - 0.01 ? "seconds" : "minutes";
 }
 
-/** The time `shortTime` gives ("31:07.4") cut to what its column shows: "31:07", "31". */
+/** The time `shortTime` gives ("23:31:07.4") cut to what its column shows: "23:31:07", "23:31". */
 export function cutTime(time: string, text: TimeText): string {
-  if (text === "seconds") return time.slice(0, 5);
-  return text === "minutes" ? time.slice(0, 2) : time;
+  if (text === "seconds") return time.slice(0, 8);
+  return text === "minutes" ? time.slice(0, 5) : time;
 }
 
 /** The time column's header for what it shows. */
 export function timeHeader(text: TimeText): string {
-  return text === "minutes" ? "mm" : "mm:ss";
+  return text === "minutes" ? "hh:mm" : "hh:mm:ss";
 }
 
 /** Px widths as CSS percentages of their sum, for a `table-fixed` that follows its box. */

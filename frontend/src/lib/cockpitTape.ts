@@ -126,9 +126,9 @@ export function flowRows(prints: readonly Print[], limit: number, band: FlowBand
   return out;
 }
 
-/** mm:ss.s, the minute and second being the same in BRT and UTC: "31:07.4". */
+/** hh:mm:ss.s in BRT (owner, 2027-01-01: the hour too): "23:31:07.4". */
 export function shortTime(iso: string): string {
-  return clockMs(iso).slice(3, 10);
+  return clockMs(iso).slice(0, 10);
 }
 
 /** What a screen reader hears of a row: "Sell 54.00 BTC at 48,712.5, 23:31:07.250 BRT". */
