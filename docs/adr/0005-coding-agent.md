@@ -5,6 +5,8 @@
 
 > **2026-12-31:** Groq was removed ([ADR 0011](0011-free-tier-providers-only.md)): free tiers only.
 > Aider now codes on Gemini, then Gemini Lite, then local Ollama, and the benchmark's free options are `aider-gemini` and `aider-ollama`.
+>
+> **2027-01-01:** Ollama left the coding chain ([ADR 0011](0011-free-tier-providers-only.md)): Aider codes on Gemini Flash, then Flash-Lite, then Claude Code (the premium step, now on by default). The benchmark's free options are `aider-gemini` and `aider-gemini-lite`; `aider-ollama` runs only when named.
 > `aider-groq` can no longer run; round 1's rows (1/10 passed) stay in `results.md` as "aider-groq (removed 2026-12-31)".
 > The text below keeps its history.
 

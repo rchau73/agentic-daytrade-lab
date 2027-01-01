@@ -199,10 +199,17 @@ def test_the_premium_cap():
 # --- the premium step --------------------------------------------------------------------------
 
 
-def test_premium_is_off_by_default_and_never_calls_claude(monkeypatch):
+def test_premium_is_on_by_default_with_a_daily_cap(monkeypatch):
+    # The third coding step after Gemini Flash and Flash-Lite (the owner, 2027-01-01).
     monkeypatch.delenv("ADL_PREMIUM_ENABLED", raising=False)
     s = settings()
-    assert s.premium_enabled is False and s.premium_runs_per_day == 2
+    assert s.premium_enabled is True and s.premium_runs_per_day == 2
+    on = premium_for(s, ledger(), FakeShell(), Path("/c"))
+    assert on is not None and on.runs_per_day == 2
+
+
+def test_premium_turned_off_never_calls_claude():
+    s = settings(premium_enabled=False)
     shell = FakeShell(checks=all_fail())
     off = premium_for(s, ledger(), shell)
     assert off is None
@@ -210,6 +217,15 @@ def test_premium_is_off_by_default_and_never_calls_claude(monkeypatch):
     assert result.status == "Blocked"
     assert "premium step is off" in result.detail and "ADL_PREMIUM_ENABLED" in result.detail
     assert not shell.claude_calls()
+
+
+def test_no_google_key_goes_straight_to_the_premium_step_and_says_why():
+    shell = FakeShell(checks=all_fail())
+    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), (), {}, 2)
+    result = Developer(setup, Board(shell), FakeGraph(), shell, None).build(story())
+    assert result.status == "Blocked"
+    assert "No free model is configured" in result.detail and "GOOGLE_API_KEY" in result.detail
+    assert not shell.ran("/aider", "--model")
 
 
 def test_the_owner_turns_premium_on_with_a_setting():
@@ -593,7 +609,8 @@ def test_a_removed_option_is_refused_with_the_reason(tmp_path, monkeypatch, caps
 
 
 def test_the_free_options_are_free_tiers_only():
-    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite", "aider-ollama")
+    assert FREE_OPTIONS == ("aider-gemini", "aider-gemini-lite")
+    assert "aider-ollama" in OPTIONS  # still runs when named, for its history
 
 
 def test_the_cli_defaults_to_the_guidelines(tmp_path, monkeypatch, capsys):

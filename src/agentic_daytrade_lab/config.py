@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from agentic_daytrade_lab.trading.quiet_days import YearEndWindow
 
 # Free tiers only (ADR 0011): Groq was removed on 2026-12-31, its free tier asking for a paid plan.
-Provider = Literal["ollama", "gemini"]
+Provider = Literal["ollama", "gemini", "gemini-lite"]
 # Providers that are gone: an old `.env` that still names one loses it, with a warning, rather
 # than failing every command that reads the settings (the bot included).
 REMOVED_PROVIDERS = frozenset({"groq"})
@@ -73,9 +73,11 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("GOOGLE_API_KEY", "ADL_GOOGLE_API_KEY")
     )
 
-    # ADR 0004: cheap, frequent work runs locally; code-shaped work goes to the larger free models.
+    # ADR 0004: cheap, frequent work runs locally. Plans and reviews go to Google's free tier
+    # only, Flash then Flash-Lite (its own, larger daily quota): the local 7B model failed every
+    # coding run it had (the owner, 2027-01-01; ADR 0011).
     light_providers: list[Provider] = ["ollama"]
-    heavy_providers: list[Provider] = ["gemini", "ollama"]
+    heavy_providers: list[Provider] = ["gemini", "gemini-lite"]
 
     max_attempts: int = Field(default=3, ge=1, le=10)
 
@@ -146,10 +148,11 @@ class Settings(BaseSettings):
     )
 
     # The premium coding step (#31, ADR 0005): Claude Code headless after the free models fail.
-    # Off until the owner turns it on: it spends the Claude subscription. At most this many runs
-    # a UTC day (counted in .adl/checkpoints.sqlite); above it the card goes to Blocked and no
-    # Claude call is made. A smaller model than the default, and a turn cap per run.
-    premium_enabled: bool = False
+    # On by default, the third step after Gemini Flash and Flash-Lite (the owner, 2027-01-01).
+    # It spends the Claude subscription, so at most this many runs a UTC day (counted in
+    # .adl/checkpoints.sqlite); above it the card goes to Blocked and no Claude call is made.
+    # ADL_PREMIUM_ENABLED=false turns it off. A smaller model than the default, a turn cap per run.
+    premium_enabled: bool = True
     premium_runs_per_day: int = Field(default=2, ge=0)
     premium_model: str = "sonnet"
     premium_max_turns: int = Field(default=30, ge=1, le=200)

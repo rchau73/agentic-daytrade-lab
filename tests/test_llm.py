@@ -29,6 +29,14 @@ def test_configured_providers_become_fallbacks():
     assert [type(m.bound).__name__ for m in tier.fallbacks] == ["ChatOllama"]
 
 
+def test_the_heavy_tier_is_gemini_flash_then_flash_lite():
+    s = settings(google_api_key="k")
+    tier = build_tier(s.heavy_providers, s)
+    assert tier.runnable.bound.model.endswith(s.gemini_model)
+    assert [m.bound.model.split("/")[-1] for m in tier.fallbacks] == [s.gemini_lite_model]
+    assert not is_configured("gemini-lite", settings())  # no Google key, no Flash-Lite either
+
+
 def test_a_tier_with_no_usable_provider_fails_loudly(monkeypatch):
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     with pytest.raises(ValueError, match="no configured provider"):
@@ -39,9 +47,9 @@ def test_the_default_tiers_are_free_tiers_only():
     # ADR 0011: Ollama (local) and Gemini's free tier; Claude Code is the premium step, not a tier.
     s = settings()
     assert s.light_providers == ["ollama"]
-    assert s.heavy_providers == ["gemini", "ollama"]
+    assert s.heavy_providers == ["gemini", "gemini-lite"]  # Ollama: light work only
     assert s.provider_day_tokens == {}
-    assert set(Provider.__args__) == {"ollama", "gemini"}
+    assert set(Provider.__args__) == {"ollama", "gemini", "gemini-lite"}
 
 
 def test_an_old_env_naming_a_removed_provider_still_loads(monkeypatch, caplog):
@@ -52,7 +60,7 @@ def test_an_old_env_naming_a_removed_provider_still_loads(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         s = settings()
     assert s.light_providers == ["ollama"]
-    assert s.heavy_providers == ["gemini", "ollama"]
+    assert s.heavy_providers == ["gemini", "ollama"]  # what the old .env named, less Groq
     assert s.provider_day_tokens == {}
     assert "removed (ADR 0011)" in caplog.text
 
