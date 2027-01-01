@@ -69,6 +69,11 @@ def caught_up(runner: ShadowRunner, now: datetime, end: datetime, ticks: int = 1
 # --- the budget ----------------------------------------------------------------------------------
 
 
+def frozen() -> float:
+    """A clock that never moves: only the close cap limits a tick, on any machine."""
+    return 0.0
+
+
 def candle(n: int) -> Candle:
     return Candle(START + n * THIRTY_S, THIRTY_S, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0)
 
@@ -76,7 +81,7 @@ def candle(n: int) -> Candle:
 def test_the_budget_takes_the_oldest_closes_in_order_up_to_its_cap() -> None:
     seen: list[Candle] = []
     closes = [candle(n) for n in range(25)]
-    assert CloseBudget().run(closes, seen.append) == MAX_CLOSES == 10
+    assert CloseBudget(clock=frozen).run(closes, seen.append) == MAX_CLOSES == 10
     assert seen == closes[:10]
 
 
@@ -187,7 +192,7 @@ def test_a_backlog_read_a_few_closes_a_tick_writes_the_lines_of_one_go(tmp_path:
     results = []
     budgets = (
         UNLIMITED,
-        CloseBudget(),
+        CloseBudget(clock=frozen),  # the close cap alone: 10 a tick
         CloseBudget(seconds=0.0),  # the time is spent after each close: one a tick
     )
     for n, budget in enumerate(budgets):
