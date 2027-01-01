@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.50 (draft) · 2026-12-31 · owner: PM · status: approved on merge
+Version 3.51 (draft) · 2027-01-01 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -376,6 +376,7 @@ Tooling: PyTorch, scikit-learn/LightGBM, MLflow (tracking and model registry), a
 - **Merge-conflict and CI-doctor agents.**
 - **Tools over MCP:** GitHub and our own tools.
 - **Free LLMs routed by tier:** Ollama and Gemini, free tiers only (ADR 0004, ADR 0011; Groq removed 2026-12-31).
+- **The coding chain** (decided 2027-01-01, `decisions/2027-01-01-google-then-claude.md`): Gemini Flash → Flash-Lite → Claude Code (the premium step, on by default, at most 2 runs a day). Ollama does light work only; the heavy tier is Gemini Flash → Flash-Lite. No other free provider is tried: the aim is to study the AI tooling.
 - **Tracing:** Langfuse.
 - **Agent evals:** in CI.
 
