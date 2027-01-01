@@ -26,12 +26,12 @@ test.beforeEach(async ({ page }) => {
 test("Scenario: a trade in BRT", async ({ page }) => {
   // Given a trade at 13:59:30 UTC (the fake server's welcome)
   const tape = page.getByTestId("tape-big");
-  // Then the row shows its minute and second (#349: mm:ss.s, the same in BRT and UTC), and its
+  // Then the row shows its time in BRT with the hour (owner, 2027-01-01: hh:mm:ss.s), and its
   // name and tooltip the BRT time, the tooltip the exact UTC time too
-  await expect(tape.locator("thead th").nth(2)).toHaveText("mm:ss");
-  await expect(tape.locator("thead th").nth(2)).toHaveAttribute("title", "Minutes and seconds, BRT");
+  await expect(tape.locator("thead th").nth(2)).toHaveText("hh:mm:ss");
+  await expect(tape.locator("thead th").nth(2)).toHaveAttribute("title", "Time, BRT");
   const row = tape.locator("tbody tr").first();
-  await expect(row.getByTestId("tape-time")).toHaveText(/^59:30\.\d$/);
+  await expect(row.getByTestId("tape-time")).toHaveText(/^10:59:30\.\d$/);
   await expect(row).toHaveAttribute("aria-label", /, 10:59:30\.\d{3} BRT$/);
   await expect(row).toHaveAttribute("title", /10:59:30\.\d{3} BRT \(2026-12-18 13:59:30\.\d{3} UTC\)$/);
 });

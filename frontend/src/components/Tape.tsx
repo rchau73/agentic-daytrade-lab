@@ -375,7 +375,7 @@ function TapeBody({
           <th scope="col" className="overflow-hidden font-normal">
             <span className="sr-only">Side</span>
           </th>
-          <th scope="col" className="overflow-hidden pl-1 text-left font-normal text-clip" title="Minutes and seconds, BRT">
+          <th scope="col" className="overflow-hidden pl-1 text-left font-normal text-clip" title="Time, BRT">
             {timeHeader(fit.time)}
           </th>
           <th scope="col" className="overflow-hidden pl-1 text-right font-normal">Price</th>

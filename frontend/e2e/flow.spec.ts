@@ -149,14 +149,14 @@ test("desktop: the DOM is the third column, the tapes the fourth (#347), grouped
 
 // --- #102: owner-set size filters, the feed's kind, green and red rows ------------------------
 
-test("Scenario: the owner raises the big-player filter (1, 2, 5, 10 or 20 BTC)", async ({ page }) => {
+test("Scenario: the owner raises the big-player filter (0.5, 1, 2, 5, 10 or 20 BTC)", async ({ page }) => {
   // Given the big-player tape at its default, 1 BTC
   await open(page, 1600);
   const big = page.getByTestId("tape-big");
   await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
   await expect(big.locator("tbody tr")).toHaveCount(2);
-  // the select offers the five sizes only (owner, 2026-12-28)
-  await expect(page.getByTestId("tape-big-filter").locator("option")).toHaveText(["1 BTC", "2 BTC", "5 BTC", "10 BTC", "20 BTC"]);
+  // the select offers the six sizes only (owner, 2026-12-28; 0.5 added 2027-01-01)
+  await expect(page.getByTestId("tape-big-filter").locator("option")).toHaveText(["0.5 BTC", "1 BTC", "2 BTC", "5 BTC", "10 BTC", "20 BTC"]);
   // When the owner picks 5 BTC
   await page.getByTestId("tape-big-filter").selectOption("5");
   // Then only the 7.5 BTC trade shows, the title reads "≥ 5 BTC"
@@ -171,11 +171,18 @@ test("Scenario: the owner raises the big-player filter (1, 2, 5, 10 or 20 BTC)",
   await expect(page.getByTestId("tape-big-filter")).toHaveValue("5");
 });
 
-test("a big-player filter saved that is not a choice (0.5 BTC) reads as 1 BTC", async ({ page }) => {
-  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 0.5, small: 0.1 })));
+test("a big-player filter saved that is not a choice (0.2 BTC) reads as 1 BTC", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 0.2, small: 0.1 })));
   await open(page, 1600);
   await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 1 BTC");
   await expect(page.getByTestId("tape-big-filter")).toHaveValue("1");
+});
+
+test("a saved 0.5 BTC big-player filter is kept (owner, 2027-01-01: quiet days)", async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("adl.monitor.tapes.v1", JSON.stringify({ big: 0.5, small: 0.1 })));
+  await open(page, 1600);
+  await expect(page.getByTestId("tape-big-title")).toHaveText("T&T · big players ≥ 0.5 BTC");
+  await expect(page.getByTestId("tape-big-filter")).toHaveValue("0.5");
 });
 
 test("Scenario: the flow's direction at a glance", async ({ page }) => {
@@ -255,7 +262,7 @@ test("Scenario: noise is merged", async ({ page }) => {
   await expect(rows.first().getByTestId("tape-btc")).toHaveText("0.60");
   await expect(rows.first()).toHaveAttribute("data-fills", "6");
   await expect(rows.first()).toHaveAttribute("aria-label", /^Buy 0\.60 BTC at 98,620\.0 to 98,622\.5, .* BRT, 6 fills$/);
-  await expect(rows.first().getByTestId("tape-time")).toHaveText(/^59:55\.0$/);
+  await expect(rows.first().getByTestId("tape-time")).toHaveText(/^10:59:55\.0$/);
   await expect(rows).toHaveCount(2); // and the welcome's 0.4
 });
 
