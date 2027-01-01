@@ -1,7 +1,10 @@
 # 0005. Which agent writes the code
 
-- Status: Proposed; the Groq parts superseded by [0011](0011-free-tier-providers-only.md)
+- Status: Accepted (2027-01-01, #31); the Groq and Ollama parts superseded by [0011](0011-free-tier-providers-only.md)
 - Date: 2026-12-16
+
+> **Accepted, 2027-01-01:** the benchmark closed after round 2 (see "Round 2 results" below): Aider on Gemini Flash, then Flash-Lite, then Claude Code as the capped premium step ([decision 2027-01-01](../product/decisions/2027-01-01-google-then-claude.md)).
+> Some rows stayed short of 10 issues because of the free tiers' rate limits; the owner chose to start the AI SDLC rather than wait for them.
 
 > **2026-12-31:** Groq was removed ([ADR 0011](0011-free-tier-providers-only.md)): free tiers only.
 > Aider now codes on Gemini, then Gemini Lite, then local Ollama, and the benchmark's free options are `aider-gemini` and `aider-ollama`.
