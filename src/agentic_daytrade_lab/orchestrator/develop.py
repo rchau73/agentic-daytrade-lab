@@ -53,6 +53,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     DEFAULT_CLAUDE,
     AiderCoder,
     Attempt,
+    ClaudeCoder,
     Premium,
     changed_files,
     premium_for,
@@ -87,6 +88,9 @@ class Setup:
     models: tuple[str, ...]  # Aider model names, tried in order
     env: dict[str, str] = field(default_factory=dict)  # API keys for Aider, never logged
     rounds: int = 3  # Aider rounds per model, the test output fed back (ADL_MAX_ATTEMPTS)
+    # Aider's transcripts and Claude Code's reports, one file per card and coder, kept outside
+    # the worktree (which is reset after a failure); None: not kept.
+    logs: Path | None = None
 
 
 # Coding sends the repo map and whole files: Gemini's free tier takes that in one request.
@@ -212,13 +216,27 @@ class Developer:
             return str(paused[0].value.get("reason", "a decision is needed"))
         return list(result["plan"].steps)
 
+    def log_file(self, card: Card, coder: str, suffix: str) -> Path | None:
+        """`logs/<issue>-<coder>.<suffix>`; Aider appends each run, with its date."""
+        if self.setup.logs is None:
+            return None
+        name = re.sub(r"[^\w.-]+", "-", coder).strip("-")
+        return (self.setup.logs / f"{card.number}-{name}{suffix}").absolute()
+
     def code(self, tree: Path, card: Card, body: str, steps: list[str]) -> Attempt | str:
         """The passing attempt: the free models first, then the premium step; or the reason."""
         message = brief(card, body, steps)
         failed: list[Attempt] = []
         for model in self.setup.models:
             log.info("#%d: %s is coding", card.number, model)
-            coder = AiderCoder(self.setup.aider, model, self.setup.env, self.sh, self.setup.rounds)
+            coder = AiderCoder(
+                self.setup.aider,
+                model,
+                self.setup.env,
+                self.sh,
+                self.setup.rounds,
+                history=self.log_file(card, model, ".md"),
+            )
             attempt = coder.attempt(tree, message)
             if attempt.passed:
                 return attempt
@@ -237,6 +255,8 @@ class Developer:
         if stop := self.premium.take(f"dev-{card.number}"):
             return f"{reason}\n\nThe premium step did not run: {stop}"
         log.info("#%d: premium step, %s", card.number, self.premium.coder.name)
+        if isinstance(self.premium.coder, ClaudeCoder):  # its reports, beside Aider's transcripts
+            self.premium.coder.report = self.log_file(card, "claude-code", ".jsonl")
         attempt = self.premium.coder.attempt(tree, message)
         if attempt.passed:
             return attempt
@@ -352,6 +372,7 @@ def setup_for(settings: Settings, aider: Path) -> Setup:
         models=aider_models(settings),
         env=aider_env(settings),
         rounds=settings.max_attempts,
+        logs=Path.cwd() / ".adl" / "develop" / "logs",
     )
 
 

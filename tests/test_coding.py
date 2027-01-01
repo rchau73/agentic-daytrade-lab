@@ -315,6 +315,64 @@ def test_a_premium_change_to_owner_only_files_still_goes_to_the_owner():
     assert shell.ran("gh", "pr", "create")  # the PR exists for the owner to review
 
 
+# --- #382: a second premium round, and the runs' records outside the worktree -------------------
+
+
+def test_a_premium_change_failing_the_checks_gets_a_second_round_with_their_output():
+    shell = FakeShell(checks=["E501 Line too long (101 > 100)"], claude_changed="src/x.py\n")
+    coder = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell, rounds=2)
+    attempt = coder.attempt(Path("/t"), "the brief")
+    assert attempt.passed and attempt.rounds == 2 and attempt.tokens == 2_000
+    first, second = (c[c.index("-p") + 1] for c, _ in shell.claude_calls())
+    assert first == "the brief"
+    assert second.startswith("the brief") and "E501 Line too long (101 > 100)" in second
+    assert "previous change is in the working tree" in second
+    assert not shell.ran("git", "reset", "--hard")  # the change stays for the second round
+
+
+def test_the_premium_rounds_end_failing_after_the_last_one():
+    shell = FakeShell(checks=["E501 one", "E501 two"], claude_changed="src/x.py\n")
+    attempt = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell, rounds=2).attempt(
+        Path("/t"), "b"
+    )
+    assert not attempt.passed and attempt.rounds == 2 and "E501 two" in attempt.feedback
+    assert len(shell.claude_calls()) == 2 and shell.ran("git", "reset", "--hard")
+
+
+def test_the_benchmark_keeps_one_claude_round_and_the_developer_gets_two():
+    shell = FakeShell()
+    assert ClaudeCoder(Path("/c"), "sonnet", 30, shell).rounds == 1
+    on = premium_for(settings(), ledger(), shell, Path("/c"))
+    assert on is not None and isinstance(on.coder, ClaudeCoder) and on.coder.rounds == 2
+
+
+def test_both_premium_rounds_are_one_run_of_the_daily_cap():
+    shell = FakeShell(checks=[*all_fail(), "E501 once"], claude_changed="src/x.py\n")
+    store = ledger()
+    coder = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell, rounds=2)
+    result = developer(shell, Premium(coder, store, 2, lambda: NOON)).build(story())
+    assert result.status == "In review" and len(shell.claude_calls()) == 2
+    assert store.premium_runs(NOON.date()) == 1
+
+
+def test_claude_reports_are_kept_one_line_a_round(tmp_path):
+    shell = FakeShell(checks=["E501 once"], claude_changed="src/x.py\n")
+    report = tmp_path / "logs" / "382-claude-code.jsonl"
+    coder = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell, rounds=2, report=report)
+    assert coder.attempt(Path("/t"), "b").passed
+    lines = report.read_text().splitlines()
+    assert len(lines) == 2 and all(json.loads(line)["result"] == "done" for line in lines)
+
+
+def test_the_developer_keeps_aider_transcripts_outside_the_worktree(tmp_path):
+    shell = FakeShell()
+    setup = Setup(Path("/r/main"), Path("/py"), Path("/aider"), MODELS, {}, 2, logs=tmp_path)
+    Developer(setup, Board(shell), FakeGraph(), shell).build(story())
+    (cmd,) = shell.ran("/aider", "--model")
+    history = cmd[cmd.index("--chat-history-file") + 1]
+    assert history == str(tmp_path / "31-gemini-gemini-flash-latest.md")
+
+
 def test_claude_reporting_an_error_fails_the_attempt():
     shell = FakeShell(claude_out=json.dumps({"is_error": True, "result": "max turns reached"}))
     attempt = ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell).attempt(Path("/t"), "m")
