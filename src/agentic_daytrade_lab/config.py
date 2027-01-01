@@ -156,6 +156,8 @@ class Settings(BaseSettings):
     premium_runs_per_day: int = Field(default=2, ge=0)
     premium_model: str = "sonnet"
     premium_max_turns: int = Field(default=30, ge=1, le=200)
+    # Rounds inside one premium run: a change that fails the checks gets their output once more.
+    premium_rounds: int = Field(default=2, ge=1, le=5)
 
     # Langfuse traces (#32), off unless both keys are set; needs the `langfuse` extra.
     langfuse_public_key: SecretStr | None = None
