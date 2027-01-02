@@ -49,6 +49,13 @@ def is_configured(provider: Provider, settings: Settings) -> bool:
     return True  # ollama: local, no key
 
 
+def model_id(provider: Provider, settings: Settings) -> str:
+    """The model a provider calls: the name its quota is counted under."""
+    if provider == "ollama":
+        return settings.ollama_model
+    return settings.gemini_lite_model if provider == "gemini-lite" else settings.gemini_model
+
+
 def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     # Imports stay local so a missing optional provider never breaks the others.
     if provider == "ollama":
@@ -64,9 +71,8 @@ def build_chat_model(provider: Provider, settings: Settings) -> BaseChatModel:
     # ignore it and the client warns on every call; that one warning is silenced. Without a
     # value, an alias such as gemini-flash-latest would get the client's default of 0.7.
     warnings.filterwarnings("ignore", message=".*uses fixed sampling defaults.*")
-    model = settings.gemini_lite_model if provider == "gemini-lite" else settings.gemini_model
     return ChatGoogleGenerativeAI(
-        model=model, google_api_key=settings.google_api_key, temperature=0
+        model=model_id(provider, settings), google_api_key=settings.google_api_key, temperature=0
     )
 
 
@@ -85,7 +91,10 @@ def build_tier(
         return build_chat_model(usable[0], settings)
     models = [build_chat_model(p, settings).with_config(callbacks=[LogFailure(p)]) for p in usable]
     if meter is not None:
-        return meter.tier(list(zip(usable, models, strict=True)))
+        keys: dict[str, str] = {
+            p: model_id(p, settings) for p in usable
+        }  # the daily-quota skip's names
+        return meter.tier(list(zip(usable, models, strict=True)), keys)
     primary, *fallbacks = models
     return primary.with_fallbacks(fallbacks)
 

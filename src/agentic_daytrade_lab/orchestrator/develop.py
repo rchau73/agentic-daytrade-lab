@@ -29,7 +29,7 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +47,14 @@ from agentic_daytrade_lab.orchestrator.board import (
     next_cards,
     run,
 )
-from agentic_daytrade_lab.orchestrator.budget import BudgetExceeded, budget_comment
+from agentic_daytrade_lab.orchestrator.budget import (
+    BudgetExceeded,
+    Clock,
+    Ledger,
+    budget_comment,
+    quota_skip_until,
+    utc_now,
+)
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
     DEFAULT_CLAUDE,
@@ -61,6 +68,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
 from agentic_daytrade_lab.orchestrator.nodes import RULES_DECIDED
 
 log = logging.getLogger(__name__)
+BRT = timezone(timedelta(hours=-3))
 
 # Added to a triage escalation on a story without the label: how the PM clears a false alarm.
 DECIDED_HINT = (
@@ -150,9 +158,13 @@ class Developer:
         graph: Any,
         shell: Shell = run,
         premium: Premium | None = None,
+        ledger: Ledger | None = None,
+        clock: Clock = utc_now,
     ) -> None:
         self.setup, self.board, self.graph, self.sh = setup, board, graph, shell
         self.premium = premium  # None: the premium step is off (the default)
+        # The daily-quota skips (the owner, 2027-01-02): None keeps none, as in the tests.
+        self.ledger, self.clock = ledger, clock
 
     def build(self, card: Card) -> Result:
         n = card.number
@@ -240,7 +252,12 @@ class Developer:
         """The passing attempt: the free models first, then the premium step; or the reason."""
         message = brief(card, body, steps)
         failed: list[Attempt] = []
+        skipped: list[str] = []
         for model in self.setup.models:
+            if self.ledger and (until := self.ledger.skipped_until(model, self.clock())):
+                log.info("#%d: %s skipped: daily quota until %s", card.number, model, until)
+                skipped.append(f"`{model}` (daily quota, until {brt(until)} BRT)")
+                continue
             log.info("#%d: %s is coding", card.number, model)
             coder = AiderCoder(
                 self.setup.aider,
@@ -254,13 +271,22 @@ class Developer:
             if attempt.passed:
                 return attempt
             failed.append(attempt)
-        reason = (
-            "No free model produced a change that passes the checks ("
-            + ", ".join(f"`{a.agent}` {a.rounds} round(s)" for a in failed)
-            + ")."
-            if failed
-            else "No free model is configured: the free models are Gemini's (`GOOGLE_API_KEY`)."
-        )
+            now = self.clock()
+            if self.ledger and (until := quota_skip_until(attempt.feedback, now)):
+                self.ledger.record_skip(model, until, now)
+                log.info("#%d: %s at its daily quota: skipped until %s", card.number, model, until)
+        if failed:
+            reason = (
+                "No free model produced a change that passes the checks ("
+                + ", ".join(f"`{a.agent}` {a.rounds} round(s)" for a in failed)
+                + ")."
+            )
+        elif skipped:
+            reason = "No free model ran: all are at their daily quota."
+        else:
+            reason = "No free model is configured: the free models are Gemini's (`GOOGLE_API_KEY`)."
+        if skipped:
+            reason += " Skipped: " + ", ".join(skipped) + "."
         if failed:
             reason += f"\n\nLast failure:\n```\n{failed[-1].feedback[-800:]}\n```"
         if self.premium is None:
@@ -354,6 +380,11 @@ def brief(card: Card, body: str, steps: list[str], checklist: bool = True) -> st
     )
 
 
+def brt(when: datetime) -> str:
+    """`05:00`: a time for the owner, in BRT (UTC-3)."""
+    return when.astimezone(BRT).strftime("%H:%M")
+
+
 def slug(title: str) -> str:
     words = re.sub(r"[^a-z0-9]+", "-", re.sub(r"^\[E\d+\]\s*", "", title).lower()).strip("-")
     return words[:40].rstrip("-") or "story"
@@ -445,7 +476,9 @@ def main(argv: list[str] | None = None) -> None:
     with sqlite3.connect(".adl/checkpoints.sqlite", check_same_thread=False) as conn:
         graph, meter, trace = open_graph(settings, conn)
         premium = premium_for(settings, meter.ledger, run, args.claude)
-        developer = Developer(setup_for(settings, args.aider), board, graph, run, premium)
+        developer = Developer(
+            setup_for(settings, args.aider), board, graph, run, premium, ledger=meter.ledger
+        )
         while True:
             for result in tick(board, developer, parallel, args.issue):
                 print(f"#{result.number} → {result.status}: {result.detail}")

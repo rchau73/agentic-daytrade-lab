@@ -27,7 +27,7 @@ from typing import Literal, Protocol
 
 from agentic_daytrade_lab.config import Settings
 from agentic_daytrade_lab.orchestrator.board import Shell
-from agentic_daytrade_lab.orchestrator.budget import Ledger, utc_day, utc_now
+from agentic_daytrade_lab.orchestrator.budget import Ledger, quota_note, utc_day, utc_now
 
 log = logging.getLogger(__name__)
 
@@ -269,13 +269,57 @@ def with_files_hint(message: str, existing: Sequence[str], new: Sequence[str]) -
 # runs through this launcher, which keeps the ``` fence whatever the chat files hold. The cost: a
 # file whose own lines start with ``` cannot be rewritten whole; its listing ends early, and the
 # checks fail on it, visibly. Aider's own code is unchanged; only its fence choice is.
-THREE_BACKTICKS = (
-    "import sys\n"
-    "from aider.coders.base_coder import Coder\n"
-    "Coder.choose_fence = lambda self: setattr(self, 'fence', ('```', '```'))\n"
-    "from aider.main import main\n"
-    "sys.exit(main(sys.argv[1:]))\n"
-)
+
+
+# Aider adds every file a message names to the chat, and `--yes-always` accepts: on #463 the brief
+# (the story, the plan and the checklist) named 9 files, `trading/constitution.py` and
+# `scripts/deploy.sh` among them, about 82k tokens a request, which spent Gemini's free quota and
+# distracted the model. Aider now starts with the files the story names (`story_files`) and adds
+# nothing for a mention; a file the model asks for comes in the next round (`requested_files`).
+NO_MENTIONS = "Coder.check_for_file_mentions = lambda self, content: None\n"
+
+
+def launcher(three_backticks: bool) -> str:
+    """The `-c` script Aider runs through: no files added for a mention, and for a small
+    local model the ``` fence (THREE_BACKTICKS)."""
+    fence = "Coder.choose_fence = lambda self: setattr(self, 'fence', ('```', '```'))\n"
+    return (
+        "import sys\n"
+        "from aider.coders.base_coder import Coder\n"
+        + NO_MENTIONS
+        + (fence if three_backticks else "")
+        + "from aider.main import main\n"
+        "sys.exit(main(sys.argv[1:]))\n"
+    )
+
+
+THREE_BACKTICKS = launcher(three_backticks=True)
+
+
+# The parts of the brief that are not the story: their file names are rules, not work.
+_NOT_WORK = re.compile(r"^\W*(?:what must not change|repository rules)", re.IGNORECASE)
+PACKAGE = "src/agentic_daytrade_lab/"
+
+
+def story_files(message: str, tree: Path) -> list[str]:
+    """The existing files the brief's story and plan name, in order, at most MAX_ADDED_FILES.
+
+    The compact checklist and the "What must not change" and "Repository rules" lines are left
+    out: the files they name are rules to follow, not files to change. A path written from the
+    package (`shadow/direction.py`) is found under `src/agentic_daytrade_lab/`.
+    """
+    text = message.split(AGENT_CHECKLIST)[0]
+    found: list[str] = []
+    for line in text.splitlines():
+        if _NOT_WORK.match(line):
+            continue
+        for name in _PATH.findall(line):
+            name = name.lstrip("./")
+            for path in (name, PACKAGE + name):
+                if (tree / path).is_file() and path not in found:
+                    found.append(path)
+                    break
+    return found[:MAX_ADDED_FILES]
 
 
 def aider_python(aider: Path) -> str:
@@ -320,7 +364,8 @@ class AiderCoder:
 
     def attempt(self, tree: Path, message: str) -> Attempt:
         start, tokens, feedback, prompt = self.clock(), 0, "", message
-        files: list[str] = []  # added to the chat after a reply that asked for them
+        # The story's files, then any the model asks for (owner-only ones read-only).
+        files: list[str] = story_files(message, tree)
         used = 0
         for used in range(1, self.rounds + 1):
             log.info("%s: round %d of %d", self.name, used, self.rounds)
@@ -331,9 +376,14 @@ class AiderCoder:
             except RuntimeError as err:  # Aider itself failed: a rate limit, a crash
                 feedback = str(err)[-FEEDBACK_CHARS:]
                 if rate_limited(feedback):
-                    feedback = f"{RATE_LIMITED}: {feedback}"
+                    feedback = f"{RATE_LIMITED} ({quota_note(feedback)}): {feedback}"
                 break
             tokens += aider_tokens(output)
+            if rate_limited(output) and (note := quota_note(output)):
+                # The day's quota is spent: further rounds cannot reach the model (#463: rounds
+                # 2 and 3 re-ran the checks on round 1's change, unchanged).
+                feedback = f"{RATE_LIMITED} ({note}): the provider's quota"
+                break
             if not changed_files(self.sh, tree):  # a refusal or a rate limit writes nothing
                 if rate_limited(output):
                     feedback = f"{RATE_LIMITED}: the provider's quota, no file changed"
@@ -360,12 +410,19 @@ class AiderCoder:
         reset(self.sh, tree)
         return Attempt(self.name, "free", False, used, tokens, self.clock() - start, feedback)
 
+    def start(self) -> list[str]:
+        """Aider through `launcher` in its own interpreter. Without one (not a uv or pip script),
+        plain Aider, with a warning: mentions then add files again. The ``` fence needs it."""
+        try:
+            return [aider_python(self.aider), "-c", launcher(self.three_backticks)]
+        except (OSError, RuntimeError) as err:
+            if self.three_backticks:
+                raise
+            log.warning("%s: no launcher (%s); Aider adds files a message names", self.name, err)
+            return [str(self.aider)]
+
     def command(self, message: str, files: Sequence[str] = ()) -> list[str]:
-        start = (
-            [aider_python(self.aider), "-c", THREE_BACKTICKS]
-            if self.three_backticks
-            else [str(self.aider)]
-        )
+        start = self.start()
         return [
             *start,
             "--model",
