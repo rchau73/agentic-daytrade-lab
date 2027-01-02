@@ -200,6 +200,13 @@ class DefendedSettings(BaseModel):
     sweep_max_minutes: int = Field(default=24 * 60, ge=1)
     """A sweep trade still open this long exits at the close (no clock time stop before)."""
 
+    # --- the sigma 2 touch (#463, `shadow/direction.py`, tier 3) ---------------------------------
+    sigma2_touch_widths: float = Field(default=1.0, gt=0)
+    """The 5-minute candle's low (high) may be this many range widths above -2 sigma (below +2
+    sigma); a low below -2 sigma counts."""
+    sigma2_wall_widths: float = Field(default=2.0, gt=0)
+    """The put (call) range may be this many range widths from -2 sigma (+2 sigma)."""
+
     @model_validator(mode="after")
     def _in_order(self) -> "DefendedSettings":
         if not self.breakeven_r <= self.partial_r:
