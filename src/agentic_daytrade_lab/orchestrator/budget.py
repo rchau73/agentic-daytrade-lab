@@ -5,7 +5,10 @@ the tiers (`llm.build_models(..., meter=...)`) and, around each call:
 - before it: a run at its budget, or a day at its budget, stops with `BudgetExceeded` and the
   call is never made; a provider at its own daily quota raises `QuotaExhausted`, which the
   tier's fallbacks catch, so the next provider answers (ADR 0004: Ollama, local, has no quota);
-- after it: the reply's tokens are written to the ledger.
+- after it: the reply's tokens are written to the ledger;
+- when the provider refuses for its **daily** quota (Google's free tier: requests per day per
+  model), the model is skipped until the quota resets, by every run and every tier, Aider's
+  included (`quota_skip_until`, the `adl_quota_skips` table; the owner, 2027-01-02).
 
 A run is the LangGraph thread (`dev-31-…`, `issue-31`): its id reaches the model call through
 the config LangGraph passes to every node. Days are UTC dates.
@@ -15,12 +18,14 @@ survives restarts like the runs themselves.
 """
 
 import logging
+import re
 import sqlite3
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
@@ -66,6 +71,65 @@ class QuotaExhausted(Exception):
     """A provider reached its daily quota: the tier's next provider answers instead."""
 
 
+# --- a provider's daily quota (the owner, 2027-01-02) --------------------------------------------
+
+# Google's words for a daily cap: the quota id `GenerateRequestsPerDayPerProjectPerModel-FreeTier`
+# and "requests per day limit exceeded"; Aider's feedback keeps `DAILY_QUOTA` (`quota_note`).
+DAILY_QUOTA = "daily quota"
+_DAILY = re.compile(r"PerDay|per day|daily quota", re.IGNORECASE)
+# How long the provider says to wait: `'retryDelay': '15154s'` or "retry in 4h12m34.4s".
+_RETRY_DELAY = re.compile(r"retryDelay['\"]?\s*:\s*['\"](\d+(?:\.\d+)?)s")
+_RETRY_IN = re.compile(r"retry in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", re.IGNORECASE)
+_RETRY_S = re.compile(r"retry in (\d+) s\b")
+GOOGLE_RESET = ZoneInfo("America/Los_Angeles")  # Google's free quotas reset at midnight Pacific
+
+
+def daily_quota(text: str) -> bool:
+    """True when a provider's error says its daily quota is spent (not a per-minute limit)."""
+    return bool(_DAILY.search(text))
+
+
+def retry_after(text: str) -> timedelta | None:
+    """The wait the provider names, or None when it names none."""
+    if m := _RETRY_DELAY.search(text):
+        return timedelta(seconds=float(m.group(1)))
+    if m := _RETRY_S.search(text):
+        return timedelta(seconds=int(m.group(1)))
+    for m in _RETRY_IN.finditer(text):
+        h, mins, secs = m.groups()
+        if h or mins or secs:
+            return timedelta(hours=int(h or 0), minutes=int(mins or 0), seconds=float(secs or 0))
+    return None
+
+
+def quota_skip_until(text: str, now: datetime) -> datetime | None:
+    """Until when to skip a model after this error: None unless it is a daily quota.
+
+    The provider's own wait when it names one, else Google's reset (midnight Pacific). Pure.
+    """
+    if not daily_quota(text):
+        return None
+    if wait := retry_after(text):
+        return now + wait
+    local = now.astimezone(GOOGLE_RESET)
+    midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time())
+    return midnight.replace(tzinfo=GOOGLE_RESET).astimezone(UTC)
+
+
+def quota_note(text: str) -> str:
+    """`daily quota, retry in 15154 s` for Aider's feedback, so the caller can skip the model."""
+    if not daily_quota(text):
+        return ""
+    wait = retry_after(text)
+    return DAILY_QUOTA + (f", retry in {round(wait.total_seconds())} s" if wait else "")
+
+
+def quota_key(model: str) -> str:
+    """One name per model for both paths: `gemini/gemini-flash-latest` (Aider) and
+    `gemini-flash-latest` (the planner) share Google's quota."""
+    return model.split("/", 1)[-1]
+
+
 class Ledger:
     """Tokens spent, one row per model call, in the checkpoint database.
 
@@ -90,6 +154,29 @@ class Ledger:
                 "CREATE TABLE IF NOT EXISTS adl_premium_runs ("
                 " at TEXT NOT NULL, day TEXT NOT NULL, run_id TEXT NOT NULL)"
             )
+            # A model at its daily quota, skipped until `until` (ISO, UTC).
+            self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS adl_quota_skips ("
+                " at TEXT NOT NULL, model TEXT NOT NULL, until TEXT NOT NULL)"
+            )
+
+    def record_skip(self, model: str, until: datetime, when: datetime) -> None:
+        with self.lock, self.conn:
+            self.conn.execute(
+                "INSERT INTO adl_quota_skips VALUES (?, ?, ?)",
+                (when.isoformat(), quota_key(model), until.astimezone(UTC).isoformat()),
+            )
+
+    def skipped_until(self, model: str, now: datetime) -> datetime | None:
+        """When the model's daily quota resets, if it is skipped at `now`."""
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT MAX(until) FROM adl_quota_skips WHERE model = ?", (quota_key(model),)
+            ).fetchone()
+        if not row or row[0] is None:
+            return None
+        until = datetime.fromisoformat(str(row[0]))
+        return until if until > now else None
 
     def record(self, run_id: str, provider: str, tokens: int, when: datetime) -> None:
         with self.lock, self.conn:
@@ -223,12 +310,32 @@ class Meter:
 
     # --- the wrappers -------------------------------------------------------------------------
 
-    def provider(self, name: str, model: ChatRunnable) -> ChatRunnable:
-        """One provider of a tier: skipped at its quota, its tokens recorded after each reply."""
+    def check_skip(self, key: str) -> None:
+        """Raise `QuotaExhausted` while the model is skipped for its provider's daily quota."""
+        if until := self.ledger.skipped_until(key, self.clock()):
+            log.warning("%s: daily quota reached, skipped until %s", key, until.isoformat())
+            raise QuotaExhausted(f"{key} reached its daily quota: skipped until {until:%H:%M} UTC")
+
+    def provider(self, name: str, model: ChatRunnable, key: str | None = None) -> ChatRunnable:
+        """One provider of a tier: skipped at its quota, its tokens recorded after each reply.
+
+        `key` names the model for the daily-quota skip (`quota_key`); the provider's name when
+        None. An error that says the daily quota is spent records the skip, then goes on to the
+        tier's next provider as any error does.
+        """
+        key = key or name
 
         def call(messages: Any, config: RunnableConfig) -> BaseMessage:
             self.check_provider(name)
-            reply = model.invoke(messages, config)
+            self.check_skip(key)
+            try:
+                reply = model.invoke(messages, config)
+            except Exception as err:
+                now = self.clock()
+                if until := quota_skip_until(str(err), now):
+                    self.ledger.record_skip(key, until, now)
+                    log.warning("%s: daily quota reached, skipped until %s", key, until)
+                raise
             usage = getattr(reply, "usage_metadata", None) or {}
             self.ledger.record(
                 run_id_of(config), name, int(usage.get("total_tokens", 0)), self.clock()
@@ -237,9 +344,17 @@ class Meter:
 
         return RunnableLambda(call, name=f"metered-{name}")
 
-    def tier(self, providers: Sequence[tuple[str, ChatRunnable]]) -> ChatRunnable:
-        """A tier: the run's budget checked once, then the providers in order as fallbacks."""
-        metered = [self.provider(name, model) for name, model in providers]
+    def tier(
+        self,
+        providers: Sequence[tuple[str, ChatRunnable]],
+        keys: Mapping[str, str] | None = None,
+    ) -> ChatRunnable:
+        """A tier: the run's budget checked once, then the providers in order as fallbacks.
+
+        `keys`: each provider's model, for the daily-quota skip (`quota_key`).
+        """
+        keys = keys or {}
+        metered = [self.provider(name, model, keys.get(name)) for name, model in providers]
         primary, *fallbacks = metered
         chain: ChatRunnable = primary.with_fallbacks(fallbacks) if fallbacks else primary
 

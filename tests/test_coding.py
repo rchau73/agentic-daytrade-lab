@@ -40,6 +40,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     CLAUDE_SHELL,
     FORMAT_HINT,
     FRONTEND_CHECK,
+    NO_MENTIONS,
     SCHEMA_CHECK,
     TEST_TIMEOUT_S,
     THREE_BACKTICKS,
@@ -52,6 +53,7 @@ from agentic_daytrade_lab.orchestrator.coding import (
     asks_for_files,
     changed_files,
     claude_report,
+    launcher,
     premium_for,
     rate_limited,
     requested_files,
@@ -995,7 +997,9 @@ def test_ollama_runs_aider_with_the_three_backtick_fence(tmp_path):
     assert cmd[:3] == ["/opt/aider/bin/python", "-c", THREE_BACKTICKS]
     assert cmd[cmd.index("--model") + 1].startswith("ollama_chat/")
     gemini = coder_for("aider-gemini-lite", settings(), shell, aider, Path("/c"))
-    assert gemini.command("b")[0] == str(aider)  # Gemini reads Aider's fences: unchanged
+    # Gemini reads Aider's fences: its launcher only stops files being added for a mention.
+    assert gemini.command("b")[:3] == ["/opt/aider/bin/python", "-c", launcher(False)]
+    assert "choose_fence" not in launcher(False) and NO_MENTIONS in launcher(False)
 
 
 def test_the_launcher_forces_the_fence_and_needs_a_plain_interpreter(tmp_path):
