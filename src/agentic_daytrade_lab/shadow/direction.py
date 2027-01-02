@@ -250,14 +250,13 @@ def sigma2_touch(
     k = -2 if side == "buy" else 2
     level = sigma.levels[k]
     name = sigma_name(k).replace("-", "\u2212")
-    # Widths from the level to the candle's low (high): negative once it went through the level.
-    through = candle.low - level if side == "buy" else level - candle.high
-    width = wall.high - wall.low
-    touch = through / width
-    edge = "low" if side == "buy" else "high"
     found = sigma_distance({k: level}, wall.low, wall.high, decision.snapshot.close)
     if found is None:  # a range with no width: there is no distance to state
         return ShadowDecision(SIGMA2_TOUCH, at, None, f"{wall.name} has no usable range")
+    # Widths from the level to the candle's low (high): negative once it went through the level.
+    through = candle.low - level if side == "buy" else level - candle.high
+    touch = through / (wall.high - wall.low)  # found is not None: the range has a width
+    edge = "low" if side == "buy" else "high"
     seen = f"{edge} {max(touch, 0.0):.2f} widths from {name}, range {found.widths:.2f} widths"
     if touch > settings.sigma2_touch_widths:
         return ShadowDecision(

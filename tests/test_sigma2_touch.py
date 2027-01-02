@@ -114,3 +114,10 @@ def test_the_two_settings_default_to_the_decision_and_must_be_positive() -> None
         DefendedSettings(sigma2_touch_widths=0)
     with pytest.raises(ValueError):
         DefendedSettings(sigma2_wall_widths=-1)
+
+
+def test_a_range_with_no_width_stands_aside_without_dividing_by_zero() -> None:
+    flat = SelectedWall("put", 2, 47_451.5, 47_451.5, 47_451.5)
+    out = dr.sigma2_touch(decision(flat), candle(47_382.0, 47_520.0), SIGMA, SETTINGS)
+    assert out.side is None
+    assert "no usable range" in out.reason
