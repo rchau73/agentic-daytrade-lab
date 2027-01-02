@@ -16,6 +16,7 @@ Two checks, each rule-based before any model is asked:
 
 1. **Policy gate** (`orchestrator/policy.py`, before planning): a conflict whose two sides set a trading or risk parameter (names matching stop, delta, DTE, margin, limit, threshold, multiple, size, risk…) to different values goes to a person.
    No model is called. The triage's `needs_human` (a model's opinion on an issue) also routes here.
+   Except on a story the owner already decided (label `rules-decided` and a cited decision file, 2027-01-02): there the triage's opinion is logged, not obeyed, because the plan review below still checks every value against the story. A parameter conflict always stops.
 2. **Plan review** (`orchestrator/review.py` and the `review` node, after planning):
    - rules first: a step that defers to people ("discuss", "decide whether", "consult") escalates; a step that deploys or releases, or a plan with no test step, is sent back with the reason;
    - then a reviewer model (the light tier) approves, rejects with problems (fed back to the planner), or flags a decision only a person can make.

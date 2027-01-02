@@ -14,6 +14,7 @@ from tests.conftest import (
 )
 
 NO_TEST_PLAN = '{"steps": ["guard on MarkLive"], "confidence": 0.9}'
+DECISION = "Decision: docs/product/decisions/2026-12-17-wall-ranges.md"
 DEFERRING_PLAN = '{"steps": ["discuss with the team", "add a test"], "confidence": 0.8}'
 
 
@@ -156,7 +157,7 @@ def test_a_rules_decided_story_implements_the_decided_value(make_graph):
         '{"steps": ["Add a setting WALL_HALF_WIDTH_PCT, default 0.0125, for the wall ranges",'
         ' "add a test"], "confidence": 0.9}'
     )
-    decided = event(body="half-width = 1.25 % (the owner's starting rule)")
+    decided = event(body="half-width = 1.25 % (the owner's starting rule). " + DECISION)
     decided["labels"] = ["story", "rules-decided"]
     graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(plan_11))
     assert graph.invoke({"event": decided}, thread("dec"))["outcome"] == "planned"
@@ -164,3 +165,47 @@ def test_a_rules_decided_story_implements_the_decided_value(make_graph):
     undecided = event(body="half-width = 1.25 % (the owner's starting rule)")
     graph = make_graph(fake(TRIAGE_BUG, APPROVE), fake(plan_11))
     assert "__interrupt__" in graph.invoke({"event": undecided}, thread("undec"))
+
+
+# --- the gate on a decided story (#460: a shadow the owner decided, stopped by triage) ----
+
+
+def decided_event(body: str = "A shadow, no orders. " + DECISION):
+    e = event(body=body)
+    e["labels"] = ["story", "rules-decided"]
+    return e
+
+
+def test_a_decided_story_passes_the_triage_flag_and_is_planned(make_graph):
+    graph = make_graph(fake(TRIAGE_ASK, APPROVE), fake(GOOD_PLAN))
+    result = graph.invoke({"event": decided_event()}, thread("dec-gate"))
+    assert result["outcome"] == "planned"
+    assert any("triage flag cleared by rules-decided" in line for line in result["log"])
+
+
+def test_the_label_without_a_cited_decision_still_stops(make_graph):
+    graph = make_graph(fake(TRIAGE_ASK), fake("not called"))
+    paused = graph.invoke({"event": decided_event("A shadow, no orders.")}, thread("no-file"))
+    assert paused["__interrupt__"][0].value["reason"] == "policy decision: widen stop"
+
+
+def test_a_decided_story_still_stops_on_an_undecided_value(make_graph):
+    plan = '{"steps": ["Change the stop-loss to 3 %", "add a test"], "confidence": 0.9}'
+    graph = make_graph(fake(TRIAGE_ASK), fake(plan))
+    paused = graph.invoke({"event": decided_event()}, thread("dec-value"))
+    assert "rule change" in paused["__interrupt__"][0].value["reason"]
+
+
+def test_a_decided_story_still_stops_when_the_reviewer_asks_for_a_person(make_graph):
+    ask = '{"approved": false, "needs_human": true, "problems": ["picks a new limit"]}'
+    graph = make_graph(fake(TRIAGE_ASK, ask), fake(GOOD_PLAN))
+    paused = graph.invoke({"event": decided_event()}, thread("dec-review"))
+    assert paused["__interrupt__"][0].value["reason"] == "reviewer: picks a new limit"
+
+
+def test_a_parameter_conflict_stops_even_on_a_decided_story(make_graph):
+    e = event("merge_conflict", CONFLICT + "\n" + DECISION)
+    e["labels"] = ["rules-decided"]
+    graph = make_graph(fake("not called"), fake("not called"))
+    paused = graph.invoke({"event": e}, thread("dec-conflict"))
+    assert paused["__interrupt__"][0].value["reason"].startswith("trading parameters differ")

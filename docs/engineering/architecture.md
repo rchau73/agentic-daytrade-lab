@@ -153,7 +153,7 @@ Every store write is atomic (`data/atomic.py`: a temporary file, then `os.replac
 
 For a coding agent this means: **any change under `src/agentic_daytrade_lab/trading/` or `docs/product/` needs the owner's merged decision.**
 `orchestrator/develop.py` enforces it: a change to a `PROTECTED` path opens the pull request and sends the card to **Blocked** for the owner.
-`PROTECTED` covers `trading/`, all of `docs/product/`, the agents' sandbox (`orchestrator/coding.py`, `develop.py`, `policy.py`), the testnet guard (`execution/client.py`), `.github/`, `pyproject.toml`, `AGENTS.md`, `docs/engineering/` and `.claude/`: an agent never loosens its own rules or CI in its own PR.
+`PROTECTED` covers `trading/`, all of `docs/product/`, the agents' sandbox and gates (`orchestrator/coding.py`, `develop.py`, `policy.py`, `nodes.py`, `review.py`), the testnet guard (`execution/client.py`), `.github/`, `pyproject.toml`, `AGENTS.md`, `docs/engineering/` and `.claude/`: an agent never loosens its own rules or CI in its own PR.
 The same paths are in `.github/CODEOWNERS`; `main` requires a pull request and the checks `check`, `ml`, `frontend` and `image`.
 
 A choice the PRD does not cover goes back to the owner as a question on the issue, never into the code (docs/process.md).

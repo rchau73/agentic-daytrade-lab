@@ -204,6 +204,21 @@ def test_an_escalation_becomes_a_question_and_the_card_is_blocked():
     assert not shell.ran("git", "worktree", "add")  # no code written
 
 
+def test_a_triage_escalation_says_how_the_pm_clears_a_false_alarm():
+    reason = "policy decision: a shadow"
+    paused = {"__interrupt__": [type("I", (), {"value": {"reason": reason}})()]}
+    result = developer(FakeShell(), paused).build(card(21))
+    assert result.status == "Blocked"
+    assert "`rules-decided`" in result.detail  # #460 stopped here on 2027-01-01
+    assert "docs/product/decisions/" in result.detail
+
+
+def test_other_escalations_carry_no_hint():
+    paused = {"__interrupt__": [type("I", (), {"value": {"reason": "tier 2 rule change"}})()]}
+    result = developer(FakeShell(), paused).build(card(21))
+    assert "rules-decided" not in result.detail
+
+
 def test_a_change_to_owner_only_files_goes_to_the_owner():
     shell = FakeShell(changed="src/agentic_daytrade_lab/trading/constitution.py\ntests/t.py\n")
     result = developer(shell).build(card(20))
