@@ -74,7 +74,7 @@ test("Scenario: resize a chart", async ({ page }) => {
 
   // When the owner drags the 5 min chart's corner (narrower and taller)
   await drag(page, page.getByTestId("resize-chart5m"), -140, 170);
-  expect(await place(page, "chart5m")).toMatchObject({ x: 0, y: 0, w: 8, h: 33 });
+  expect(await place(page, "chart5m")).toMatchObject({ x: 0, y: 0, w: 7, h: 33 });
 
   // Then the chart redraws at the new size and keeps its levels and markers
   await expect.poll(async () => (await drawn(page, "5m"))!.size.height).toBeGreaterThan(before.size.height + 100); // 6 rows taller
@@ -89,12 +89,12 @@ test("Scenario: resize a chart", async ({ page }) => {
   expect(moved.y).toBeLessThan(after.size.height);
   expect(moved.x).toBeLessThan(after.size.width);
   // nothing was in its way: the others stay (a gap is allowed)
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0 });
+  expect(await place(page, "chart30s")).toMatchObject({ x: 9, y: 0 });
   // wider again, over the 30 s chart: that one goes down under it, the Flow card under that
   // (its corner is under the fold now: the keyboard, three columns)
   await page.getByTestId("resize-chart5m").focus();
   for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
-  expect((await place(page, "chart5m")).w).toBe(11);
+  expect((await place(page, "chart5m")).w).toBe(10);
   expect((await place(page, "chart30s")).y).toBe(33);
   expect((await place(page, "flow")).y).toBe(33 + 17);
 });
@@ -117,10 +117,10 @@ test("Scenario: the layout is remembered", async ({ page }) => {
 
   // "Reset layout" restores the default
   await page.getByRole("button", { name: "Reset layout" }).click();
-  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0, w: 4 }); // #390: 4 columns
+  expect(await place(page, "dom")).toMatchObject({ x: 16, y: 0, w: 4 }); // #390: 4 columns
   expect(await place(page, "chart5m")).toMatchObject({ x: 0, y: 0 });
   await page.reload();
-  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0 });
+  expect(await place(page, "dom")).toMatchObject({ x: 16, y: 0 });
 });
 
 test("keyboard: the arrow keys move and resize a panel, one cell a press, announced", async ({ page }) => {
@@ -131,9 +131,9 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   await resize.focus();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");
-  // (#390: the 30 s chart is 7 columns by default, the DOM beside it 4)
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 6, h: 18 });
-  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart resized: column 11, row 1, 6 columns by 18 rows.");
+  // (#390: the 30 s chart is 7 columns by default, the DOM beside it 4; from column 10 since 2027-01-01)
+  expect(await place(page, "chart30s")).toMatchObject({ x: 9, y: 0, w: 6, h: 18 });
+  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart resized: column 10, row 1, 6 columns by 18 rows.");
   await expect.poll(async () => (await drawn(page, "30s"))!.size.width).toBeLessThan(before.size.width - 20);
   // the Flow card under it moved down a row; the DOM beside it did not
   expect((await place(page, "flow")).y).toBe(18);
@@ -145,13 +145,13 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowRight");
-  expect(await place(page, "chart30s")).toMatchObject({ x: 11, y: 2, w: 6, h: 18 });
-  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart moved: column 12, row 3, 6 columns by 18 rows.");
+  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 2, w: 6, h: 18 });
+  await expect(page.getByTestId("layout-status")).toHaveText("30 s chart moved: column 11, row 3, 6 columns by 18 rows.");
   await expect(move).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0 });
+  expect(await place(page, "chart30s")).toMatchObject({ x: 9, y: 0 });
 
   // saved like a drag, and kept while another page shows (#154: the Overview stays mounted)
   await page.evaluate(() => Object.assign(window.__adlCharts!["30s"]!, { kept: true }));
@@ -163,7 +163,7 @@ test("keyboard: the arrow keys move and resize a panel, one cell a press, announ
   expect(await place(page, "chart30s")).toMatchObject({ w: 6, h: 18 });
   expect(await page.evaluate(() => (window.__adlCharts!["30s"] as unknown as { kept?: boolean }).kept)).toBe(true);
   await page.reload();
-  expect(await place(page, "chart30s")).toMatchObject({ x: 10, y: 0, w: 6, h: 18 });
+  expect(await place(page, "chart30s")).toMatchObject({ x: 9, y: 0, w: 6, h: 18 });
 });
 
 test("a bad saved layout falls back to the default", async ({ page }) => {
@@ -171,7 +171,7 @@ test("a bad saved layout falls back to the default", async ({ page }) => {
     window.localStorage.setItem("adl.monitor.layout.v1", JSON.stringify({ version: 2, layouts: { "3xl": [{ id: "dom" }] } })),
   );
   await open(page);
-  expect(await place(page, "dom")).toMatchObject({ x: 17, y: 0, w: 4, h: 27 });
+  expect(await place(page, "dom")).toMatchObject({ x: 16, y: 0, w: 4, h: 27 });
 });
 
 test("a layout saved before the Cockpit opens the Cockpit (#347), and the page works", async ({ page }) => {
@@ -199,13 +199,14 @@ test("a layout saved before the Cockpit opens the Cockpit (#347), and the page w
     ),
   );
   await open(page);
-  expect(await place(page, "chart5m")).toEqual({ x: 0, y: 0, w: 10, h: 27 });
+  // 2027-01-01 (owner): the tapes 4 columns, for the time with its hour; the 5 min chart gave it
+  expect(await place(page, "chart5m")).toEqual({ x: 0, y: 0, w: 9, h: 27 });
   // #390 (owner, 2026-12-28): the DOM 4 columns, the 30 s chart beside it giving the width
-  expect(await place(page, "chart30s")).toEqual({ x: 10, y: 0, w: 7, h: 17 });
-  expect(await place(page, "flow")).toEqual({ x: 10, y: 17, w: 7, h: 10 });
-  expect(await place(page, "dom")).toEqual({ x: 17, y: 0, w: 4, h: 27 });
-  expect(await place(page, "big")).toEqual({ x: 21, y: 0, w: 3, h: 12 });
-  expect(await place(page, "small")).toEqual({ x: 21, y: 12, w: 3, h: 15 });
+  expect(await place(page, "chart30s")).toEqual({ x: 9, y: 0, w: 7, h: 17 });
+  expect(await place(page, "flow")).toEqual({ x: 9, y: 17, w: 7, h: 10 });
+  expect(await place(page, "dom")).toEqual({ x: 16, y: 0, w: 4, h: 27 });
+  expect(await place(page, "big")).toEqual({ x: 20, y: 0, w: 4, h: 12 });
+  expect(await place(page, "small")).toEqual({ x: 20, y: 12, w: 4, h: 15 });
   await expect(page.getByTestId("flow-card")).toBeVisible();
   await expect(page.getByTestId("ladder-row").first()).toBeVisible();
 });

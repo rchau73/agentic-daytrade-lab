@@ -282,11 +282,11 @@ test("Scenario: the charts start near the top", async ({ page }) => {
   expect(dom.x).toBeGreaterThan(thirty.x + thirty.width - 1);
   expect(big.x).toBeGreaterThan(dom.x + dom.width - 1);
   for (const box of [dom, big, small]) expect(box.y).toBeLessThan(1000);
-  // the design's ~212 px tapes as the nearest whole columns of the panel grid (3 of 24 from
-  // 1600 px: about 189 px), and #390 (owner, 2026-12-28) the DOM 4 (about 256 px), default
+  // the tapes 4 of 24 columns from 1600 px (about 256 px; 2027-01-01, the owner: room for the
+  // time with its hour), and #390 (owner, 2026-12-28) the DOM 4 (about 256 px), default
   // sizes the owner can change (#156)
-  expect(big.width).toBeGreaterThan(170);
-  expect(big.width).toBeLessThan(230);
+  expect(big.width).toBeGreaterThan(230);
+  expect(big.width).toBeLessThan(280);
   expect(dom.width).toBeGreaterThan(230);
   expect(dom.width).toBeLessThan(280);
   // the Flow card under the 30 s chart

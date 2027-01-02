@@ -32,7 +32,7 @@ No Cockpit cada T&T ocupa o seu painel: arraste o painel para baixo para ver mai
 
 ### T&T · big players {#big-players}
 
-Ordens a partir do seu mínimo: 1, 2, 5, 10 ou 20 BTC, escolhido no cabeçalho.
+Ordens a partir do seu mínimo: 0,5, 1, 2, 5, 10 ou 20 BTC, escolhido no cabeçalho. Num dia muito calmo, 0,5 BTC mostra as maiores ordens que existem.
 A cor do tamanho: laranja ≥ 10, roxo ≥ 20, azul ≥ 50, amarelo ≥ 100 BTC. Abaixo de 10 BTC, branco.
 Os block trades aparecem só neste T&T, e não entram em nenhum número de agressão.
 

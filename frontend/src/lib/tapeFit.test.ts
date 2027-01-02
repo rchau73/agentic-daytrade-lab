@@ -56,12 +56,12 @@ describe("the rows from the box's height", () => {
 describe("the columns' minimums", () => {
   it("are measured from the text with the cells' padding, rounded up", () => {
     const mins = tapeMins(mono);
-    expect(mins.min.time).toBe(Math.ceil(7 * 7 + TAPE_SAMPLES.time.pad));
+    expect(mins.min.time).toBe(Math.ceil(10 * 7 + TAPE_SAMPLES.time.pad));
     expect(mins.min.price).toBe(Math.ceil(8 * 7 + TAPE_SAMPLES.price.pad));
     expect(mins.min.btc).toBe(Math.ceil(6 * 7 * 1.1 + TAPE_SAMPLES.btc.pad));
-    // the time cut short: "31:07", then "31:"
-    expect(mins.timeSeconds).toBe(Math.ceil(5 * 7 + TAPE_SAMPLES.time.pad));
-    expect(mins.timeMinutes).toBe(Math.ceil(2 * 7 + TAPE_SAMPLES.time.pad));
+    // the time cut short: "23:31:07", then "23:31"
+    expect(mins.timeSeconds).toBe(Math.ceil(8 * 7 + TAPE_SAMPLES.time.pad));
+    expect(mins.timeMinutes).toBe(Math.ceil(5 * 7 + TAPE_SAMPLES.time.pad));
     // the glyphs, measured too: their columns at least the glyph and 4 px, 16 and 20 usually
     expect(mins.sideGlyph).toBe(7);
     expect(mins.laneGlyph).toBe(7);
@@ -95,19 +95,26 @@ describe("a tape's layout", () => {
   });
 
   it("then a smaller text, in half pixels down to 10 px, the full time and the numbers whole", () => {
-    // the Cockpit's default narrow tape with the Shadow lane on: about 170 px
-    const layout = fitTape(columns, 170);
+    // a narrow tape with the Shadow lane on: 180 px (the hour since 2027-01-01 takes about 20 px)
+    const layout = fitTape(columns, 180);
     expect(layout.fontPx).toBeLessThan(12);
     expect(layout.fontPx).toBeGreaterThanOrEqual(10);
     expect(layout.fontPx * 2).toBe(Math.round(layout.fontPx * 2));
     expect(layout.time).toBe("full");
-    expect(sum(layout.px)).toBeCloseTo(170);
+    expect(sum(layout.px)).toBeCloseTo(180);
     columns.forEach((c, i) => {
       if (c === "time" || c === "price" || c === "btc") expect(layout.px[i]).toBeGreaterThanOrEqual(layout.mins.min[c] - 1e-9);
     });
     // the largest size that fits: half a pixel more would not
     const larger = minsAt(DEFAULT_MINS, layout.fontPx + 0.5);
-    expect(larger.laneGlyph + larger.sideGlyph + larger.min.time + larger.min.price + larger.min.btc).toBeGreaterThan(170);
+    expect(larger.laneGlyph + larger.sideGlyph + larger.min.time + larger.min.price + larger.min.btc).toBeGreaterThan(180);
+  });
+
+  it("on the Cockpit's default narrow tape (about 170 px) keeps the hour and drops only the tenths", () => {
+    const layout = fitTape(columns, 170);
+    expect(layout.fontPx).toBe(10);
+    expect(layout.time).toBe("seconds");
+    expect(cutTime("23:31:07.4", layout.time)).toBe("23:31:07");
   });
 
   it("at 10 px and narrower still: the time cut short, by whole parts", () => {
@@ -169,11 +176,11 @@ describe("the columns' widths", () => {
     const columns = tapeColumns(true);
     const total = sum(columns.map((c) => mins.min[c]));
     // the side gives 4 of its 6 px of margin
-    expect(tapeWidths(columns, total - 4, mins)).toEqual([20, 12, 49, 57, 53]);
+    expect(tapeWidths(columns, total - 4, mins)).toEqual([20, 12, 69, 57, 53]);
     // the side at its glyph, the lane giving 3 px
-    expect(tapeWidths(columns, total - 6 - 3, mins)).toEqual([17, 10, 49, 57, 53]);
+    expect(tapeWidths(columns, total - 6 - 3, mins)).toEqual([17, 10, 69, 57, 53]);
     // both glyphs at their narrowest, the time giving 5 px of its tenths
-    expect(tapeWidths(columns, total - 6 - 8 - 5, mins)).toEqual([12, 10, 44, 57, 53]);
+    expect(tapeWidths(columns, total - 6 - 8 - 5, mins)).toEqual([12, 10, 64, 57, 53]);
     // the tenths gone, the seconds giving 2 px
     const tenths = mins.min.time - mins.timeSeconds;
     expect(tapeWidths(columns, total - 6 - 8 - tenths - 2, mins)).toEqual([12, 10, mins.timeSeconds - 2, 57, 53]);
@@ -192,18 +199,18 @@ describe("the columns' widths", () => {
     expect(sum(tapeWidths(tapeColumns(false), 0))).toBe(0);
   });
 
-  it("cut the time by whole parts, never mid-digit: mm:ss.s, then mm:ss, then mm", () => {
+  it("cut the time by whole parts, never mid-digit: hh:mm:ss.s, then hh:mm:ss, then hh:mm", () => {
     const mins = DEFAULT_MINS;
     expect(timeText(mins.min.time, mins)).toBe("full");
     expect(timeText(mins.min.time - 1, mins)).toBe("seconds");
     expect(timeText(mins.timeSeconds, mins)).toBe("seconds");
     expect(timeText(mins.timeSeconds - 1, mins)).toBe("minutes");
     expect(timeText(0, mins)).toBe("minutes");
-    expect(cutTime("31:07.4", "full")).toBe("31:07.4");
-    expect(cutTime("31:07.4", "seconds")).toBe("31:07");
-    expect(cutTime("31:07.4", "minutes")).toBe("31");
-    expect(timeHeader("seconds")).toBe("mm:ss");
-    expect(timeHeader("minutes")).toBe("mm");
+    expect(cutTime("23:31:07.4", "full")).toBe("23:31:07.4");
+    expect(cutTime("23:31:07.4", "seconds")).toBe("23:31:07");
+    expect(cutTime("23:31:07.4", "minutes")).toBe("23:31");
+    expect(timeHeader("seconds")).toBe("hh:mm:ss");
+    expect(timeHeader("minutes")).toBe("hh:mm");
   });
 
   it("are drawn as percentages of their sum", () => {
