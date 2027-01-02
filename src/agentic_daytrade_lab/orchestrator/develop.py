@@ -58,8 +58,16 @@ from agentic_daytrade_lab.orchestrator.coding import (
     changed_files,
     premium_for,
 )
+from agentic_daytrade_lab.orchestrator.nodes import RULES_DECIDED
 
 log = logging.getLogger(__name__)
+
+# Added to a triage escalation on a story without the label: how the PM clears a false alarm.
+DECIDED_HINT = (
+    "\n\nIf this story implements the owner's merged decision, the PM cites the decision "
+    f"file (`docs/product/decisions/….md`) in the body, adds the `{RULES_DECIDED}` label "
+    "and starts it again (docs/process.md)."
+)
 
 # Files a free agent's PR may not change without the owner or the PM: the rules (trading/), the
 # product contract (all of docs/product/), the agents' own sandbox and this list, the testnet
@@ -71,6 +79,8 @@ PROTECTED = (
     "src/agentic_daytrade_lab/orchestrator/coding.py",
     "src/agentic_daytrade_lab/orchestrator/develop.py",
     "src/agentic_daytrade_lab/orchestrator/policy.py",
+    "src/agentic_daytrade_lab/orchestrator/nodes.py",  # the gate (2027-01-02)
+    "src/agentic_daytrade_lab/orchestrator/review.py",  # the plan's rule checks (2027-01-02)
     "src/agentic_daytrade_lab/execution/client.py",
     ".github/",
     "pyproject.toml",
@@ -160,7 +170,10 @@ class Developer:
             self.board.move(n, "Blocked")
             return Result(n, "Blocked", stop.reason)
         if isinstance(plan_or_reason, str):
-            return self.block(n, f"The orchestrator escalated: {plan_or_reason}")
+            reason = f"The orchestrator escalated: {plan_or_reason}"
+            if plan_or_reason.startswith("policy decision:") and RULES_DECIDED not in card.labels:
+                reason += DECIDED_HINT
+            return self.block(n, reason)
         steps = plan_or_reason
 
         tree = self.setup.repo.parent / f"adl-dev-{n}"

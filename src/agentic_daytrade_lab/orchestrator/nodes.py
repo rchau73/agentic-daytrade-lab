@@ -11,10 +11,18 @@ from pydantic import BaseModel, ValidationError
 from agentic_daytrade_lab.llm import ChatRunnable, Models
 from agentic_daytrade_lab.orchestrator.policy import policy_hits
 from agentic_daytrade_lab.orchestrator.review import check_plan
-from agentic_daytrade_lab.orchestrator.state import OrchestratorState, Plan, Review, Triage
+from agentic_daytrade_lab.orchestrator.state import (
+    Event,
+    OrchestratorState,
+    Plan,
+    Review,
+    Triage,
+)
 
 MIN_CONFIDENCE = 0.5
 RULES_DECIDED = "rules-decided"  # set by the PM on stories that implement decided rule values
+# The owner's merged decision a rules-decided story must cite for the label to count.
+DECISION_FILE = re.compile(r"docs/product/decisions/\d{4}-\d{2}-\d{2}-[\w-]+\.md")
 
 _OUTER_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
 
@@ -93,17 +101,35 @@ def make_triage(models: Models) -> Any:
     return triage
 
 
+def decided_story(event: Event) -> bool:
+    """A story the owner already decided: label `rules-decided` and a cited decision file.
+
+    The PM sets the label only on stories that implement a merged decision (docs/process.md).
+    The label alone is not enough: the body must name the decision file too.
+    """
+    return RULES_DECIDED in event.get("labels", []) and bool(DECISION_FILE.search(event["body"]))
+
+
 def gate(state: OrchestratorState) -> OrchestratorState:
-    """Hand policy decisions to a person before any plan is written (ADR 0006)."""
+    """Hand policy decisions to a person before any plan is written (ADR 0006).
+
+    On a decided story the triage model's "needs a person" is no reason to stop: the owner
+    decided, and the plan review still checks every value against the story's text. A
+    conflict on a trading parameter always stops, with or without the label.
+    """
     reasons = []
+    log = []
     if (triage := state.get("triage")) and triage.needs_human:
-        reasons.append(f"policy decision: {triage.summary}")
+        if decided_story(state["event"]):
+            log.append(f"gate: triage flag cleared by {RULES_DECIDED} ({triage.summary})")
+        else:
+            reasons.append(f"policy decision: {triage.summary}")
     if hits := policy_hits(state["event"]["body"]):
         reasons.append("trading parameters differ: " + "; ".join(hits))
     if reasons:
         reason = " | ".join(reasons)
-        return {"escalation_reason": reason, "log": [f"gate: {reason}"]}
-    return {"log": ["gate: clear"]}
+        return {"escalation_reason": reason, "log": [*log, f"gate: {reason}"]}
+    return {"log": [*log, "gate: clear"]}
 
 
 def make_plan(models: Models) -> Any:
@@ -138,7 +164,7 @@ def make_review(models: Models) -> Any:
     def review(state: OrchestratorState) -> OrchestratorState:
         plan = state["plan"]
         event = state["event"]
-        decided = event["body"] if RULES_DECIDED in event.get("labels", []) else None
+        decided = event["body"] if decided_story(event) else None
         check = check_plan(plan, decided)
         if check.rule_changes:  # the owner's call, whatever the plan's confidence (ADR 0006)
             reason = " | ".join(check.rule_changes)

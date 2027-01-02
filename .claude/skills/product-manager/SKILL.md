@@ -58,7 +58,9 @@ Scenario: <…>
 **What must not change:** <rules, interfaces>
 **Docs to update:** <PRD section, ADR, README>
 Depends on #N.
+Decision: `docs/product/decisions/YYYY-MM-DD-<slug>.md` (PRD vX.Y, merged by the owner).
 ~~~
+A story that implements a merged decision cites its file on the `Decision:` line **and gets the `rules-decided` label** (`gh issue edit N --add-label rules-decided`) before it moves to Ready; without both, the dev agent's triage may stop it as a policy question (#460). Never set the label before the owner has merged the decision.
 Then link it under its epic: `gh api -X POST repos/<owner>/<repo>/issues/<epic>/sub_issues -F sub_issue_id=<id>` (the issue's numeric `id`, not its number).
 
 Check open and closed issues before filing: comment on an existing one with new information instead of a duplicate.
