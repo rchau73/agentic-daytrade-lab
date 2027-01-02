@@ -77,18 +77,19 @@ const item = (id: PanelId, x: number, y: number, w: number, h: number): Item => 
  * Flow card, col 3 the DOM, col 4 the two Times & Trades panels. On 24 columns the design's
  * ~212 px tapes are the nearest whole columns; #390 (owner, 2026-12-28): the DOM grew for its
  * VP · Δ day and +/− 5m columns, the 30 s chart beside it giving the width, the tapes keeping
- * theirs. From 1600 px DOM 4 + tapes 3 (about 256 + 189 px at 1600, 309 at 1920), 1280–1599 px
+ * theirs. From 1600 px DOM 4 + tapes 4 (about 256 + 256 px at 1600; 2027-01-01, the owner: the tapes
+ * grew a column, from the 5 min chart, so the time with its hour, hh:mm:ss.s, fits whole), 1280–1599 px
  * 5 + 4 (about 272 + 216 px at 1366, 290 + 228 at 1440). Under 1280 px the columns wrap: the
  * charts side by side, the DOM and the tapes below. */
 const DEFAULTS: Layouts = {
   "3xl": [
-    item("chart5m", 0, 0, 10, 27),
-    item("chart30s", 10, 0, 7, 17),
-    item("flow", 10, 17, 7, 10),
-    item("dom", 17, 0, 4, 27),
-    item("big", 21, 0, 3, 12),
-    item("small", 21, 12, 3, 15),
-    item("macro", 0, 27, 10, 22),
+    item("chart5m", 0, 0, 9, 27),
+    item("chart30s", 9, 0, 7, 17),
+    item("flow", 9, 17, 7, 10),
+    item("dom", 16, 0, 4, 27),
+    item("big", 20, 0, 4, 12),
+    item("small", 20, 12, 4, 15),
+    item("macro", 0, 27, 9, 22),
   ],
   xl: [
     item("chart5m", 0, 0, 10, 27),

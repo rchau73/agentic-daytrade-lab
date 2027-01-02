@@ -21,7 +21,7 @@ async function open(page: Page, font: string) {
     const layout = [
       { id: "chart5m", x: 0, y: 0, w: 8, h: 27 }, { id: "chart30s", x: 8, y: 0, w: 6, h: 17 },
       { id: "flow", x: 8, y: 17, w: 6, h: 10 }, { id: "dom", x: 14, y: 0, w: 4, h: 27 },
-      { id: "big", x: 18, y: 0, w: 3, h: 12 }, { id: "small", x: 18, y: 12, w: 3, h: 15 }, { id: "macro", x: 0, y: 27, w: 10, h: 22 },
+      { id: "big", x: 18, y: 0, w: 4, h: 12 }, { id: "small", x: 18, y: 12, w: 4, h: 15 }, { id: "macro", x: 0, y: 27, w: 10, h: 22 },
     ];
     window.localStorage.setItem("adl.monitor.layout.v1", JSON.stringify({ version: 2, layouts: { "3xl": layout } }));
   });
@@ -129,12 +129,13 @@ for (const font of ["", WIDE_FONT]) {
     await open(page, font);
     for (const [tape, panel] of TAPES) {
       const before = await measure(page, tape, panel);
-      // the default narrow tape (Shadow lane on): the table is the box's width and nothing is
-      // cut, the full time (mm:ss.s, #349) included, in a smaller text if it must (to 10 px)
+      // the default tape (Shadow lane on; 4 columns at 1600 since 2027-01-01): the table is the
+      // box's width and nothing is cut, the full time (hh:mm:ss.s) included, in a smaller text if
+      // it must (to 10 px)
       expect(before.tableWidth).toBeCloseTo(before.boxWidth, 0);
       expect(before.cutAny).toEqual([]);
       expect(before.time).toBe("full");
-      for (const t of before.times) expect(t).toMatch(/^\d\d:\d\d\.\d$/);
+      for (const t of before.times) expect(t).toMatch(/^\d\d:\d\d:\d\d\.\d$/);
       expect(before.font).toBeGreaterThanOrEqual(10);
       await page.getByTestId(`${tape}-box`).evaluate((el) => (el.dataset.probe = "same box"));
       // When I drag the panel 100 px wider (one grid column: about 67 px at 1600)
