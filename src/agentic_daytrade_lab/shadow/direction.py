@@ -38,6 +38,13 @@ order.
   second), the re-entries, the pullback slices, the breakout add, the flow exits and the
   constitution's close-alls.
 
+**Shadow "sigma 2 touch"** (`sigma2_touch`, PRD v3.52, `docs/product/decisions/2027-01-01-sigma-2-
+touch-shadow.md`): the 5-minute low (high) within `sigma2_touch_widths` range widths of -2 sigma
+(+2 sigma), a low below it counting, and the decision's put (call) range within
+`sigma2_wall_widths` widths of it: buy at the put range (sell at the call range), in either gamma
+regime and whatever the live decision. No sigma, or no range, stands aside with its reason. Its
+reason carries both distances in widths. Part 1: the pure rule only, not yet in `SETUPS`.
+
 The result is net of every fee (`result_btc`, `result_r` on the final `shadow exit` line).
 """
 
@@ -49,10 +56,17 @@ from typing import Any, Literal
 from agentic_daytrade_lab.data.candles import Candle
 from agentic_daytrade_lab.data.flow import FlowRow
 from agentic_daytrade_lab.data.indicators import Swing
-from agentic_daytrade_lab.data.sigma import SigmaDistance
+from agentic_daytrade_lab.data.sigma import (
+    DaySigma,
+    SigmaDistance,
+    SigmaRow,
+    sigma_distance,
+    sigma_name,
+)
 from agentic_daytrade_lab.data.wyckoff import A as PHASE_A_LABEL
 from agentic_daytrade_lab.data.wyckoff import WyState
 from agentic_daytrade_lab.shadow import first_exit_edge as fe
+from agentic_daytrade_lab.shadow.settings import DefendedSettings
 from agentic_daytrade_lab.trading import entries, exits
 from agentic_daytrade_lab.trading.continuation import REASON as CONTINUATION_REASON
 from agentic_daytrade_lab.trading.entries import Build, Direction
@@ -60,6 +74,7 @@ from agentic_daytrade_lab.trading.playbook import NO_BUYS_NEGATIVE, Action, Deci
 
 SIGMA_DEFENCE = "sigma defence"
 PHASE_A = "phase A"
+SIGMA2_TOUCH = "sigma 2 touch"
 """The setups' names in the journal (`setup`) and on the monitor."""
 SETUPS = (SIGMA_DEFENCE, PHASE_A)
 DTE1 = "1DTE walls"
@@ -206,6 +221,59 @@ def sigma_defence(
     live = live_side(decision)
     against = "" if live is None else f" (the live decision: {decision.action.value})"
     return ShadowDecision(SIGMA_DEFENCE, at, side, f"{why}{against}", build)
+
+
+def sigma2_touch(
+    decision: Decision,
+    candle: Candle,
+    sigma: DaySigma | SigmaRow | None,
+    settings: DefendedSettings,
+) -> ShadowDecision:
+    """The "sigma 2 touch": price reaches -2 sigma (+2 sigma) at a put (call) range.
+
+    Why: on 2027-01-01 a 5-minute low came within 0.87 range widths of -2 sigma near Put 2 and
+    price reverted, yet neither the live bot nor "sigma defence" bought. Measured as a shadow.
+
+    A buy needs both: the candle's low at most `sigma2_touch_widths` range widths above -2 sigma
+    (a low below it counts), and the decision's put range at most `sigma2_wall_widths` widths from
+    -2 sigma. A sell mirrors it with the high, +2 sigma and a call range. Either gamma regime,
+    whatever the live decision was. No sigma, or no range of that side, stands aside with the
+    reason (never a zero). The result carries no build: the live part wires the entry.
+    """
+    at = decision.time
+    wall = decision.snapshot.wall
+    if sigma is None:
+        return ShadowDecision(SIGMA2_TOUCH, at, None, NO_SIGMA)
+    if wall is None:
+        return ShadowDecision(SIGMA2_TOUCH, at, None, NO_RANGE)
+    side: Direction = "buy" if wall.side == "put" else "sell"
+    k = -2 if side == "buy" else 2
+    level = sigma.levels[k]
+    name = sigma_name(k).replace("-", "\u2212")
+    # Widths from the level to the candle's low (high): negative once it went through the level.
+    through = candle.low - level if side == "buy" else level - candle.high
+    width = wall.high - wall.low
+    touch = through / width
+    edge = "low" if side == "buy" else "high"
+    found = sigma_distance({k: level}, wall.low, wall.high, decision.snapshot.close)
+    if found is None:  # a range with no width: there is no distance to state
+        return ShadowDecision(SIGMA2_TOUCH, at, None, f"{wall.name} has no usable range")
+    seen = f"{edge} {max(touch, 0.0):.2f} widths from {name}, range {found.widths:.2f} widths"
+    if touch > settings.sigma2_touch_widths:
+        return ShadowDecision(
+            SIGMA2_TOUCH,
+            at,
+            None,
+            f"{seen}: the {edge} is not within {settings.sigma2_touch_widths:g} of {name}",
+        )
+    if found.widths > settings.sigma2_wall_widths:
+        return ShadowDecision(
+            SIGMA2_TOUCH,
+            at,
+            None,
+            f"{seen}: the range is not within {settings.sigma2_wall_widths:g} of {name}",
+        )
+    return ShadowDecision(SIGMA2_TOUCH, at, side, f"{seen} at {wall.name}: look to {side}")
 
 
 def phase_a(decision: Decision, reading: Reading, *, live_build: Build | None) -> ShadowDecision:
