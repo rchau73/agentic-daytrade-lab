@@ -1,5 +1,5 @@
 # Agentic Day-Trade Lab — Product Requirements
-Version 3.51 (draft) · 2027-01-01 · owner: PM · status: approved on merge
+Version 3.52 (draft) · 2027-01-01 · owner: PM · status: approved on merge
 
 ## 1. Summary
 
@@ -213,6 +213,12 @@ Win rate is reported for context only.
 - **Shadow "σ defence":** a wall range within one range width of a ±1σ or ±2σ level is defended (buy at the put range, sell at the call range), in either gamma regime. In the direction study it was right 60 % in sample and 54 % held out (`docs/research/direction-filters.md`; not proven).
 - **Shadow "phase A":** the live decision only when the range is in Wyckoff phase A (the best phase in the study: 58 % / 57 %, thin).
 - **No orders.** Both shadows use today's entries, stops and exits, and are reviewed after 40 trades each or 4 weeks.
+
+**Shadow "σ2 touch": price near ±2σ, at a wall** (decided 2027-01-01, `decisions/2027-01-01-sigma-2-touch-shadow.md`; tier 2, **record and shadow**, no live change):
+- **The trigger:** at a 5-minute close, the candle's low within **1 range width** of −2σ (or below it) with the put wall range within **2 range widths** of −2σ: look to buy at the put range. The mirror at +2σ: the high, a call range, look to sell. In either gamma regime, whatever the live rules decided.
+- **Why a second shadow:** "σ defence" measures the wall range's distance to σ. On 1 January price came within 0.87 widths of −2σ and reverted, but Put 2's range was 1.62 widths away, so neither the live bot (negative gamma: no buys) nor "σ defence" bought.
+- **Recorded with every decision:** the low's and high's distance to ∓2σ, in range widths and bp. The two distances (1 and 2 widths) are tier 3 settings.
+- **No orders.** Today's entries, stops and exits. Reviewed after 40 trades or 4 weeks, with a replay on the research history because ±2σ days are rare.
 
 **The 1DTE walls in shadow** (decided 2026-12-31, `decisions/2026-12-31-dte1-walls-shadow.md`; tier 2, **record and shadow**, no live change):
 - **Recorded every minute beside the 0DTE walls:** the walls of the next day's expiry, computed the same way. The study (`docs/research/dte1-walls.md`) was ITERATE, and it could not test the hours before 08:00 UTC.
