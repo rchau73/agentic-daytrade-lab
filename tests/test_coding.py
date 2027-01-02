@@ -35,7 +35,9 @@ from agentic_daytrade_lab.orchestrator.board import Board, Card, run
 from agentic_daytrade_lab.orchestrator.budget import Ledger
 from agentic_daytrade_lab.orchestrator.coding import (
     AGENT_CHECKLIST,
+    ALLOWED_COMMANDS,
     CHECKS,
+    CLAUDE_SHELL,
     FORMAT_HINT,
     FRONTEND_CHECK,
     SCHEMA_CHECK,
@@ -1002,3 +1004,30 @@ def test_the_launcher_forces_the_fence_and_needs_a_plain_interpreter(tmp_path):
     odd.write_text("#!/usr/bin/env python3\n")
     with pytest.raises(RuntimeError, match="plain #! interpreter"):
         aider_python(odd)
+
+
+# --- #463: Claude is told which shell commands the sandbox allows ---------------------------
+
+
+def test_claude_is_told_the_exact_check_commands_it_may_run():
+    shell = FakeShell()
+    ClaudeCoder(Path("/bin/claude"), "sonnet", 30, shell).attempt(Path("/t"), "the brief")
+    ((cmd, _),) = shell.claude_calls()
+    assert cmd[cmd.index("--append-system-prompt") + 1] == CLAUDE_SHELL
+    assert cmd[cmd.index("-p") + 1] == "the brief"  # the brief itself is unchanged
+    for allowed in ALLOWED_COMMANDS:
+        assert f"`{allowed}`" in CLAUDE_SHELL
+    # The forms AGENTS.md uses on the owner's machine, which the sandbox denies.
+    assert "do not prefix `nice`, `PYTHONPATH=…`" in CLAUDE_SHELL
+
+
+def test_every_check_command_named_is_allowed_by_the_sandbox():
+    import re
+
+    def allows(rule: str, command: str) -> bool:  # Claude Code's rule: only `*` is a wildcard
+        return re.fullmatch(re.escape(rule).replace(r"\*", ".*"), command) is not None
+
+    named = re.findall(r"`(\.venv/bin/[^`]*)`", CLAUDE_SHELL)
+    assert len(named) >= len(ALLOWED_COMMANDS) - 2  # the git ones are not .venv commands
+    for command in named:
+        assert any(allows(rule, command) for rule in ALLOWED_COMMANDS), command

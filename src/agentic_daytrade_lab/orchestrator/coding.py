@@ -412,6 +412,21 @@ ALLOWED_COMMANDS = (
 )
 DENIED_TOOLS = ("WebFetch", "WebSearch", "Task", "NotebookEdit")
 
+# Claude Code reads AGENTS.md, which says to run the checks as `nice -n 19 …` with
+# `PYTHONPATH=src`: here those forms are denied, so on #463 (2027-01-02) every check Claude
+# tried was refused and it finished without running one. This note, sent as Claude's system
+# prompt, names the forms the sandbox allows. It narrows nothing and widens nothing.
+CLAUDE_SHELL = (
+    "SHELL IN THIS SANDBOX: only these commands run, exactly in these forms, one at a time, "
+    "from the worktree's root: "
+    + "; ".join(f"`{c}`" for c in ALLOWED_COMMANDS)
+    + ". The worktree has its own .venv and this process already runs under nice, so do not "
+    "prefix `nice`, `PYTHONPATH=…`, `export` or `sh -c`, and do not pipe (`| tail`, `| grep`): "
+    "those are denied. Use `.venv/bin/ruff check .`, `.venv/bin/ruff format --check .` (or "
+    "`.venv/bin/ruff format <file>`), `.venv/bin/mypy src` and `.venv/bin/pytest -q -x`. "
+    "Edit files with the Edit tool, not a `python -` script. Run the checks before you finish."
+)
+
 
 def allowed_tools(tree: Path) -> list[str]:
     """Claude Code permission rules that keep it inside the worktree.
@@ -480,6 +495,8 @@ class ClaudeCoder:
             ",".join(allowed_tools(tree)),
             "--disallowedTools",
             ",".join(DENIED_TOOLS),
+            "--append-system-prompt",
+            CLAUDE_SHELL,
             "--strict-mcp-config",  # no MCP server: nothing outside the worktree
             "--no-session-persistence",
         ]
