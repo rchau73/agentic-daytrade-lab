@@ -130,7 +130,7 @@ describe("moving and resizing a panel", () => {
     expect(at(taller, "flow").y).toBe(20);
     sound(taller);
     expect(at(resizeItem(layout, "chart5m", 1, 1), "chart5m")).toMatchObject({ w: 4, h: 8 });
-    expect(at(resizeItem(layout, "dom", 40, 27), "dom").w).toBe(7); // at the grid's right edge
+    expect(at(resizeItem(layout, "dom", 40, 27), "dom").w).toBe(8); // at the grid's right edge
     // the DOM and the tapes are default sizes, not fixed ones: wider, and narrower to 2 columns
     expect(at(resizeItem(layout, "dom", 5, 27), "dom").w).toBe(5);
     expect(at(resizeItem(layout, "small", 1, 15), "small").w).toBe(2);
@@ -140,7 +140,7 @@ describe("moving and resizing a panel", () => {
   });
 
   it("describes a panel's place for a screen reader", () => {
-    expect(describeItem(at(defaultLayouts()["3xl"], "chart5m"))).toBe("column 1, row 1, 10 columns by 27 rows");
+    expect(describeItem(at(defaultLayouts()["3xl"], "chart5m"))).toBe("column 1, row 1, 9 columns by 27 rows");
   });
 });
 
@@ -218,7 +218,7 @@ describe("migrating a saved layout after a deploy (#218)", () => {
       expect(at(after, id)).toEqual(at(before, id));
     }
     // the new panel in its default columns, under the panel that now holds its default place
-    expect(at(after, "flow")).toEqual({ id: "flow", x: 10, y: 27, w: 7, h: 10 });
+    expect(at(after, "flow")).toEqual({ id: "flow", x: 9, y: 27, w: 7, h: 10 });
     // and at its default place when that is free
     save(defaultLayouts()["3xl"].filter((i) => i.id !== "flow"));
     expect(loadLayouts(storage)["3xl"]).toEqual(defaultLayouts()["3xl"]);
@@ -235,7 +235,7 @@ describe("migrating a saved layout after a deploy (#218)", () => {
     const after = loadLayouts(storage)["3xl"];
     sound(after);
     for (const i of before) expect(at(after, i.id)).toEqual(i);
-    expect(at(after, "macro")).toEqual({ id: "macro", x: 0, y: 30, w: 10, h: 22 });
+    expect(at(after, "macro")).toEqual({ id: "macro", x: 0, y: 30, w: 9, h: 22 });
   });
 
   it("drops a panel this deploy no longer has", () => {

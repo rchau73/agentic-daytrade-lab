@@ -76,16 +76,17 @@ describe("the big players' tiers (#349)", () => {
     }
   });
 
-  it("offers 1, 2, 5, 10 and 20 BTC (owner, 2026-12-28)", () => {
-    expect(BIG_CHOICES).toEqual([1, 2, 5, 10, 20]);
+  it("offers 0.5, 1, 2, 5, 10 and 20 BTC (owner, 2026-12-28; 0.5 added 2027-01-01)", () => {
+    expect(BIG_CHOICES).toEqual([0.5, 1, 2, 5, 10, 20]);
   });
 
-  it("takes a saved 1, 2, 5, 10 or 20 BTC, and 1 BTC for any other saved value", () => {
+  it("takes a saved 0.5, 1, 2, 5, 10 or 20 BTC, and 1 BTC for any other saved value", () => {
     expect(bigChoice(2)).toBe(2);
     expect(bigChoice(5)).toBe(5);
     expect(bigChoice(20)).toBe(20);
     expect(bigChoice(3)).toBe(1);
-    expect(bigChoice(0.5)).toBe(1);
+    expect(bigChoice(0.5)).toBe(0.5);
+    expect(bigChoice(0.2)).toBe(1);
   });
 });
 
@@ -123,8 +124,8 @@ describe("the flow tape (#349)", () => {
     expect(inBand(0.5, band) && inBand(4.99, band) && !inBand(5, band) && !inBand(0.49, band)).toBe(true);
   });
 
-  it("writes the time as mm:ss.s, and the side in words for a screen reader", () => {
-    expect(shortTime("2026-12-18T02:31:07.480Z")).toBe("31:07.4");
+  it("writes the time as hh:mm:ss.s in BRT, and the side in words for a screen reader", () => {
+    expect(shortTime("2026-12-18T02:31:07.480Z")).toBe("23:31:07.4");
     const [p] = aggregate([fill(0.3, { side: "sell", time: "2026-12-18T02:31:07.480Z" })]);
     expect(rowLabel(p!)).toBe("Sell 0.30 BTC at 48,700.0, 23:31:07.480 BRT");
   });
