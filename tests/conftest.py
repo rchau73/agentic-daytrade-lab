@@ -22,6 +22,19 @@ APPROVE = '{"approved": true, "needs_human": false, "problems": []}'
 CONFLICT = "<<<<<<< HEAD\nSTOP_MULTIPLE = 2.0\n=======\nSTOP_MULTIPLE = 2.5\n>>>>>>> feat/x"
 
 
+@pytest.fixture(autouse=True)
+def idle_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine's real load never decides a test: the studies' load guards see an idle one.
+
+    On the owner's machine the live bot and the agents' own checks run beside the tests; a
+    load of 8.4 failed a research test in the dev agent's run of #463 (2027-01-02). A test of
+    the guard itself sets the load it needs (`test_research_range_width`) or the limit.
+    """
+    import os
+
+    monkeypatch.setattr(os, "getloadavg", lambda: (0.0, 0.0, 0.0))
+
+
 def event(kind: str = "issue_opened", body: str = "b") -> Event:
     return {"kind": kind, "repo": "o/r", "number": 1, "title": "t", "body": body}  # type: ignore[typeddict-item]
 
