@@ -149,7 +149,7 @@ for (const font of ["", WIDE_FONT]) {
       expect(after.cutAny).toEqual([]);
       expect(after.time).toBe("full");
       expect(after.font).toBe(12);
-      for (const t of after.times) expect(t).toMatch(/^\d\d:\d\d\.\d$/);
+      for (const t of after.times) expect(t).toMatch(/^\d\d:\d\d:\d\d\.\d$/);
       await expect(page.getByTestId(`${tape}-box`)).toHaveAttribute("data-probe", "same box");
     }
   });

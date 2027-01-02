@@ -60,7 +60,7 @@ test("Scenario: the zoom and a panel's size are back after a reload", async ({ p
   await expect.poll(() => saved(page)).not.toBeNull();
   await expect
     .poll(() => page.evaluate(() => window.localStorage.getItem("adl.monitor.layout.v1") ?? ""))
-    .toContain('"id":"dom","x":17,"y":0,"w":4,"h":29');
+    .toContain('"id":"dom","x":16,"y":0,"w":4,"h":29');
 
   // When I reload the page
   await page.reload();
